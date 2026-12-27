@@ -150,6 +150,11 @@ impl BlockEntities for World {
     fn set_comparator(&mut self, pos: BlockPos, signal: u8) {
         self.set_block_entity(pos, BlockEntityData::Comparator(signal));
     }
+    fn head_sound(&self, pos: BlockPos) -> Option<&str> {
+        let nbt = self.block_entity(pos)?.data.metadata()?;
+        nbt.str("note_block_sound")
+            .filter(|name| glowberry_protocol::codec::valid_identifier(name))
+    }
     fn command_switch(&self, pos: BlockPos) -> Option<CommandSwitch> {
         Some(self.command_block(pos)?.switch())
     }
@@ -297,14 +302,18 @@ fn sitting_cat(entities: &Entities, above: BlockPos) -> bool {
 }
 
 impl Host for World {
-    fn block_event_source(&mut self, rules: &Rules, pos: BlockPos, event: u16, state: BlockState) {
-        self.game_event(
-            rules,
-            event,
-            crate::world::vibrations::centre(pos),
-            false,
-            Some(state),
-        );
+    fn block_event_source(
+        &mut self,
+        rules: &Rules,
+        pos: BlockPos,
+        event: u16,
+        state: Option<BlockState>,
+    ) {
+        let at = crate::world::vibrations::centre(pos);
+        match state {
+            Some(_) => self.game_event(rules, event, at, false, state),
+            None => self.caused_event(rules, event, at, false, Default::default()),
+        }
     }
     type Entities<'a> = crate::game::Present<'a>;
     type Rules = Rules;

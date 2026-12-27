@@ -250,6 +250,12 @@ pub enum Effect<D> {
         family: u8,
         id: u16,
     },
+    /// A game event that this player answers for, whoever is acting.
+    CausedEvent {
+        entity_id: i32,
+        pos: BlockPos,
+        event: u16,
+    },
     /// A `level_event` for everyone within 64 blocks except `except`.
     Event {
         except: Option<i32>,
@@ -266,6 +272,11 @@ pub enum Effect<D> {
     Evaporation(BlockPos),
     /// Dust particles released when a decorated pot accepts an item.
     PotInsert(BlockPos),
+    /// A note block plays a sound the client's registry doesn't have.
+    NamedNote {
+        pos: BlockPos,
+        name: Box<str>,
+    },
     /// The block at `pos` wants its scheduled tick in `delay` ticks.
     ScheduleTick {
         pos: BlockPos,
@@ -398,15 +409,24 @@ pub enum Effect<D> {
     BlockEvent(crate::scheduled::BlockEvent),
 }
 
+/// Which entities a block feels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Felt {
+    Anything,
+    /// Players, mobs and armour stands.
+    Living,
+    /// Arrows and tridents.
+    Arrows,
+}
+
 /// What blocks may ask about the entities around them.
 pub trait EntityView {
     /// A detector's search box can contain a cart with no analogue output.
     fn cart_signal(&self, area: &Aabb) -> Option<u8>;
     /// The signal of the only item frame in a cell that faces `face`.
     fn frame_signal(&self, at: BlockPos, face: Direction) -> Option<u8>;
-    /// How many entities' boxes meet `area`. With `living`, only players
-    /// and mobs count.
-    fn count_in(&self, area: &Aabb, living: bool) -> u32;
+    /// How many of those entities' boxes meet `area`.
+    fn count_in(&self, area: &Aabb, felt: Felt) -> u32;
     /// A non-spectator strictly inside the radius from the block's lower corner.
     fn player_near(&self, pos: BlockPos, radius: i32) -> bool;
 }
@@ -418,7 +438,7 @@ impl EntityView for () {
     fn frame_signal(&self, _: BlockPos, _: Direction) -> Option<u8> {
         None
     }
-    fn count_in(&self, _: &Aabb, _: bool) -> u32 {
+    fn count_in(&self, _: &Aabb, _: Felt) -> u32 {
         0
     }
     fn player_near(&self, _: BlockPos, _: i32) -> bool {
@@ -581,10 +601,10 @@ impl<'a, W: Host> BlockWorld<'a, W> {
         self.entities.as_ref()?.frame_signal(at, face)
     }
 
-    pub fn entities_in(&self, area: &Aabb, living: bool) -> u32 {
+    pub fn entities_in(&self, area: &Aabb, felt: Felt) -> u32 {
         self.entities
             .as_ref()
-            .map_or(0, |entities| entities.count_in(area, living))
+            .map_or(0, |entities| entities.count_in(area, felt))
     }
 
     pub fn for_generation(
@@ -721,6 +741,9 @@ impl<'a, W: Host> BlockWorld<'a, W> {
             }
         }
         let moved = flags & flags::MOVED != 0;
+        if old.block() != state.block() {
+            (self.behaviour(old).gone)(self, pos);
+        }
         if old.block() != state.block() && (flags & flags::NOTIFY != 0 || moved) {
             (self.behaviour(old).after_replacement)(self, pos, old, moved);
         }
@@ -856,6 +879,21 @@ impl<'a, W: Host> BlockWorld<'a, W> {
                 neighbour: self.block(relative(pos, direction)),
             };
             state = (self.behaviour(state).reshape)(self, change);
+        }
+        state
+    }
+
+    /// As [`Self::shaped_by_neighbours`], with the ticks that asks for. A
+    /// plant put down on nothing breaks on one of them, and an observer set
+    /// down by a piston starts its pulse with one.
+    pub fn settled_by_neighbours(&mut self, pos: BlockPos, mut state: BlockState) -> BlockState {
+        for direction in NEIGHBOUR_ORDER {
+            state = self.reshaped(NeighbourChange {
+                pos,
+                state,
+                direction,
+                neighbour: self.block(relative(pos, direction)),
+            });
         }
         state
     }
@@ -1167,6 +1205,12 @@ impl<'a, W: Host> BlockWorld<'a, W> {
                 .effects
                 .push(Effect::ScheduleTick { pos, block, delay }),
         }
+    }
+
+    /// Asks for a tick for the block that hears of `change`, which may not
+    /// be in the world yet.
+    pub fn schedule_shape_tick(&mut self, change: NeighbourChange, delay: u32) {
+        self.schedule_tick_as(change.pos, change.state.block(), delay, 0);
     }
 
     pub fn schedule_fluid(&mut self, pos: BlockPos, fluid: FluidId, delay: u32) {

@@ -141,7 +141,7 @@ impl<W: Host> Behaviour<W> {
             if change.direction == tip.opposite()
                 && !spike_supported(level, change.pos, change.state)
             {
-                level.schedule_tick(change.pos, if tip == Direction::Down { 2 } else { 1 });
+                level.schedule_shape_tick(change, if tip == Direction::Down { 2 } else { 1 });
             }
         },
         scheduled_tick: |level, pos, state| {
@@ -244,7 +244,7 @@ impl<W: Host> Behaviour<W> {
         on_write: |level, pos, _, _| level.schedule_tick(pos, 1),
         schedule_neighbour_ticks: |level, change| {
             schedule_water(level, change);
-            level.schedule_tick(change.pos, 1);
+            level.schedule_shape_tick(change, 1);
         },
         scheduled_tick: |level, pos, state| {
             let distance = scaffolding_distance(level, pos);
@@ -385,7 +385,7 @@ impl<W: Host> Behaviour<W> {
         schedule_neighbour_ticks: |level, change| {
             schedule_water(level, change);
             if leaf_distance(change.neighbour) != 0 || leaf_distance(change.state) != 1 {
-                level.schedule_tick(change.pos, 1);
+                level.schedule_shape_tick(change, 1);
             }
         },
         scheduled_tick: |level, pos, state| {

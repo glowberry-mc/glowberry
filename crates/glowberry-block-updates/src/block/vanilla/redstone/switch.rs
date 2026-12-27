@@ -1,8 +1,8 @@
 use super::{self as redstone, super::set};
-use crate::block::{Actor, Behaviour, BlockWorld, Host, flags};
+use crate::block::{Actor, Behaviour, BlockWorld, Felt, Host, flags};
 use glowberry_data::game_event::{BLOCK_ACTIVATE, BLOCK_DEACTIVATE};
 use glowberry_data::{
-    BlockState,
+    Aabb, BlockState,
     property::{COMPARATOR_MODE, Comparison, DELAY, INVERTED, POWERED},
 };
 use glowberry_protocol::packets::block::BlockPos;
@@ -20,6 +20,11 @@ impl<W: Host> Behaviour<W> {
     /// Buttons press on a click and pop back out after a while.
     pub const BUTTON: Self = Behaviour {
         interact: |level, pos, state, actor| press_button(level, pos, state, Some(actor.entity_id)),
+        arrow_inside: Some(|level, pos, state| {
+            if state.get(POWERED) == Some(false) && holds_arrow(level, pos, state) {
+                press_button(level, pos, state, None);
+            }
+        }),
         scheduled_tick: release_button,
         after_replacement: redstone::switch_removed,
         notify_support_on_edit: true,
@@ -54,14 +59,30 @@ pub fn pull_lever<W: Host>(
     true
 }
 
+/// Neither stone nor blackstone gives way to an arrow.
+fn is_stone(state: BlockState) -> bool {
+    state.block().name().contains("stone_button")
+}
+
 /// Ticks a button stays in, by what it is made of.
 fn press_ticks(state: BlockState) -> u32 {
-    let name = state.block().name();
-    if name.contains("stone_button") {
-        20
-    } else {
-        30
+    if is_stone(state) { 20 } else { 30 }
+}
+
+/// Whether an arrow keeps the button in. It has to reach the button as it
+/// stands now, which is thinner once pressed.
+fn holds_arrow<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> bool {
+    if is_stone(state) {
+        return false;
     }
+    let corner = [pos.x, pos.y, pos.z].map(f64::from);
+    state.outline().boxes().iter().any(|shape| {
+        let area = Aabb {
+            min: std::array::from_fn(|axis| corner[axis] + shape.min[axis]),
+            max: std::array::from_fn(|axis| corner[axis] + shape.max[axis]),
+        };
+        level.entities_in(&area, Felt::Arrows) > 0
+    })
 }
 
 fn button_sound(state: BlockState, on: bool) -> String {
@@ -107,6 +128,10 @@ pub fn press_button<W: Host>(
 
 fn release_button<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     if state.get(POWERED) == Some(true) {
+        if holds_arrow(level, pos, state) {
+            level.schedule_tick(pos, press_ticks(state));
+            return;
+        }
         let released = set(state, POWERED, false);
         level.set_block(pos, released, flags::DEFAULT);
         redstone::notify_switch(level, pos, released);
@@ -160,6 +185,7 @@ pub(super) fn invert_detector<W: Host>(
     };
     let turned = set(state, INVERTED, !inverted);
     level.set_block(pos, turned, flags::SEND);
+    level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, turned);
     super::measure_daylight(level, pos, turned);
     true
 }

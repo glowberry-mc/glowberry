@@ -15,15 +15,6 @@ impl Game {
         if matches!(action, Action::Feed | Action::Dye) && player.game_mode != GameMode::Creative {
             player.inventory.consume(hand == Hand::Off, 1);
         }
-        if !matches!(action, Action::Full) {
-            self.world.game_event(
-                &self.rules,
-                glowberry_data::game_event::ENTITY_INTERACT,
-                pos,
-                false,
-                None,
-            );
-        }
         match action {
             Action::Milk(sound) => {
                 let pos = player.position;
@@ -73,6 +64,7 @@ impl Game {
                 }
             }
             Action::Full => self.farm_particles(slot, "minecraft:smoke", 2),
+            Action::Vain => {}
         }
     }
 
@@ -195,7 +187,10 @@ impl Game {
                 let effects = level.effects;
                 self.apply_effects(effects);
             }
-            vanilla::farm::regrow(self.entities.mob_mut(slot));
+            let mob = self.entities.mob_mut(slot);
+            vanilla::farm::regrow(mob);
+            let pos = mob.pos;
+            self.mob_event(slot, glowberry_data::game_event::EAT, pos);
         }
         true
     }

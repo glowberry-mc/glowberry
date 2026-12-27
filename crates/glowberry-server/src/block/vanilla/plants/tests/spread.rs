@@ -175,9 +175,12 @@ fn tilt(rules: &Rules, f: &[&str]) {
                     P,
                     before,
                     crate::block::ProjectileHit {
+                        face: Direction::Up,
+                        point: [0.5; 3],
                         entity_type: None,
                         kind: crate::block::ProjectileKind::Arrow,
                         may_break: true,
+                        shooter: None,
                     },
                 );
             } else {

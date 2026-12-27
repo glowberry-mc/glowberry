@@ -96,6 +96,7 @@ fn crack(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
     let age = state.get(AGE).unwrap();
     if let Some(next) = state.with(AGE, age + 1) {
         level.set_block(pos, next, flags::SEND);
+        level.emit_machine_event(pos, glowberry_data::game_event::BLOCK_CHANGE);
         level.play_sound(None, pos, "minecraft:block.brittle_ice.crack", 1.0, 1.0);
         if age == 0 {
             level.level_event(None, 2014, pos, i32::from(state.id()));

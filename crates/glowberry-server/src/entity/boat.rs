@@ -4,9 +4,9 @@ use glowberry_data::{Aabb, EntityTypeId, ItemId, tags};
 use glowberry_protocol::packets::block::{BlockPos, PlayerInput};
 
 use super::{
-    current::Immersion,
+    current::{Immersion, Soaked},
     physics::{self, BlockContact, Terrain},
-    riding::{Cargo, MotionSync},
+    riding::{Cargo, MotionSync, Stride},
 };
 use crate::block_entity::StorageKind;
 
@@ -68,6 +68,8 @@ pub struct Boat {
     pub paddles: [bool; 2],
     pub bubbles: u8,
     pub submerged: u8,
+    pub soaked: Soaked,
+    stride: Stride,
     airborne: bool,
     turn: f32,
 }
@@ -77,6 +79,18 @@ pub enum Pilot {
     Free,
     Reported,
     Keys(PlayerInput),
+}
+
+/// What a boat went through in one tick.
+pub struct Passage {
+    /// Whoever is aboard has to leave.
+    pub eject: bool,
+    /// It was in water as its turn began.
+    pub wet: bool,
+    /// Cells of bubbles breaking against the hull.
+    pub bubbling: u8,
+    /// The game event of the stride it ended.
+    pub stride: Option<u16>,
 }
 
 impl Boat {
@@ -105,6 +119,8 @@ impl Boat {
             paddles: [false; 2],
             bubbles: 0,
             submerged: 0,
+            soaked: Soaked::default(),
+            stride: Stride::default(),
             airborne: false,
             turn: 0.,
         }
@@ -177,6 +193,8 @@ struct Water {
     under: bool,
     flowing: bool,
     column: Option<bool>,
+    /// How many cells of the surface it is over have bubbles breaking.
+    bubbling: u8,
 }
 
 impl Water {
@@ -204,6 +222,7 @@ impl Water {
                     if let Some(down) = crate::block::bubble::drag(state) {
                         if above.fluid.is_empty() && above.collision.boxes().is_empty() {
                             water.column = Some(down);
+                            water.bubbling += 1;
                         } else if let Some(v) = after_move.as_deref_mut() {
                             // A covered cell gives an immediate push instead of
                             // starting the surface countdown.
@@ -251,7 +270,8 @@ fn grip(world: &dyn Terrain, hull: Aabb) -> Option<f32> {
 }
 
 impl Boat {
-    pub fn advance(&mut self, world: &dyn Terrain, pilot: Pilot, obstacles: &[Aabb]) -> bool {
+    /// One tick of movement.
+    pub fn advance(&mut self, world: &dyn Terrain, pilot: Pilot, obstacles: &[Aabb]) -> Passage {
         let water = Water::sample(world, self.bounds(), None);
         self.submerged = if water.under {
             self.submerged.saturating_add(1)
@@ -310,16 +330,31 @@ impl Boat {
             if around.lava().is_some() {
                 self.fall *= 0.5;
             }
-            return self.bubble(contact.column, pilot) || eject;
+            let eject = self.bubble(contact.column, pilot) || eject;
+            return Passage {
+                eject,
+                wet: around.water().is_some(),
+                bubbling: contact.bubbling,
+                stride: self
+                    .stride
+                    .travel(moved.delta, self.on_ground, around.water().is_some()),
+            };
         }
-        self.bubble(water.column, pilot) || eject
+        let wet = Immersion::touches_water(world, self.bounds());
+        Passage {
+            eject: self.bubble(water.column, pilot) || eject,
+            wet,
+            bubbling: water.bubbling,
+            stride: None,
+        }
     }
 
-    pub fn report(&mut self, world: &dyn Terrain, dy: f64) {
-        self.record_fall(
-            dy,
-            Water::sample(world, self.bounds(), None).surface.is_some(),
-        );
+    /// Its driver moved it by `delta`. Returns the game event of the stride
+    /// that ended, if one did.
+    pub fn report(&mut self, world: &dyn Terrain, delta: [f64; 3]) -> Option<u16> {
+        let wet = Water::sample(world, self.bounds(), None).surface.is_some();
+        self.record_fall(delta[1], wet);
+        self.stride.travel(delta, self.on_ground, wet)
     }
 
     fn record_fall(&mut self, dy: f64, wet: bool) {

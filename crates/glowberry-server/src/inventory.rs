@@ -1217,6 +1217,11 @@ impl Inventory {
         &self.inner.slots[slot]
     }
 
+    /// What the player has on, from the head down.
+    pub fn worn(&self) -> [ItemStack; 4] {
+        std::array::from_fn(|i| self.slot(ARMOUR.start + i).clone())
+    }
+
     pub fn set_slot(&mut self, slot: usize, stack: ItemStack) {
         self.inner.slots[slot] = stack;
     }

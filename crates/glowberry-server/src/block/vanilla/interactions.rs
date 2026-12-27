@@ -54,6 +54,11 @@ pub(super) fn cake(
         );
         actor.used(level, item);
         level.set_block(pos, cake.default_state(), flags::DEFAULT);
+        level.emit_game_event(
+            pos,
+            glowberry_data::game_event::BLOCK_CHANGE,
+            cake.default_state(),
+        );
         consume(level, actor, hand, item);
         return true;
     }
@@ -64,7 +69,11 @@ pub(super) fn cake(
         ) {
             return false;
         }
-        if item.is_empty() && actor.may_build && hit.cursor[1] > 0.5 && snuff(level, pos, state) {
+        if item.is_empty()
+            && actor.may_build
+            && hit.cursor[1] > 0.5
+            && snuff(level, pos, state, true)
+        {
             return true;
         }
     }
@@ -78,7 +87,11 @@ pub(super) fn cake(
         Some(6) => block::AIR,
         n => set(block::CAKE, BITES, n.unwrap_or(0) + 1),
     };
+    level.emit_game_event(pos, glowberry_data::game_event::EAT, state);
     level.set_block(pos, next, flags::DEFAULT);
+    if next == block::AIR {
+        level.emit_game_event(pos, glowberry_data::game_event::BLOCK_DESTROY, state);
+    }
     if bites.is_none() {
         level.effects.push(Effect::Drops { pos, state });
     }
@@ -95,19 +108,25 @@ pub(crate) fn lightable(state: BlockState) -> bool {
 }
 
 /// A splash or a shovel puts out a fire without filling the block.
-pub(crate) fn douse(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
-    if has(tags::block::CAMPFIRES, state) {
-        level.level_event(None, 1009, pos, 0);
-        level.set_block(pos, set(state, LIT, false), flags::DEFAULT);
+pub(crate) fn douse(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, by_hand: bool) {
+    if !has(tags::block::CAMPFIRES, state) {
+        snuff(level, pos, state, by_hand);
+        return;
+    }
+    level.level_event(None, 1009, pos, 0);
+    level.set_block(pos, set(state, LIT, false), flags::DEFAULT);
+    let event = glowberry_data::game_event::BLOCK_CHANGE;
+    if by_hand {
+        level.emit_game_event(pos, event, state);
     } else {
-        snuff(level, pos, state);
+        level.emit_machine_event(pos, event);
     }
 }
 
 pub(super) fn cook(
     level: &mut BlockWorld<'_>,
     hit: BlockHit,
-    _: BlockState,
+    state: BlockState,
     actor: &Actor<'_>,
     hand: Hand,
     item: &ItemStack,
@@ -138,6 +157,7 @@ pub(super) fn cook(
         };
         fire.insert(slot, item, recipe);
         actor.award(level, glowberry_data::custom_stat::INTERACT_WITH_CAMPFIRE);
+        level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, state);
         level.sync_block_entity(pos);
         consume(level, actor, hand, item);
     }
@@ -171,6 +191,11 @@ pub(super) static POT: Behaviour = Behaviour {
                 actor.award(level, glowberry_data::custom_stat::POT_FLOWER);
                 level.set_block(hit.pos, plant.default_state(), flags::DEFAULT);
                 consume(level, actor, hand, item);
+                level.emit_game_event(
+                    hit.pos,
+                    glowberry_data::game_event::BLOCK_CHANGE,
+                    plant.default_state(),
+                );
             }
         } else if !empty
             && hand == Hand::Main
@@ -178,6 +203,11 @@ pub(super) static POT: Behaviour = Behaviour {
             && let Some(plant) = ItemId::from_name(plant_name(name))
         {
             level.set_block(hit.pos, block::FLOWER_POT, flags::DEFAULT);
+            level.emit_game_event(
+                hit.pos,
+                glowberry_data::game_event::BLOCK_CHANGE,
+                block::FLOWER_POT,
+            );
             level.effects.push(Effect::ChangeHeldItem {
                 entity_id: actor.entity_id,
                 hand,
@@ -307,7 +337,7 @@ pub(super) fn tool(
             && has(tags::block::CAMPFIRES, state)
             && tags::item::SHOVELS.contains(item.item().0)
         {
-            douse(level, pos, state);
+            douse(level, pos, state, true);
             return Some(UseResult::BlockWear(1));
         }
         if state.block() == block::COPPER_GOLEM_STATUE.block()
@@ -344,6 +374,7 @@ pub(super) fn tool(
                 set(block::CARVED_PUMPKIN, FACING, facing),
                 flags::DEFAULT,
             );
+            level.emit_game_event(pos, glowberry_data::game_event::SHEAR, state);
         } else if matches!(
             state.block().name(),
             "minecraft:kelp"
@@ -359,7 +390,9 @@ pub(super) fn tool(
                 1.0,
                 1.0,
             );
-            level.set_block(pos, set(state, AGE, 25), flags::DEFAULT);
+            let cut = set(state, AGE, 25);
+            level.set_block(pos, cut, flags::DEFAULT);
+            level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, cut);
         } else {
             return None;
         }

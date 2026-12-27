@@ -677,12 +677,17 @@ impl World {
     /// Return whether the listener grid found an audience for local effects.
     #[inline]
     pub(crate) fn post_event(
-        &mut self, rules: &Rules, id: u16, source: [f64; 3], sneaking: bool,
+        &mut self,
+        rules: &Rules,
+        id: u16,
+        source: [f64; 3],
+        sneaking: bool,
         affected: Option<BlockState>,
     ) -> bool {
         #[cfg(test)]
         if let Some(trace) = &mut self.trace {
             trace.push(super::Traced::Heard(id, source));
+            trace.push(super::Traced::Sent(id, source, self.cause, affected));
         }
         if !self.listening() {
             return false;

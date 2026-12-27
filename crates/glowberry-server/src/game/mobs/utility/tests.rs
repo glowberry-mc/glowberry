@@ -17,6 +17,23 @@ fn egg_spawners_match_vanilla() {
     replay("GLOWBERRY_EGG_SPAWNERS");
 }
 
+#[test]
+fn a_name_tag_leaves_the_lead_on() {
+    let (_dir, mut game) = fixture();
+    let cow = game
+        .summon("minecraft:cow", [8.5, 81., 8.5], Compound::new())
+        .unwrap();
+    let id = game.entities.mob(cow).id;
+    game.players[0].tracking.insert(id);
+    for item in ["lead", "name_tag[custom_name='Pip']"] {
+        let slot = hand_slot(&game.players[0], Hand::Main);
+        game.players[0].inventory.set_slot(slot, probe_item(item));
+        game.interact_mob(0, id, Hand::Main);
+    }
+    let cow = game.entities.mob(cow);
+    assert!(cow.flags.leashed() && custom_name(cow).is_some());
+}
+
 fn replay(key: &str) {
     let Some(path) = std::env::var_os(key) else {
         return;

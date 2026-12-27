@@ -116,6 +116,8 @@ const _: () = assert!(size_of::<Stand>() <= 208);
 pub struct Moved {
     pub landing: Option<Landing>,
     pub stepped: bool,
+    /// It has gone as far through water.
+    pub swam: bool,
     pub bounced: bool,
     pub bubbles: BubbleSurfaces,
 }
@@ -598,8 +600,11 @@ impl Stand {
             self.fall *= 0.5;
         }
         if self.step_distance >= 1.0 / 0.6 && (landed || holding) {
-            self.step_distance = 0.0;
+            self.step_distance %= 1.0 / 0.6;
             result.stepped = !wet;
+        } else if self.step_distance >= 1.0 / 0.6 && wet {
+            self.step_distance %= 1.0 / 0.6;
+            result.swam = true;
         }
         let falling = self.vel[1] <= 0.0;
         let friction = if wet {

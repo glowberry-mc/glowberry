@@ -163,6 +163,12 @@ impl Game {
             }
             Act::Dig => {
                 let dug = sniffer::dig(mob);
+                if mob.ticks.is_multiple_of(10) {
+                    let at = nose(mob);
+                    let at = [at.x, at.y, at.z].map(|axis| f64::from(axis) + 0.5);
+                    self.mob_event(slot, glowberry_data::game_event::ENTITY_ACTION, at);
+                }
+                let mob = self.entities.mob_mut(slot);
                 if dug == sniffer::UNEARTHED {
                     self.unearth(slot);
                 } else if dug >= wait(mob) {

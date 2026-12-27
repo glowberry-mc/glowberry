@@ -1,0 +1,325 @@
+# What a body does of its own accord: eating, drinking, shaking, rolling up and
+# going somewhere else in a blink.
+affected
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 79 8 grass_block
+cmd summon sheep 8.5 80 8.5 {Sheared:1b,attributes:[{id:movement_speed,base:0}]}
+tick 3000
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon sheep 8.5 80 8.5 {Sheared:1b,attributes:[{id:movement_speed,base:0}]}
+cmd setblock 8 80 8 short_grass
+tick 1500
+# A wolf shakes itself dry.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 80 8 water
+cmd summon wolf 8.5 80 8.5 {NoAI:0b,Owner:[I;0,0,0,1],Sitting:1b}
+tick 10
+cmd setblock 8 80 8 air
+tick 60
+# An armadillo rolls up and out again.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon armadillo 8.5 80 8.5 {attributes:[{id:movement_speed,base:0}]}
+tick 20
+cmd damage @e[type=armadillo,limit=1] 1 mob_attack by @e[type=armadillo,limit=1]
+tick 200
+plot
+chance
+Bob at 0.5 80 0.5
+cmd summon armadillo 8.5 80 8.5 {attributes:[{id:movement_speed,base:0}]}
+Alice at 8.5 80 6.5
+Alice sprint true
+tick 60
+Alice at 0.5 80 0.5
+Alice sprint false
+tick 200
+# A camel sits, stands and is startled.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon camel 8.5 80 8.5 {attributes:[{id:movement_speed,base:0}]}
+tick 3000
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon camel 8.5 80 8.5 {NoAI:0b,LastPoseTick:-100L,attributes:[{id:movement_speed,base:0}]}
+tick 60
+cmd damage @e[type=camel,limit=1] 1 generic
+tick 20
+# A sniffer digs.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 2 79 2 14 79 14 grass_block
+cmd summon sniffer 8.5 80 8.5
+tick 4000
+# A turtle digs its nest.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 6 80 6 10 80 10 sand
+cmd summon turtle 8.5 81 8.5 {has_egg:1b,home_pos:[I;8,81,8]}
+tick 800
+# A ravager roars once it has been blocked.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+Alice at 8.5 80 5.5
+cmd summon ravager 8.5 80 8.5 {RoarTick:20,attributes:[{id:movement_speed,base:0}]}
+tick 40
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+Alice at 8.5 80 5.5
+cmd summon ravager 8.5 80 8.5 {StunTick:20,attributes:[{id:movement_speed,base:0}]}
+tick 60
+# A witch drinks.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+Alice at 8.5 80 3.5
+cmd effect give Alice resistance 1000 4
+cmd summon witch 8.5 80 8.5 {fire_ticks:1,Health:10f,attributes:[{id:movement_speed,base:0}]}
+tick 170
+# A wandering trader at dusk and at dawn.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd time set 14000
+cmd summon wandering_trader 8.5 80 8.5 {attributes:[{id:movement_speed,base:0}]}
+tick 100
+cmd time set 1000
+tick 100
+cmd time set 6000
+# Pandas and foxes over a meal.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon panda 8.5 80 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:bamboo}}}
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+cmd summon panda 8.5 80 8.5 {MainGene:normal,HiddenGene:normal,attributes:[{id:movement_speed,base:0}]}
+tick 3
+cmd item replace entity Alice hotbar.0 with bamboo 3
+cmd data merge entity @e[type=panda,limit=1] {InLove:600}
+Alice tap last 0 0.5 0
+tick 200
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon fox 8.5 80 8.5 {attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:sweet_berries}}}
+tick 800
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon fox 8.5 80 8.5 {attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:chorus_fruit}}}
+tick 800
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 6 79 6 10 79 10 grass_block
+cmd fill 6 80 6 10 80 10 sweet_berry_bush[age=3]
+cmd summon fox 8.5 80 8.5 {Sleeping:0b}
+tick 1500
+# Shulkers and endermen that go elsewhere.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 3 80 13 13 84 13 stone
+Alice at 8.5 80 3.5
+cmd summon shulker 8.5 80 8.5
+tick 5
+cmd damage @e[type=shulker,limit=1] 20 generic
+tick 5
+cmd damage @e[type=shulker,limit=1] 4 generic
+tick 5
+cmd damage @e[type=shulker,limit=1] 1 generic
+tick 100
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon enderman 8.5 80 8.5 {attributes:[{id:movement_speed,base:0}]}
+tick 5
+cmd setblock 8 81 8 water
+tick 20
+# Nobody hears these go.
+plot
+chance
+Bob at 0.5 80 0.5
+cmd summon pig 8.5 80 8.5 {NoAI:1b}
+tick 2
+cmd tp @e[type=pig] 6.5 80 6.5
+cmd tp Alice 9.5 80 9.5
+tick 2
+cmd summon ender_pearl 10.5 83 10.5 {Owner:[I;0,0,0,1]}
+tick 20
+# A creaking wakes, freezes and is let down.
+plot
+chance
+Bob at 0.5 80 0.5 180 0
+cmd summon creaking 8.5 80 8.5
+Alice at 8.5 80 3.5 180 0
+tick 40
+Alice at 8.5 80 3.5 0 0
+tick 40
+Alice at 8.5 80 3.5 180 0
+tick 5
+Alice at 8.5 80 3.5 0 0
+tick 5
+cmd gamemode creative @a
+tick 5
+cmd gamemode survival @a
+tick 5
+# A pufferfish puffs up without a word.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 4 80 4 12 84 12 water
+cmd summon pufferfish 8.5 80 8.5 {PuffState:0,attributes:[{id:movement_speed,base:0}]}
+Alice at 8.5 80 10
+tick 100
+cmd damage @e[type=pufferfish,nbt={PuffState:2},limit=1] 1 generic
+tick 100
+# Dashes, in the air, unsaddled and sitting too, and a ram.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon camel 8.5 80 8.5 {Tame:1b,NoAI:0b,equipment:{saddle:{id:saddle}}}
+cmd ride Alice mount @e[type=camel,limit=1]
+tick 70
+Alice leap 100
+Alice leap 100
+tick 3
+Alice leap 100
+tick 80
+Alice leap 0
+tick 5
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon camel 8.5 84 8.5 {Tame:1b,NoAI:0b,equipment:{saddle:{id:saddle}}}
+cmd ride Alice mount @e[type=camel,limit=1]
+tick 3
+Alice leap 100
+tick 30
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon camel 8.5 80 8.5 {Tame:1b,NoAI:0b}
+cmd ride Alice mount @e[type=camel,limit=1]
+tick 70
+Alice leap 100
+tick 30
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon camel 8.5 80 8.5 {Tame:1b,NoAI:0b,LastPoseTick:-1L,equipment:{saddle:{id:saddle}}}
+cmd ride Alice mount @e[type=camel,limit=1]
+tick 5
+Alice leap 100
+tick 30
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 4 80 4 12 84 12 water
+Alice at 8.5 80 5.5
+cmd summon nautilus 8.5 81 8.5
+tick 5
+Alice hit last
+tick 60
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon nautilus 8.5 81 8.5 {Owner:[I;0,0,0,1],equipment:{saddle:{id:saddle}}}
+cmd ride Alice mount @e[type=nautilus,limit=1]
+tick 10
+Alice leap 100
+Alice leap 100
+tick 60
+# A snow golem moves, takes the heat of a warm biome, then lays its trail.
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon snow_golem 8.5 81.2 8.5 {NoAI:0b}
+tick 12
+# In a biome too hot for it.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fillbiome 0 76 0 16 88 16 desert
+cmd summon snow_golem 8.5 80 8.5 {attributes:[{id:movement_speed,base:0}]}
+tick 45
+cmd fillbiome 0 76 0 16 88 16 plains
+# Struck as it comes to a bare block.
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon snow_golem 8.5 80 8.5 {attributes:[{id:movement_speed,base:0}],Health:4f}
+tick 3
+cmd setblock 8 80 8 air
+cmd damage @e[type=snow_golem,limit=1] 1 generic
+tick 2
+cmd setblock 8 80 8 air
+cmd damage @e[type=snow_golem,limit=1] 50 generic
+tick 3
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon snow_golem 8.5 83.1 8.5
+tick 16
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon snow_golem 8.5 83.6 8.5
+tick 16
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon snow_golem 8.5 84.3 8.5
+tick 16
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon snow_golem 8.5 85.2 8.5
+tick 16
+# On the move, with a player hitting it.
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon snow_golem 8.5 80 8.5 {attributes:[{id:movement_speed,base:0}],Motion:[0.6,0.0,0.0],NoAI:0b}
+tick 8

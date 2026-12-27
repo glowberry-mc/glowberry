@@ -510,13 +510,19 @@ impl Game {
         true
     }
 
-    pub(super) fn feed_larva(&mut self, player: usize, slot: Slot, off_hand: bool, item: ItemId) {
+    pub(super) fn feed_larva(
+        &mut self,
+        player: usize,
+        slot: Slot,
+        off_hand: bool,
+        item: ItemId,
+    ) -> bool {
         let mob = self.entities.mob_mut(slot);
         let Some((_, age, _)) = mob.ty.hooks.swimmer.and_then(|kind| kind.adult) else {
-            return;
+            return false;
         };
         if !mob.ty.is_food(item) || mob.flags.age_locked() || mob.health <= 0. {
-            return;
+            return false;
         }
         // A tenth of the time left, in whole seconds.
         let seconds = ((age - mob.age).max(0) / 20) as f32;
@@ -526,6 +532,7 @@ impl Game {
             self.players[player].inventory.consume(off_hand, 1);
         }
         self.send_growth_particle(slot);
+        true
     }
 }
 

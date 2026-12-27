@@ -368,6 +368,12 @@ impl Game {
         {
             self.entity_sound_from(sound, [x, y, z], 1., 1., 5);
         }
+        // Waking and freezing at once are heard apart.
+        let mob = self.entities.mob(slot);
+        let changes = (0..2).filter(|&i| mob.state[i] != flags[i]).count();
+        for _ in 0..changes {
+            self.mob_event(slot, glowberry_data::game_event::ENTITY_ACTION, [x, y, z]);
+        }
         let mob = self.entities.mob_mut(slot);
         mob.sync.dirty |= mob.state[..2] != flags;
         mob.state[..2].copy_from_slice(&flags);

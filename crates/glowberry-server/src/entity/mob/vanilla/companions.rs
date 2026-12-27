@@ -332,6 +332,7 @@ static PARROT_TYPE: MobType = MobType {
         no_young: true,
         loot_table: Some("minecraft:entities/parrot"),
         flight: Some(FlightGoal::Perch),
+        alights: true,
         wingbeat: Some(|mob, distance| {
             bird_flap(mob, distance, Some("minecraft:entity.parrot.fly"))
         }),

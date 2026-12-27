@@ -302,7 +302,8 @@ impl Replay {
             return;
         };
         if let Some(landing) = fall.landing {
-            game.mob_lands(slot, landing, from, &mut fall.damage);
+            // The recording has no thuds.
+            let _ = game.mob_lands(slot, landing, from, &mut fall.damage);
         }
         if let Some((_, amount)) = fall.damage {
             game.mob_crash(slot, amount);
@@ -1033,16 +1034,13 @@ impl Replay {
         let mount = game.entities.mob_mut(slot);
         mount.on_ground = true;
         let mut fall = mount.reported_fall(&game.world, -9.);
-        game.mob_lands(
-            slot,
-            fall.landing.unwrap(),
-            [0.5, 109., 0.5],
-            &mut fall.damage,
-        );
+        let from = [0.5, 109., 0.5];
+        let thud = game.mob_lands(slot, fall.landing.unwrap(), from, &mut fall.damage);
         if let Some((_, amount)) = fall.damage {
             game.mob_crash(slot, amount);
             game.damage_mob(slot, amount, "minecraft:fall", None, 0, false);
         }
+        game.mob_thuds(slot, thud, from);
         let mut order = Vec::new();
         for event in self.game.world.trace.replace(Vec::new()).unwrap() {
             if let Traced::Heard(game_event::ENTITY_DAMAGE, at) = event {

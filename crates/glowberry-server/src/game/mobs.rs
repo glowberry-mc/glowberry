@@ -870,12 +870,18 @@ impl Game {
         }
         self.entities.refile(slot, before);
         let hurt = result.damage.is_some();
-        if let Some(landing) = result.landing {
-            self.mob_lands(slot, landing, before, &mut result.damage);
-        }
         if result.bounced {
             let pos = self.entities.mob(slot).pos;
             self.mob_event(slot, glowberry_data::game_event::BOUNCE, pos);
+        }
+        if let Some(tread) = result.tread.filter(|_| !self.entities.removed(slot)) {
+            self.mob_tread(slot, tread, before);
+        }
+        let mut thud = result
+            .landing
+            .and_then(|landing| self.mob_lands(slot, landing, before, &mut result.damage));
+        if !matches!(result.damage, Some((Hazard::Fall | Hazard::Stalagmite, _))) {
+            self.mob_thuds(slot, thud.take(), before);
         }
         let mob = self.entities.mob(slot);
         let powder = super::effects::in_powder_snow(&self.world, mob.bbox());
@@ -917,6 +923,7 @@ impl Game {
                 self.lava_sound(pos, source);
             }
         }
+        self.mob_thuds(slot, thud, before);
         if hurt {
             self.entities
                 .mob_mut(slot)
@@ -980,9 +987,6 @@ impl Game {
         }
         if result.ambient && !hooks.cry.is_some_and(|cry| cry(self, slot)) {
             self.mob_sound(slot, MobSound::Ambient, 1.0);
-        }
-        if let Some(tread) = result.tread.filter(|_| !self.entities.removed(slot)) {
-            self.mob_tread(slot, tread, before);
         }
     }
 
@@ -1372,6 +1376,7 @@ impl Game {
         if let Some(stung) = mob.ty.hooks.stung.filter(|_| !hurt.killed) {
             stung(self, slot, kind);
         }
+        self.mob_event(slot, glowberry_data::game_event::ENTITY_DAMAGE, pos);
         let resented = !kind.has(tags::damage_type::NO_ANGER);
         if let Some((attacker, _)) = attack.cause {
             if resented {
@@ -1420,7 +1425,6 @@ impl Game {
         }
         let protected = hurt.killed && self.protect_death(super::effects::Living::Mob(slot), kind);
         hurt.killed &= !protected;
-        self.mob_event(slot, glowberry_data::game_event::ENTITY_DAMAGE, pos);
         if hurt.killed {
             self.mob_event(slot, glowberry_data::game_event::ENTITY_DIE, pos);
         }
@@ -1763,14 +1767,28 @@ impl Game {
             );
         };
         let pos = self.entities.mob(slot).pos;
-        if self.use_utility_on_mob(index, slot, hand, &held) {
+        // Whatever the mob did about it has been heard by now.
+        let accepted = |game: &mut Self| {
             let event = glowberry_data::game_event::ENTITY_INTERACT;
-            self.world.game_event(&self.rules, event, pos, false, None);
+            game.world.game_event(&game.rules, event, pos, false, None);
+        };
+        // A name tag or an egg leaves the lead on.
+        if self.use_utility_on_mob(index, slot, hand, &held) {
+            accepted(self);
             interacted(self);
             return;
         }
-        if self.lead_interaction(index, slot, hand)
-            || self.use_mount(index, slot, hand, &held)
+        // Taking something off a mob sends events of its own.
+        if self.lead_interaction(index, slot, hand) || self.shear_gear(index, slot, hand) {
+            interacted(self);
+            return;
+        }
+        let mount = self.use_mount(index, slot, hand, &held);
+        if mount == Some(false) {
+            interacted(self);
+            return;
+        }
+        if mount.is_some()
             || self.riding_interaction(index, slot, hand)
             || self.use_mob_item(index, slot, hand)
             || self.take_from_golem(index, slot, hand)
@@ -1778,6 +1796,7 @@ impl Game {
             || self.village_interaction(index, slot, hand, &held)
             || self.use_villager(index, slot, hand == Hand::Main)
         {
+            accepted(self);
             interacted(self);
             return;
         }
@@ -1795,13 +1814,7 @@ impl Game {
             if !mob.flags.silent() {
                 self.entity_sound(bucket.fill, pos, 1.0, 1.0);
             }
-            self.world.game_event(
-                &self.rules,
-                glowberry_data::game_event::ENTITY_INTERACT,
-                pos,
-                false,
-                None,
-            );
+            accepted(self);
             if leashed {
                 self.release_leads(id);
             }
@@ -1824,12 +1837,11 @@ impl Game {
         let Some(interaction) =
             crate::loot::interact(&mut self.world, mob, tool.item(), &mut self.rng, stage)
         else {
-            if !tool.is_empty() {
-                self.feed_mob(index, slot, hand == Hand::Off, tool.item());
+            if !tool.is_empty() && self.feed_mob(index, slot, hand == Hand::Off, tool.item()) {
+                accepted(self);
             }
             return;
         };
-        let pos = mob.pos;
         if mob.data::<Golem>().is_some() {
             let event = match interaction.sound {
                 "minecraft:item.honeycomb.wax_on" => 3003,
@@ -1843,6 +1855,7 @@ impl Game {
         }
         let (consume, tool_damage) = (interaction.consume, interaction.tool_damage);
         self.finish_mob_interaction(slot, interaction, 7);
+        accepted(self);
         let off_hand = hand == Hand::Off;
         if consume || tool_damage > 0 {
             self.players[index].statistics.used(held.item());

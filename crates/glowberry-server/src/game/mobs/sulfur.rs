@@ -16,6 +16,7 @@ use super::{
     Game, Mob, Slot, Target,
     cube::Aim,
     distance_squared,
+    pickup::change_event,
 };
 use crate::{
     block::dispenser,
@@ -143,8 +144,6 @@ pub(crate) fn use_item(game: &mut Game, index: usize, slot: Slot, hand: Hand) ->
     } else {
         return false;
     }
-    let event = game_event::ENTITY_INTERACT;
-    game.world.game_event(&game.rules, event, pos, false, None);
     true
 }
 
@@ -421,13 +420,8 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         swallow(mob, block);
         let (pos, silent, fresh) = (mob.pos, mob.flags.silent(), mob.ticks == 0);
-        let event = if crate::inventory::equipment_slot(block).is_some() {
-            game_event::EQUIP
-        } else {
-            game_event::UNEQUIP
-        };
         if !fresh {
-            self.mob_event(slot, event, pos);
+            self.mob_event(slot, change_event(block), pos);
         }
         if !silent {
             self.entity_sound("minecraft:entity.sulfur_cube.absorb", pos, 1., 1.);

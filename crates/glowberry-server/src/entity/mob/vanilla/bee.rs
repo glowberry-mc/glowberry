@@ -62,6 +62,7 @@ pub(super) static BEE: MobType = MobType {
         ..MobSounds::SILENT
     },
     hooks: MobHooks {
+        alights: true,
         comfort: Some(Comfort::Anywhere),
         neutral: Some(NeutralAnger {
             on_clear: Some(|mob| {

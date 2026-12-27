@@ -61,7 +61,9 @@ pub(crate) fn insert(level: &mut BlockWorld<'_>, pos: BlockPos, stack: ItemStack
     };
     desk.book = stack;
     desk.page = 0;
-    write(level, pos, set(set(state, HAS_BOOK, true), POWERED, false));
+    let state = set(set(state, HAS_BOOK, true), POWERED, false);
+    write(level, pos, state);
+    level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, state);
     level.play_sound(None, pos, "minecraft:item.book.put", 1.0, 1.0);
     true
 }

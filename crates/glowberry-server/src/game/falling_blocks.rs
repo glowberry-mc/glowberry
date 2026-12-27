@@ -71,6 +71,7 @@ impl Game {
 
         self.entities.falling_block_mut(slot).advance(&self.world);
         self.entities.refile(slot, before);
+        self.body_came_down(slot, before, self.entities.falling_block(slot).on_ground);
         let entity = self.entities.falling_block(slot);
         let mut at = block_at(entity.pos);
         let mut hardened = None;

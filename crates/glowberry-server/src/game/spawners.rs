@@ -279,6 +279,9 @@ impl Game {
             .insert("id", kind.name());
         complete(nbt);
         self.send_block_entity(pos);
+        let mut level = blocks!(self);
+        let state = level.block(pos);
+        level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, state);
         true
     }
 

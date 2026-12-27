@@ -255,7 +255,8 @@ impl Game {
         }
     }
 
-    /// Cuts the armour, harness or saddle off a mob nobody is riding.
+    /// Cuts the armour, harness or saddle off a mob nobody is riding. A pet
+    /// only lets its owner near.
     pub(super) fn shear_gear(&mut self, index: usize, slot: Slot, hand: Hand) -> bool {
         let player = &self.players[index];
         let mob = self.entities.mob(slot);
@@ -264,8 +265,11 @@ impl Game {
             Hand::Off => player.inventory.off_hand(),
         };
         let (id, pos, silent) = (mob.id, mob.pos, mob.flags.silent());
-        if tool.item().name() != "minecraft:shears"
+        if player.sneaking
+            || tool.item().name() != "minecraft:shears"
             || self.entities.links.riders(id).next().is_some()
+            || mob.ty.hooks.companion().is_some()
+                && crate::entity::mob::vanilla::companions::owner(mob) != Some(player.uuid)
         {
             return false;
         }
@@ -344,11 +348,6 @@ impl Game {
         if ty.riding.soars() {
             return false;
         }
-        if (ty.riding.saddle.is_some() || ty.hooks.mount.is_some())
-            && self.shear_gear(index, slot, hand)
-        {
-            return true;
-        }
         let player = &self.players[index];
         let mob = self.entities.mob(slot);
         let tool = match hand {
@@ -374,13 +373,7 @@ impl Game {
             if !creative {
                 self.players[index].inventory.consume(hand == Hand::Off, 1);
             }
-            self.world.game_event(
-                &self.rules,
-                glowberry_data::game_event::EQUIP,
-                pos,
-                false,
-                None,
-            );
+            self.mob_event(slot, game_event::EQUIP, pos);
             (saddle, rules.sound)
         } else {
             if occupied
@@ -581,6 +574,13 @@ impl Game {
             && controls(&self.players[index], self.entities.mob(slot))
         {
             self.players[index].controls.jump = Some(strength);
+            let mob = self.entities.mob(slot);
+            // A dash is heard as the key comes up, even if it comes to nothing.
+            if strength > 0
+                && (mob.ty.riding.swims() || mob.ty.hooks.mount.is_some_and(mounts::Kind::camel))
+            {
+                self.mob_event(slot, glowberry_data::game_event::ENTITY_ACTION, mob.pos);
+            }
         }
     }
 
@@ -782,9 +782,9 @@ impl Game {
         if let Some(tread) = tread {
             self.mob_tread(slot, tread, before);
         }
-        if let Some(landing) = result.landing {
-            self.mob_lands(slot, landing, before, &mut result.damage);
-        }
+        let thud = result
+            .landing
+            .and_then(|landing| self.mob_lands(slot, landing, before, &mut result.damage));
         if let Some((kind, amount)) = result.damage {
             let source = if matches!(kind, Hazard::Stalagmite) {
                 "minecraft:stalagmite"
@@ -794,19 +794,29 @@ impl Game {
             self.mob_crash(slot, amount);
             self.damage_mob(slot, amount, source, None, 0, false);
         }
+        self.mob_thuds(slot, thud, before);
     }
 
-    /// A landing, for those aboard, the ground and whoever feels it.
+    /// A landing, for those aboard, the ground and whoever feels it. The hurt
+    /// left in `damage` comes before the thud, so call `mob_thuds` with what
+    /// this returns once it is dealt.
+    #[must_use]
     pub(super) fn mob_lands(
         &mut self,
         slot: Slot,
         landing: Landing,
         before: [f64; 3],
         damage: &mut Option<(Hazard, f32)>,
-    ) {
+    ) -> Option<[f64; 3]> {
         self.mob_landing(slot, landing, before, damage);
-        if landing.distance > 0. {
-            let mob = self.entities.mob(slot);
+        (landing.distance > 0.).then(|| self.entities.mob(slot).pos)
+    }
+
+    /// Lets whoever listens know that a mob came down at `at`. There is no thud
+    /// if the hurt made it teleport away.
+    pub(super) fn mob_thuds(&mut self, slot: Slot, at: Option<[f64; 3]>, before: [f64; 3]) {
+        let mob = self.entities.mob(slot);
+        if at == Some(mob.pos) {
             let reach = mob.dimensions()[0] * 0.5;
             let event = game_event::HIT_GROUND;
             self.world

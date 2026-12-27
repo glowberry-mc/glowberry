@@ -168,6 +168,8 @@ impl Game {
             self.food_sound(eater, stack, finish);
         }
         self.take_effect(eater, stack);
+        let pos = self.entities.mob(slot).pos;
+        self.mob_event(slot, glowberry_data::game_event::EAT, pos);
         let rest = stack.with_count(stack.count() - 1);
         if rest.is_empty() {
             remainder(stack)

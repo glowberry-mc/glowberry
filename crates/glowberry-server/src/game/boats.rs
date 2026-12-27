@@ -1,6 +1,6 @@
 //! A boat takes its turn before its passengers. The first player can send
 //! vehicle positions, or drive from input until the first report arrives.
-use super::{Game, GameMode, Hand, play, riding::PositionUpdate};
+use super::{Game, GameMode, Hand, Player, play, riding::PositionUpdate};
 use crate::{
     entity::{
         BOATS, CARTS, Slot,
@@ -10,10 +10,10 @@ use crate::{
         physics,
         riding::Vehicle,
     },
-    world::chunk::ChunkPos,
+    world::{chunk::ChunkPos, vibrations::Cause},
 };
 use bytes::Bytes;
-use glowberry_data::{Aabb, EntityTypeId, tags};
+use glowberry_data::{Aabb, EntityTypeId, game_event, tags};
 use glowberry_protocol::{encode, item::Component, packets::play::EntityData};
 use smallvec::SmallVec;
 use uuid::Uuid;
@@ -155,9 +155,16 @@ impl Game {
         boat.pos = report.position;
         boat.rotation = report.rotation;
         boat.on_ground = ground;
-        boat.report(&self.world, delta[1]);
+        let stride = boat.report(&self.world, delta);
         self.entities.refile(slot, before);
         self.position_player(index, Vehicle::Boat(slot));
+        if let Some(event) = stride {
+            let cause = super::shriekers::cause(&self.entities, &self.players, slot);
+            let driver = self.world.blame(cause);
+            let pos = self.entities.boat(slot).pos;
+            self.hull_strides(slot, event, before, pos);
+            self.world.blame(driver);
+        }
     }
 
     pub(super) fn hurt_boat(&mut self, slot: Slot, damage: f32, creative: bool) -> bool {
@@ -246,6 +253,7 @@ impl Game {
             }
             None => Pilot::Free,
         };
+        let driver = driver.map_or_else(Cause::default, Player::cause);
         let obstacles = self.boat_obstacles(slot, boat.velocity);
         let boat = self.entities.boat_mut(slot);
         boat.age = boat.age.wrapping_add(1);
@@ -255,14 +263,53 @@ impl Game {
         if boat.hurt > 0. {
             boat.hurt -= 1.;
         }
-        let eject = boat.advance(&self.world, pilot, &obstacles);
+        let path = boat.advance(&self.world, pilot, &obstacles);
+        // One that starts in water makes no splash.
+        let splashed = boat.soaked.enters(path.wet) && boat.age != 1;
         let gone = boat.pos[1] < f64::from(self.world.min_y()) - 64.;
         boat.removed = gone;
+        if splashed && self.world.listening() {
+            self.world
+                .game_event(&self.rules, game_event::SPLASH, before, false, None);
+        }
         self.entities.refile(slot, before);
-        if eject || gone {
+        if path.bubbling > 0 && self.world.listening() {
+            self.bubbles_break(slot, driver, path.bubbling);
+        }
+        if let Some(event) = path.stride {
+            let pos = self.entities.boat(slot).pos;
+            self.hull_strides(slot, event, before, pos);
+        }
+        if path.eject || gone {
             self.eject_vehicle(id);
         } else {
             self.boat_contacts(slot, matches!(pilot, Pilot::Free));
+        }
+    }
+
+    /// A boat or a cart has gone far enough to be felt again.
+    pub(super) fn hull_strides(&mut self, slot: Slot, event: u16, before: [f64; 3], pos: [f64; 3]) {
+        if event == game_event::STEP {
+            let half = self
+                .entities
+                .bounds(slot)
+                .map_or(0., |b| (b.max[0] - b.min[0]) * 0.5);
+            self.world
+                .foot_event(&self.rules, event, pos, before, half, false);
+        } else {
+            self.world.game_event(&self.rules, event, pos, false, None);
+        }
+    }
+
+    /// Each cell of bubbles under a hull splashes on one tick in fifty, which is
+    /// the driver's doing if it has one.
+    fn bubbles_break(&mut self, slot: Slot, driver: Cause, cells: u8) {
+        let pos = self.entities.boat(slot).pos;
+        for _ in 0..cells {
+            if self.rng.below(50) == 0 {
+                self.world
+                    .caused_event(&self.rules, game_event::SPLASH, pos, false, driver);
+            }
         }
     }
 

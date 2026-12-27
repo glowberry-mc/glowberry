@@ -340,6 +340,7 @@ impl Pulse {
             level.set_block(front, block::AIR, flags::DEFAULT);
         } else if lightable(state) {
             level.set_block(front, state.with(LIT, true).unwrap(), flags::DEFAULT);
+            level.emit_game_event(front, glowberry_data::game_event::BLOCK_CHANGE, state);
         } else if state.data().is_air()
             && let Some(fire) = super::super::portal::ignition_state(level, front)
         {
@@ -489,6 +490,7 @@ impl Pulse {
                         return target(level, Target::Shear);
                     }
                     hive::shear_combs(level, front);
+                    level.emit_game_event(front, glowberry_data::game_event::SHEAR, state);
                     hive::harvest(
                         level,
                         front,
@@ -555,7 +557,9 @@ impl Pulse {
                         min,
                         max: min.map(|v| v + 1.),
                     };
-                    if !state.data().is_replaceable() || level.entities_in(&area, true) > 0 {
+                    if !state.data().is_replaceable()
+                        || level.entities_in(&area, crate::block::Felt::Living) > 0
+                    {
                         continue;
                     }
                     let crate::block::ItemPlacement::Block(id) = level.rules.item(one.item())

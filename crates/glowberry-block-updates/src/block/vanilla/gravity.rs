@@ -57,7 +57,7 @@ impl<W: Host> Behaviour<W> {
                 level.schedule_tick(pos, 2);
             }
         },
-        schedule_neighbour_ticks: |level, change| level.schedule_tick(change.pos, 2),
+        schedule_neighbour_ticks: |level, change| level.schedule_shape_tick(change, 2),
         scheduled_tick: fall_if_unsupported,
         ..Behaviour::DEFAULT
     };

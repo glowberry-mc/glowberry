@@ -324,10 +324,11 @@ fn a_worried_panda_hides_until_the_storm_is_over() {
 
 #[test]
 fn pandas_only_breed_near_enough_bamboo() {
-    for (bamboo, cubs) in [("8 160 13", 1), ("8 160 20", 0)] {
+    for (away, cubs) in [(13, 1), (20, 0)] {
         let (_dir, watch) = staged(&format!(
             "case bamboo 100
-            0 cmd setblock {bamboo} bamboo
+            0 cmd setblock 8 159 {away} grass_block
+            0 cmd setblock 8 160 {away} bamboo
             0 cmd summon panda 8.5 160 8.5 {{InLove:600}}
             0 cmd summon panda 10.5 160 8.5 {{InLove:600}}"
         ));
@@ -336,7 +337,7 @@ fn pandas_only_breed_near_enough_bamboo() {
             .mob_slots()
             .filter(|&slot| entities.mob(slot).age < 0);
         let young = young.collect::<Vec<_>>();
-        assert_eq!(young.len(), cubs, "bamboo at {bamboo}");
+        assert_eq!(young.len(), cubs, "bamboo at {away}");
         // Summoned ones leave food where it lies, and any other helps itself.
         assert!(young.iter().all(|&cub| entities.mob(cub).picks_up_loot()));
         watch.replay.game.world.shutdown();

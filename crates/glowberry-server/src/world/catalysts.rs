@@ -156,30 +156,54 @@ fn name(dir: Direction) -> &'static str {
     }
 }
 
-/// Where the catalysts of the loaded chunks are. Only a death looks here.
+/// Where the catalysts of the loaded chunks are, and which was there before
+/// which. Only a death looks here.
 #[derive(Default)]
-pub(super) struct Catalysts(
-    HashMap<ChunkPos, Vec<BlockPos>, std::hash::BuildHasherDefault<super::ChunkHasher>>,
-);
+pub(super) struct Catalysts {
+    places:
+        HashMap<ChunkPos, Vec<(BlockPos, u32)>, std::hash::BuildHasherDefault<super::ChunkHasher>>,
+    added: u32,
+}
 
 impl Catalysts {
     pub fn load(&mut self, rules: &Rules, pos: ChunkPos, chunk: &super::chunk::Chunk) {
+        let mut found = smallvec::SmallVec::<[BlockPos; 4]>::new();
         for &kind in &rules.catalysts {
-            chunk.block_positions(pos, kind, |at| self.add(at));
+            chunk.block_positions(pos, kind, |at| found.push(at));
+        }
+        if found.len() < 2 {
+            found.into_iter().for_each(|at| self.add(at));
+            return;
+        }
+        for local in super::InventoryTicker::load_order(pos, chunk) {
+            let at = local.world_pos(pos);
+            if found.contains(&at) {
+                self.add(at);
+            }
         }
     }
 
     fn add(&mut self, pos: BlockPos) {
-        self.0.entry(ChunkPos::of_block(pos)).or_default().push(pos);
+        let here = self.places.entry(ChunkPos::of_block(pos)).or_default();
+        here.push((pos, self.added));
+        self.added += 1;
+    }
+
+    /// Orders the catalysts as they were loaded or placed.
+    pub fn turn(&self, pos: BlockPos) -> Option<u32> {
+        let here = self.places.get(&ChunkPos::of_block(pos))?;
+        here.iter()
+            .find(|&&(at, _)| at == pos)
+            .map(|&(_, turn)| turn)
     }
 
     pub fn changed(&mut self, rules: &Rules, pos: BlockPos, old: BlockId, new: BlockId) {
         if rules.catalysts.contains(&old) {
             let key = ChunkPos::of_block(pos);
-            if let Some(list) = self.0.get_mut(&key) {
-                list.retain(|&at| at != pos);
+            if let Some(list) = self.places.get_mut(&key) {
+                list.retain(|&(at, _)| at != pos);
                 if list.is_empty() {
-                    self.0.remove(&key);
+                    self.places.remove(&key);
                 }
             }
         }
@@ -189,14 +213,14 @@ impl Catalysts {
     }
 
     pub fn unload(&mut self, chunk: ChunkPos) {
-        self.0.remove(&chunk);
+        self.places.remove(&chunk);
     }
 }
 
 impl World {
     /// The catalyst that takes in a death: the nearest in reach.
     pub(crate) fn nearest_catalyst(&self, death: [f64; 3]) -> Option<BlockPos> {
-        if self.catalysts.0.is_empty() {
+        if self.catalysts.places.is_empty() {
             return None;
         }
         let [x, y, z] = death.map(|v| v.floor() as i32);
@@ -206,8 +230,8 @@ impl World {
         let mut best = f64::INFINITY;
         for cx in (x - reach) >> 4..=(x + reach) >> 4 {
             for cz in (z - reach) >> 4..=(z + reach) >> 4 {
-                let here = self.catalysts.0.get(&ChunkPos { x: cx, z: cz });
-                for &pos in here.into_iter().flatten() {
+                let here = self.catalysts.places.get(&ChunkPos { x: cx, z: cz });
+                for &(pos, _) in here.into_iter().flatten() {
                     let off = centre(pos);
                     let away = (0..3).map(|i| (off[i] - death[i]).powi(2)).sum::<f64>();
                     if away < best && within(from, pos, REACH) {
@@ -233,7 +257,7 @@ impl World {
             return;
         };
         catalyst.feed(Charge::new([x, y, z], points.min(MOST)));
-        self.wake_inventory_at(pos);
+        self.wake_catalyst(pos);
     }
 
     pub(crate) fn sculk_charges(&self, pos: BlockPos) -> &[Charge] {

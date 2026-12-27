@@ -39,7 +39,9 @@ pub fn empty<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: Block
     if state.get(LEVEL) != Some(READY) {
         return false;
     }
-    level.set_block(pos, set(state, LEVEL, 0), flags::DEFAULT);
+    let emptied = set(state, LEVEL, 0);
+    level.set_block(pos, emptied, flags::DEFAULT);
+    level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, emptied);
     level.play_sound(None, pos, "minecraft:block.composter.empty", 1.0, 1.0);
     level.effects.push(Effect::DropItem {
         pos: relative(pos, Direction::Up),

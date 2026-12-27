@@ -2561,6 +2561,37 @@ In `weapons.txt`, `gear` counts armed mobs before their first turn. It tries
 and a stick. A skeleton egg with `NoAI` still gives a bow. Replay this
 script with the same directory and `starting_weapons_match_vanilla`.
 
+## Game events
+
+`events/` records which game events an action sends, in order, with the place,
+whoever is behind each and the block it is about.
+
+```sh
+PROBE_DISCARD=1 tools/mob-probe/run.sh "$ref" script "$PWD"/tools/mob-probe/events/*.txt
+GLOWBERRY_EVENT_TRACE="$ref" cargo test -p glowberry-server --lib game_events_match_vanilla
+```
+
+Five of them are matrices built by `EventProbe.java`, which leaves out whatever
+sends nothing:
+
+| Script | What it tries |
+| --- | --- |
+| `uses` | every block state with every kind of item in hand |
+| `taps` | a click on every entity with every kind of item in hand |
+| `shots` | 14 projectiles at the side and the top of every block |
+| `grows` | every block's random tick on seven floors |
+| `beats` | every block's scheduled tick on seven floors |
+
+The rest are plots. `bodies` moves every entity through air, water and landings,
+`gear` changes what mobs and stands wear, `habits` waits for what mobs do of
+their own accord, `players` uses items and `blocks` works the machines. `rare`
+repeats what only happens now and then. A plot marked `chance`
+only compares which events came at all. Matrix rows with several outcomes have to
+give no outcome vanilla didn't.
+
+`GAPS` in the test lists what Glowberry still does differently, with the reason.
+`GLOWBERRY_EVENT_FAULTS` names a file for every difference, known ones included.
+
 ## Entity pushing
 
 The `rider-physics` replay follows a pig riding a horse for 40 ticks in

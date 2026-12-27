@@ -26,7 +26,7 @@ pub(super) fn schedule_unsupported<W: Host>(
     change: NeighbourChange,
 ) {
     if !survives(level, change.pos, change.state) {
-        level.schedule_tick(change.pos, 1);
+        level.schedule_shape_tick(change, 1);
     }
 }
 

@@ -9,7 +9,7 @@ use glowberry_data::{
 };
 use glowberry_protocol::packets::block::BlockPos;
 
-use crate::block::{Behaviour, BlockWorld, DirectionExt, flags, relative};
+use crate::block::{Behaviour, BlockWorld, DirectionExt, Felt, flags, relative};
 
 /// How far a hook looks for its partner, in blocks.
 const REACH: usize = 42;
@@ -99,7 +99,7 @@ fn reach(pos: BlockPos, state: BlockState) -> Aabb {
 }
 
 fn check<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
-    let pressed = level.entities_in(&reach(pos, state), false) > 0;
+    let pressed = level.entities_in(&reach(pos, state), Felt::Anything) > 0;
     if pressed != is(state, POWERED) {
         let next = state.with(POWERED, pressed).unwrap_or(state);
         level.set_block(pos, next, flags::DEFAULT);

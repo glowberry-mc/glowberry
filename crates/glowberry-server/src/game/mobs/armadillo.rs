@@ -206,12 +206,17 @@ impl Game {
         mob.vel = [0.; 3];
         armadillo::set_shell(mob, Shell::Rolling);
         armadillo::set_peek(mob, peek);
+        let pos = mob.pos;
         self.armadillo_noise(slot, "minecraft:entity.armadillo.roll", Some(0.2));
+        self.mob_event(slot, glowberry_data::game_event::ENTITY_ACTION, pos);
     }
 
     fn armadillo_opens(&mut self, slot: Slot) {
-        armadillo::set_shell(self.entities.mob_mut(slot), Shell::Open);
+        let mob = self.entities.mob_mut(slot);
+        armadillo::set_shell(mob, Shell::Open);
+        let pos = mob.pos;
         self.armadillo_noise(slot, "minecraft:entity.armadillo.unroll_finish", Some(0.2));
+        self.mob_event(slot, glowberry_data::game_event::ENTITY_ACTION, pos);
     }
 
     /// Some of its noises vary by `wobble`, and are higher from the young.
@@ -268,7 +273,8 @@ impl Game {
         let sound = (!silent).then(|| SoundEventId::from_name("minecraft:entity.armadillo.brush"));
         self.dispenser_sound(pos, sound.flatten(), 1., 1., 6);
         let event = glowberry_data::game_event::ENTITY_INTERACT;
-        self.world.game_event(&self.rules, event, pos, false, None);
+        // The armadillo's own, before that of a player with the brush.
+        self.mob_event(slot, event, pos);
         true
     }
 

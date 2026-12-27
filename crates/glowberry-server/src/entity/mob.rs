@@ -834,6 +834,8 @@ pub struct MobHooks {
     /// Chooses whether to pursue the target after its distance and sight are known.
     pub hostile_pursuit: Option<HostilePursuitHook>,
     pub landed: Option<fn(&mut Mob, f64)>,
+    /// It comes down without a landing, however fast.
+    pub alights: bool,
     /// The least drop, the name and the volume of the sound it lands with.
     pub heavy_landing: Option<(f64, &'static str, f32)>,
     /// While this holds, only gravity changes its speed.
@@ -893,7 +895,8 @@ pub struct MobHooks {
     /// How far it goes between steps, when they don't come at every whole
     /// stride of its travels.
     pub stride: Option<f32>,
-    /// A moving body with air beneath it can also beat its wings.
+    /// A body that travels with air beneath it can also beat its wings. It is
+    /// given how far it went, which is nothing when it hangs still.
     pub wingbeat: Option<fn(&mut Mob, f32) -> Option<Tread>>,
     /// Initialise a litter member on the chunk population stream, or one
     /// summoned without any data.
@@ -1250,6 +1253,7 @@ impl MobHooks {
         before_tick: None,
         hostile_pursuit: None,
         landed: None,
+        alights: false,
         heavy_landing: None,
         glides: None,
         interact: None,
@@ -2574,12 +2578,10 @@ impl Mob {
         if let Some(beat) = self.ty.hooks.wingbeat
             && !self.on_ground
             && !climbs
-            && flat + y * y > 0.
+            && (flat + y * y > 0. || !self.no_ai && self.vehicle == 0)
+            && terrain.block(block_at(self.pos)).data().is_air()
         {
-            let [px, py, pz] = self.pos;
-            if terrain.block(block_at([px, py - 0.2, pz])).data().is_air() {
-                return beat(self, (flat + y * y).sqrt() as f32);
-            }
+            return beat(self, (flat + y * y).sqrt() as f32);
         }
         if self.to_step >= 0. {
             return None;
@@ -2635,6 +2637,10 @@ impl Mob {
         }
         let distance = self.fall + (-dy).max(0.0);
         if distance <= 0.0 {
+            return;
+        }
+        if self.ty.hooks.alights {
+            self.fall = 0.0;
             return;
         }
         if self.health > 0.0

@@ -14,7 +14,9 @@ impl<W: Host> Behaviour<W> {
                 1.0,
                 1.0,
             );
-            level.set_block(pos, set(state, BERRIES, false), flags::SEND);
+            let bare = set(state, BERRIES, false);
+            level.set_block(pos, bare, flags::SEND);
+            level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, bare);
             true
         },
         ..Behaviour::GROWING_COLUMN

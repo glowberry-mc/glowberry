@@ -18,13 +18,18 @@ pub enum ProjectileKind {
 }
 
 /// Context passed to [`Behaviour::projectile_hit`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ProjectileHit {
+    /// The face it struck, and where.
+    pub face: Direction,
+    pub point: [f64; 3],
     pub entity_type: Option<glowberry_data::EntityTypeId>,
     pub kind: ProjectileKind,
     /// Whether the shooter's permissions (`mob_griefing`, game mode, spawn
     /// protection) allow breaking a block at the hit position.
     pub may_break: bool,
+    /// The entity id of the player who shot it.
+    pub shooter: Option<i32>,
 }
 
 impl ProjectileHit {
@@ -89,6 +94,8 @@ pub struct Behaviour<W: Host> {
     pub landed: Option<Landing<W>>,
     /// A grounded entity has its feet in this block, at this height above the base.
     pub stood_on: Option<Standing<W>>,
+    /// Some of an arrow or a trident is in this block, on its own turn.
+    pub arrow_inside: Option<ArrowInside<W>>,
     /// A projectile struck this block's collision shape.
     pub projectile_hit: Option<ProjectileImpact<W>>,
     /// An effect entities get from touching a block's interior.
@@ -97,6 +104,8 @@ pub struct Behaviour<W: Host> {
     /// whether a piston moved it. Only writes that notify neighbours, or a
     /// piston's, get here.
     pub after_replacement: fn(&mut BlockWorld<'_, W>, BlockPos, BlockState, bool),
+    /// This block has gone, whatever took its place and whoever wrote it.
+    pub gone: fn(&mut BlockWorld<'_, W>, BlockPos),
     /// The old block must notify its support even when a command defers
     /// the neighbours of the edited position.
     pub notify_support_on_edit: bool,
@@ -138,6 +147,8 @@ pub enum InsideAction<W: Host> {
     Extinguish(fn(&mut BlockWorld<'_, W>, BlockPos)),
     Lava,
 }
+
+pub type ArrowInside<W> = fn(&mut BlockWorld<'_, W>, BlockPos, BlockState);
 
 pub type ProjectileImpact<W> = fn(&mut BlockWorld<'_, W>, BlockPos, BlockState, ProjectileHit);
 
@@ -206,6 +217,7 @@ impl<W: Host> Behaviour<W> {
         schedule_neighbour_ticks: |_, _| {},
         scheduled_tick: |_, _, _| {},
         after_replacement: |_, _, _, _| {},
+        gone: |_, _| {},
         notify_support_on_edit: false,
         reshape_diagonals: |_, _, _, _, _| {},
         power: |_, _, _, _| 0,
@@ -216,6 +228,7 @@ impl<W: Host> Behaviour<W> {
         precipitation: None,
         landed: None,
         stood_on: None,
+        arrow_inside: None,
         projectile_hit: None,
         interior_effect: None,
     };

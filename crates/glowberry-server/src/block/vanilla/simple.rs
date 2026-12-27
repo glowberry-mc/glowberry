@@ -13,7 +13,9 @@ pub(in crate::block::vanilla) static AZALEA: Behaviour = Behaviour {
 pub(in crate::block::vanilla) static CANDLE: Behaviour = Behaviour {
     family: glowberry_block_updates::block::vanilla::Family::Candle,
     interact_item: |level, hit, state, actor, _, item| {
-        item.is_empty() && actor.may_build && super::interactions::snuff(level, hit.pos, state)
+        item.is_empty()
+            && actor.may_build
+            && super::interactions::snuff(level, hit.pos, state, true)
     },
     ..Behaviour::CANDLE
 };

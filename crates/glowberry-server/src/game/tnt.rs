@@ -75,6 +75,7 @@ impl Game {
         }
         let spent = self.entities.tnt_mut(slot).advance(&self.world);
         self.entities.refile(slot, before);
+        self.body_came_down(slot, before, self.entities.tnt(slot).on_ground);
         if !spent {
             return;
         }

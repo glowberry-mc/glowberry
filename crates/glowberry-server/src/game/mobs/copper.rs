@@ -339,6 +339,8 @@ impl Game {
     }
 
     fn golem_hand(&mut self, slot: Slot, stack: ItemStack) {
+        let old = self.entities.mob(slot).equipment("mainhand");
+        self.gear_event(slot, &old, &stack);
         let mob = self.entities.mob_mut(slot);
         let id = mob.id;
         let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));

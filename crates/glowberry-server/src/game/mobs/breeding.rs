@@ -38,18 +38,24 @@ fn compatible(entities: &Entities, a: Slot, b: Slot, courting: bool) -> bool {
 }
 
 impl Game {
-    pub(super) fn feed_mob(&mut self, player: usize, slot: Slot, off_hand: bool, item: ItemId) {
+    /// Whether it took the food.
+    pub(super) fn feed_mob(
+        &mut self,
+        player: usize,
+        slot: Slot,
+        off_hand: bool,
+        item: ItemId,
+    ) -> bool {
         let mob = self.entities.mob_mut(slot);
         if mob.ty.hooks.companion() == Some(Companion::Cat)
             && vanilla::companions::owner(mob).is_none()
             || mob.ty.riding.swims() && mob.age >= 0 && !vanilla::mounts::tame(mob)
         {
-            return;
+            return false;
         }
         let breeding = mob.ty.breeding.as_ref();
         if breeding.is_none() && mob.ty.hooks.swimmer.is_some() {
-            self.feed_larva(player, slot, off_hand, item);
-            return;
+            return self.feed_larva(player, slot, off_hand, item);
         }
         if !mob.ty.is_food(item)
             || nether::hoglin_pacified(mob)
@@ -59,7 +65,7 @@ impl Game {
                 .refuses_food
                 .is_some_and(|refuses| refuses(mob))
         {
-            return;
+            return false;
         }
         let in_love = breeding.is_some() && mob.age == 0 && mob.goals.in_love() <= 0;
         if in_love
@@ -68,7 +74,7 @@ impl Game {
                 Eggs::Dropped { .. } => false,
             })
         {
-            return;
+            return false;
         }
         if in_love {
             mob.goals.set_in_love(LOVE_TICKS);
@@ -76,7 +82,7 @@ impl Game {
         } else if mob.can_grow() {
             mob.feed_baby();
         } else {
-            return;
+            return false;
         }
         let (id, pos, hooks) = (mob.id, mob.pos, &mob.ty.hooks);
         let sound = breeding
@@ -114,6 +120,7 @@ impl Game {
                 self.entity_sound(sound, pos, hooks.eating_volume, pitch);
             }
         }
+        true
     }
 
     /// A bucketed fish leaves its water behind.

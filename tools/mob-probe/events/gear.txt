@@ -1,0 +1,191 @@
+# Whatever changes what a mob or player has on or in hand.
+affected
+# Dark, so that nothing burns.
+cmd time set 18000
+each iron_sword iron_helmet stone white_carpet saddle shield | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon zombie 8.5 80 8.5 {NoAI:1b} ; tick 3 ; cmd item replace entity @e[type=zombie] weapon.mainhand with $ ; cmd item replace entity @e[type=zombie] weapon.mainhand with $ 1 ; cmd item replace entity @e[type=zombie] weapon.offhand with $ ; cmd item replace entity @e[type=zombie] armor.head with $ ; tick 2 ; cmd item replace entity @e[type=zombie] weapon.mainhand with air ; cmd item replace entity @e[type=zombie] armor.head with air
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon zombie 8.5 80 8.5 {NoAI:1b}
+cmd item replace entity @e[type=zombie] weapon.mainhand with iron_sword
+tick 2
+cmd item replace entity @e[type=zombie] weapon.mainhand with iron_sword[damage=5]
+cmd data merge entity @e[type=zombie,limit=1] {equipment:{mainhand:{id:"minecraft:stick"}}}
+cmd loot replace entity @e[type=zombie] weapon.mainhand loot minecraft:gameplay/sniffer_digging
+tick 2
+# A saddle, a chest and the rest of a mount's.
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon horse 8.5 80 8.5 {NoAI:1b,Tame:1b}
+tick 3
+cmd item replace entity @e[type=horse] saddle with saddle
+cmd item replace entity @e[type=horse] armor.body with iron_horse_armor
+cmd item replace entity @e[type=horse] saddle with air
+tick 2
+# Players.
+each iron_helmet stone shield white_carpet elytra carved_pumpkin | plot ; Bob at 0.5 80 0.5 ; tick 2 ; cmd item replace entity Alice weapon.mainhand with $ ; tick 2 ; cmd item replace entity Alice weapon.offhand with $ ; tick 2 ; cmd item replace entity Alice armor.head with $ ; tick 2 ; cmd item replace entity Alice armor.head with $ ; tick 2 ; cmd item replace entity Alice armor.head with air ; cmd item replace entity Alice weapon.offhand with air ; tick 2
+each iron_helmet iron_boots elytra shield carved_pumpkin wolf_armor | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with $ ; tick 2 ; Alice air ; tick 2 ; cmd item replace entity Alice hotbar.0 with $ ; tick 2 ; Alice air ; tick 2
+# The same by way of the menu.
+plot
+Bob at 0.5 80 0.5
+cmd item replace entity Alice hotbar.0 with iron_helmet
+cmd item replace entity Alice hotbar.1 with carved_pumpkin
+cmd item replace entity Alice hotbar.2 with stone
+tick 2
+Alice click 36 0 PICKUP
+Alice click 5 0 PICKUP
+tick 2
+Alice click 5 0 PICKUP
+Alice click 36 0 PICKUP
+tick 2
+Alice click 36 0 QUICK_MOVE
+tick 2
+Alice click 5 1 SWAP
+tick 2
+Alice click 5 0 QUICK_MOVE
+tick 2
+Alice click 5 1 SWAP
+tick 2
+Alice click 38 0 PICKUP
+Alice click 45 0 PICKUP
+tick 2
+plot
+Bob at 0.5 80 0.5
+cmd summon horse 8.5 80 8.5 {Tame:1b,NoAI:1b}
+cmd item replace entity Alice hotbar.0 with saddle
+cmd item replace entity Alice hotbar.1 with iron_horse_armor
+tick 3
+Alice menu
+Alice click 29 0 PICKUP
+Alice click 0 0 PICKUP
+tick 1
+Alice click 30 0 QUICK_MOVE
+tick 1
+Alice click 0 0 PICKUP
+tick 1
+Alice click 1 0 THROW
+tick 2
+# Dropped by hand, by death and by command.
+plot
+Bob at 0.5 80 0.5
+cmd item replace entity Alice armor.chest with iron_chestplate
+cmd item replace entity Alice hotbar.0 with leather_chestplate
+tick 2
+Alice air
+tick 2
+Alice click 6 0 THROW
+tick 2
+plot
+Bob at 0.5 80 0.5
+cmd item replace entity Alice armor.chest with iron_chestplate
+tick 2
+cmd clear Alice
+tick 2
+# Worn out by the hit that hurts.
+plot
+Bob at 0.5 80 0.5
+cmd item replace entity Alice armor.feet with leather_boots[damage=64]
+tick 2
+cmd damage Alice 4 generic
+tick 2
+cmd damage Alice 4 generic
+tick 2
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon zombie 8.5 80 8.5 {NoAI:1b,equipment:{feet:{id:leather_boots,components:{damage:64}}}}
+tick 3
+cmd damage @e[type=zombie,limit=1] 4 generic
+tick 2
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon wolf 8.5 80 8.5 {NoAI:1b,Owner:[I;0,0,0,1],equipment:{body:{id:wolf_armor}}}
+tick 3
+cmd damage @e[type=wolf,limit=1] 4 generic
+tick 12
+cmd damage @e[type=wolf,limit=1] 80 generic
+tick 12
+plot
+Bob at 0.5 80 0.5
+cmd summon wolf 8.5 80 8.5 {NoAI:1b,Owner:[I;0,0,0,1],Sitting:1b,equipment:{body:{id:wolf_armor,components:{damage:20}}}}
+tick 3
+cmd item replace entity Alice hotbar.0 with armadillo_scute 2
+Alice tap last 0 0.5 0
+tick 2
+# Off the ground and into a hand.
+each iron_sword iron_helmet stick | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon zombie 8.5 80 8.5 {CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
+each stick sweet_berries | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon fox 8.5 80 8.5 {CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
+each gold_ingot golden_sword gold_nugget | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon piglin 8.5 80 8.5 {CanPickUpLoot:1b,IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
+each bamboo cake | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon panda 8.5 80 8.5 {CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
+each bread wheat | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon villager 8.5 80 8.5 {attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
+each stone | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon dolphin 8.5 80 8.5 {CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
+each trident | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon drowned 8.5 80 8.5 {CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
+each white_banner | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon pillager 8.5 80 8.5 {CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
+# Longer errands: a barter, a delivery and a sorting job.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon piglin 8.5 80 8.5 {CanPickUpLoot:1b,IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+tick 3
+cmd summon item 8.5 80 8.5 {Item:{id:gold_ingot},PickupDelay:0}
+tick 160
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon piglin 8.5 80 8.5 {CanPickUpLoot:1b,IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+tick 3
+cmd summon item 8.5 80 8.5 {Item:{id:gold_block},PickupDelay:0}
+tick 160
+plot
+chance
+Bob at 0.5 80 0.5
+cmd summon allay 8.5 80 8.5
+tick 3
+cmd item replace entity Alice hotbar.0 with stone
+Alice tap last 0 0.5 0
+tick 5
+cmd summon item 8.5 80 8.5 {Item:{id:stone,count:3},PickupDelay:0}
+tick 200
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 6 80 8 copper_chest{Items:[{Slot:0b,id:"minecraft:stone",count:20}]}
+cmd setblock 11 80 8 chest
+cmd summon copper_golem 8.5 80 8.5
+tick 600
+# What a dispenser hands out, then takes nothing back.
+each iron_helmet saddle iron_sword shield white_carpet carved_pumpkin | plot ; Bob at 0.5 80 0.5 ; Alice at 8.5 80 7.4 ; cmd setblock 8 80 8 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:$"}]} ; tick 2 ; cmd setblock 8 81 8 redstone_block ; tick 8
+each zombie{CanPickUpLoot:1b,NoAI:1b} armor_stand horse{Tame:1b,NoAI:1b} pig{NoAI:1b} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; put $ 8.5 80 7.5 ; cmd setblock 8 80 8 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:iron_helmet"}]} ; tick 3 ; cmd setblock 8 81 8 redstone_block ; tick 8
+each horse{Tame:1b,NoAI:1b} pig{NoAI:1b} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; put $ 8.5 80 7.5 ; cmd setblock 8 80 8 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:saddle"}]} ; tick 3 ; cmd setblock 8 81 8 redstone_block ; tick 8
+# Clicks whose outcome the held stack tells.
+plot
+Bob at 0.5 80 0.5
+cmd summon zombie_nautilus 8.5 80 8.5 {NoAI:1b,Owner:[I;0,0,0,1]}
+tick 3
+cmd item replace entity Alice hotbar.0 with cod 4
+Alice tap last 0 0.5 0
+tick 2
+Alice tap last 0 0.5 0
+tick 2
+plot
+Bob at 0.5 80 0.5
+cmd summon zombie_villager 8.5 80 8.5 {NoAI:1b}
+tick 3
+cmd item replace entity Alice hotbar.0 with golden_apple 4
+Alice tap last 0 0.5 0
+tick 2
+# Shears while sneaking, and a name tag on a stand.
+each horse{Tame:1b,NoAI:1b,equipment:{saddle:{id:saddle}}} pig{NoAI:1b,equipment:{saddle:{id:saddle}}} happy_ghast{NoAI:1b,equipment:{body:{id:white_harness}}} | plot ; Bob at 0.5 80 0.5 ; put $ 8.5 80 8.5 ; tick 3 ; cmd item replace entity Alice hotbar.0 with shears ; tick 2 ; Alice sneak true ; Alice tap last 0 0.5 0 ; tick 2 ; Alice sneak false
+plot
+Bob at 0.5 80 0.5
+cmd summon armor_stand 8.5 80 8.5
+tick 3
+cmd item replace entity Alice hotbar.0 with name_tag[custom_name="Bill"]
+Alice tap last 0 0.5 0
+tick 2
+cmd time set 6000

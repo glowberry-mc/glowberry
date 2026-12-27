@@ -40,6 +40,16 @@ impl Game {
         ));
     }
 
+    /// What goes on by way of the menu is heard twice, and what comes off once.
+    pub(in crate::game) fn mount_menu_events(&mut self, slot: Slot, before: [ItemStack; 2]) {
+        for (old, name) in before.iter().zip(["saddle", "body"]) {
+            let stack = self.entities.mob(slot).equipment(name);
+            for _ in 0..if stack.is_empty() { 1 } else { 2 } {
+                self.gear_event(slot, old, &stack);
+            }
+        }
+    }
+
     pub(in crate::game) fn sync_mount_equipment(&self, slot: Slot) {
         let mob = self.entities.mob(slot);
         self.broadcast_entity(
@@ -51,29 +61,32 @@ impl Game {
         );
     }
 
+    /// Hands a click to a mount. `None` leaves it to the rest, and otherwise
+    /// it says whether the click did anything.
     pub(super) fn use_mount(
         &mut self,
         index: usize,
         slot: Slot,
         hand: Hand,
         held: &ItemStack,
-    ) -> bool {
+    ) -> Option<bool> {
         let mob = self.entities.mob(slot);
         let Some(kind) = mob.ty.hooks.mount else {
-            return mob.ty.riding.swims() && self.use_swimming_mount(index, slot, hand, held);
+            let swims = mob.ty.riding.swims();
+            return (swims && self.use_swimming_mount(index, slot, hand, held)).then_some(true);
         };
         let player = &self.players[index];
         let id = mob.id;
         let tame = mounts::tame(mob);
         if !tame && kind == Kind::Skeleton {
-            return true;
+            return Some(false);
         }
         if kind == Kind::Trader && mob.flags.leashed() && !tame {
-            return true;
+            return Some(false);
         }
         if player.sneaking && tame && mob.age >= 0 {
             self.open_mount(index, slot);
-            return true;
+            return Some(true);
         }
         let name = held.item().name();
         let creative = player.game_mode == GameMode::Creative;
@@ -101,7 +114,7 @@ impl Game {
                 && !love
                 && (tame || temper == 0 || u32::from(mob.state[0]) >= kind.max_temper())
             {
-                return true;
+                return Some(false);
             }
             mob.health = (mob.health + heal).min(mob.max_health());
             if mob.can_grow() {
@@ -110,13 +123,20 @@ impl Game {
             if !tame {
                 mob.state[0] = (mob.state[0] + temper).min(kind.max_temper() as u8);
             }
+            if !kind.llama() {
+                let pos = mob.pos;
+                self.mob_event(slot, glowberry_data::game_event::EAT, pos);
+            }
             if love {
                 self.feed_mob(index, slot, hand == Hand::Off, held.item());
-                return true;
+                return Some(true);
             }
             self.broadcast_entity(id, metadata(self.entities.mob(slot), false));
+        } else if !tame && !held.is_empty() {
+            // It shies away from the hand, and that is heard.
+            return Some(true);
         } else if mob.age < 0 {
-            return true;
+            return Some(false);
         } else if tame && kind.pack() && mounts::columns(mob) == 0 && name == "minecraft:chest" {
             // Adding columns changes every player slot number in this menu.
             for i in 0..self.players.len() {
@@ -143,34 +163,46 @@ impl Game {
             self.entities
                 .mob_mut(slot)
                 .equip_loot("body", &held.with_count(1));
-            self.world.game_event(
-                &self.rules,
-                glowberry_data::game_event::EQUIP,
-                self.entities.mob(slot).pos,
-                false,
-                None,
-            );
+            let pos = self.entities.mob(slot).pos;
+            self.mob_event(slot, glowberry_data::game_event::EQUIP, pos);
             self.sync_mount_equipment(slot);
         } else {
             if tame && self.riding_interaction(index, slot, hand) {
-                return true;
+                return Some(true);
             }
             let player = &self.players[index];
-            if (!tame && !held.is_empty())
-                || player.sneaking
+            if player.sneaking
                 || player.sleep.bed.is_some()
                 || player.controls.vehicle == id
                 || self.entities.links.riders(id).count() > usize::from(kind.camel())
             {
-                return true;
+                return Some(false);
             }
             self.climb_aboard(index, id);
-            return true;
+            return Some(true);
         }
         if !creative {
             self.players[index].inventory.consume(hand == Hand::Off, 1);
         }
-        true
+        Some(true)
+    }
+
+    fn camel_poses(&mut self, slot: Slot, sit: bool) {
+        let now = self.world.game_time().max(1);
+        let mob = self.entities.mob_mut(slot);
+        Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
+            .insert("LastPoseTick", if sit { -now } else { now });
+        mob.reset_navigation();
+        let pos = mob.pos;
+        self.mob_event(slot, glowberry_data::game_event::ENTITY_ACTION, pos);
+    }
+
+    /// A hurt camel is on its feet before anybody hears of it.
+    pub(crate) fn camel_stung(&mut self, slot: Slot, _: DamageKind) {
+        if mounts::sitting(self.entities.mob(slot)) {
+            self.camel_poses(slot, false);
+            self.entities.mob_mut(slot).sync.dirty = true;
+        }
     }
 
     pub(crate) fn advance_rear(&mut self, slot: Slot) {
@@ -203,10 +235,9 @@ impl Game {
             let mob = self.entities.mob_mut(slot);
             mob.state[2] = mob.state[2].saturating_sub(1);
             if change {
-                Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
-                    .insert("LastPoseTick", if sitting { now } else { -now });
-                mob.reset_navigation();
+                self.camel_poses(slot, !sitting);
             }
+            let mob = self.entities.mob(slot);
             if change || matches!(mob.state[2], 54 | 45) {
                 let packet = metadata(mob, false);
                 self.broadcast_entity(id, packet);

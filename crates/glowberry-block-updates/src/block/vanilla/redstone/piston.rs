@@ -17,7 +17,7 @@ use super::super::{direction_id, set};
 use crate::{
     DIRECTION_IDS, MovingBlock,
     block::{
-        Behaviour, BlockWorld, DirectionExt, NEIGHBOUR_ORDER, NeighbourChange, flags,
+        Behaviour, BlockWorld, DirectionExt, flags,
         redstone::{POWER_ORDER, Wires, java_set_order},
         relative,
     },
@@ -642,27 +642,6 @@ impl<W: Host> BlockWorld<'_, W> {
     }
 }
 
-/// The state `state` takes at `pos` once each neighbour has had its say,
-/// with the ticks that asks for. An observer set down by a piston starts
-/// its pulse here.
-fn settle<W: Host>(
-    level: &mut BlockWorld<'_, W>,
-    pos: BlockPos,
-    mut state: BlockState,
-) -> BlockState {
-    for direction in NEIGHBOUR_ORDER {
-        let change = NeighbourChange {
-            pos,
-            state,
-            direction,
-            neighbour: level.block(relative(pos, direction)),
-        };
-        (level.behaviour(state).schedule_neighbour_ticks)(level, change);
-        state = (level.behaviour(state).reshape)(level, change);
-    }
-    state
-}
-
 /// One tick of the block moving into `pos`: half a block further, or its
 /// arrival once it has gone the whole way.
 pub fn advance<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos) {
@@ -685,7 +664,7 @@ pub fn advance<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos) {
     if !is_moving(level.block(pos)) {
         return;
     }
-    let settled = settle(level, pos, moving.state);
+    let settled = level.settled_by_neighbours(pos, moving.state);
     if settled.data().is_air() {
         // It can't stay where it was put: it drops.
         level.set_block(pos, moving.state, flags::NO_RESHAPE | flags::MOVED);
@@ -715,7 +694,7 @@ fn arrive_now<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos) {
     let state = if moving.source {
         block::AIR
     } else {
-        settle(level, pos, moving.state)
+        level.settled_by_neighbours(pos, moving.state)
     };
     level.set_block(pos, state, flags::DEFAULT);
     level.notify(pos, state.block());

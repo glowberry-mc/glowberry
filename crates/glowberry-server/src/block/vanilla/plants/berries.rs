@@ -24,8 +24,13 @@ pub(crate) fn pick_berries(level: &mut BlockWorld<'_>, pos: BlockPos) -> SmallVe
         return SmallVec::new();
     }
     let picked = harvested(level, pos, &ItemStack::EMPTY, BUSH_TABLE);
-    level.set_block(pos, set(state, AGE, 1), flags::SEND);
+    strip(level, pos, set(state, AGE, 1));
     picked
+}
+
+fn strip(level: &mut BlockWorld<'_>, pos: BlockPos, bare: BlockState) {
+    level.set_block(pos, bare, flags::SEND);
+    level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, bare);
 }
 
 fn pick_vine(
@@ -45,7 +50,7 @@ fn pick_vine(
         1.0,
         1.0,
     );
-    level.set_block(pos, set(state, BERRIES, false), flags::SEND);
+    strip(level, pos, set(state, BERRIES, false));
     true
 }
 
@@ -71,7 +76,7 @@ pub(in crate::block) static BUSH: Behaviour = Behaviour {
             1.0,
             1.0,
         );
-        level.set_block(pos, set(state, AGE, 1), flags::SEND);
+        strip(level, pos, set(state, AGE, 1));
         true
     },
     interior_effect: Some(|state| {

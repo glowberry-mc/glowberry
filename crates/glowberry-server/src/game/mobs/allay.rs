@@ -668,6 +668,8 @@ impl Game {
     }
 
     fn allay_hand(&mut self, slot: Slot, stack: &ItemStack) {
+        let old = self.entities.mob(slot).equipment("mainhand");
+        self.gear_event(slot, &old, stack);
         let mob = self.entities.mob_mut(slot);
         mob.hold(stack);
         let id = mob.id;

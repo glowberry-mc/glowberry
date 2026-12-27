@@ -841,6 +841,8 @@ impl Game {
     }
 
     pub(super) fn piglin_offhand(&mut self, slot: Slot, stack: &ItemStack) {
+        let old = self.entities.mob(slot).equipment("offhand");
+        self.gear_event(slot, &old, stack);
         let mob = self.entities.mob_mut(slot);
         set_offhand(mob, stack);
         let id = mob.id;

@@ -656,7 +656,7 @@ block of the plot from then on, `cursor` adds a charge to the catalyst and
 name to replay only those plots.
 
 - `catalysts.txt` covers which deaths count, what each is worth, the reach
-  through walls, two catalysts in range, the bloom, its sound and particles,
+  through walls, two catalysts in range, whose turn comes first, the bloom, its sound and particles,
   and who earns the advancement. Its `break_` plots mine each sculk block with
   seven tools. An ungated test holds those results.
 - `sculk-spread.txt` covers which floors convert, veins, water, merging and
@@ -683,11 +683,12 @@ What it showed:
 - Charge on sculk with nowhere to go waits for good. A patch in world
   generation drops it.
 
-Glowberry differs in two ways. Charge that comes within four blocks of an
-unloaded chunk waits for it, where vanilla loads the chunk. When several
-catalysts hold charge, they take turns in the order they were charged, where
-vanilla uses the order they were placed. The `two_chunks` plot isn't replayed
-for that reason.
+- Several charged catalysts take their turns in the order they were placed.
+  After a load that is the order of their chunk's block entities, as for
+  hoppers.
+
+Glowberry differs in one way. Charge that comes within four blocks of an
+unloaded chunk waits for it, where vanilla loads the chunk.
 
 ## Entity tracking and command loads
 

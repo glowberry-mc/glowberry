@@ -120,8 +120,9 @@ impl Game {
             self.unseat(rider);
         }
         self.release_leads(id);
-        self.entities.mob_mut(slot).death_ticks = 20;
         self.hive_sound(pos, "minecraft:block.beehive.enter");
+        self.mob_event(slot, glowberry_data::game_event::BLOCK_CHANGE, centre(pos));
+        self.entities.mob_mut(slot).death_ticks = 20;
         true
     }
 
@@ -263,6 +264,7 @@ impl Game {
             Exit::Normal | Exit::Harvest(None) => {}
         }
         self.hive_sound(pos, "minecraft:block.beehive.exit");
+        self.mob_event(slot, glowberry_data::game_event::BLOCK_CHANGE, centre(pos));
         true
     }
 

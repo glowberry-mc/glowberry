@@ -6,7 +6,10 @@ use glowberry_data::Aabb;
 use glowberry_nbt::Compound;
 use glowberry_protocol::item::ItemStack;
 
-use super::projectile::{Flight, Thrown, angles, length_squared};
+use super::{
+    current::Soaked,
+    projectile::{Flight, Thrown, angles, length_squared},
+};
 
 pub const SMALL_NAME: &str = "minecraft:small_fireball";
 pub const LARGE_NAME: &str = "minecraft:fireball";
@@ -81,6 +84,7 @@ pub struct Fireball {
     pub payload: Payload,
     pub left_owner: bool,
     pub has_been_shot: bool,
+    pub soaked: Soaked,
     pub on_ground: bool,
     pub removed: bool,
     /// Player pearls keep chunks loaded and save with their owner.
@@ -107,6 +111,11 @@ impl Fireball {
             Payload::Item { kind, .. } => Some(kind),
             _ => None,
         }
+    }
+
+    /// Whether it looks for water before it moves, and not once it has.
+    pub fn looks_ahead(&self) -> bool {
+        self.guided() || self.thrown() == Some(Thrown::Spit)
     }
 
     pub fn throw(&mut self, kind: Thrown) {
@@ -157,6 +166,7 @@ impl Fireball {
             },
             left_owner: false,
             has_been_shot: false,
+            soaked: Soaked::default(),
             on_ground: false,
             removed: false,
             player_pearl: false,
@@ -271,6 +281,16 @@ impl Fireball {
             min: [x - half, y, z - half],
             max: [x + half, y + size, z + half],
         }
+    }
+
+    /// The box it fills. A wind charge hangs a little below its position.
+    pub fn body(&self) -> Aabb {
+        let mut bounds = self.hitbox();
+        if self.thrown().is_some_and(Thrown::is_wind) {
+            bounds.min[1] -= 0.15;
+            bounds.max[1] -= 0.15;
+        }
+        bounds
     }
 
     /// This tick's velocity, including acceleration and drag.

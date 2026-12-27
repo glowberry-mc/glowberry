@@ -41,7 +41,7 @@ impl<W: Host> Behaviour<W> {
                 )
                 .is_none()
             {
-                level.schedule_tick(change.pos, RECHECK_DELAY);
+                level.schedule_shape_tick(change, RECHECK_DELAY);
             }
         },
         scheduled_tick: rebuild,
@@ -74,7 +74,7 @@ fn schedule_start<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: 
             .bubble_base(level.block(relative(pos, Direction::Down)))
             .is_some()
     {
-        level.schedule_tick(pos, START_DELAY);
+        level.schedule_tick_as(pos, state.block(), START_DELAY, 0);
     }
 }
 

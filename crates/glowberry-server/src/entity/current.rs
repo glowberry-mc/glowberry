@@ -42,6 +42,19 @@ pub struct Immersion {
     settled: bool,
 }
 
+/// Whether a body was in water when it last looked, for those with a splash to
+/// make when they go in.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Soaked(bool);
+
+impl Soaked {
+    /// Notes whether it is in water now. True as it goes in.
+    pub fn enters(&mut self, wet: bool) -> bool {
+        let before = std::mem::replace(&mut self.0, wet);
+        wet && !before
+    }
+}
+
 impl Immersion {
     /// Reads the fluids inside `bounds`. A body within a block of a chunk that
     /// isn't loaded counts as dry.

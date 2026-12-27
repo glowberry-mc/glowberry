@@ -487,11 +487,7 @@ impl Replay {
             ["gamemode", ..] | ["kill", "@e[type=!player]"] => {
                 drop(probe_run(&mut self.game, line));
             }
-            // The rest of a strict change is the same, and ours always counts one team.
-            ["setblock", ..] => {
-                let line = line.trim_end_matches(" strict");
-                self.results = probe_run(&mut self.game, line);
-            }
+            // Ours always counts one team.
             ["team", ..] | ["scoreboard", "objectives", ..] => {
                 drop(probe_run(&mut self.game, line))
             }

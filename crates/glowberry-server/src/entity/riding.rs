@@ -7,10 +7,38 @@ use super::{
 };
 use crate::block_entity::{Retry, StorageKind};
 use crate::world::World;
+use glowberry_data::game_event;
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 use smallvec::SmallVec;
 use std::{collections::BTreeMap, sync::Arc};
+
+/// How far a hull has left to go before its next step or stroke.
+#[derive(Clone, Copy, Debug)]
+pub struct Stride(f32);
+
+impl Default for Stride {
+    fn default() -> Self {
+        Self(1.)
+    }
+}
+
+impl Stride {
+    /// It went across by `delta`, over ground, through water or neither.
+    /// Returns the game event others can feel, if this was a whole stride.
+    pub fn travel(&mut self, [x, _, z]: [f64; 3], grounded: bool, wet: bool) -> Option<u16> {
+        self.0 -= x.hypot(z) as f32 * 0.6;
+        let event = match (grounded, wet) {
+            (true, _) => game_event::STEP,
+            (false, true) => game_event::SWIM,
+            (false, false) => return None,
+        };
+        (self.0 < 0.).then(|| {
+            self.0 = 1. - (-self.0).fract();
+            event
+        })
+    }
+}
 
 /// Container vehicles keep unrolled loot in their saved fields and allocate
 /// the slots only on the first write.

@@ -42,7 +42,7 @@ impl<W: Host> Behaviour<W> {
             true
         },
         on_write: |level, pos, _, _| level.schedule_tick(pos, 5),
-        schedule_neighbour_ticks: |level, change| level.schedule_tick(change.pos, 5),
+        schedule_neighbour_ticks: |level, change| level.schedule_shape_tick(change, 5),
         ..Behaviour::GRAVITY
     };
 }

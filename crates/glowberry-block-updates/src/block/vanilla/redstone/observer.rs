@@ -19,8 +19,7 @@ impl<W: Host> Behaviour<W> {
                 && state.get(POWERED) == Some(false)
                 && !level.has_tick(change.pos, state.block())
             {
-                // The block may still be on a piston, so name it.
-                level.schedule_tick_as(change.pos, state.block(), 2, 0);
+                level.schedule_shape_tick(change, 2);
             }
         },
         scheduled_tick: |level, pos, state| {

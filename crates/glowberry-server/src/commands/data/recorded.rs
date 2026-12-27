@@ -582,8 +582,7 @@ fn replay(folder: &str, mode: &'static str) {
                 {}
             }
             "do" => {
-                let line = row[1].strip_suffix(" strict").unwrap_or(row[1]);
-                let said = ours(replay.run(line));
+                let said = ours(replay.run(row[1]));
                 if row[1].starts_with("summon ")
                     && !said.starts_with("commands.summon.success")
                     && !known(mode, kind, row[1])

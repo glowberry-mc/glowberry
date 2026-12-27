@@ -10,13 +10,11 @@ use crate::{
         prop::Kind,
         stand::{self, Stand},
     },
+    game::mobs::pickup::change_event,
     inventory,
 };
 use arguments::Target;
-use glowberry_data::{
-    EquipmentSlot, ItemId,
-    game_event::{EQUIP, UNEQUIP},
-};
+use glowberry_data::{EquipmentSlot, ItemId};
 use glowberry_nbt::{Compound, Tag};
 
 type ResultOf<T> = Result<T, CommandError>;
@@ -191,9 +189,11 @@ impl Holder {
                     return stacks.clear();
                 };
                 let player = &mut game.players[index];
+                let before = player.inventory.worn();
                 stacks.retain(|(i, stack)| set_player_slot(player, *i, stack));
                 let sounds: Vec<_> = stacks.iter().filter_map(|(i, s)| sound(*i, s)).collect();
                 let pos = player.position;
+                game.wardrobe_events(index, before);
                 for sound in sounds {
                     game.entity_sound_from(sound.name(), pos, 1., 1., 7);
                 }
@@ -285,8 +285,7 @@ impl Holder {
                 };
                 if gear.get(name) != before.as_ref() {
                     sounds.extend(sound(*i, stack));
-                    let worn = !stack.is_empty() && inventory::equipment_slot(stack).is_some();
-                    events.push(if worn { EQUIP } else { UNEQUIP });
+                    events.push(change_event(stack));
                 }
             } else if *i == CURSOR {
                 data.insert("ChestedHorse", !stack.is_empty());

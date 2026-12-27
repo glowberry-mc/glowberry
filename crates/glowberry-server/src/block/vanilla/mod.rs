@@ -217,6 +217,7 @@ pub(super) fn extend(family: Family) -> &'static Behaviour {
         Family::PaleMossCarpet => &plants::PALE_MOSS_CARPET,
         Family::PitcherCrop => &plants::PITCHER_CROP,
         Family::PointedDripstone => &attachments::POINTED_DRIPSTONE,
+        Family::Spike => &attachments::SPIKE,
         Family::Pot => &interactions::POT,
         Family::PottedBlossom => &plants::blossom::POTTED,
         Family::Pumpkin => &copper::PUMPKIN,
@@ -265,6 +266,7 @@ pub(crate) fn wind_burst(level: &mut BlockWorld<'_>, pos: BlockPos) {
         usable::pull_lever(level, pos, state);
     } else if rules.behaviour(state).family == Family::Bell {
         glowberry_block_updates::block::vanilla::ring_bell(level, pos, state);
+        level.emit_machine_event(pos, glowberry_data::game_event::BLOCK_CHANGE);
     } else if let Some(open) = state.get(OPEN) {
         if !opens_by_hand(state) || state.get(POWERED) == Some(true) {
             return;
@@ -291,7 +293,7 @@ pub(crate) fn wind_burst(level: &mut BlockWorld<'_>, pos: BlockPos) {
     } else if state.get(LIT) == Some(true)
         && (has(tags::block::CANDLES, state) || has(tags::block::CANDLE_CAKES, state))
     {
-        interactions::snuff(level, pos, state);
+        interactions::snuff(level, pos, state, false);
     }
 }
 
@@ -321,15 +323,15 @@ pub(in crate::block::vanilla) fn projectile_may_break(
 
 /// Breaks a block struck by a projectile when allowed, dropping its loot with
 /// an entity breaker so tables requiring `entity_properties` (e.g. chorus
-/// flowers) drop their item.
+/// flowers) drop their item. Says whether it broke.
 pub(in crate::block::vanilla) fn break_by_projectile(
     level: &mut BlockWorld<'_>,
     pos: BlockPos,
     state: BlockState,
     hit: crate::block::ProjectileHit,
-) {
+) -> bool {
     if !projectile_may_break(level, hit) {
-        return;
+        return false;
     }
     level.level_event(
         None,
@@ -341,4 +343,5 @@ pub(in crate::block::vanilla) fn break_by_projectile(
         .effects
         .push(crate::block::Effect::EntityDrops { pos, state });
     level.clear_block(pos);
+    true
 }

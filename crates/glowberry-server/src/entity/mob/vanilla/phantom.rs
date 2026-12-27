@@ -21,6 +21,7 @@ pub(super) static PHANTOM: MobType = MobType {
         ..sounds!("phantom", BLOCK)
     },
     hooks: MobHooks {
+        alights: true,
         comfort: Some(Comfort::Anywhere),
         lit_spawner: true,
         flight: Some(FlightGoal::Swoop),

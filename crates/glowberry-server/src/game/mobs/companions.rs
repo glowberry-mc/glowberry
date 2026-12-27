@@ -115,7 +115,9 @@ impl Game {
             && mob.age >= 0
             && mob.equipment("body").is_empty()
         {
-            self.set_wolf_armour(slot, stack.with_count(1));
+            let armour = stack.with_count(1);
+            self.mob_event(slot, glowberry_data::game_event::EQUIP, pos);
+            self.set_wolf_armour(slot, armour);
         } else if kind == Wolf
             && mob.state[0] & SIT != 0
             && tags::item::REPAIRS_WOLF_ARMOR.contains(item.0)
@@ -130,15 +132,6 @@ impl Game {
                 slot,
                 armour.with_component(key, Some(Component::Integer(remaining))),
             );
-        } else if kind == Wolf
-            && item.name() == "minecraft:shears"
-            && !mob.equipment("body").is_empty()
-        {
-            let armour = mob.equipment("body");
-            self.set_wolf_armour(slot, ItemStack::EMPTY);
-            self.mob_drop(pos, armour);
-            self.damage_held_item(index, off, 1);
-            consume = false;
         } else {
             let mob = self.entities.mob_mut(slot);
             mob.state[0] ^= SIT;
@@ -193,13 +186,6 @@ impl Game {
     fn set_wolf_armour(&mut self, slot: Slot, stack: ItemStack) {
         let mob = self.entities.mob_mut(slot);
         let id = mob.id;
-        let event = if stack.is_empty() {
-            glowberry_data::game_event::UNEQUIP
-        } else {
-            glowberry_data::game_event::EQUIP
-        };
-        self.world
-            .game_event(&self.rules, event, mob.pos, false, None);
         if stack.is_empty() {
             if let Some(extra) = mob.extra.as_mut() {
                 let nbt = Arc::make_mut(extra);

@@ -110,7 +110,7 @@ impl Game {
                         || tags::block::CANDLE_CAKES.contains(id)
                         || tags::block::CAMPFIRES.contains(id))
                 {
-                    crate::block::interactions::douse(&mut level, pos, state);
+                    crate::block::interactions::douse(&mut level, pos, state, false);
                 }
             }
         }

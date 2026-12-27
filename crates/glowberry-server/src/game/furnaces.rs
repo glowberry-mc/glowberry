@@ -96,6 +96,16 @@ impl Game {
                     if drops.iter().any(|stack| !stack.is_empty()) {
                         self.changes.record(pos, true);
                         for stack in drops {
+                            // Each dish done is heard for itself.
+                            if !stack.is_empty() {
+                                let mut level = blocks!(self);
+                                let state = level.block(pos);
+                                level.emit_game_event(
+                                    pos,
+                                    glowberry_data::game_event::BLOCK_CHANGE,
+                                    state,
+                                );
+                            }
                             self.spawn_block_drop(pos, stack);
                         }
                     }
@@ -124,8 +134,13 @@ impl Game {
                 Some(InventoryTick::Sculk) => self.spread_sculk(index, pos),
                 Some(InventoryTick::Hive) => self.tick_hive(pos),
                 Some(InventoryTick::Beat) => {
-                    if self.world.post_event(&self.rules, glowberry_data::game_event::JUKEBOX_PLAY,
-                        crate::world::vibrations::centre(pos), false, None) {
+                    if self.world.post_event(
+                        &self.rules,
+                        glowberry_data::game_event::JUKEBOX_PLAY,
+                        crate::world::vibrations::centre(pos),
+                        false,
+                        None,
+                    ) {
                         self.start_dancing(pos);
                     }
                 }

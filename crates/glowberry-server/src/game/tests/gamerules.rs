@@ -392,7 +392,7 @@ fn projectiles_can_break_blocks_controls_chorus_flower_and_dripstone() {
     game.world.set_block(pos, block::CHORUS_FLOWER);
     game.world.set_game_rule(rule, RuleValue::Bool(false));
     game.hit_target_block(
-        pos,
+        (pos, glowberry_data::property::Direction::North),
         [10.5, -58.5, 10.0],
         20,
         false,
@@ -403,7 +403,7 @@ fn projectiles_can_break_blocks_controls_chorus_flower_and_dripstone() {
 
     game.world.set_game_rule(rule, RuleValue::Bool(true));
     game.hit_target_block(
-        pos,
+        (pos, glowberry_data::property::Direction::North),
         [10.5, -58.5, 10.0],
         20,
         false,
@@ -423,7 +423,7 @@ fn projectiles_can_break_blocks_controls_chorus_flower_and_dripstone() {
     game.world.set_block(above, block::STONE);
     game.world.set_block(pos, dripstone);
     game.hit_target_block(
-        pos,
+        (pos, glowberry_data::property::Direction::North),
         [10.5, -58.5, 10.0],
         20,
         false,
@@ -437,7 +437,7 @@ fn projectiles_can_break_blocks_controls_chorus_flower_and_dripstone() {
 
     game.world.set_game_rule(rule, RuleValue::Bool(false));
     game.hit_target_block(
-        pos,
+        (pos, glowberry_data::property::Direction::North),
         [10.5, -58.5, 10.0],
         20,
         false,
@@ -451,7 +451,7 @@ fn projectiles_can_break_blocks_controls_chorus_flower_and_dripstone() {
 
     game.world.set_game_rule(rule, RuleValue::Bool(true));
     game.hit_target_block(
-        pos,
+        (pos, glowberry_data::property::Direction::North),
         [10.5, -58.5, 10.0],
         20,
         false,
@@ -469,7 +469,7 @@ fn projectiles_can_break_blocks_controls_chorus_flower_and_dripstone() {
     );
     game.world.set_game_rule(rule, RuleValue::Bool(false));
     game.hit_target_block(
-        pos,
+        (pos, glowberry_data::property::Direction::North),
         [10.5, -58.5, 10.0],
         20,
         false,

@@ -77,6 +77,18 @@ pub(super) fn clear(mob: &mut Mob) {
 }
 
 impl Game {
+    /// Gives a mob something else to hold, which can be heard.
+    pub(super) fn mob_takes(&mut self, slot: Slot, hand: Hand, stack: ItemStack) {
+        let name = if hand == Hand::Main {
+            "mainhand"
+        } else {
+            "offhand"
+        };
+        let old = self.entities.mob(slot).equipment(name);
+        self.gear_event(slot, &old, &stack);
+        self.mob_hand(slot, hand, stack);
+    }
+
     pub(super) fn mob_hand(&mut self, slot: Slot, hand: Hand, stack: ItemStack) {
         let mob = self.entities.mob_mut(slot);
         let id = mob.id;

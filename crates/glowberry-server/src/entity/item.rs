@@ -4,7 +4,7 @@ use glowberry_data::Aabb;
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::{
-    current::Immersion,
+    current::{Immersion, Soaked},
     physics::{self, BlockContact, BubbleSurfaces, Terrain},
     saved::SavedFields,
 };
@@ -41,6 +41,10 @@ pub struct DroppedItem {
     pub pickup_delay: i16,
     pub on_ground: bool,
     pub fall: f64,
+    /// It came down on its last move. It stays so while it lies too still to
+    /// move, and vanilla sends its landing again on each of those ticks.
+    pub settling: bool,
+    pub soaked: Soaked,
     /// Ticks since it was added to the world, as vanilla counts them.
     pub ticks: u32,
     pub thrower: Option<u128>,
@@ -71,6 +75,16 @@ pub struct SyncState {
     pub stack_changed: bool,
 }
 
+/// What a tick of movement did to an item.
+#[derive(Default)]
+pub struct Drift {
+    /// It is over another block.
+    pub moved: bool,
+    pub bubbles: BubbleSurfaces,
+    pub splashed: bool,
+    pub landed: bool,
+}
+
 impl DroppedItem {
     pub fn new(
         id: i32,
@@ -92,6 +106,8 @@ impl DroppedItem {
             pickup_delay: 0,
             on_ground: false,
             fall: 0.,
+            settling: false,
+            soaked: Soaked::default(),
             ticks: 0,
             thrower: None,
             owner: None,
@@ -126,15 +142,11 @@ impl DroppedItem {
 
     /// Moves the item before block contacts, merging and ageing.
     /// Changing block positions makes the item look for stacks to merge with sooner.
-    pub(super) fn move_for_tick(
-        &mut self,
-        terrain: &dyn Terrain,
-        rng: &mut Rng,
-    ) -> (bool, BubbleSurfaces) {
+    pub(super) fn move_for_tick(&mut self, terrain: &dyn Terrain, rng: &mut Rng) -> Drift {
         self.ticks += 1;
         if self.stack.is_empty() || self.pos[1] < f64::from(MIN_Y - 64) {
             self.removed = true;
-            return (false, BubbleSurfaces::new());
+            return Drift::default();
         }
         if self.pickup_delay > 0 && self.pickup_delay != NEVER_PICK_UP {
             self.pickup_delay -= 1;
@@ -144,6 +156,10 @@ impl DroppedItem {
         let old_vel = self.vel;
 
         let afloat = Immersion::of(terrain, old_bbox);
+        if self.ticks == 1 {
+            // One that starts in water makes no splash.
+            self.soaked.enters(afloat.water().is_some());
+        }
         afloat.carry(&mut self.vel);
         let drag = match (afloat.water(), afloat.lava()) {
             (Some(depth), _) if depth > FLOAT_DEPTH => Some(f64::from(0.99f32)),
@@ -205,10 +221,12 @@ impl DroppedItem {
         if change > 0.01 {
             self.sync.urgent = true;
         }
-        (
-            old_pos.map(physics::cell) != self.pos.map(physics::cell),
+        Drift {
+            moved: old_pos.map(physics::cell) != self.pos.map(physics::cell),
             bubbles,
-        )
+            splashed: self.soaked.enters(afloat.water().is_some()),
+            landed: self.settling && afloat.water().is_none(),
+        }
     }
 
     pub(super) fn age_after_tick(&mut self) {
@@ -237,6 +255,7 @@ impl DroppedItem {
         };
         moved.apply_to(&mut self.pos, wanted);
         self.on_ground = moved.landed(wanted[1]);
+        self.settling = self.on_ground && moved.delta[1] < 0.;
         if moved.collided[0] {
             self.vel[0] = 0.0;
         }

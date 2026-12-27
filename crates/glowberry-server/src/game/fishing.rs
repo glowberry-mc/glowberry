@@ -111,6 +111,13 @@ impl Game {
         player.bobber = std::num::NonZeroI32::new(hook.id);
         self.next_entity_id += 1;
         self.entities.add_bobber(hook);
+        self.world.caused_event(
+            &self.rules,
+            glowberry_data::game_event::ITEM_INTERACT_START,
+            pos,
+            player.sneaking,
+            player.cause(),
+        );
         self.entity_sound("minecraft:entity.fishing_bobber.throw", pos, 0.5, pitch);
     }
 
@@ -334,6 +341,7 @@ impl Game {
             }
         }
         self.entities.refile(slot, before);
+        self.body_came_down(slot, before, self.entities.bobber(slot).grounded());
         let hook = self.entities.bobber(slot);
         if old != (hook.target(), hook.biting()) {
             self.broadcast_entity(id, metadata(hook));

@@ -837,6 +837,46 @@ fn villagers_warn_then_hide_until_the_raid_ends() {
 }
 
 #[test]
+fn a_villager_answers_for_the_bell_it_rings() {
+    let (_dir, mut game, _packets) = plot(2);
+    let bell = BlockPos::new(8, -60, 10);
+    game.world.set_block(bell, block::BELL);
+    game.world
+        .set_block(BlockPos::new(8, -60, 6), block::SCULK_SENSOR);
+    game.world.raids.list.push(Raid::new(2, HOME, 5));
+    let v = game
+        .summon("minecraft:villager", [8.5, -60., 11.5], Default::default())
+        .unwrap();
+    let mob = game.entities.mob_mut(v);
+    mob.villager_mut().unwrap().memories.meeting_point = Some(Place {
+        dimension: 0,
+        pos: bell,
+    });
+    let uuid = mob.uuid.as_u128();
+    game.world.trace = Some(Vec::new());
+    for _ in 0..2_000 {
+        game.entities.mob_mut(v).pos = [8.5, -60., 11.5];
+        game.tick_mob(v, 0);
+    }
+    let rings: Vec<_> = game
+        .world
+        .trace
+        .take()
+        .unwrap()
+        .into_iter()
+        .filter_map(|traced| match traced {
+            crate::world::Traced::Sent(event, _, cause, _)
+                if event == glowberry_data::game_event::BLOCK_CHANGE =>
+            {
+                Some(cause.entity)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(!rings.is_empty() && rings.iter().all(|&by| by == uuid));
+}
+
+#[test]
 fn celebrations_release_combat_poses_and_end_with_the_raid() {
     let (_dir, mut game, mut packets) = plot(2);
     game.entities.remove_where(|_, _| true);

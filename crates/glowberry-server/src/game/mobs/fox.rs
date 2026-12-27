@@ -779,12 +779,16 @@ impl Game {
 
     fn fox_picks(&mut self, slot: Slot, plant: BlockPos) {
         let bush = self.world.block(plant).block() == blocks::SWEET_BERRY_BUSH.block();
+        let mob = self.entities.mob(slot);
+        let mut spare = mob.equipment("mainhand").is_empty() && bush;
+        if spare {
+            let berry = loot::farm_stack("sweet_berries", 1);
+            self.gear_event(slot, &ItemStack::EMPTY, &berry);
+        }
         let mut level = blocks!(self);
         let picked = crate::block::pick_berries(&mut level, plant);
         let effects = level.effects;
         self.apply_effects(effects);
-        let mob = self.entities.mob(slot);
-        let mut spare = mob.equipment("mainhand").is_empty() && bush;
         for stack in picked {
             let mouth = u8::from(std::mem::take(&mut spare));
             if mouth > 0 {
@@ -947,6 +951,8 @@ impl Game {
         }
         if chewed > MEAL {
             let rest = self.mob_eats(slot, &held);
+            // Its mouth was empty as it swallowed.
+            self.gear_event(slot, &ItemStack::EMPTY, &rest);
             self.mob_hand(slot, Hand::Main, rest);
             self.fox_starts_chewing(slot);
         } else if chewed > TASTING && self.rng.next_f32() < 0.1 {
@@ -965,6 +971,7 @@ impl Game {
         if !held.is_empty() && (edible(&held) || !edible(&stack)) {
             return;
         }
+        self.gear_event(slot, &held, &stack);
         self.fox_spits(slot, held);
         let mob = self.entities.mob_mut(slot);
         mob.set_equipment("mainhand", &stack, Some(2.));

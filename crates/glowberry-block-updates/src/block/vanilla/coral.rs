@@ -35,7 +35,7 @@ fn check<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockStat
         && let Some(world) = level.world_mut()
     {
         let delay = 60 + world.coral_delay();
-        level.schedule_tick(pos, delay);
+        level.schedule_tick_as(pos, state.block(), delay, 0);
     }
 }
 
