@@ -23,7 +23,7 @@
 //! same way.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -712,6 +712,9 @@ struct Worker {
     /// Biome zoom seed for converting `--forceUpgrade` retrogen chunks.
     zoom_seed: i64,
     pending: HashMap<ChunkPos, Pending>,
+    /// Neither an older disk copy nor fresh terrain can replace a full
+    /// chunk whose last write failed. Only a successful full save clears it.
+    failed_full: HashSet<ChunkPos>,
     /// Update a start once the chunk with its chest or spawner is on disk.
     placed_rooms: HashMap<ChunkPos, Vec<ChunkPos>>,
     /// Spawners whose chunks are still waiting to be written.
@@ -785,6 +788,7 @@ impl Worker {
             generation,
             zoom_seed,
             pending: HashMap::new(),
+            failed_full: HashSet::new(),
             placed_rooms: HashMap::new(),
             cave_spawners: HashMap::new(),
             order: VecDeque::new(),
@@ -1547,6 +1551,9 @@ impl Worker {
             );
             let mut finished = timing::COORDINATION.measure(|| {
                 pipeline.pump(&mut |pos| {
+                    if self.failed_full.contains(&pos) {
+                        return Stored::Full;
+                    }
                     stored(storage, pending, zoom_seed, pos, height).unwrap_or_else(|()| {
                         self.failed = true;
                         Stored::Full
@@ -1556,7 +1563,10 @@ impl Worker {
             for (pos, region, borders) in &mut finished {
                 let pos = *pos;
                 for (index, wall) in super::pipeline::around(pos, 1).enumerate() {
-                    if region[index].is_some() || borders[index].is_some() {
+                    if region[index].is_some()
+                        || borders[index].is_some()
+                        || self.failed_full.contains(&wall)
+                    {
                         continue;
                     }
                     let dx = wall.x - pos.x;
@@ -1731,6 +1741,9 @@ impl Worker {
 
     /// The chunk from disk, or `None` if it is being generated.
     fn load(&mut self, pos: ChunkPos) -> Option<Loaded> {
+        if self.failed_full.contains(&pos) {
+            return Some(Loaded::Failed(pos));
+        }
         if let Generation::Staged(pipeline) = &mut self.generation
             && pipeline.has_partial(pos)
         {
@@ -1914,6 +1927,9 @@ impl Worker {
     fn after_write(&mut self, pos: ChunkPos, stage: Option<Stage>, result: Result<(), String>) {
         match result {
             Ok(()) => {
+                if stage.is_none() {
+                    self.failed_full.remove(&pos);
+                }
                 if stage != Some(Stage::Terrain) {
                     self.cave_spawners.remove(&pos);
                 }
@@ -1932,6 +1948,9 @@ impl Worker {
             }
             Err(e) => {
                 self.failed = true;
+                if stage.is_none() {
+                    self.failed_full.insert(pos);
+                }
                 error!(x = pos.x, z = pos.z, "saving chunk: {e}");
             }
         }
@@ -1939,6 +1958,7 @@ impl Worker {
 
     fn busy_chunk(&self, pos: ChunkPos) -> bool {
         self.pending.contains_key(&pos)
+            || self.failed_full.contains(&pos)
             || matches!(&self.generation, Generation::Staged(p) if p.has_partial(pos) || p.handed_off(pos))
     }
 
@@ -2860,6 +2880,56 @@ mod tests {
             panic!("expected the shaded centre");
         };
         assert!(chunk.population_light_allows(3, 0, 0, 0, 0));
+    }
+
+    fn fail_full_write(worker: &mut Worker, requests: &Receiver<Request>) {
+        worker.dispatch_writes();
+        let Request::EncodedSave(mut done) = requests.recv_timeout(HANG).unwrap() else {
+            panic!("expected the queued save");
+        };
+        done.result = Err("simulated write failure".into());
+        worker.handle(Request::EncodedSave(done));
+        assert!(worker.failed);
+    }
+
+    #[test]
+    fn failed_unload_refuses_reload_while_neighbour_is_wanted() {
+        let world = TestWorld::new();
+        let (mut worker, requests, _inbox) = world.worker();
+        let Generation::Staged(pipeline) = &mut worker.generation else {
+            unreachable!();
+        };
+        pipeline.loaded(ORIGIN);
+        pipeline.want(
+            ChunkPos { x: 2, z: 0 },
+            Stored::Partial(Box::new(Chunk::empty()), Stage::Decorated),
+        );
+        worker.queue_write(ORIGIN, Box::new(Chunk::empty()), 1, None, None);
+        worker.handle(Request::Unloaded(vec![ORIGIN]));
+        fail_full_write(&mut worker, &requests);
+        assert!(matches!(worker.load(ORIGIN), Some(Loaded::Failed(ORIGIN))));
+
+        worker.queue_write(ORIGIN, Box::new(Chunk::empty()), 2, None, None);
+        worker.write_next();
+        assert!(matches!(worker.load(ORIGIN), Some(Loaded::Chunk { .. })));
+    }
+
+    #[test]
+    fn failed_autosave_refuses_old_copy_after_clean_unload() {
+        let world = TestWorld::new();
+        let (mut worker, requests, _inbox) = world.worker();
+        write_chunk(
+            &mut worker.storage,
+            storage::save(ORIGIN, &Chunk::empty(), 0),
+        );
+        let Some(Loaded::Chunk { chunk, .. }) = worker.load(ORIGIN) else {
+            panic!("expected the saved chunk");
+        };
+        let copy = worker.copies.reserve(chunk.heap_bytes());
+        worker.queue_write(ORIGIN, chunk, 1, None, Some(copy));
+        fail_full_write(&mut worker, &requests);
+        worker.handle(Request::Unloaded(vec![ORIGIN]));
+        assert!(matches!(worker.load(ORIGIN), Some(Loaded::Failed(ORIGIN))));
     }
 
     #[test]
