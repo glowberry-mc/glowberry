@@ -624,7 +624,7 @@ fn simple_block(
 /// Each side that can climb a second block gets a separate coin toss.
 /// The same carpet grows in a surface patch and beneath a pale oak.
 fn pale_carpet(level: &mut impl FeatureWorld, [x, y, z]: [i32; 3]) -> bool {
-    use crate::block::{Direction, supports_on};
+    use crate::block::{Direction, supports_climber};
 
     if level.block(x, y - 1, z).data().is_air() {
         return false;
@@ -633,11 +633,11 @@ fn pale_carpet(level: &mut impl FeatureWorld, [x, y, z]: [i32; 3]) -> bool {
     let room = level.block(x, y + 1, z).data().is_air();
     let available = Direction::HORIZONTAL.map(|side| {
         let [dx, _, dz] = side.offset();
-        if !supports_on(level.block(x + dx, y, z + dz), side.opposite()) {
+        if !supports_climber(level.block(x + dx, y, z + dz), side.opposite()) {
             return false;
         }
         base = base.with_str(side.name(), "low").unwrap();
-        room && supports_on(level.block(x + dx, y + 1, z + dz), side.opposite())
+        room && supports_climber(level.block(x + dx, y + 1, z + dz), side.opposite())
     });
     let tall = level.with_level_random(|rng| available.map(|side| side && rng.next_bool()));
     if tall.contains(&true) {

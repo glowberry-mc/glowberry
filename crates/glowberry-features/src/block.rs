@@ -276,6 +276,11 @@ pub fn supports_on(state: BlockState, direction: Direction) -> bool {
     covers_face(state.data().collision.boxes(), direction)
 }
 
+/// Vines and pale moss can also cling to leaves by their collision face.
+pub(crate) fn supports_climber(state: BlockState, face: Direction) -> bool {
+    supports_on(state, face) || covers_face(state.data().collision.boxes(), face)
+}
+
 /// Refreshes one side of a fence after a neighbouring block changes.
 pub fn fence_side(
     state: BlockState,
