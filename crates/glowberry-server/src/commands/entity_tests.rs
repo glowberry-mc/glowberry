@@ -521,6 +521,121 @@ fn a_falling_chicken_flaps_after_the_changed_gravity() {
 }
 
 #[test]
+fn an_empty_item_summon_leaves_only_its_passenger() {
+    let mut replay = open(&[]);
+    replay.frozen = true;
+    for extra in ["", ",Passengers:[{id:'minecraft:pig'}]"] {
+        assert!(succeeds(
+            &mut replay,
+            &format!("summon item 2 -40 2 {{Item:{{id:'minecraft:air'}}{extra}}}")
+        ));
+        assert!(!replay.test("if entity @e[type=item]"));
+        assert_eq!(replay.test("if entity @e[type=pig]"), !extra.is_empty());
+    }
+    replay.tick();
+    assert!(replay.test("if entity @e[type=pig]"));
+    assert!(!replay.game.entities.links.any_riders());
+}
+
+#[test]
+fn a_removed_mount_releases_the_player_before_it_disappears() {
+    use glowberry_data::packets::play::clientbound as id;
+    let mut replay = open(&[]);
+    replay.frozen = true;
+    replay.run("summon item 4.5 -48 9.5 {NoGravity:1b,PickupDelay:200,Item:{id:'minecraft:stone'},Tags:[v]}");
+    replay.run("summon pig 3.5 -55 3.5 {NoAI:1b,NoGravity:1b,Tags:[a]}");
+    assert!(mount(&mut replay, "a", "v"));
+    replay.run("ride Bob mount @e[tag=v,limit=1]");
+    replay.tick();
+    replay.seen = Some(Vec::new());
+    replay.run("kill @e[tag=v]");
+    let seen = replay.seen.take().unwrap();
+    let packets = |name: &str| {
+        seen.iter()
+            .filter(|(who, _)| who == name)
+            .map(|(_, bytes)| glowberry_protocol::Reader::new(bytes).varint().unwrap())
+            .filter(|&kind| {
+                matches!(
+                    kind,
+                    id::SET_PASSENGERS | id::PLAYER_POSITION | id::REMOVE_ENTITIES
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        packets("Bob"),
+        [id::SET_PASSENGERS, id::PLAYER_POSITION, id::REMOVE_ENTITIES]
+    );
+    assert_eq!(packets("Alice"), [id::REMOVE_ENTITIES]);
+    assert_eq!(replay.game.players[1].position, [4.5, -48., 9.5]);
+    assert_eq!(
+        replay.game.entities.mob(replay.tagged("a")).pos,
+        [4.5, -47.75, 9.5]
+    );
+    assert!(!replay.game.entities.links.has_root_riders());
+}
+
+#[test]
+fn an_exploding_crystal_leaves_its_rider_with_the_blast_impulse() {
+    let mut replay = open(&[]);
+    replay.frozen = true;
+    replay.run("summon end_crystal 4.5 -48 9.5 {Tags:[v]}");
+    replay.run("summon pig 3.5 -55 3.5 {NoAI:1b,NoGravity:1b,Tags:[a],Health:200f,attributes:[{id:'minecraft:max_health',base:200d}]}");
+    assert!(mount(&mut replay, "a", "v"));
+    replay.tick();
+    let pig = replay.tagged("a");
+    let crystal = replay.tagged("v");
+    assert!(replay.game.hit_crystal(crystal, None, true));
+    replay.tick();
+    let pig = replay.game.entities.mob(pig);
+    assert_eq!(pig.vehicle, 0);
+    assert_eq!(pig.pos[1], -46.);
+    assert!((pig.vel[1] - 5. / 6.).abs() < 1e-6, "{:?}", pig.vel);
+}
+
+#[test]
+fn an_upward_projectile_can_hit_its_own_rider() {
+    for kind in ["arrow", "fireball", "wither_skull"] {
+        let mut replay = open(&[]);
+        replay.frozen = true;
+        replay.run(&format!(
+            "summon {kind} 4.5 -48 9.5 {{NoGravity:1b,Tags:[v]}}"
+        ));
+        replay.run("summon pig 3.5 -55 3.5 {NoAI:1b,NoGravity:1b,Tags:[a],Health:200f,attributes:[{id:'minecraft:max_health',base:200d}]}");
+        assert!(mount(&mut replay, "a", "v"));
+        replay.tick();
+        let pig = replay.tagged("a");
+        replay.run("data merge entity @e[tag=v,limit=1] {Motion:[0d,1.8d,0d]}");
+        replay.tick();
+        let pig = replay.game.entities.mob(pig);
+        assert_eq!(pig.vehicle, 0, "{kind}");
+        assert!(pig.health < 200., "{kind}");
+    }
+}
+
+#[test]
+fn a_fireball_can_hit_a_nested_player_but_passes_below_a_dragons_parts() {
+    for (kind, survives) in [("item_display", false), ("ender_dragon", true)] {
+        let mut replay = open(&[]);
+        replay.frozen = true;
+        replay.run("effect give Bob resistance 100 4 true");
+        replay.run("summon fireball 4.5 -48 9.5 {NoGravity:1b,Tags:[v]}");
+        replay.run(&format!(
+            "summon {kind} 3.5 -55 3.5 {{NoAI:1b,NoGravity:1b,Tags:[a]}}"
+        ));
+        assert!(mount(&mut replay, "a", "v"));
+        replay.tick();
+        if kind == "item_display" {
+            assert!(succeeds(&mut replay, "ride Bob mount @e[tag=a,limit=1]"));
+            replay.tick();
+        }
+        replay.run("data merge entity @e[tag=v,limit=1] {Motion:[0d,1.8d,0d]}");
+        replay.tick();
+        assert_eq!(replay.test("if entity @e[tag=v]"), survives, "{kind}");
+    }
+}
+
+#[test]
 fn command_riders_move_with_an_object_and_save_with_it() {
     let mut replay = open(&[]);
     for (i, (kind, extra, height)) in [

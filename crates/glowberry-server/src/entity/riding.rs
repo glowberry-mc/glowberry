@@ -76,6 +76,8 @@ pub struct MotionSync {
 #[derive(Default)]
 pub struct Links {
     seats: Vec<(i32, i32)>,
+    // A boat ride needn't send every loose item looking for passengers.
+    root_seats: usize,
     pub leads: Vec<Lead>,
     // Keep the send order of network ids. Saved leads find the same knot
     // by position even when a whole herd loads in one tick.
@@ -245,25 +247,30 @@ impl Links {
             .find_map(|&(parent, id)| (id == rider).then_some(parent))
     }
 
-    pub fn board(&mut self, vehicle: i32, rider: i32) {
+    pub fn board(&mut self, mount: Slot, vehicle: i32, rider: i32, first: bool) {
         debug_assert!(self.vehicle(rider).is_none());
-        // Insert at the end of this vehicle's range to preserve seat order.
-        let end = self.seats.partition_point(|&(id, _)| id <= vehicle);
-        self.seats.insert(end, (vehicle, rider));
-    }
-
-    pub fn board_player(&mut self, vehicle: i32, rider: i32, first: bool) {
-        if first {
-            self.seats
-                .insert(self.seats_of(vehicle).start, (vehicle, rider));
-        } else {
-            self.board(vehicle, rider);
+        let at = self
+            .seats
+            .partition_point(|&(id, _)| id < vehicle || (!first && id == vehicle));
+        self.seats.insert(at, (vehicle, rider));
+        if matches!(Vehicle::of(mount), Some(Vehicle::Root(_))) {
+            self.root_seats += 1;
         }
     }
 
-    pub fn leave(&mut self, rider: i32) -> Option<i32> {
-        let index = self.seats.iter().position(|&(_, id)| id == rider)?;
-        Some(self.seats.remove(index).0)
+    pub fn has_root_riders(&self) -> bool {
+        self.root_seats != 0
+    }
+
+    pub fn may_have_riders(&self, slot: Slot) -> bool {
+        if !self.any_riders() {
+            return false;
+        }
+        match Vehicle::of(slot) {
+            Some(Vehicle::Root(_)) => self.has_root_riders(),
+            Some(_) => true,
+            None => false,
+        }
     }
 }
 
@@ -553,8 +560,20 @@ impl Entities {
     pub fn link_rider(&mut self, mount: Slot, rider: Slot) {
         debug_assert!(self.stacks(mount, rider));
         let id = self.identity(mount).0;
-        self.links.board(id, self.identity(rider).0);
+        self.links.board(mount, id, self.identity(rider).0, false);
         self.set_parent(rider, id);
+    }
+
+    pub fn unlink_rider(&mut self, rider: i32) -> Option<i32> {
+        let index = self.links.seats.iter().position(|&(_, id)| id == rider)?;
+        let parent = self.links.seats.remove(index).0;
+        if matches!(
+            self.by_id(parent).and_then(Vehicle::of),
+            Some(Vehicle::Root(_))
+        ) {
+            self.links.root_seats -= 1;
+        }
+        Some(parent)
     }
 
     pub fn mount(&mut self, mount: Slot, rider: Slot) {
@@ -707,7 +726,7 @@ impl Entities {
         if self.root(slot) != slot {
             return None;
         }
-        if !self.links.any_riders() || Vehicle::of(slot).is_none() {
+        if !self.links.may_have_riders(slot) {
             return self.snapshot_single(slot);
         }
         let tree = self.snapshot_tree(slot)?;
@@ -747,9 +766,21 @@ impl Entities {
                 self.set_parent(slot, 0);
             }
         }
-        self.links
-            .seats
-            .retain(|&(parent, rider)| self.by_id.contains_key(&parent) && !gone.contains(&rider));
+        let count_roots = self.links.has_root_riders();
+        let mut root_seats = 0;
+        self.links.seats.retain(|&(parent, rider)| {
+            let Some(&slot) = self.by_id.get(&parent) else {
+                return false;
+            };
+            if gone.contains(&rider) {
+                return false;
+            }
+            if count_roots && matches!(Vehicle::of(slot), Some(Vehicle::Root(_))) {
+                root_seats += 1;
+            }
+            true
+        });
+        self.links.root_seats = root_seats;
         for i in 0..gone.len() {
             if let Some(index) = self.links.lead(gone[i]) {
                 let lead = self.links.leads.remove(index);

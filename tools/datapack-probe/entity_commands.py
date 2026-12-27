@@ -227,23 +227,29 @@ LIVING = {kind for kind in KINDS if kind not in {
 @session()
 def gear_edit(p):
     p.freeze()
+
     def step():
         p.flush()
-        p.do('tick step 1')
+        p.do("tick step 1")
         p.flush()
         p.idle(0.25)
-    for kind in ('pig','armor_stand'):
-        who=f'@e[tag=it,type={kind},limit=1]'
-        p.do(f'summon {kind} 2 -40 2 {{NoAI:1b,Tags:[it]}}')
-        p.do(f'item replace entity {who} armor.chest with diamond_chestplate')
+
+    modifier = '{id:"minecraft:armor.chestplate",amount:3d,operation:"add_value"}'
+    armour = f'{{id:"minecraft:armor",base:0d,modifiers:[{modifier}]}}'
+    attributes = f'[{armour},{{id:"minecraft:scale",base:1.5d}},{{id:"minecraft:gravity",base:0.2d}}]'
+    for kind in ("pig", "armor_stand"):
+        who = f"@e[tag=it,type={kind},limit=1]"
+        p.do(f"summon {kind} 2 -40 2 {{NoAI:1b,Tags:[it]}}")
+        p.do(f"item replace entity {who} armor.chest with diamond_chestplate")
         step()
-        p.value(f'attribute {who} armor modifier remove minecraft:armor.chestplate')
-        p.value(f'attribute {who} armor modifier add minecraft:armor.chestplate 3 add_value')
-        p.value(f'data merge entity {who} {{equipment:{{chest:{{id:"minecraft:air"}}}},attributes:[{{id:"minecraft:armor",base:0d,modifiers:[{{id:"minecraft:armor.chestplate",amount:3d,operation:"add_value"}}]}},{{id:"minecraft:scale",base:1.5d}},{{id:"minecraft:gravity",base:0.2d}}]}}')
+        p.value(f"attribute {who} armor modifier remove minecraft:armor.chestplate")
+        p.value(f"attribute {who} armor modifier add minecraft:armor.chestplate 3 add_value")
+        p.value(f'data merge entity {who} {{equipment:{{chest:{{id:"minecraft:air"}}}},attributes:{attributes}}}')
         for i in range(2):
-            p.value(f'attribute {who} armor get')
-            p.value(f'data get entity {who} equipment')
-            if not i: step()
+            p.value(f"attribute {who} armor get")
+            p.value(f"data get entity {who} equipment")
+            if not i:
+                step()
     p.flush()
 
 
@@ -756,6 +762,32 @@ def ride(p):
         p.tp(f"function p:{name}", "a", "b", "c", keys=keys, ticks=1)
         p.step(20)
         p.state("a", "b", "c", keys=keys)
+
+
+@watched()
+def ride_hits(p):
+    """Watch the rider and observer through a collision or a removal."""
+    for kind, rider in (("fireball", "item_display"), ("fireball", "pig"), ("wither_skull", "pig"),
+                        ("arrow", "pig"), ("fireball", "ender_dragon"), ("item", "pig"), ("end_crystal", "pig")):
+        p.layout(f"{kind} {rider}")
+        p.do("effect give Bob resistance 100 4 true")
+        item = 'Item:{id:"minecraft:stone"},NoGravity:1b,PickupDelay:200'
+        v = p.add("v", kind, "4.5 -48 9.5", item if kind == "item" else "NoGravity:1b")
+        a = p.add("a", rider, "3.5 -55 3.5", STILL + ',Health:200f,attributes:[{id:"minecraft:max_health",base:200d}]')
+
+        def run(command):
+            p.tp(command, "a", "v", "Bob", keys=("Pos", "Motion", "Health"), ticks=1)
+
+        run(f"ride {a} mount {v}")
+        if rider != "ender_dragon":
+            mount = v if kind in ("item", "end_crystal") else a
+            run(f"ride Bob mount {mount}")
+        if kind == "end_crystal":
+            run(f"damage {v} 1 player_attack by Alice")
+        elif kind == "item":
+            run(f"kill {v}")
+        else:
+            run(f"data merge entity {v} {{Motion:[0d,1.8d,0d]}}")
 
 
 def ride_kinds(which):
@@ -1296,7 +1328,7 @@ def lowered(*kinds):
     return record
 
 
-MODES = {"gear_edit": gear_edit, "spawn_traits": spawn_traits, "environment": environment, "absorption": absorption, **{f"attribute_bases{n}": attribute_bases(n) for n in range(3)}, "attributes": attributes, "attribute_ranges": attribute_ranges, "attribute_sent": attribute_sent, "attribute_clients": attribute_clients, "attribute_lives": attribute_lives,
+MODES = {"ride_hits": ride_hits, "gear_edit": gear_edit, "spawn_traits": spawn_traits, "environment": environment, "absorption": absorption, **{f"attribute_bases{n}": attribute_bases(n) for n in range(3)}, "attributes": attributes, "attribute_ranges": attribute_ranges, "attribute_sent": attribute_sent, "attribute_clients": attribute_clients, "attribute_lives": attribute_lives,
          "damage": damage, **{f"damage_kinds{n}": damage_kinds(n) for n in range(3)}, **{f"damage_types{n}": damage_types(n) for n in range(3)}, "damage_players": damage_players, "deaths": deaths, "damage_rules": damage_rules, "deadly": deadly, "ride": ride, **{f"ride_kinds{n}": ride_kinds(n) for n in range(2)}, "ride_turns": ride_turns, "ride_facing": ride_facing, "rotate": rotate, "enchant": enchant, "compute_invalid": compute_invalid, "swing_turns": swing_turns, "swing": swing,
          "compute_command": compute, "same_block": same_block, "completions": completions, "saves": saves, **{f"lowered{n}": lowered(*kinds) for n, kinds in enumerate(((None, "pig"), ("zombie", "camel"), ("armor_stand",)))}, **{f"stacks{n}": partial(stacks, n) for n in range(3)}}
 

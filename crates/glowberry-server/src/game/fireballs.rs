@@ -420,7 +420,7 @@ impl Game {
                 bounds.max[axis] + (end[axis] - before[axis]).max(0.0) + 1.0
             }),
         };
-        let (id, owner, left_owner) = (fireball.id, fireball.owner, fireball.left_owner);
+        let (owner, left_owner) = (fireball.owner, fireball.left_owner);
         let projectile = (crate::block::ProjectileKind::Other, fireball.name(), owner);
         let large = fireball.blast().is_some();
         let thrown = fireball.thrown();
@@ -481,10 +481,7 @@ impl Game {
             }
         };
         for (index, player) in self.players.iter().enumerate() {
-            if !player.vitals.is_dead()
-                && player.game_mode != GameMode::Spectator
-                && player.controls.vehicle != id
-            {
+            if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
                 consider(
                     Struck::Living(Living::Player(index), 0),
                     player.uuid.as_u128(),
@@ -494,10 +491,6 @@ impl Game {
             }
         }
         self.entities.visit_sections(&area, |other| {
-            // A newly mounted rider can still overlap the projectile until its turn.
-            if self.entities.links.any_riders() && self.entities.root(other) == slot {
-                return;
-            }
             if other.is_mob() {
                 let mob = self.entities.mob(other);
                 if mob.health > 0.0 && mob.death_ticks < 20 && mob.ty.hooks.parts.is_none() {
@@ -913,6 +906,7 @@ impl Game {
         let ball = self.entities.fireball_mut(slot);
         ball.removed = true;
         let (id, pos, owner) = (ball.id, ball.pos, ball.owner);
+        self.release_root(slot);
         let (heard, affected) = if let Impact::Block(at, _) = impact {
             (
                 crate::world::vibrations::centre(at),
@@ -1248,6 +1242,7 @@ impl Game {
                 silent: false,
             }),
         };
+        self.release_root(slot);
         self.explode(blast);
     }
 

@@ -182,6 +182,7 @@ impl Game {
             self.frame_changed(slot);
         }
         if breaks {
+            self.release_root(slot);
             self.fixture_sound(slot, "break");
         }
         if slot.pool() == CUSHIONS {

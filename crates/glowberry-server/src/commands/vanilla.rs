@@ -295,6 +295,7 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
             if slot.pool() == crate::entity::FRAMES {
                 game.world.maps().remove_frame(game.entities.frame(slot));
             }
+            game.release_root(slot);
             game.views_changed |= slot.pool() == crate::entity::PEARLS;
         }
         let gone = game
