@@ -358,8 +358,9 @@ impl Game {
             state.unseen = 0;
             state.melee_ticks = 0;
             state.attack_cooldown = 0;
-            // A breeze finishes the stroll it was on.
-            if mob.ty.hooks.attack != Some(AttackGoal::Gusts) {
+            // A breeze finishes its stroll. Finding prey on land does not
+            // interrupt a walk to the bank either.
+            if mob.ty.hooks.attack != Some(AttackGoal::Gusts) && !mob.ty.hooks.seeks_shore {
                 mob.reset_navigation();
             }
             if frostbite {

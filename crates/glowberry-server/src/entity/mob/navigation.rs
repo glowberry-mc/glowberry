@@ -947,6 +947,26 @@ impl Mob {
         self.nav_delay = self.nav_delay.saturating_sub(1);
         let pursuit =
             target.and_then(|target| target.pursuit.map(|pursuit| (target.feet, pursuit)));
+        // At the lip the feet are dry for a few ticks before the centre
+        // crosses onto land. Finish that step before turning to fight.
+        let shore = self.ty.hooks.seeks_shore
+            && !terrain.bright_outside()
+            && (self.travel_fluid(terrain) == Some(super::TravelFluid::Water)
+                || self.path.as_ref().is_some_and(|p| {
+                    let at = block_at(self.pos);
+                    p.goal == Intent::Stroll
+                        && terrain
+                            .block(BlockPos::new(at.x, p.target.y - 1, at.z))
+                            .data()
+                            .fluid
+                            .is_water()
+                }));
+        let entering = !self.nav_state.wet() && target.is_none();
+        let pursuit = pursuit.filter(|(feet, goal)| {
+            !shore
+                || !matches!(goal, Pursuit::Melee)
+                || crate::entity::physics::in_water(terrain, *feet)
+        });
         let held = self.ty.hooks.holds_still.is_some_and(|held| held(self));
         let panic = self.panicking() && !held;
         let tempting = !panic && matches!(pursuit, Some((_, Pursuit::Tempt)));
@@ -1050,6 +1070,7 @@ impl Mob {
         } else {
             if let Some(hostile) = &self.ty.hostile
                 && target.is_some()
+                && !shore
                 && (hostile.melee.is_some() || self.ty.hooks.hostile_pursuit.is_some())
             {
                 if self
@@ -1087,7 +1108,10 @@ impl Mob {
             && self.ticks == 1
             && self.ty.hooks.swimmer.is_some_and(|kind| kind.early_stroll)
             && self.nav_state.wet();
-        let update = first_swim || self.goal_update();
+        // A target acquired before setting off keeps it on the bed. Otherwise
+        // it starts the walk as soon as it enters the water after dark.
+        let beach = shore && goal == Intent::Stroll && entering;
+        let update = beach || first_swim || self.goal_update();
         let should_search = if recomputed || !update || self.nav_delay != 0 {
             false
         } else if let Some(path) = &self.path {
@@ -1101,8 +1125,11 @@ impl Mob {
                 self.nav_delay = 20;
             }
             false
+        } else if shore && goal == Intent::Stroll && !beach && !self.on_ground {
+            false
         } else if goal != Intent::Stroll
             || first_swim
+            || beach
             || self.ty.hooks.forced_stroll.is_some_and(|take| take(self))
         {
             true

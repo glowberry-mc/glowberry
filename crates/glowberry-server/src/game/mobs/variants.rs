@@ -450,12 +450,7 @@ fn zombie_variants_replay_groups() {
     game.world.shutdown();
 }
 
-#[test]
-fn zombie_variants_cross_the_bank() {
-    let Some(path) = std::env::var_os("GLOWBERRY_VARIANT_GROUPS") else {
-        return;
-    };
-    let trace = std::fs::read_to_string(path).unwrap();
+fn bank_plot() -> (TestWorld, Game) {
     let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
     let mut game = open_game(&dir.0);
     game.world.set_difficulty(Difficulty::Normal);
@@ -480,6 +475,97 @@ fn zombie_variants_cross_the_bank() {
             }
         }
     }
+    super::frog::tests::rule(&mut game, "minecraft:spawn_mobs", false);
+    (dir, game)
+}
+
+#[test]
+fn drowned_swimming_routes_match_vanilla() {
+    let Some(file) = std::env::var_os("GLOWBERRY_SWIMMING_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(file).unwrap();
+    let (_dir, mut game) = bank_plot();
+    let _packets = join_probe(&mut game, [-3.5, 63., 0.5]);
+    game.players[0].spawn_protection = 0;
+    game.players[0].game_mode = GameMode::Spectator;
+    let walker = game
+        .summon("minecraft:drowned", [-8.5, 63., 0.5], Compound::new())
+        .unwrap();
+    game.tick_mob(walker, 0);
+    assert!(trace.contains("land true") && game.entities.mob(walker).on_ground);
+    let mut depth = 3;
+    let mut checked = 0;
+    let mut mismatches = Vec::new();
+    for line in trace.lines().filter(|row| row.starts_with("bank ")) {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let [_, water, sky, chase, distance, count, median] = fields[..] else {
+            panic!("{line}")
+        };
+        if depth != water.parse::<i32>().unwrap() {
+            depth = 1;
+            for x in 0..=24 {
+                for z in -24..=24 {
+                    game.world.set_block(BlockPos::new(x, 61, z), block::STONE);
+                }
+            }
+        }
+        let storm = sky == "storm";
+        game.world.set_weather(0, 10000, storm, storm);
+        for _ in 0..105 {
+            game.world.step_time_and_weather();
+        }
+        game.world
+            .set_day_time(if sky == "night" { 18000 } else { 6000 });
+        game.world.step_time_and_weather();
+        game.players[0].game_mode = if chase == "true" {
+            GameMode::Survival
+        } else {
+            GameMode::Spectator
+        };
+        let x = distance.parse().unwrap();
+        let mut ticks = vec![];
+        let mut targeted = 0;
+        for seed in 1..=64 {
+            game.entities.remove_where(|_, _| true);
+            game.rng = crate::rng::Rng::seeded(seed);
+            let slot = game
+                .summon("minecraft:drowned", [x, 62., 0.5], Compound::new())
+                .unwrap();
+            for t in 1..=400 {
+                game.tick_mob(slot, game.world.sky_darken());
+                let mob = game.entities.mob(slot);
+                if mob.pos[0] < 0. {
+                    ticks.push(t);
+                    break;
+                }
+            }
+            targeted += usize::from(game.entities.mob(slot).goal_target != 0);
+        }
+        ticks.sort_unstable();
+        let expected = count.parse::<usize>().unwrap();
+        let time = ticks.get(ticks.len() / 2).copied().unwrap_or(0_i32);
+        eprintln!("{line} actual {} {time} targets {targeted}", ticks.len());
+        if ticks.len().abs_diff(expected) > 5
+            || (expected >= 32 && time.abs_diff(median.parse().unwrap()) > 4)
+            || (x > 9. && !ticks.is_empty())
+        {
+            mismatches.push((line, ticks.len(), time));
+        }
+        checked += 1;
+    }
+    game.world.shutdown();
+    assert_eq!(checked, 24);
+    assert!(mismatches.is_empty(), "{mismatches:?}");
+}
+
+#[test]
+fn zombie_variants_cross_the_bank() {
+    let Some(path) = std::env::var_os("GLOWBERRY_VARIANT_GROUPS") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game) = bank_plot();
     let mut rows = 0;
     for line in trace.lines().filter(|line| line.starts_with("shore ")) {
         let name = line.split_whitespace().nth(1).unwrap();
