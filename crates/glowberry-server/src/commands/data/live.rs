@@ -140,6 +140,8 @@ fn a_bad_position_stops_the_edit_before_health_and_tags() {
     let mut replay = flat();
     replay.run("summon pig 2.5 -60 3.5 {Tags:[a],NoAI:1b}");
     let pig = replay.tagged("a");
+    replay.wait(0.25);
+    replay.seen = Some(Vec::new());
     let mut edit = replay.game.entities.snapshot_data(pig).unwrap();
     edit.insert(
         "Pos",
@@ -159,6 +161,18 @@ fn a_bad_position_stops_the_edit_before_health_and_tags() {
     assert_eq!(mob.vel, [0.1, 0.2, 0.3]);
     assert_eq!(mob.air, 5);
     assert_eq!(mob.health, 10.);
+    use glowberry_protocol::packets::play;
+    let motion = glowberry_protocol::encode(&play::SetEntityMotion {
+        entity_id: mob.id,
+        velocity: mob.vel,
+    });
+    replay.receive();
+    let packets = replay.seen.unwrap();
+    assert!(packets.iter().any(|(_, body)| body == &motion));
+    assert!(packets.iter().any(|(_, body)| {
+        body.windows(3)
+            .any(|v| v == [play::ENTITY_AIR_SUPPLY, 1, 5])
+    }));
 }
 
 #[test]
