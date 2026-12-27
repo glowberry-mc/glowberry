@@ -241,7 +241,21 @@ impl Game {
     pub(super) fn finish_combat_tick(&mut self) {
         for i in 0..self.players.len() {
             self.tick_spear(i);
-            self.players[i].sync_vitals();
+            let player = &mut self.players[i];
+            let previous = player.sent_vitals;
+            player.sync_vitals();
+            // Food and saturation are private. Health also drives the body other players see.
+            if previous.is_none_or(|(health, _, _)| health != player.vitals.health) {
+                let id = player.entity_id;
+                let health = player.vitals.health;
+                self.broadcast_player(
+                    id,
+                    encode(&play::SetEntityData {
+                        entity_id: id,
+                        values: &[(play::LIVING_HEALTH, play::EntityData::Float(health))],
+                    }),
+                );
+            }
         }
     }
 

@@ -783,6 +783,7 @@ impl Player {
     /// The entity data an observer needs when this player comes into view.
     fn pairing_data(&self) -> Option<Bytes> {
         let mut values = Vec::from(self.hands_metadata());
+        values.push((play::LIVING_HEALTH, EntityData::Float(self.vitals.health)));
         values.extend(self.shoulder_metadata());
         if self.sleep.bed.is_some() {
             values.push((
