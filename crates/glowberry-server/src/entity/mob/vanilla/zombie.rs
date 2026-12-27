@@ -392,6 +392,13 @@ pub(super) static CAMEL: MobType = MobType {
         ..sounds!("camel_husk")
     },
     food: Some(tags::item::CAMEL_HUSK_FOOD),
+    hostile: Some(Hostile {
+        despawn: Despawn {
+            in_peaceful: false,
+            ..Despawn::MONSTER
+        },
+        ..MOUNT.hostile.unwrap()
+    }),
     riding: &Riding {
         follows_rider: true,
         ..mounts::CAMEL_RIDING
@@ -406,7 +413,7 @@ pub(super) static CAMEL: MobType = MobType {
         cluster_limit: 6,
         alert: true,
         mount: Some(mounts::Kind::Husk),
-        peaceful_egg: true,
+        dark_spawner: true,
         metadata: Some(mounts::metadata),
         loot_table: Some("minecraft:entities/camel_husk"),
         ..MOUNT.hooks

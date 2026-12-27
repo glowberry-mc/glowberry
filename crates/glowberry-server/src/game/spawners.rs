@@ -789,7 +789,8 @@ impl Game {
                 return (self.spawning.random.below(20) == 0 || !self.world.sees_sky(pos))
                     && self.world.block(pos).data().fluid.is_water();
             }
-            None if ty.despawns_on_peaceful() && !ty.hooks().lit_spawner => {}
+            None if ty.hooks().dark_spawner
+                || ty.despawns_on_peaceful() && !ty.hooks().lit_spawner => {}
             _ => return true,
         }
         let shade = current_shade(&self.world);

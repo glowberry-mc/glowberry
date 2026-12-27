@@ -126,9 +126,7 @@ impl RegisteredMob {
     }
 
     pub fn can_hatch(self, difficulty: glowberry_anvil::Difficulty) -> bool {
-        difficulty != glowberry_anvil::Difficulty::Peaceful
-            || !self.despawns_on_peaceful()
-            || self.hooks().peaceful_egg
+        difficulty != glowberry_anvil::Difficulty::Peaceful || !self.despawns_on_peaceful()
     }
 
     pub fn despawns_on_peaceful(self) -> bool {
@@ -838,8 +836,8 @@ pub struct MobHooks {
     /// Never counts as young, whatever its age, so its egg does nothing for
     /// an adult.
     pub no_young: bool,
-    /// The egg can still hatch on Peaceful even if the mob would despawn.
-    pub peaceful_egg: bool,
+    /// Outlasts Peaceful, but a monster spawner still needs the dark for it.
+    pub dark_spawner: bool,
     /// Shows when it goes for somebody, though it isn't hostile.
     pub snarls: bool,
     /// Won't take its food from anyone while this holds.
@@ -1237,7 +1235,7 @@ impl MobHooks {
         grazes: false,
         clutch: None,
         no_young: false,
-        peaceful_egg: false,
+        dark_spawner: false,
         snarls: false,
         refuses_food: None,
         ready_to_breed: None,

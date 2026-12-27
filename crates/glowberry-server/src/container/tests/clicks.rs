@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn grindstone_only_swaps_other_items_across_once_it_is_full() {
+    for (axes, left) in [(1, 12), (2, 0)] {
+        let mut inv = Inventory::new();
+        inv.set_slot(HOTBAR.start, stack("stone", 12));
+        let kind = StationKind::Grindstone;
+        let mut station = Workstation::new(BlockPos::new(0, 80, 0), kind);
+        station.inputs[..axes].fill(stack("iron_axe", 1));
+        let slots = vec![Known::Stack(ItemStack::EMPTY); kind.player_start() + 36];
+        let mut screen = OpenContainer {
+            sync: MenuSync::new(1, slots),
+            carried: ItemStack::EMPTY,
+            kind: ContainerKind::Workstation(Box::new(station)),
+        };
+        let click = make_click(1, 1, ContainerInput::QuickMove, 30, 0);
+        screen.click(&mut inv, &mut TestStore::default(), &click, &mut |_| {});
+        assert_eq!(inv.slot(HOTBAR.start).count(), left);
+    }
+}
+
+#[test]
 fn menu_clicks_match_vanilla() {
     use glowberry_protocol::{Reader, item::StackCodec};
     let Some(path) = std::env::var_os("GLOWBERRY_MENU_CLICKS") else {

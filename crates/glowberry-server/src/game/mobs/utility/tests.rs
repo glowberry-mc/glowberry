@@ -522,6 +522,29 @@ fn egg_use_matches_vanilla() {
 }
 
 #[test]
+fn peaceful_spares_eggs_whose_mobs_would_not_stay() {
+    let (_dir, mut game) = fixture();
+    game.set_game_mode(0, GameMode::Survival);
+    game.world
+        .set_difficulty(glowberry_anvil::Difficulty::Peaceful);
+    let pos = BlockPos::new(8, 80, 8);
+    game.world.set_block(pos, blocks::STONE);
+    for (egg, left) in [("zombie_spawn_egg", 2), ("camel_husk_spawn_egg", 1)] {
+        let egg = probe_item(egg).with_count(2);
+        game.players[0]
+            .inventory
+            .set_slot(crate::inventory::HOTBAR.start, egg);
+        game.use_egg(0, Hand::Main, pos, Some(Direction::Up));
+        for _ in 0..5 {
+            game.tick();
+        }
+        assert_eq!(game.players[0].inventory.main_hand().count(), left);
+        let mobs = game.entities.all_slots().filter(|slot| slot.is_mob());
+        assert_eq!(mobs.count() as i32, 2 - left);
+    }
+}
+
+#[test]
 fn wild_wolves_eat_and_show_hearts_without_breeding() {
     assert_eq!(
         wild_wolves(),
