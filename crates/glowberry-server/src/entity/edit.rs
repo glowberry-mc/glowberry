@@ -306,7 +306,12 @@ impl Entities {
             }
             (StoredEntity::Fireball(old), StoredEntity::Fireball(new)) => {
                 let live = self.fireball_mut(slot);
-                take!(live, old, new; portal_cooldown, owner, pos, velocity, rotation,
+                // A player's pearl holds chunks and is saved and discarded
+                // through its owner, so an edit can't take it away.
+                if !live.player_pearl {
+                    take!(live, old, new; owner);
+                }
+                take!(live, old, new; portal_cooldown, pos, velocity, rotation,
                     left_owner, has_been_shot, no_gravity, on_ground);
                 // The viewer's movement base and the next send are not saved fields.
                 if let (Payload::Guided(current), Payload::Guided(before), Payload::Guided(after)) =

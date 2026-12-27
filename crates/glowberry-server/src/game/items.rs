@@ -455,7 +455,10 @@ pub(super) fn visible(
 ) -> bool {
     let (id, _, pos) = entities.identity(slot);
     let [x, _, z] = pos;
-    if !player.chunks.sent.contains(&ChunkPos::containing(x, z)) || entities.removed(slot) {
+    if player.body_gone()
+        || !player.chunks.sent.contains(&ChunkPos::containing(x, z))
+        || entities.removed(slot)
+    {
         return false;
     }
     // The client resolves a fishing line's owner when it receives the spawn.

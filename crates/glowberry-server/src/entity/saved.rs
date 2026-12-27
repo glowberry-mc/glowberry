@@ -535,6 +535,15 @@ impl Bobber {
 
     pub(super) fn apply_data(&mut self, mut data: Compound) -> Option<()> {
         let base = Base::read(&data)?;
+        // One nobody turned keeps facing the way it flies.
+        if self
+            .extra
+            .as_ref()
+            .is_none_or(|nbt| !nbt.contains("Rotation"))
+            && base.rotation == self.rotation()
+        {
+            data.remove("Rotation");
+        }
         self.pos = base.pos;
         self.velocity = base.velocity;
         self.set_grounded(base.on_ground);

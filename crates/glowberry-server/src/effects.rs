@@ -427,6 +427,20 @@ impl Effects {
         self.trim();
     }
 
+    /// Drops what belongs to the old body when a mob turns into another. Its
+    /// attributes stay behind, so its scale and removed modifiers do too.
+    pub fn leave_body(&mut self) {
+        let Some(active) = self.0.as_mut() else {
+            return;
+        };
+        active.body_scale = 0.;
+        active.removed = None;
+        for effect in &mut active.effects {
+            effect.flags &= !REMOVED;
+        }
+        self.trim();
+    }
+
     pub fn save(&self, nbt: &mut Compound) {
         nbt.remove(KEY);
         nbt.insert("AbsorptionAmount", self.absorption());

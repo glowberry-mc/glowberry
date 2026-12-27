@@ -3,7 +3,7 @@
 //! before a command is through with them.
 
 use super::{replay::Replay, *};
-use crate::entity::saved::TALLEST;
+use crate::entity::{fireball::Fireball, projectile::Thrown, saved::TALLEST};
 
 const FLAT: &str = r#"{"level-type": "minecraft:flat", "generate-structures": "false"}"#;
 
@@ -117,6 +117,78 @@ fn body_lifetime_matches_vanilla() {
         tick += 1;
     }
     assert!(tick > 20);
+}
+
+#[test]
+fn a_converted_mob_leaves_its_size_behind() {
+    let mut replay = open(&[]);
+    replay.run("execute at Alice run summon pig ~ ~ ~ {NoAI:1b,Tags:[\"z\"]}");
+    replay.run("attribute @e[tag=z,limit=1] scale base set 2");
+    replay.run("effect give @e[tag=z] speed 100 0");
+    replay.run("attribute @e[tag=z,limit=1] movement_speed modifier remove effect.speed");
+    let game = &mut replay.game;
+    let slot = game.entities.mob_slots().next().unwrap();
+    assert_eq!(game.entities.mob(slot).effects.body_scale(), 2.);
+    let (.., piglin) = game.convert_mob(slot, "minecraft:zombified_piglin", false);
+    let piglin = game.entities.mob(piglin);
+    assert_eq!(piglin.effects.body_scale(), 1.);
+    let speed = glowberry_data::StaticRegistry::get("minecraft:attribute")
+        .unwrap()
+        .id_of("minecraft:movement_speed")
+        .unwrap();
+    assert_eq!(piglin.effects.modifiers(speed as u16).count(), 1);
+}
+
+#[test]
+fn a_players_pearl_keeps_its_owner() {
+    let mut replay = open(&[]);
+    let owner = replay.game.players[0].uuid.as_u128();
+    let mut pearl = Fireball::new(9, [4.5, -50., 4.5], [0.; 3]);
+    pearl.throw(Thrown::Pearl);
+    pearl.id = 9999;
+    pearl.owner = owner;
+    pearl.player_pearl = true;
+    pearl.no_gravity = true;
+    replay.game.entities.add_fireball(pearl);
+    replay.run("data merge entity @e[type=ender_pearl,limit=1] {Owner:[I;1,2,3,4],Tags:[\"p\"]}");
+    replay.run("data remove entity @e[tag=p,limit=1] Owner");
+    assert_eq!(result(&mut replay, "execute if entity @e[tag=p]"), 1);
+    assert!(
+        replay
+            .game
+            .entities
+            .player_pearls()
+            .all(|p| p.owner == owner)
+    );
+}
+
+#[test]
+fn removing_the_pumpkins_modifier_shows_its_wearer() {
+    let mut replay = open(&[]);
+    replay.run("item replace entity Alice armor.head with carved_pumpkin");
+    replay.tick();
+    assert_eq!(replay.game.players[0].waypoint_range(true), 0.);
+    let id = "waypoint_transmit_range modifier remove waypoint_transmit_range_hide";
+    assert!(succeeds(&mut replay, &format!("attribute Alice {id}")));
+    assert_eq!(replay.game.players[0].waypoint_range(true), 60_000_000.);
+    replay.run("item replace entity Alice armor.head with air");
+    replay.tick();
+    replay.run("item replace entity Alice armor.head with carved_pumpkin");
+    replay.tick();
+    assert_eq!(replay.game.players[0].waypoint_range(true), 0.);
+}
+
+#[test]
+fn nobody_sends_orbs_to_a_body_that_has_gone() {
+    let mut replay = open(&[]);
+    dispatch(&mut replay.game, Sender::Player(0), "kill Bob", 4);
+    for _ in 0..21 {
+        replay.tick();
+    }
+    let at = replay.game.players[1].position;
+    replay.game.spawn_experience(at, 5);
+    assert!(replay.game.entities.orb_slots().next().is_some());
+    assert!(replay.game.players[1].tracking.is_empty());
 }
 
 #[test]
