@@ -154,7 +154,8 @@ fn blocked(world: &impl World, bounds: Bounds, clip: Bounds) -> bool {
     let border = bounds.expanded(1);
     let min = std::array::from_fn::<_, 3, _>(|i| border.min[i].max(clip.min[i]));
     let max = std::array::from_fn::<_, 3, _>(|i| border.max[i].min(clip.max[i]));
-    let [x, y, z] = std::array::from_fn(|i| min[i] + (max[i] - min[i] + 1) / 2);
+    // The biome query rounds half blocks towards zero, even at a chunk edge.
+    let [x, y, z] = std::array::from_fn(|i| min[i].midpoint(max[i]));
     let biome = world.biome(x, y, z);
     if tags::worldgen_biome::MINESHAFT_BLOCKING.contains(biome) {
         return true;
