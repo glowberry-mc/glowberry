@@ -1799,7 +1799,7 @@ public final class ScoreboardProbe {
             return;
         }
         if (mode.equals("ticks")) {
-            trees(source.withPosition(alice.position()), dispatcher, inspector, List.of("tick", "stopwatch", "random", "time", "version"));
+            trees(source.withPosition(alice.position()), dispatcher, inspector, List.of("tick", "stopwatch", "random", "time", "version", "debug", "perf"));
             server.getPlayerList().remove(bob);
             server.getPlayerList().remove(alice);
             return;
