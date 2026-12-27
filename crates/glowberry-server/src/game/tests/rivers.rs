@@ -343,8 +343,7 @@ fn replay(trace: &str) -> (usize, Mismatches) {
                         .iter()
                         .map(|(at, cost)| format!("{},{},{},{cost:?}", at.x, at.y, at.z))
                         .collect();
-                    let known = KNOWN.contains(&(scene, &format!("{name} {x} {y} {z}")));
-                    wrong.check(format!("ways {name}"), ours == ways || known, || {
+                    wrong.check(format!("ways {name}"), ours == ways, || {
                         format!("{scene} {row}\n    {}", ours.join(" "))
                     });
                 }
@@ -376,9 +375,7 @@ fn replay(trace: &str) -> (usize, Mismatches) {
                 let ours = ours.join(";");
                 checked += 1;
                 // Ours has no route where vanilla's ends in the cell it starts in.
-                let agrees = ours == nodes
-                    || ours.is_empty() && !nodes.contains(';')
-                    || KNOWN.contains(&(scene, &format!("{name} {x} {y} {z}")));
+                let agrees = ours == nodes || ours.is_empty() && !nodes.contains(';');
                 wrong.check(format!("route {name}"), agrees, || {
                     format!("{scene} {trip}\n    {nodes}\n    {ours}")
                 });
@@ -483,17 +480,13 @@ const SURFACES: [(&str, Surface, f32); 21] = [
     ("big_mobs_close_to_danger", Surface::NearDanger, 4.0),
 ];
 
-/// The only place in both recordings where ours differs: a blaze that picks the
-/// other of two routes just as good.
-const KNOWN: [(&str, &str); 1] = [("ponds59", "blaze 32.5 104 8.5")];
-
 /// Gone from vanilla's recording before a run ends: a warden with nobody about
 /// digs back down, and a silverfish hides in the stone.
 const LEAVERS: [&str; 2] = ["warden", "silverfish"];
 
-/// Not compared under water: an enderman teleports out between ticks, a witch
-/// drinks a potion, and a bee takes harm a tick later than vanilla's.
-const RESTLESS: [&str; 4] = ["enderman", "witch", "bee", "young_bee"];
+/// Not compared under water: an enderman teleports out between ticks, and a
+/// witch drinks a potion.
+const RESTLESS: [&str; 2] = ["enderman", "witch"];
 
 /// Swimmers and fliers plan and move in ways of their own.
 fn walks(ty: &MobType) -> bool {
