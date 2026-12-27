@@ -1058,22 +1058,17 @@ impl Game {
         use play::Serverbound as Packet;
         match &event {
             Event::Packet {
-                packet: Packet::ChatCommand(_),
+                packet: packet @ (Packet::ChatCommand(_) | Packet::SignedCommand(_)),
                 ..
             } => {
-                // A pending filter must see submissions in wire order.
+                // Signed commands share an acknowledgement and signature
+                // chain with chat. Filtering also needs wire order.
+                let ordered = matches!(packet, Packet::SignedCommand(_));
                 #[cfg(not(target_arch = "wasm32"))]
-                if self.filter.is_some() {
+                let ordered = ordered || self.filter.is_some();
+                if ordered {
                     self.finish_chat();
                 }
-                self.handle(event);
-            }
-            Event::Packet {
-                packet: Packet::SignedCommand(_),
-                ..
-            } => {
-                // Acknowledgements and signatures share the sender's chain.
-                self.finish_chat();
                 self.handle(event);
             }
             Event::Packet {
@@ -3975,6 +3970,41 @@ pub(crate) mod tests {
         assert!(inventory.main_hand().is_empty());
         inventory.select(0);
         assert!(!inventory.main_hand().is_empty());
+    }
+
+    #[test]
+    fn signed_commands_keep_chat_order_and_unsigned_commands_answer_first() {
+        use play::Serverbound::{Chat, ChatCommand, SignedCommand};
+        let (_dir, mut game, mut reader) = joined_game();
+        let message = |text: &str| {
+            Box::new(play::ChatInput {
+                text: text.into(),
+                ..Default::default()
+            })
+        };
+        let reply = "commands.list.players";
+        for (command, labels) in [
+            (ChatCommand("list".into()), [reply, "first", "second"]),
+            (SignedCommand(message("list")), ["first", reply, "second"]),
+        ] {
+            for packet in [Chat(message("first")), command, Chat(message("second"))] {
+                game.receive(Event::Packet {
+                    conn: 1,
+                    packet,
+                    permit: reader.try_admit(64).unwrap(),
+                });
+            }
+            game.finish_input();
+            let observed: Vec<_> = std::iter::from_fn(|| reader.try_recv().ok())
+                .filter_map(|body| {
+                    labels
+                        .iter()
+                        .copied()
+                        .find(|label| body.windows(label.len()).any(|w| w == label.as_bytes()))
+                })
+                .collect();
+            assert_eq!(observed, labels);
+        }
     }
 
     #[test]

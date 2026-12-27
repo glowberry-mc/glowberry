@@ -68,6 +68,11 @@ def plot(connect, sync):
             if label == "attack":
                 sync(c, "kill @e[type=cow]")
 
+    # Finish the initial chunk burst and the change of tick rate before
+    # measuring movement. The first teleport also needs its acknowledgement.
+    sync(c)
+    c.barrier()
+    sync(c)
     check("move", frame("move_player_pos", struct.pack(">dddB", 1.5, -60, .5, 1)),
           "entity @s[x=1.5,y=-60,z=0.5,distance=..0.2]")
     item = "item replace entity Alice hotbar.1 with stone"
@@ -88,10 +93,13 @@ def plot(connect, sync):
     sync(c, "setblock 2 -60 0 air", "kill @e[type=!player]")
     check("attack", None, "entity @e[type=cow,nbt={Health:10.0f}]")
     sync(c)
-    trace["chat"] = observe(message("chat", "first") + message("chat_command", 'tellraw @s "observed"')
-                            + message("chat", "second") + end)
-    while len(trace["chat"]) < 3:
-        trace["chat"].append(chat(c.until("player_chat")))
+    for kind in ("chat_command", "chat_command_signed"):
+        sync(c)
+        messages = observe(message("chat", "first") + message(kind, 'tellraw @s "observed"')
+                           + message("chat", "second") + end)
+        while len(messages) < 3:
+            messages.append(chat(c.until("player_chat")))
+        trace["chat " + kind] = messages
     c.close()
     return trace
 
