@@ -468,7 +468,7 @@ fn composter_only_takes_from_above_and_waits_for_room_below() {
         };
         assert_eq!(bin.get(LEVEL), Some(expected), "tick {tick}");
         assert_eq!(
-            (level.behaviour(bin).comparator_output)(&level, P, bin),
+            (level.behaviour(bin).comparator_output)(&level, P, bin, Direction::North),
             expected
         );
     }

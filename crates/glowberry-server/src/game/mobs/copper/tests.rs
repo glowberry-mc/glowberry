@@ -407,7 +407,12 @@ fn matches_vanilla_copper_golem_trace() {
                 let state = game.world.block(HERE);
                 assert_eq!(state, parse_block(expected), "{line}");
                 let level = blocks!(game);
-                let power = (game.rules.behaviour(state).comparator_output)(&level, HERE, state);
+                let power = (game.rules.behaviour(state).comparator_output)(
+                    &level,
+                    HERE,
+                    state,
+                    Direction::North,
+                );
                 assert_eq!(power.to_string(), signal);
                 let tool = game.players[0].inventory.main_hand();
                 assert_eq!(

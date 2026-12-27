@@ -288,7 +288,7 @@ pub(crate) fn wind_burst(level: &mut BlockWorld<'_>, pos: BlockPos) {
 
 static HEART: Behaviour = Behaviour {
     family: glowberry_block_updates::block::vanilla::Family::Heart,
-    comparator_output: |level, pos, _| {
+    comparator_output: |level, pos, _, _| {
         level
             .world()
             .and_then(|world| world.hearts.iter().find(|heart| heart.pos == pos))

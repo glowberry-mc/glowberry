@@ -132,7 +132,7 @@ impl<W: Host> Behaviour<W> {
     pub const COMMAND: Self = Behaviour {
         neighbour_changed: power_changed,
         scheduled_tick: |level, pos, _| level.effects.push(Effect::Command { pos }),
-        comparator_output: |level, pos, _| {
+        comparator_output: |level, pos, _, _| {
             level
                 .world()
                 .and_then(|world| world.command_switch(pos))

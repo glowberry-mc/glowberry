@@ -231,7 +231,7 @@ fn comparator_input<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: Bl
     let behind = relative(pos, back);
     let source = level.block(behind);
     if source.block().data().has_analog_output() {
-        power = (level.behaviour(source).comparator_output)(level, behind, source);
+        power = (level.behaviour(source).comparator_output)(level, behind, source, back);
     } else if power < 15 && source.data().conducts_redstone() {
         let beyond = relative(behind, back);
         let far = level.block(beyond);
@@ -239,7 +239,7 @@ fn comparator_input<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: Bl
             .block()
             .data()
             .has_analog_output()
-            .then(|| (level.behaviour(far).comparator_output)(level, beyond, far));
+            .then(|| (level.behaviour(far).comparator_output)(level, beyond, far, back));
         // Nothing is less than an empty one.
         power = held.max(level.frame_signal(beyond, back)).unwrap_or(power);
     }

@@ -7,7 +7,7 @@ use crate::{
 use glowberry_anvil::Difficulty;
 use glowberry_data::{
     ItemId, SoundEventId, block,
-    property::{AXIS, Axis},
+    property::{AXIS, Axis, Direction},
 };
 use vanilla::{creaking, phantom};
 
@@ -515,7 +515,12 @@ fn heart_encounters_match_vanilla() {
                 let level = blocks!(game);
                 let state = level.block(HEART);
                 assert_eq!(
-                    (level.behaviour(state).comparator_output)(&level, HEART, state),
+                    (level.behaviour(state).comparator_output)(
+                        &level,
+                        HEART,
+                        state,
+                        Direction::North
+                    ),
                     signal.parse::<u8>().unwrap(),
                     "{line}"
                 );

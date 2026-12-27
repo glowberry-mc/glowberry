@@ -36,6 +36,10 @@ Glass, leaves, a slab and a standing cat leave the signal alone. Placing and
 removing stone leave the previous reading until a slot changes. The wire
 goes dark on tick 9 and lights on tick 17.
 
+The shelf plot puts comparators on all four sides of two shelves, one
+facing north and one facing west with stone between it and each comparator.
+Only the comparator behind each shelf switches on.
+
 ## Sculk sensors
 
 The `sculk_` layouts use `emit x y z event` to send a registry event at

@@ -6,7 +6,12 @@ use glowberry_data::{BlockState, property::Direction};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use crate::block::{Behaviour, BlockWorld};
-pub fn read<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> u8 {
+pub fn read<W: Host>(
+    level: &BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+    _: Direction,
+) -> u8 {
     let number = |name: &str| -> u8 {
         state
             .get_str(name)

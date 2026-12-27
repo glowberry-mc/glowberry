@@ -11,7 +11,7 @@ impl<W: Host> Behaviour<W> {
             block::END_PORTAL_FRAME.with(FACING, context.look_horizontal().opposite())
         },
 
-        comparator_output: |_, _, state| if state.get(EYE) == Some(true) { 15 } else { 0 },
+        comparator_output: |_, _, state, _| if state.get(EYE) == Some(true) { 15 } else { 0 },
         ..Behaviour::DEFAULT
     };
 }

@@ -30,7 +30,7 @@ pub(super) static LECTERN: Behaviour = Behaviour {
         }
         true
     },
-    comparator_output: |level, pos, state| {
+    comparator_output: |level, pos, state, _| {
         if state.get(HAS_BOOK) != Some(true) {
             return 0;
         }

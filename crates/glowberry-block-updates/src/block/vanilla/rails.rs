@@ -307,7 +307,7 @@ impl<W: Host> Behaviour<W> {
                 0
             }
         },
-        comparator_output: |level, pos, state| {
+        comparator_output: |level, pos, state, _| {
             if output(state) > 0 {
                 level.cart_signal(pos).unwrap_or_default()
             } else {
