@@ -81,6 +81,7 @@ mod catalysts;
 mod cauldrons;
 mod chat;
 mod combat;
+pub(crate) use combat::can_block;
 mod command_blocks;
 #[path = "commands/mod.rs"]
 mod commands;

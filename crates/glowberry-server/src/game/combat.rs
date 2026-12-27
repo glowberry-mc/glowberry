@@ -5,7 +5,7 @@ mod spear;
 #[cfg(test)]
 mod tests;
 
-pub(super) use blocking::can_block;
+pub(crate) use blocking::can_block;
 
 use glowberry_data::{
     Aabb, SoundEventId, StaticRegistry,

@@ -42,7 +42,7 @@ use glowberry_data::{
 
 use glowberry_protocol::{
     item::ItemStack,
-    packets::block::{BlockHit, BlockPos},
+    packets::block::{BlockHit, BlockPos, Hand},
 };
 
 use super::{
@@ -149,13 +149,14 @@ pub(super) fn use_tool(
     level: &mut BlockWorld<'_>,
     actor: &Actor<'_>,
     item: &ItemStack,
+    hand: Hand,
     hit: BlockHit,
     state: BlockState,
 ) -> Option<UseResult> {
     if item.item().name() == "minecraft:bone_meal" {
         return plants::underwater(level, hit, state);
     }
-    interactions::tool(level, actor, item, hit, state)
+    interactions::tool(level, actor, item, hand, hit, state)
         .or_else(|| portal::ignite(level, actor, item, hit))
 }
 

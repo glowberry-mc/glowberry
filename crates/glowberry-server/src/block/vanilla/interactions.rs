@@ -290,6 +290,7 @@ pub(super) fn tool(
     level: &mut BlockWorld<'_>,
     actor: &Actor<'_>,
     item: &ItemStack,
+    hand: Hand,
     hit: BlockHit,
     state: BlockState,
 ) -> Option<UseResult> {
@@ -311,6 +312,10 @@ pub(super) fn tool(
         }
     }
     if let Some((id, honeycomb)) = transformer(item)
+        && (honeycomb
+            || hand == Hand::Off
+            || actor.sneaking
+            || !crate::game::can_block(actor.off_hand))
         && let Some(result) = transform_block(level, Some(actor), item, hit, state, id, honeycomb)
     {
         return Some(result);
