@@ -98,7 +98,11 @@ impl Game {
         entity.age = age;
         entity.pickup_delay = pickup_delay;
         entity.thrower = thrower;
-        self.entities.add_item(entity);
+        let slot = self.entities.add_item(entity);
+        // An immediate pickup can remove the item before the next tracking pass.
+        if pickup_delay == 0 {
+            self.pair_visible(slot, id, self.shared.config.entity_broadcast_range.get());
+        }
     }
 
     /// A player lets go of a stack: thrown ahead from their eyes, or, when
@@ -258,41 +262,7 @@ impl Game {
                 continue;
             }
             let (id, _, _) = self.entities.identity(slot);
-            let mut pairing_packets = None;
-            let kinds = [self.item_entity_type, self.orb_entity_type];
-            let entities = &self.entities;
-            let mut has_viewers = false;
-            for player in &mut self.players {
-                if player.tracking.contains(&id) {
-                    has_viewers = true;
-                } else if visible(entities, slot, player, percentage)
-                    && player.out.can_send_bulk()
-                    && !player.body_gone()
-                {
-                    has_viewers = true;
-                    player.tracking.insert(id);
-                    if slot.is_mob() && entities.mob(slot).ty.hooks.boss_bar.is_some() {
-                        player.bossbars.push((id, entities.mob(slot).uuid));
-                    }
-                    let packets = pairing_packets
-                        .get_or_insert_with(|| super::edits::introduce(entities, slot, kinds));
-                    for packet in packets {
-                        player.send_bytes(packet.clone());
-                    }
-                    if player.camera == Some(id) {
-                        player.send(&play::SetCamera(id));
-                    }
-                    if slot.pool() == crate::entity::CARTS
-                        && self.commands.permission(&self.shared, player.uuid) >= 2
-                        && let Some(orders) = super::carts::orders(entities.cart(slot))
-                    {
-                        player.send_bytes(orders);
-                    }
-                    if crate::entity::riding::Vehicle::of(slot).is_some() {
-                        super::leads::pair_links(entities, player, id);
-                    }
-                }
-            }
+            let has_viewers = self.pair_visible(slot, id, percentage);
             match slot.pool() {
                 ITEMS => {
                     for body in changes(self.entities.item_mut(slot)) {
@@ -323,6 +293,45 @@ impl Game {
                 _ => self.sync_mob(slot, has_viewers),
             }
         }
+    }
+
+    fn pair_visible(&mut self, slot: Slot, id: i32, percentage: u16) -> bool {
+        let mut pairing_packets = None;
+        let kinds = [self.item_entity_type, self.orb_entity_type];
+        let entities = &self.entities;
+        let mut has_viewers = false;
+        for player in &mut self.players {
+            if player.tracking.contains(&id) {
+                has_viewers = true;
+            } else if visible(entities, slot, player, percentage)
+                && player.out.can_send_bulk()
+                && !player.body_gone()
+            {
+                has_viewers = true;
+                player.tracking.insert(id);
+                if slot.is_mob() && entities.mob(slot).ty.hooks.boss_bar.is_some() {
+                    player.bossbars.push((id, entities.mob(slot).uuid));
+                }
+                let packets = pairing_packets
+                    .get_or_insert_with(|| super::edits::introduce(entities, slot, kinds));
+                for packet in packets {
+                    player.send_bytes(packet.clone());
+                }
+                if player.camera == Some(id) {
+                    player.send(&play::SetCamera(id));
+                }
+                if slot.pool() == crate::entity::CARTS
+                    && self.commands.permission(&self.shared, player.uuid) >= 2
+                    && let Some(orders) = super::carts::orders(entities.cart(slot))
+                {
+                    player.send_bytes(orders);
+                }
+                if crate::entity::riding::Vehicle::of(slot).is_some() {
+                    super::leads::pair_links(entities, player, id);
+                }
+            }
+        }
+        has_viewers
     }
 
     pub(super) fn broadcast_entity(&self, id: i32, body: Bytes) {
