@@ -137,6 +137,39 @@ fn raid(game: &mut Game) -> Option<u32> {
 }
 
 #[test]
+fn a_zombie_hops_every_other_tick_until_the_nest_breaks() {
+    let (_dir, mut game) = arena();
+    game.world.set_day_time(18000);
+    game.world.rng = Rng::seeded(42);
+    // Ordinary footsteps can break the egg before the first hop.
+    for _ in 0..12 {
+        game.entities.remove_where(|_, _| true);
+        game.world.set_block(NEST, TURTLE_EGG);
+        let slot = game
+            .summon("minecraft:zombie", [14.5, 80., 8.5], Compound::new())
+            .unwrap();
+        let mut hops = 0;
+        for _ in 0..600 {
+            game.tick_entities();
+            let height = game.entities.mob(slot).pos[1];
+            if height > 80.7 || hops > 0 {
+                let expected = if hops % 2 == 0 { 80.7375 } else { 80.4375 };
+                assert!((height - expected).abs() < 1e-6, "{hops}: {height}");
+                hops += 1;
+            }
+            if game.world.block(NEST) != TURTLE_EGG {
+                break;
+            }
+        }
+        if hops != 0 {
+            assert_eq!(hops, 61);
+            return;
+        }
+    }
+    panic!("no zombie stamped on the nest");
+}
+
+#[test]
 fn a_raid_ends_with_its_mind_or_the_griefing_rule() {
     let (_dir, mut game) = arena();
     game.world.set_day_time(18000);
