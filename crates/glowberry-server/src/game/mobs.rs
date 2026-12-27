@@ -411,7 +411,9 @@ impl Game {
         self.tick_shoulders();
         self.world.raids.has_hero = false;
         for player in &mut self.players {
-            self.world.raids.has_hero |= player.effects.level("minecraft:hero_of_the_village") != 0;
+            self.world.raids.has_hero |= player.game_mode != GameMode::Spectator
+                && !player.vitals.is_dead()
+                && player.effects.level("minecraft:hero_of_the_village") != 0;
             player.update_attack_item(self.ticks);
         }
         let shade = self.mob_shade();

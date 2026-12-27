@@ -1,13 +1,17 @@
 use super::*;
 use crate::{
     entity::{item::BLOCK_DROP_DELAY, mob::block_at},
-    game::{mobs::distance_squared, ray::Ray, tables::Stage, villagers::breeding::eye},
+    game::{
+        mobs::{distance_squared, hostile::visible_range},
+        ray::Ray,
+        tables::Stage,
+        villagers::breeding::eye,
+    },
     world::raids::block_distance,
 };
 
 impl Game {
-    /// The first two type-owned bytes count down while a Hero is visible.
-    /// The third counts the ticks spent approaching that player.
+    /// An interrupted approach starts afresh, but keeps the wait already served.
     pub(super) fn gift_goal(&mut self, slot: Slot) -> Option<Target> {
         let mob = self.entities.mob(slot);
         let eyes = eye(mob);
@@ -22,29 +26,31 @@ impl Game {
             .filter_map(|p| {
                 let distance = distance_squared(p.position, mob.pos);
                 (distance < 16. * 16.
+                    && distance <= visible_range(p, 16., None).max(2.).powi(2)
                     && !Ray::between(eyes, p.actor().eye_position()).hits_collision(&self.world))
                 .then_some((distance, p.position))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
         let mob = self.entities.mob_mut(slot);
+        let from = block_at(mob.pos);
+        let brain = &mut mob.villager_mut()?.brain;
         let Some((distance, to)) = hero else {
-            mob.state[2] = 0;
+            brain.gift_approach = 0;
             return None;
         };
-        let delay = u16::from_ne_bytes([mob.state[0], mob.state[1]]);
+        let delay = brain.gift_delay;
         if delay != 1 {
             // The player sensor has a random phase in its 20 tick period.
-            let left = if delay == 0 {
+            brain.gift_delay = if delay == 0 {
                 600 + self.rng.below(20) as u16
             } else {
                 delay - 1
             };
-            mob.state[..2].copy_from_slice(&left.to_ne_bytes());
             return None;
         }
-        mob.state[2] += 1;
-        let near = block_distance(block_at(mob.pos), block_at(to)) < 25;
-        if mob.state[2] <= 21 || !near && mob.state[2] < 100 {
+        brain.gift_approach += 1;
+        let near = block_distance(from, block_at(to)) < 25;
+        if brain.gift_approach <= 21 || !near && brain.gift_approach < 100 {
             return Some(Target {
                 feet: to,
                 eyes: None,
@@ -58,9 +64,8 @@ impl Game {
                 }),
             });
         }
-        let delay = 600 + self.rng.below(6001) as u16;
-        mob.state[..2].copy_from_slice(&delay.to_ne_bytes());
-        mob.state[2] = 0;
+        brain.gift_delay = 600 + self.rng.below(6001) as u16;
+        brain.gift_approach = 0;
         if !near {
             return None;
         }

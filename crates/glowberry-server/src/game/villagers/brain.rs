@@ -404,31 +404,40 @@ impl Game {
     }
 
     fn places_near(&self, origin: BlockPos, kind: Kind) -> Vec<(i64, BlockPos)> {
-        let mut found: Vec<(i64, BlockPos)> = Vec::new();
-        let y_range = origin.y - SCAN_RANGE..=origin.y + SCAN_RANGE;
-        for cx in (origin.x - SCAN_RANGE) >> 4..=(origin.x + SCAN_RANGE) >> 4 {
-            for cz in (origin.z - SCAN_RANGE) >> 4..=(origin.z + SCAN_RANGE) >> 4 {
+        let mut found = Vec::new();
+        self.visit_places(origin, origin, SCAN_RANGE, kind, |pos| {
+            let distance = crate::world::raids::block_distance(pos, origin);
+            if distance <= i64::from(SCAN_RANGE * SCAN_RANGE) {
+                found.push((distance, pos));
+            }
+        });
+        found.sort_by_key(|&(distance, _)| distance);
+        found
+    }
+
+    /// Visit each loaded section once, including when the listeners of
+    /// a single bell have overlapping search areas.
+    fn visit_places(
+        &self,
+        low: BlockPos,
+        high: BlockPos,
+        range: i32,
+        kind: Kind,
+        mut visit: impl FnMut(BlockPos),
+    ) {
+        let y_range = low.y - range..=high.y + range;
+        for cx in (low.x - range) >> 4..=(high.x + range) >> 4 {
+            for cz in (low.z - range) >> 4..=(high.z + range) >> 4 {
                 let Some(chunk) = self.world.loaded(ChunkPos { x: cx, z: cz }) else {
                     continue;
                 };
                 chunk.find_blocks(
                     y_range.clone(),
                     |state| kind.matches(state),
-                    |x, y, z| {
-                        let pos = BlockPos::new(cx * 16 + x as i32, y, cz * 16 + z as i32);
-                        let distance = [pos.x - origin.x, pos.y - origin.y, pos.z - origin.z]
-                            .map(|d| i64::from(d) * i64::from(d))
-                            .iter()
-                            .sum::<i64>();
-                        if distance <= i64::from(SCAN_RANGE * SCAN_RANGE) {
-                            found.push((distance, pos));
-                        }
-                    },
+                    |x, y, z| visit(BlockPos::new(cx * 16 + x as i32, y, cz * 16 + z as i32)),
                 );
             }
         }
-        found.sort_by_key(|&(distance, _)| distance);
-        found
     }
 
     pub(super) fn bed_for_child(&mut self, slot: Slot) -> Option<Place> {

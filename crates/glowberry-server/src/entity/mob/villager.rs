@@ -70,6 +70,9 @@ pub struct Villager {
 pub struct Brain {
     /// Only a villager that claimed the bed this session gets up when displaced.
     pub went_to_bed: bool,
+    /// Only counts visible Hero ticks. Loading or curing starts a fresh wait.
+    pub gift_delay: u16,
+    pub gift_approach: u8,
     /// The game time it next looks for a bed, job site or bell.
     pub next_search: i64,
     /// The game time it next tries working at its job site.
@@ -109,12 +112,12 @@ pub enum Errand {
         until: i64,
     },
     Alarm {
-        bed: Option<BlockPos>,
+        bed: Option<Place>,
         left: u16,
     },
     Warn,
     Shelter {
-        bed: Option<BlockPos>,
+        bed: Option<Place>,
     },
 }
 
