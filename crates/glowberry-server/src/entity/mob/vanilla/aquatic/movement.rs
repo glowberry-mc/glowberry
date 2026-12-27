@@ -17,6 +17,8 @@ pub(in crate::entity::mob::vanilla) struct Water {
     pub settles: bool,
     /// Heads for the first open point it draws, not the nearest of ten.
     pub first: bool,
+    /// Try a second set of destinations when every sample fell outside the pool.
+    pub retry_dry: bool,
 }
 
 /// What the amphibious make of dry land. Water is ground to them, so a route
@@ -39,6 +41,7 @@ impl Water {
         reach: [10, 5],
         settles: false,
         first: false,
+        retry_dry: false,
     };
     /// Wide, steep legs through open water.
     pub const SEA: Self = Self {
@@ -309,7 +312,10 @@ impl Navigation for Water {
             points.extend(nearby_bank(view, at));
             return points;
         }
-        for _ in 0..10 {
+        for attempt in 0..20 {
+            if attempt == 10 && (!self.retry_dry || !points.is_empty()) {
+                break;
+            }
             let pos = BlockPos::new(
                 at.x + rng.between(-far, far) as i32,
                 at.y + rng.between(-deep, deep) as i32,

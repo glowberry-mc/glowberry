@@ -5,6 +5,10 @@ mod bucket;
 pub use bucket::{Contents, catch, release};
 mod movement;
 pub(super) const WATER: movement::Water = movement::Water::FISH;
+pub(super) const GUARDIAN: movement::Water = movement::Water {
+    retry_dry: true,
+    ..WATER
+};
 pub(super) const AMPHIBIOUS: movement::Water = movement::Water::AXOLOTL;
 pub(super) const UNDEAD: movement::Water = movement::Water::DROWNED;
 pub(super) const ON_SHORE: movement::Water = movement::Water::SHORE;
@@ -479,6 +483,12 @@ pub const fn definition(
         hooks: MobHooks {
             comfort: Some(Comfort::Anywhere),
             swimmer: Some(kind),
+            // Idle shoals cover about three blocks in the 100 tick pool plots.
+            stroll_speed: if kind.school.is_some() {
+                Some(0.9)
+            } else {
+                None
+            },
             no_young: larva,
             holds_station: true,
             cluster_limit: kind.cluster,
