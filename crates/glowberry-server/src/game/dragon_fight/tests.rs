@@ -67,7 +67,7 @@ pub(in crate::game) fn arrive(game: &mut Game) -> Slot {
 }
 
 /// What a client hears of the fight, as the probe writes it.
-fn heard(packets: &mut OutboundReceiver) -> Vec<String> {
+pub(in crate::game) fn heard(packets: &mut OutboundReceiver) -> Vec<String> {
     let mut lines = Vec::new();
     while let Ok(body) = packets.try_recv() {
         let mut reader = Reader::new(&body);

@@ -513,8 +513,59 @@ fn thing(game: &mut Game, kind: &str, pos: [f64; 3]) -> Slot {
         .unwrap()
 }
 
-/// A dragon's fireball bursts on what other fireballs fly through or knock
-/// down, and does it no harm. The heights are the recording's.
+fn impacts() -> Option<String> {
+    let path = std::env::var_os("GLOWBERRY_IMPACT_TRACE")?;
+    Some(std::fs::read_to_string(path).unwrap())
+}
+
+#[test]
+fn solid_impacts_match_vanilla() {
+    use crate::game::dragon_fight::tests::{heard, stand};
+
+    let Some(text) = impacts() else { return };
+    let dir = test_world();
+    let (mut game, mut packets) = visit(&dir, 2);
+    let dragon = arrive(&mut game);
+    discard(&mut game, &[dragon]);
+    stand(&mut game, [16.5, 180., 0.5]);
+    let owner = thing(&mut game, "pig", [12.5, 180., 0.5]);
+    let (id, uuid, _) = game.entities.identity(owner);
+    let mut checked = 0;
+    for line in text.lines().filter(|line| line.starts_with("impact ")) {
+        let row: Vec<_> = line.split_whitespace().collect();
+        let blast = match row[1] {
+            "small_fireball" => None,
+            "fireball" => Some(Blast::Fireball(1)),
+            "wither_skull" => Some(Blast::Skull { blue: false }),
+            _ => panic!("{line}"),
+        };
+        let target = thing(&mut game, row[2], [0.5, 180., 0.5]);
+        let target_id = game.entities.identity(target).0;
+        let ball = game.launch_fireball((id, uuid), [0.5, 183., 0.5], [0., -1., 0.], blast);
+        game.entities.fireball_mut(ball).velocity = [0., -4., 0.];
+        let shot_id = game.entities.identity(ball).0;
+        heard(&mut packets);
+        step(&mut game);
+        let gone = |id| {
+            game.entities
+                .by_id(id)
+                .is_none_or(|s| game.entities.removed(s))
+        };
+        assert_eq!(gone(shot_id).to_string(), row[3], "{line}");
+        assert_eq!(gone(target_id).to_string(), row[5], "{line}");
+        let events = heard(&mut packets);
+        let blasts = events.iter().filter(|event| event.starts_with("blast "));
+        assert_eq!(blasts.count().to_string(), row[7], "{line}");
+        if let Some(slot) = game.entities.by_id(target_id) {
+            discard(&mut game, &[slot]);
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 18);
+    game.shutdown();
+}
+
+/// A dragon's fireball bursts on solid objects and does no harm.
 #[test]
 fn a_ball_bursts_on_things_and_spares_them() {
     let dir = test_world();

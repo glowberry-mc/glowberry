@@ -110,6 +110,7 @@ add container-drops "$explosion \$D containers" 'GLOWBERRY_CONTAINER_DROPS=$D/co
 add respawn-blasts "$explosion \$D" 'GLOWBERRY_BLAST_TRACE=$D/respawn-blasts.txt' respawn_blasts_match_vanilla
 add end-fight "$explosion \$D end active" 'GLOWBERRY_END_PROBE=$D' 'crystal_matches_vanilla a_found_exit_saves_as_in_vanilla'
 add shulkers 'tools/mob-probe/run.sh $D shulkers' 'GLOWBERRY_SHULKER_TRACE=$D/mobs.txt' 'vanilla_lid_and_flight vanilla_shulker_tracking vanilla_shulker_copies dragon_breath_reach_matches_vanilla'
+add dragon-impacts 'tools/run-java.sh tools/dragon-probe/DragonProbe.java $D impacts' 'GLOWBERRY_IMPACT_TRACE=$D/impacts.txt' 'solid_impacts_match_vanilla a_death_ends_wherever_it_starts'
 add dragon-flight 'tools/dragon-probe/run.sh $D flight' 'GLOWBERRY_DRAGON_TRACE=$D' vanilla::dragon
 add dragon-fight 'tools/dragon-probe/run.sh $D fight' 'GLOWBERRY_FIGHT_TRACE=$D' \
     'game::dragon_fight mobs::dragon crystals_go_where portals::gateways'
