@@ -603,6 +603,8 @@ pub struct World {
     light: Relighter,
     /// Requested but still waiting on IO, generation or lighting.
     loading: HashSet<ChunkPos>,
+    /// Edges that left the world while an adjacent load was in flight.
+    departing: HashMap<ChunkPos, Vec<population::DepartedFace>>,
     /// Chunks that have come back from the IO thread, ever.
     arrived: u64,
     /// Bumped on any block edit or chunk load/unload, used by stuck arrows.
@@ -1109,6 +1111,7 @@ impl World {
             ),
             light: Relighter::new(dimension.height()),
             loading: HashSet::new(),
+            departing: HashMap::new(),
             arrived: 0,
             block_revision: 0,
             path_changes: Default::default(),
@@ -1596,6 +1599,11 @@ impl World {
                         entities,
                         arrival,
                     } => {
+                        if let Some(faces) = self.departing.remove(&pos)
+                            && arrival == Arrival::Decorated
+                        {
+                            chunk.apply_departed_faces(pos, &faces);
+                        }
                         if arrival != Arrival::Saved || !matches!(entities, Ok(None)) {
                             entity_chunks.push((pos, entities, arrival));
                         }
@@ -1699,6 +1707,7 @@ impl World {
                         pos
                     }
                     io::Loaded::Failed(pos) => {
+                        self.departing.remove(&pos);
                         let empty = Chunk::empty_in(self.height);
                         // Shown empty, so no portal in it can be a way out.
                         self.portals.chunk_loaded(pos, &empty);
@@ -1707,6 +1716,7 @@ impl World {
                         pos
                     }
                     io::Loaded::Cancelled(pos) => {
+                        self.departing.remove(&pos);
                         self.loading.remove(&pos);
                         continue;
                     }
@@ -1736,6 +1746,9 @@ impl World {
                 if count == LIGHT_BATCH_SIZE {
                     break;
                 }
+            }
+            if self.departing.is_empty() && self.departing.capacity() != 0 {
+                self.departing = HashMap::new();
             }
             for &(pos, _, arrival) in &entity_chunks {
                 if arrival == Arrival::Decorated {
@@ -2040,21 +2053,6 @@ impl World {
 
     pub fn is_loading(&self, pos: ChunkPos) -> bool {
         self.loading.contains(&pos)
-    }
-
-    /// A worker can already have skipped a live neighbour's saved light and
-    /// support. Keep that neighbour until the game takes the reply.
-    pub(crate) fn needed_for_promotion(&self, pos: ChunkPos) -> bool {
-        self.staged.is_some()
-            && !self.loading.is_empty()
-            && [(0, -1), (0, 1), (-1, 0), (1, 0)]
-                .into_iter()
-                .any(|(dx, dz)| {
-                    self.is_loading(ChunkPos {
-                        x: pos.x + dx,
-                        z: pos.z + dz,
-                    })
-                })
     }
 
     pub fn has_entity_chunk(&self, pos: ChunkPos) -> bool {
@@ -3085,16 +3083,13 @@ impl World {
     /// Unloads every chunk `keep` says no one needs, saving those that
     /// changed.
     pub fn unload_unless(&mut self, mut keep: impl FnMut(ChunkPos) -> bool) {
-        let unload: Vec<_> = self
-            .chunks
-            .keys()
-            .filter(|&p| !keep(p) && !self.needed_for_promotion(p))
-            .collect();
+        let unload: Vec<_> = self.chunks.keys().filter(|&p| !keep(p)).collect();
         for &pos in &unload {
             self.ticking.remove(&pos);
             self.step_triggers.unload(pos);
             self.listeners.unload(pos);
             self.catalysts.unload(pos);
+            self.keep_departing_faces(pos);
             self.chunks.unload(pos, self.time);
             self.block_revision = self.block_revision.wrapping_add(1);
             let change = crate::entity::physics::TerrainChange::Chunk(pos);

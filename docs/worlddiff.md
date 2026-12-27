@@ -341,8 +341,9 @@ the origin and saving after row 0 used to cause 38 extra border reads
 Settling light and checking growth directly against loaded
 cardinal neighbours left ten reads, all for light from diagonals
 in row 0 reaching shaded corners in row 1 through a neighbour still
-in generation. A loaded cardinal neighbour stays until the game takes
-the reply, so it can supply both light and support.
+in generation. If a cardinal neighbour unloads before the game takes
+the reply, it leaves a support mask and the light on its faces for
+that reply. Its blocks and entities stop ticking on the usual turn.
 
 A load request carries the current light of unsaved diagonals that can
 reach the centre through an unfinished side. This replaces older cached
