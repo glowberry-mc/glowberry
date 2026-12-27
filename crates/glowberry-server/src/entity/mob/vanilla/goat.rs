@@ -261,6 +261,17 @@ fn read(mob: &mut Mob, key: &str, tag: &Tag) -> bool {
         "HasLeftHorn" => LEFT,
         "HasRightHorn" => RIGHT,
         "Brain" => return read_memories(mob, tag),
+        "attributes" => {
+            if tag.as_list().is_some_and(|entries| {
+                entries.iter().filter_map(Tag::as_compound).any(|entry| {
+                    entry.str("id") == Some("minecraft:attack_damage")
+                        && entry.double("base") == Some(2.)
+                })
+            }) {
+                mob.variant |= GROWN;
+            }
+            return true;
+        }
         _ => return false,
     };
     let Some(on) = tag.as_bool() else {
