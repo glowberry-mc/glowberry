@@ -943,7 +943,10 @@ impl Game {
         }
     }
 
-    pub(super) fn sync_player_use(&self, index: usize) {
+    pub(super) fn sync_player_use(&mut self, index: usize) {
+        if let Some(stream) = &mut self.players[index].stream {
+            stream.metadata_changed();
+        }
         let player = &self.players[index];
         self.broadcast_player(
             player.entity_id,

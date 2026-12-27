@@ -2351,17 +2351,30 @@ fn peers_see_head_turns_and_the_aim_of_a_raised_shield() {
             },
         )
     };
+    game.players[0].age = 1;
     look(&mut game, -10., 20.);
+    assert!(turns(&mut game).is_empty());
+    game.players[0].age = 2;
+    look(&mut game, -20., 20.);
     assert_eq!(
         turns(&mut game),
         [
-            (MOVE_ENTITY_ROT, vec![1, 248, 14]),
+            (MOVE_ENTITY_ROT, vec![1, 241, 14]),
             (ROTATE_HEAD, vec![248])
         ]
     );
-    look(&mut game, -10., 30.);
-    assert_eq!(turns(&mut game), [(MOVE_ENTITY_ROT, vec![1, 248, 21])]);
-    look(&mut game, -10.01, 30.);
+    game.players[0].age = 3;
+    look(&mut game, -20., 30.);
+    assert!(turns(&mut game).is_empty());
+    game.players[0].age = 4;
+    assert_eq!(
+        turns(&mut game),
+        [
+            (MOVE_ENTITY_ROT, vec![1, 241, 21]),
+            (ROTATE_HEAD, vec![241])
+        ]
+    );
+    look(&mut game, -20.01, 30.);
     assert!(turns(&mut game).is_empty());
 
     game.players[0]
@@ -2376,78 +2389,130 @@ fn peers_see_head_turns_and_the_aim_of_a_raised_shield() {
             pitch: 0.,
         }),
     );
-    assert_eq!(
-        turns(&mut game),
-        [(MOVE_ENTITY_ROT, vec![1, 42, 0]), (ROTATE_HEAD, vec![42])]
-    );
+    assert_eq!(turns(&mut game), [(MOVE_ENTITY_ROT, vec![1, 42, 0])]);
+    game.players[0].age = 6;
+    assert_eq!(turns(&mut game), [(ROTATE_HEAD, vec![42])]);
     game.shutdown();
 }
 
 #[test]
-fn peers_skip_only_repeated_grounded_positions() {
-    use glowberry_data::packets::play::clientbound::ENTITY_POSITION_SYNC;
-    use glowberry_protocol::{Reader, encode};
+fn peers_skip_repeated_positions_but_see_launches_and_landings() {
+    use glowberry_data::packets::play::clientbound::{
+        ADD_ENTITY, ENTITY_POSITION_SYNC, MOVE_ENTITY_POS, SET_ENTITY_MOTION,
+    };
+    use glowberry_protocol::Reader;
 
     let (_dir, mut game) = fixture();
     game.world.set_block(FLOOR, blocks::STONE);
     game.players[0].on_ground = true;
     let mut observer = join_probe(&mut game, [5., 100., 5.]);
     game.players[1].chunks.sent.insert(ChunkPos { x: 0, z: 0 });
-    let mut check = |game: &mut Game, sent: bool| {
-        game.tick();
-        let p = &game.players[0];
-        let expected = encode(&play::EntityPositionSync {
-            entity_id: p.entity_id,
-            path: play::PositionPath::Linear(p.position),
-            yaw: p.yaw,
-            pitch: p.pitch,
-            head_yaw: p.yaw,
-            on_ground: p.on_ground,
-        });
-        let mut updates = std::iter::from_fn(|| observer.try_recv().ok()).filter(|packet| {
-            let mut reader = Reader::new(packet);
-            reader.varint().ok() == Some(ENTITY_POSITION_SYNC)
-                && reader.varint().ok() == Some(p.entity_id)
-        });
-        assert_eq!(updates.next(), sent.then_some(expected));
-        assert!(updates.next().is_none());
-    };
-
-    report(&mut game, 100., 8.5, true);
-    check(&mut game, true);
-    report(&mut game, 100., 8.5, true);
-    check(&mut game, false);
-    game.ticks += 398;
-    report(&mut game, 100., 8.5, true);
-    check(&mut game, true);
-
-    // A use-item packet can turn the head after the position report.
-    report(&mut game, 100., 8.5, true);
-    game.players[0].yaw = 32.;
-    check(&mut game, true);
-    report(&mut game, 100., 8.5, true);
-    check(&mut game, false);
-    let mut newcomer = join_probe(&mut game, [3., 100., 3.]);
-    game.players[2].chunks.sent.insert(ChunkPos { x: 0, z: 0 });
-    report(&mut game, 100., 8.5, true);
-    // Pairing gives the newcomer the position. The observer already has it.
-    check(&mut game, false);
     let id = game.players[0].entity_id;
-    let corrections = std::iter::from_fn(|| newcomer.try_recv().ok()).filter(|packet| {
-        let mut r = Reader::new(packet);
-        r.varint().ok() == Some(ENTITY_POSITION_SYNC) && r.varint().ok() == Some(id)
-    });
-    assert_eq!(corrections.count(), 1);
-
+    let mut check = |game: &mut Game, age, expected: &[i32]| {
+        game.players[0].age = age;
+        game.sync_peers();
+        let updates = std::iter::from_fn(|| observer.try_recv().ok())
+            .filter_map(|packet| {
+                let mut r = Reader::new(&packet);
+                let kind = r.varint().unwrap();
+                if !matches!(
+                    kind,
+                    ADD_ENTITY | MOVE_ENTITY_POS | ENTITY_POSITION_SYNC | SET_ENTITY_MOTION
+                ) || r.varint().unwrap() != id
+                {
+                    return None;
+                }
+                if kind == ENTITY_POSITION_SYNC {
+                    assert_eq!(r.varint().unwrap(), 1);
+                    assert_eq!(r.varint().unwrap(), 1);
+                    assert_eq!(
+                        std::array::from_fn(|_| r.f64().unwrap()),
+                        game.players[0].position
+                    );
+                    assert_eq!(r.varint().unwrap(), 1);
+                    assert_eq!(r.bool().unwrap(), !game.players[0].on_ground);
+                    assert_eq!(packet.last(), Some(&u8::from(game.players[0].on_ground)));
+                }
+                Some(kind)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(updates, expected);
+    };
+    check(&mut game, 0, &[ADD_ENTITY]);
+    for age in 1..=60 {
+        report(&mut game, 100., 8.5, true);
+        check(&mut game, age, &[]);
+    }
+    report(&mut game, 100.42, 8.5, false);
+    check(&mut game, 61, &[SET_ENTITY_MOTION, ENTITY_POSITION_SYNC]);
+    report(&mut game, 100., 8.5, true);
+    check(&mut game, 62, &[ENTITY_POSITION_SYNC]);
+    report(&mut game, 100., 8.75, true);
+    report(&mut game, 100., 8.75, true);
+    check(&mut game, 63, &[]);
+    check(&mut game, 64, &[MOVE_ENTITY_POS]);
     game.players[0].set_motion([0.1, 0., 0.]);
-    report(&mut game, 100., 8.5, true);
-    check(&mut game, true);
-    report(&mut game, 100., 8.5, false);
-    check(&mut game, true);
-    report(&mut game, 100., 8.5, true);
-    check(&mut game, true);
-    report(&mut game, 100., 8.75, true);
-    report(&mut game, 100., 8.75, true);
-    check(&mut game, true);
+    check(&mut game, 65, &[SET_ENTITY_MOTION]);
+    game.shutdown();
+}
+
+#[test]
+fn player_motion_matches_vanilla() {
+    use glowberry_data::packets::play::clientbound as ids;
+    use glowberry_protocol::Reader;
+
+    let Some(trace) = std::env::var_os("GLOWBERRY_PLAYER_MOTION_TRACE") else {
+        return;
+    };
+    type Tick = ([f64; 3], [f32; 2], bool, Vec<(i32, Vec<u8>)>);
+    let rows: Vec<Tick> = serde_json::from_slice(&std::fs::read(trace).unwrap()).unwrap();
+    let (_dir, mut game) = fixture();
+    let mut observer = join_probe(&mut game, [3., -60., 3.]);
+    game.players[1].chunks.sent.insert(ChunkPos { x: 0, z: 0 });
+    let player = &mut game.players[0];
+    player.position = [0.5, -60., 0.5];
+    player.on_ground = true;
+    let id = player.entity_id;
+    for x in 0..=10 {
+        game.world
+            .set_block(BlockPos::new(x, -61, 0), blocks::STONE);
+    }
+    game.sync_peers();
+    while observer.try_recv().is_ok() {}
+    for (i, (position, rotation, on_ground, expected)) in rows.into_iter().enumerate() {
+        game.players[0].age = i as u32 + 1;
+        game.players[0].last_tick_position = game.players[0].position;
+        game.move_player(
+            0,
+            MovePlayer {
+                position: Some(position),
+                rotation: Some(rotation),
+                on_ground,
+            },
+        );
+        game.handle_packet(0, play::Serverbound::ClientTickEnd);
+        game.tick_movement(0);
+        game.sync_peers();
+        let actual = std::iter::from_fn(|| observer.try_recv().ok())
+            .filter_map(|packet| {
+                let mut r = Reader::new(&packet);
+                let kind = r.varint().unwrap();
+                if !matches!(
+                    kind,
+                    ids::MOVE_ENTITY_POS
+                        | ids::MOVE_ENTITY_ROT
+                        | ids::MOVE_ENTITY_POS_ROT
+                        | ids::ENTITY_POSITION_SYNC
+                        | ids::ROTATE_HEAD
+                        | ids::SET_ENTITY_MOTION
+                ) || r.varint().unwrap() != id
+                {
+                    return None;
+                }
+                Some((kind, r.bytes(r.remaining()).unwrap().to_vec()))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected, "tick {}", i + 1);
+    }
     game.shutdown();
 }

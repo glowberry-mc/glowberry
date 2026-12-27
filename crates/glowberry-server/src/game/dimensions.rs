@@ -470,7 +470,7 @@ impl Game {
             player.known_movement = [0.0; 3];
         }
         player.moved = false;
-        player.idle_report = false;
+        player.stream = None;
         let mut flags = if keep_velocity {
             play::PlayerPosition::KEEP_VELOCITY
         } else {
@@ -631,9 +631,11 @@ impl Game {
             ));
         }
         player.peers.clear();
+        player.stream = None;
         player.chunks.peer_view = None;
         let mut gone = None;
         for viewer in &mut self.players {
+            viewer.chunks.peer_view = None;
             viewer.forget_peer(&self.entities, id, &mut gone);
         }
     }
@@ -679,37 +681,26 @@ impl Game {
         for i in 0..self.players.len() {
             let (before, rest) = self.players.split_at_mut(i);
             let (player, after) = rest.split_first_mut().unwrap();
-            if player.credits_pending {
+            if player.credits_pending || player.body_gone() {
                 continue;
             }
-            let moved = player.needs_position_sync(self.ticks);
-            // A full position already carries both angles and the head turn.
-            if let Some(from) = player.turn_from.take()
-                && !moved
-                && !player.body_gone()
-            {
-                let viewers = before
-                    .iter()
-                    .chain(after.iter())
-                    .filter(|viewer| together || viewer.peers.contains(&player.entity_id));
-                player.send_turn(from, viewers);
-            }
-            if together {
-                if moved {
-                    let position = player.position_sync();
-                    for viewer in before.iter().chain(after.iter()) {
-                        viewer.send_bytes(position.clone());
+            if together || !refresh {
+                if player.stream.is_some() {
+                    for packet in player.peer_updates().into_iter().flatten() {
+                        for viewer in before.iter().chain(after.iter()) {
+                            if together || viewer.peers.contains(&player.entity_id) {
+                                viewer.send_bytes(packet.clone());
+                            }
+                        }
                     }
                 }
-                continue;
-            }
-            if !refresh && !moved || player.body_gone() {
                 continue;
             }
             let id = player.entity_id;
             let [x, _, z] = player.position;
             let chunk = ChunkPos::containing(x, z);
-            let mut position = None;
+            let base = player.stream.as_ref().map_or(player.position, |s| s.base);
+            let mut updates = None;
             let mut pairing = None;
             let mut gone = None;
             for viewer in before.iter_mut().chain(after) {
@@ -731,8 +722,9 @@ impl Game {
                         viewer.chunks.peer_view = None;
                         continue;
                     }
-                    let packets = pairing
-                        .get_or_insert_with(|| player.pairing_packets(self.player_entity_type));
+                    let packets = pairing.get_or_insert_with(|| {
+                        player.pairing_packets(self.player_entity_type, base)
+                    });
                     viewer.peers.insert(id);
                     for packet in packets {
                         viewer.send_bytes(packet.clone());
@@ -741,16 +733,21 @@ impl Game {
                     if viewer.camera == Some(id) {
                         viewer.send(&play::SetCamera(id));
                     }
-                } else if !moved {
-                    continue;
                 }
-                // Spawn packs angles and omits ground. Give new viewers a
-                // full position even when the player is standing still.
-                viewer.send_bytes(
-                    position
-                        .get_or_insert_with(|| player.position_sync())
-                        .clone(),
-                );
+                let packets = updates.get_or_insert_with(|| {
+                    if player.stream.is_none() {
+                        player.start_stream();
+                        [None, None, None]
+                    } else {
+                        player.peer_updates()
+                    }
+                });
+                for packet in packets.iter().flatten() {
+                    viewer.send_bytes(packet.clone());
+                }
+            }
+            if updates.is_none() {
+                player.stream = None;
             }
         }
     }
@@ -771,8 +768,11 @@ impl Player {
         }
     }
 
-    fn pairing_packets(&self, kind: i32) -> Vec<bytes::Bytes> {
-        let mut packets = vec![encode(&self.add_entity(kind))];
+    fn pairing_packets(&self, kind: i32, position: [f64; 3]) -> Vec<bytes::Bytes> {
+        let mut packets = vec![encode(&play::AddEntity {
+            position,
+            ..self.add_entity(kind)
+        })];
         packets.extend(self.pairing_data());
         self.changed_attributes(|body| packets.push(body));
         self.effect_attributes(super::effects::AttributeUpdate::Pair, |body| {
@@ -790,44 +790,6 @@ impl Player {
             }));
         }
         packets
-    }
-
-    fn send_turn<'a>(&self, from: [u8; 2], viewers: impl Iterator<Item = &'a Player>) {
-        let angles = [self.yaw, self.pitch].map(play::pack_angle);
-        let mut viewers = viewers.peekable();
-        if angles == from || viewers.peek().is_none() {
-            return;
-        }
-        let entity_id = self.entity_id;
-        let turn = encode(&play::MoveEntityRot {
-            entity_id,
-            yaw: self.yaw,
-            pitch: self.pitch,
-            on_ground: self.on_ground,
-        });
-        let head = (angles[0] != from[0]).then(|| {
-            encode(&play::RotateHead {
-                entity_id,
-                head_yaw: self.yaw,
-            })
-        });
-        for viewer in viewers {
-            viewer.send_bytes(turn.clone());
-            if let Some(body) = &head {
-                viewer.send_bytes(body.clone());
-            }
-        }
-    }
-
-    fn position_sync(&self) -> bytes::Bytes {
-        encode(&play::EntityPositionSync {
-            entity_id: self.entity_id,
-            path: play::PositionPath::Linear(self.position),
-            yaw: self.yaw,
-            pitch: self.pitch,
-            head_yaw: self.yaw,
-            on_ground: self.on_ground,
-        })
     }
 }
 

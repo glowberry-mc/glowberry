@@ -22,6 +22,14 @@ through. The clients record health, speed modifiers, punches, equipment,
 head turns and entity events in order through two hand swaps, raising an
 offhand shield, healing and death.
 
+## Player movement
+
+Run `tools/replays.sh record "$ref" player-motion` and `tools/replays.sh run "$ref" player-motion`.
+Alice walks, turns, doubles back and jumps. Bob records the packet types and
+payloads in order each tick, excluding Alice's entity id. The grounded correction
+after teleport sets the sampling phase. The recording runs at five ticks per
+second to leave the clients time to send one position per tick.
+
 ## Join announcements and difficulty
 
 Run `tools/replays.sh record "$ref" joins` and `tools/replays.sh run "$ref" joins`.

@@ -134,6 +134,7 @@ mod pace;
 #[cfg(not(target_arch = "wasm32"))]
 mod pause;
 mod pearls;
+mod peer_motion;
 #[cfg(feature = "plugins")]
 mod plugins;
 mod portals;
@@ -522,12 +523,9 @@ pub(crate) struct Player {
     yaw: f32,
     pitch: f32,
     on_ground: bool,
-    /// Moved since the last tick, so others need an update.
+    /// A position change is pending until the next observer sample.
     moved: bool,
-    idle_report: bool,
-    /// Packed angles before the first turn this tick, for observers.
-    turn_from: Option<[u8; 2]>,
-    last_idle: Option<movement::IdleSync>,
+    stream: Option<peer_motion::Stream>,
     /// True for play-time teleports, whose accept clears `on_ground` (unlike the
     /// initial login sync, which keeps the saved flag).
     teleport_clears_ground: bool,
@@ -662,8 +660,9 @@ impl Player {
             pitch,
             relative_flags,
         });
-        self.turn_from = None;
-        self.last_idle = None;
+        if let Some(stream) = &mut self.stream {
+            stream.teleport();
+        }
         self.awaiting_teleport = Some(self.last_teleport_id);
         self.teleport_clears_ground = true;
     }
@@ -1372,9 +1371,7 @@ impl Game {
                 .and_then(|data| data.data.bool("OnGround"))
                 .unwrap_or(false),
             moved: false,
-            idle_report: false,
-            turn_from: None,
-            last_idle: None,
+            stream: None,
             teleport_clears_ground: false,
             view,
             chunks: ChunkSender::new(view),
