@@ -3757,6 +3757,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::Drops { .. }
             | Effect::EntityDrops { .. }
             | Effect::DropItem { .. }
+            | Effect::CarvedDrop { .. }
             | Effect::LiftEntities { .. }
             | Effect::FallingBlock { .. }
             | Effect::PrimeTnt { .. }

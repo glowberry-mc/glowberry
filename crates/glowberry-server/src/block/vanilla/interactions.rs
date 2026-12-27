@@ -328,13 +328,11 @@ pub(super) fn tool(
                 horizontal_facing(actor.yaw).opposite()
             };
             level.play_sound(None, pos, "minecraft:block.pumpkin.carve", 1.0, 1.0);
-            harvest(
-                level,
-                pos,
-                item,
-                "minecraft:carve/pumpkin",
-                relative(pos, facing),
-            );
+            for stack in harvested(level, pos, item, "minecraft:carve/pumpkin") {
+                level
+                    .effects
+                    .push(Effect::CarvedDrop { pos, facing, stack });
+            }
             level.set_block(
                 pos,
                 set(block::CARVED_PUMPKIN, FACING, facing),

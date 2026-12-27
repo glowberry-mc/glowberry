@@ -29,7 +29,7 @@ use super::{
 };
 use crate::game::tables::{Cast, Stage, Who};
 use crate::{
-    block::{self, Actor, BlockWorld},
+    block::{self, Actor, BlockWorld, DirectionExt},
     block_entity::{BlockEntityData, StorageKind},
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{item::BLOCK_DROP_DELAY, physics},
@@ -923,6 +923,7 @@ impl Game {
             if matches!(
                 effect,
                 block::Effect::DropItem { .. }
+                    | block::Effect::CarvedDrop { .. }
                     | block::Effect::Drops { .. }
                     | block::Effect::EntityDrops { .. }
             ) && let Some(out) = deferred_drops.as_deref_mut()
@@ -940,6 +941,15 @@ impl Game {
                 }
                 block::Effect::Shrieked(pos) => self.answer_shriek(pos),
                 block::Effect::DropItem { pos, stack } => self.spawn_block_drop(pos, stack),
+                block::Effect::CarvedDrop { pos, facing, stack } => {
+                    let [dx, _, dz] = facing.step().map(f64::from);
+                    let [x, _, z] = block_centre(pos);
+                    let at = [x + dx * 0.65, f64::from(pos.y) + 0.1, z + dz * 0.65];
+                    // Both horizontal components have positive jitter, even west and north.
+                    let mut push = |dir: f64| dir * 0.05 + self.rng.next_f64() * 0.02;
+                    let velocity = [push(dx), 0.05, push(dz)];
+                    self.spawn_item(at, velocity, stack, 0, None);
+                }
                 block::Effect::LiftEntities { area } => {
                     for frame in self.entities.lift_above(&area) {
                         self.knock(frame, Blow::of(Force::Shove));
