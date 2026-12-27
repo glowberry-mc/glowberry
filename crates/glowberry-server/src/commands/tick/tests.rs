@@ -520,13 +520,10 @@ fn a_frozen_world_stands_still_as_vanillas() {
 
 #[test]
 fn players_live_on_in_a_frozen_world() {
-    // Vanilla keeps the chunks a thrown pearl loaded while it is frozen, and
-    // what spawns is up to chance. `/data` can't read a pearl here.
+    // Spawn counts and the exact trajectory of a throw depend on the random stream.
     let unsettled = [
         ("sleep", "timer"),
         ("actions", "pearl"),
-        ("far", "back"),
-        ("far", "pig"),
         ("spawns", "mobs"),
         ("spawns", "game"),
         ("spawns", "day"),
