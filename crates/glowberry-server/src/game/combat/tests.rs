@@ -909,6 +909,109 @@ fn replay_vanilla_combat() {
 }
 
 #[test]
+fn fall_immunity_matches_vanilla() {
+    check_falls(false, std::env::var_os("GLOWBERRY_FALL_TRACE"));
+}
+
+#[test]
+fn packed_fall_immunity_matches_vanilla() {
+    if crate::packs::tests::alone() {
+        check_falls(true, std::env::var_os("GLOWBERRY_FALL_PACK_TRACE"));
+    }
+}
+
+fn check_falls(packed: bool, recording: Option<std::ffi::OsString>) {
+    let dir = tempfile::tempdir().unwrap();
+    if packed {
+        crate::packs::tests::Server::write(
+            &dir.path().join("datapacks/falls"),
+            &[(
+                "data/minecraft/tags/entity_type/fall_damage_immune.json",
+                r#"{"replace":true,"values":["minecraft:pig","minecraft:player","minecraft:item"]}"#,
+            )],
+        );
+    }
+    let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let _client = join_probe(&mut game, [8., 100., 4.]);
+    game.players[0].game_mode = GameMode::Survival;
+    game.players[0].spawn_protection = 0;
+    game.players[0].awaiting_teleport = None;
+    let sample = if packed {
+        "iron_golem landing 98\npig fall 10\npig landing 10\nplayer ender_pearl 20\nitem fall true"
+    } else {
+        "iron_golem fall 100\nchicken stalagmite 4\nvex landing 12\npig fall 8\nitem fall false"
+    };
+    let trace = recording.map(|path| std::fs::read_to_string(path).unwrap());
+    let lines = trace.as_deref().unwrap_or(sample);
+    assert_eq!(lines.lines().count(), if trace.is_some() { 31 } else { 5 });
+    for line in lines.lines() {
+        let mut fields = line.split_whitespace();
+        let name = fields.next().unwrap();
+        let source = fields.next().unwrap();
+        let expected = fields.next().unwrap();
+        if name == "item" {
+            crate::game::commands::console(
+                &mut game,
+                "summon item 8 100 6 {Item:{id:diamond,count:1}}",
+            );
+            let item = game.entities.at(0);
+            crate::game::commands::console(&mut game, "damage @e[type=item,limit=1] 5 fall");
+            assert_eq!(
+                !game.entities.removed(item),
+                expected.parse::<bool>().unwrap(),
+                "{line}"
+            );
+            continue;
+        }
+        let health = expected.parse::<f32>().unwrap();
+        let target = if name == "player" {
+            game.players[0].vitals = Default::default();
+            Living::Player(0)
+        } else {
+            let slot = game
+                .summon(
+                    &format!("minecraft:{name}"),
+                    [8., 100., 6.],
+                    Compound::new(),
+                )
+                .unwrap();
+            Living::Mob(slot)
+        };
+        if source == "landing" {
+            match target {
+                Living::Player(i) => {
+                    game.hurt_from_landing(
+                        i,
+                        crate::vitals::Landing {
+                            distance: 5.,
+                            rule: Default::default(),
+                        },
+                    );
+                }
+                Living::Mob(slot) => {
+                    let mob = game.entities.mob_mut(slot);
+                    mob.on_ground = true;
+                    let hit = mob.reported_fall(&game.world, -5.).damage;
+                    if let Some((_, amount)) = hit {
+                        game.damage_mob(slot, amount, "minecraft:fall", None, 0, false);
+                    }
+                }
+                Living::Stand(_) => unreachable!(),
+            }
+        } else {
+            crate::game::commands::console(
+                &mut game,
+                &format!("damage @e[type={name},limit=1] 2 {source}"),
+            );
+        }
+        assert_eq!(target.health(&game), health, "{line}");
+        game.entities.remove_where(|_, _| true);
+    }
+    game.world.shutdown();
+}
+
+#[test]
 fn replay_vanilla_damage() {
     let Some(path) = std::env::var_os("GLOWBERRY_DAMAGE_TRACE") else {
         return;

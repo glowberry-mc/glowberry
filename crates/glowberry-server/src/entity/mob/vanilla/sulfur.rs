@@ -86,7 +86,6 @@ pub(super) const CUBE: MobType = MobType {
     food: Some(tags::item::SULFUR_CUBE_FOOD),
     tempt_item: None,
     tracking_range: 128.,
-    fall_damage: true,
     descent_scale: None,
     appearance: None,
     voice: None,

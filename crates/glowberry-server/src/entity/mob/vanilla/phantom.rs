@@ -11,7 +11,6 @@ pub(super) static PHANTOM: MobType = MobType {
     eye_height: 0.175_f32 as f64,
     speed: 0.7,
     follow_range: 16.,
-    fall_damage: false,
     hostile: Some(hostile::Hostile {
         burns_in_daylight: true,
         melee: None,

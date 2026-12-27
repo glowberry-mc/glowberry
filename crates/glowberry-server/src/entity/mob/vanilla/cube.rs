@@ -86,7 +86,6 @@ pub(super) const SLIME: MobType = MobType {
     food: None,
     tempt_item: None,
     tracking_range: 128.0,
-    fall_damage: true,
     descent_scale: None,
     appearance: None,
     voice: None,
@@ -134,7 +133,6 @@ pub(super) const MAGMA_CUBE: MobType = MobType {
         ..SLIME.hostile.unwrap()
     }),
     natural_spawn: Some(NaturalSpawn::AnyLightMonster),
-    fall_damage: false,
     sounds: &MobSounds {
         noises: |_| &Noises::NEUTRAL,
         ..sounds!("magma_cube", BLOCK)

@@ -1299,6 +1299,10 @@ impl Game {
         }
     }
 
+    fn player_immune_to_falls(&self, index: usize) -> bool {
+        tags::entity_type::FALL_DAMAGE_IMMUNE.contains(Living::Player(index).entity_type(self).0)
+    }
+
     /// How much a landing hurt, if it did.
     pub(super) fn hurt_from_landing(
         &mut self,
@@ -1307,7 +1311,7 @@ impl Game {
     ) -> Option<f32> {
         let player = &self.players[index];
         let (kind, damage) = landing.damage(player.fall_care(), player.crouching());
-        if player.may_fly() || damage <= 0. {
+        if player.may_fly() || damage <= 0. || self.player_immune_to_falls(index) {
             return None;
         }
         self.players[index].vitals.last_fall_distance = landing.distance;
@@ -1468,7 +1472,9 @@ impl Game {
             || (kind.has(damage_tags::IS_FIRE) && !rules.get_bool("minecraft:fire_damage", true))
             || (kind.has(damage_tags::IS_DROWNING)
                 && !rules.get_bool("minecraft:drowning_damage", true))
-            || (kind.has(damage_tags::IS_FALL) && !rules.get_bool("minecraft:fall_damage", true))
+            || (kind.has(damage_tags::IS_FALL)
+                && (!rules.get_bool("minecraft:fall_damage", true)
+                    || self.player_immune_to_falls(index)))
         {
             return false;
         }

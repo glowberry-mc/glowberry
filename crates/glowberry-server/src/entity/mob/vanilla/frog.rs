@@ -151,7 +151,6 @@ pub(super) static FROG: MobType = MobType {
     tempt_item: None,
     tracking_range: 160.,
     riding: &Riding::ANIMAL,
-    fall_damage: true,
     descent_scale: None,
     appearance: Some(Variant {
         registry: "minecraft:frog_variant",

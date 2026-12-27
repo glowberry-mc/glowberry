@@ -50,7 +50,6 @@ pub(super) static BEE: MobType = MobType {
     tempt_item: None,
     tracking_range: 160.0,
     riding: &Riding::ANIMAL,
-    fall_damage: false,
     descent_scale: None,
     appearance: None,
     voice: None,

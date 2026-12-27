@@ -53,7 +53,6 @@ const fn guardian(elder: bool, sounds: &'static MobSounds) -> MobType {
         food: None,
         tempt_item: None,
         tracking_range: swim.tracking_range,
-        fall_damage: true,
         descent_scale: None,
         appearance: None,
         voice: None,

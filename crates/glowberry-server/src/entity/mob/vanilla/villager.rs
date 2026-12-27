@@ -25,7 +25,6 @@ pub(super) const VILLAGER: MobType = MobType {
     food: None,
     tempt_item: None,
     tracking_range: 160.0,
-    fall_damage: true,
     descent_scale: None,
     appearance: None,
     voice: None,

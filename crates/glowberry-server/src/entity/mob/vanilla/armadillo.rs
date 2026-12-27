@@ -156,7 +156,6 @@ pub(super) static ARMADILLO: MobType = MobType {
     tempt_item: None,
     tracking_range: 160.,
     riding: &Riding::ANIMAL,
-    fall_damage: true,
     descent_scale: None,
     appearance: None,
     voice: None,

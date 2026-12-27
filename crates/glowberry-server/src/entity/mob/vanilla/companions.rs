@@ -155,7 +155,6 @@ const BASE: MobType = MobType {
     tempt_item: None,
     tracking_range: 160.,
     riding: &Riding::ANIMAL,
-    fall_damage: false,
     descent_scale: None,
     appearance: None,
     voice: None,
@@ -264,7 +263,6 @@ static WOLF_TYPE: MobType = MobType {
         default: "minecraft:classic",
     }),
     sounds: &sounds!("wolf"),
-    fall_damage: true,
     panic_speed: 0.,
     hooks: MobHooks {
         voice_volume: 0.4,

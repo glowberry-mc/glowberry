@@ -210,7 +210,6 @@ pub(super) static HAPPY_GHAST: MobType = MobType {
     food: Some(tags::item::HAPPY_GHAST_FOOD),
     tempt_item: None,
     tracking_range: 160.,
-    fall_damage: false,
     descent_scale: None,
     appearance: None,
     voice: None,

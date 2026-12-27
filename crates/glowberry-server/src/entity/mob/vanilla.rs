@@ -218,7 +218,6 @@ const PIG: MobType = MobType {
     food: Some(tags::item::PIG_FOOD),
     tempt_item: Some("minecraft:carrot_on_a_stick"),
     tracking_range: 160.0,
-    fall_damage: true,
     descent_scale: None,
     appearance: Some(Variant {
         registry: "minecraft:pig_variant",
@@ -273,7 +272,6 @@ pub(crate) const COW: MobType = MobType {
     food: Some(tags::item::COW_FOOD),
     tempt_item: None,
     tracking_range: 160.0,
-    fall_damage: true,
     descent_scale: None,
     appearance: Some(Variant {
         registry: "minecraft:cow_variant",
@@ -330,7 +328,6 @@ static SHEEP: MobType = MobType {
     food: Some(tags::item::SHEEP_FOOD),
     tempt_item: None,
     tracking_range: 160.0,
-    fall_damage: true,
     descent_scale: None,
     appearance: None,
     voice: None,
@@ -388,7 +385,6 @@ static CHICKEN: MobType = MobType {
     food: Some(tags::item::CHICKEN_FOOD),
     tempt_item: None,
     tracking_range: 160.0,
-    fall_damage: false,
     descent_scale: Some(0.6),
     appearance: Some(Variant {
         registry: "minecraft:chicken_variant",
