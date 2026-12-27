@@ -664,7 +664,7 @@ impl Overworld {
     }
 
     /// Decorates the middle chunk of `region`, laid out as [`Region`] is.
-    /// Returns which chunks it wrote to and which starts placed a chest or spawner.
+    /// Returns which chunks it wrote to and which starts need a progress update.
     pub fn decorate(
         &self,
         centre: ChunkPos,
@@ -2227,13 +2227,20 @@ impl Region<'_> {
         let mut placed = before.clone();
         placed.place(self, random, clip);
         if placed != before {
-            if matches!(
-                placed.id(),
+            // An outlying ruin can stand beyond the nine borrowed chunks.
+            // Its height travels back to the start like a distant room flag.
+            let progress = match placed.id() {
                 "minecraft:stronghold"
-                    | "minecraft:fortress"
-                    | "minecraft:mineshaft"
-                    | "minecraft:mineshaft_mesa"
-            ) {
+                | "minecraft:fortress"
+                | "minecraft:mineshaft"
+                | "minecraft:mineshaft_mesa" => true,
+                "minecraft:ocean_ruin_cold" | "minecraft:ocean_ruin_warm" if slot.is_none() => self
+                    .chunks[4]
+                    .as_mut()
+                    .is_some_and(|chunk| storage::record_ruin_heights(chunk, &placed, clip)),
+                _ => false,
+            };
+            if progress {
                 self.room_starts.push(ChunkPos {
                     x: start.chunk.0,
                     z: start.chunk.1,
