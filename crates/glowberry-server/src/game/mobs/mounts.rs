@@ -226,7 +226,7 @@ impl Game {
             let elapsed = now.saturating_sub(mounts::pose(mob).saturating_abs());
             let change = sitting && stand
                 || !mob.no_ai
-                    && rider.is_none()
+                    && (rider.is_none() || mob.equipment("saddle").is_empty())
                     && !stand
                     && mob.on_ground
                     && elapsed >= 400

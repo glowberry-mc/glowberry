@@ -133,9 +133,10 @@ pub(super) fn push_off(world: &World, rng: &mut Rng, mob: &mut Mob, flight: &mut
     let length = distance_squared(pos, flight.destination).sqrt();
     flight.next_push = rng.below(5) as u8 + 1;
     let bounds = mob.bbox();
-    // Check the whole route using the ghast's body, not its line of sight.
+    // Check whole strides, including the last one. A drifting ghast
+    // cannot stop dead at a destination just above the ground.
     for step in 1..=length.ceil() as u32 {
-        let fraction = (f64::from(step) / length).min(1.0);
+        let fraction = f64::from(step) / length;
         let area = glowberry_data::Aabb {
             min: std::array::from_fn(|i| bounds.min[i] + delta[i] * fraction),
             max: std::array::from_fn(|i| bounds.max[i] + delta[i] * fraction),
