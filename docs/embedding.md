@@ -44,6 +44,12 @@ for body in server.drain(player)? {
 }
 ```
 
+For `LevelType::Flat`, set `settings.generator_settings` to the same JSON
+object as `generator-settings` in `server.properties`. An empty string
+selects classic flat. Set `settings.bonus_chest = true` to place supplies
+at the first spawn in a new non-debug world. Restoring a world keeps both
+saved choices, even if the spawn chunk has yet to generate.
+
 `Settings::max_world_size` limits each horizontal axis in every dimension,
 including on restore. It uses the same range and default as
 [`max-world-size`](running.md).

@@ -3432,17 +3432,8 @@ fn create(
     let name = dir
         .file_name()
         .map_or("world".into(), |n| n.to_string_lossy());
-    let spawn = generators.spawn();
-    let mut level = LevelData::new(&name, VERSION_NAME, WORLD_VERSION, spawn);
-    // Vanilla leaves the debug world without one.
-    if settings.data.bool("bonus_chest") == Some(true) && !generators.is_debug() {
-        bonus_chest::plan(&mut level, spawn);
-    }
-    level.set_hardcore(config.hardcore);
-    level.set_game_type(config.game_mode as i32);
-    level.set_difficulty(config.difficulty);
+    let mut level = generators.new_level(&name, config, &settings);
     if generators.is_debug() {
-        level.set_difficulty_locked(true);
         let mut rules = GameRules::new(WORLD_VERSION);
         let mut clocks = WorldClocks::new(WORLD_VERSION);
         debug::stand_still(&mut rules, &mut clocks);
@@ -3502,9 +3493,18 @@ impl Generators {
         self.sources[0] == Source::Debug
     }
 
-    /// Where a new world with these puts its spawn.
-    fn spawn(&self) -> Spawn {
-        first_spawn(&self.terrain)
+    fn new_level(&self, name: &str, config: &Config, settings: &WorldGenSettings) -> LevelData {
+        let spawn = first_spawn(&self.terrain);
+        let mut level = LevelData::new(name, VERSION_NAME, WORLD_VERSION, spawn);
+        level.set_hardcore(config.hardcore);
+        level.set_game_type(config.game_mode as i32);
+        level.set_difficulty(config.difficulty);
+        if self.is_debug() {
+            level.set_difficulty_locked(true);
+        } else if settings.data.bool("bonus_chest") == Some(true) {
+            bonus_chest::plan(&mut level, spawn);
+        }
+        level
     }
 
     /// The generators an existing world was made with. Settings that ask for

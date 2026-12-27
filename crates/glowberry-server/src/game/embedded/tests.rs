@@ -16,6 +16,27 @@ fn flat() -> Settings {
 }
 
 #[test]
+fn restored_flat_world_keeps_its_layers_and_pending_bonus_chest() {
+    let mut settings = flat();
+    settings.generator_settings = r#"{"layers":[{"block":"minecraft:stone","height":12}]}"#.into();
+    settings.bonus_chest = true;
+    let files = Embedded::open(Content(()), settings)
+        .unwrap()
+        .finish()
+        .unwrap();
+    let mut server = Embedded::restore(Content(()), flat(), files).unwrap();
+    request_square(&mut server, 0);
+    let world = &server.game.world;
+    assert_eq!(world.spawn().pos, [0, -52, 0]);
+    assert_eq!(world.block(BlockPos::new(0, -53, 0)), block::STONE);
+    let chests = (0..16)
+        .flat_map(|x| (0..16).map(move |z| BlockPos::new(x, -52, z)))
+        .filter(|&at| world.block(at) == block::CHEST && world.block_entity(at).is_some());
+    assert_eq!(chests.count(), 1);
+    server.finish().unwrap();
+}
+
+#[test]
 fn save_all_captures_the_block_before_a_later_command_in_the_same_tick() {
     let mut host = Embedded::open(Content(()), flat()).unwrap();
     let player = host.join("Builder", true).unwrap();

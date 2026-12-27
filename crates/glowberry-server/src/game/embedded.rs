@@ -59,6 +59,10 @@ pub struct Settings {
     pub external_worldgen: bool,
     pub seed: i64,
     pub level_type: LevelType,
+    /// Superflat generator-settings JSON. Empty selects classic flat.
+    pub generator_settings: String,
+    /// Give a new world a chest of supplies at spawn, except in debug worlds.
+    pub bonus_chest: bool,
     pub generate_structures: bool,
     pub difficulty: Difficulty,
     pub game_mode: GameMode,
@@ -82,6 +86,8 @@ impl Settings {
             entropy_seed,
             clock: Box::new(clock),
             level_type: LevelType::Normal,
+            generator_settings: String::new(),
+            bonus_chest: false,
             generate_structures: true,
             difficulty: Difficulty::Easy,
             game_mode: GameMode::Survival,
@@ -94,7 +100,7 @@ impl Settings {
         }
     }
 
-    fn config(&self) -> Result<(Config, GameRules), String> {
+    fn config(&mut self) -> Result<(Config, GameRules), String> {
         if !(2..=32).contains(&self.view_distance) || !(2..=32).contains(&self.simulation_distance)
         {
             return Err("view and simulation distances must be 2 to 32".into());
@@ -114,6 +120,8 @@ impl Settings {
             seed: Some(self.seed),
             max_world_size: self.max_world_size.clamp(1, crate::world::border::LIMIT),
             level_type: self.level_type,
+            generator_settings: std::mem::take(&mut self.generator_settings),
+            bonus_chest: self.bonus_chest,
             generate_structures: self.generate_structures,
             view_distance: self.view_distance.into(),
             simulation_distance: self.simulation_distance.into(),
@@ -192,8 +200,8 @@ impl Embedded {
 
     /// Reopen the bytes from [Self::snapshot] or [Self::finish]. An existing
     /// world supplies its own seed, generator, difficulty and game rules.
-    pub fn restore(_: Content, settings: Settings, files: WorldFiles) -> Result<Self, String> {
-        let (config, rules) = settings.config()?;
+    pub fn restore(_: Content, mut settings: Settings, files: WorldFiles) -> Result<Self, String> {
+        let (mut config, rules) = settings.config()?;
         let base = settings
             .external_worldgen
             .then(|| reply_base(settings.entropy_seed, (settings.clock)()));
@@ -201,6 +209,7 @@ impl Embedded {
         let files = Files::new(files, base);
         let game = host.run(|| {
             let world = World::embedded(&config, files.clone(), rules)?;
+            config.generator_settings = String::new();
             let mut game = Game::new(Shared::local(config), world);
             super::commands::functions::load(&mut game);
             Ok::<_, String>(game)

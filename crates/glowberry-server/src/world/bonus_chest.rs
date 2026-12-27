@@ -17,7 +17,6 @@ const CHUNK: &str = "glowberry:bonus_chest";
 /// Notes that the chunk of a new world's spawn gets the chest. The note stays
 /// for good, wherever the spawn goes: a chunk is only new once, and if the
 /// server is killed before saving it, it is made again and needs its chest.
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn plan(level: &mut LevelData, spawn: super::Spawn) {
     let [x, y, z] = spawn.pos;
     let chunk = ChunkPos::of_block(BlockPos::new(x, y, z));
