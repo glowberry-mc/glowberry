@@ -1943,6 +1943,7 @@ step the client reports.
 | --- | --- |
 | `items` | Sizes, feeding, putting blocks in, shears and spawn eggs |
 | `roll` | How each kind of block rolls, falls, floats and bounces |
+| `spears` | Charging across the speed threshold, striking off centre and hitting a moving cube |
 | `hits`, `shove` | Hits from every angle, and being walked into |
 | `shots`, `harm` | Projectiles, blasts, other mobs, damage, death and splitting |
 | `contact` | Hot and cold blocks, sticking, leads and seats |

@@ -162,9 +162,11 @@ pub(super) const CUBE: MobType = MobType {
         edited: Some(edited),
         persistent: Some(|mob| laden(mob) || cargo(mob).from_bucket),
         ballast: Some(|mob| {
-            cargo(mob).archetype.map(|kind| Ballast {
-                modifiers: &kind.modifiers,
-                buoyant: kind.buoyant,
+            let kind = cargo(mob).archetype;
+            // A command can give it a load without any modifiers.
+            (kind.is_some() || laden(mob) && !cargo(mob).unsettled).then(|| Ballast {
+                modifiers: kind.map_or(&[][..], |kind| &kind.modifiers),
+                buoyant: kind.is_some_and(|kind| kind.buoyant),
             })
         }),
         shrugs_off: Some(|mob, kind| {

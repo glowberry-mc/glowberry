@@ -251,6 +251,12 @@ impl Game {
     }
 
     fn combat_velocity(&self, target: Living) -> [f64; 3] {
-        target.velocity(self)
+        // A rolling cube or a pig moving either way takes the same
+        // charge. A player contributes their reported motion.
+        match target {
+            Living::Player(index) => self.players[index].known_movement,
+            Living::Mob(_) => [0.; 3],
+            Living::Stand(slot) => self.entities.stand(slot).vel,
+        }
     }
 }
