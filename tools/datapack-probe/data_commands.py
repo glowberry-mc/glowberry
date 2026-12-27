@@ -1077,7 +1077,17 @@ def restart(p):
     files()
 
 
-MODES = {"paths": paths, "edits": edits, "sources": sources, "literals": literals,
+@session()
+def offers(p):
+    """Server answers to command completion requests from a player."""
+    p.freeze()
+    for line in ("particle dus", "particle block_", "particle minecraft:gey",
+                 "playsound test:bell ", "stopsound @a ", "title @a ", "effect ",
+                 "tellraw Al", "give Al", "kill Al", "tp Al", "summon minecraft:pig"):
+        p.complete(line)
+
+
+MODES = {"offers": offers, "paths": paths, "edits": edits, "sources": sources, "literals": literals,
          "deep_values": deep_values, "deep_joins": deep_joins, "deep_paths": deep_paths, "sizes": sizes,
          "blocks": blocks, **{f"entities{n}": entity_mode(n) for n in range(4)}, "targets": targets, "clients": clients,
          "compute": compute, "compute_edges": compute_edges, "clear": clear, **{f"slots{n}": slots_mode(n) for n in range(3)}, "block_slots": block_slots,

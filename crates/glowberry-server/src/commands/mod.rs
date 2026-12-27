@@ -1059,6 +1059,7 @@ enum Hints {
     /// From the server, if the node has any.
     Ask,
     Summonable,
+    Sounds,
     /// From the registry, which it has. The server still answers others.
     Registry,
     /// Templates, some of which the server may have to look for on disk.
@@ -1242,6 +1243,7 @@ impl Dispatcher {
                 executable: node.execute.is_some(),
                 restricted: node.level > 0,
                 suggestions: match node.hints {
+                    Hints::Sounds => Some(SuggestionProvider::AvailableSounds),
                     Hints::Summonable => Some(SuggestionProvider::SummonableEntities),
                     Hints::Fixed(words) => Some(SuggestionProvider::Literal(words)),
                     Hints::Templates => Some(SuggestionProvider::AskServer),
@@ -1547,7 +1549,7 @@ enum Argument<'a> {
     Column(Coordinates<3>),
     BlockState(arguments::BlockInput),
     BlockPredicate(BlockPredicate),
-    Particle(i32, String),
+    Particle(Box<arguments::Particle>),
     Eyes(bool),
     GameMode(play::GameMode),
     ItemStack(ItemStack),
@@ -1812,8 +1814,7 @@ fn parse_arg<'a>(
         CommandArgument::Component => Argument::Component(arguments::parse_component(reader)?),
         CommandArgument::Message => Argument::Message(Message::parse(reader, level >= 2)?),
         CommandArgument::Particle => {
-            let (id, name) = arguments::parse_particle(reader)?;
-            Argument::Particle(id, name)
+            Argument::Particle(Box::new(arguments::parse_particle(reader)?))
         }
         CommandArgument::BlockPos => Argument::Position(Coordinates::parse_block_pos(reader)?),
         CommandArgument::Vec3 { auto_center } => {

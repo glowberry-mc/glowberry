@@ -306,6 +306,7 @@ add tracking-views 'python3 tools/settings-probe/views.py $D' 'GLOWBERRY_VIEW_TR
 add settings 'python3 tools/settings-probe/settings.py $D' 'GLOWBERRY_SETTINGS_TRACE=$D' 'drive tools/settings-probe/settings.py'
 add chat 'tools/run-java.sh tools/chat-probe/ChatProbe.java $D' 'GLOWBERRY_CHAT_PROBE=$D/vanilla.tsv' signed_chat
 add advancements 'tools/advancement-probe/run.sh $D' 'GLOWBERRY_ADVANCEMENT_PROBE=$D' game::advancements
+add feedback "mkdir -p \$D/tree; cp tools/scoreboard-probe/feedback.txt \$D/tree/commands.txt; $scoreboard \$D/tree feedback; python3 tools/datapack-probe/data_commands.py \$D/offers offers" 'GLOWBERRY_FEEDBACK_TRACE=$D' 'command_feedback_matches_vanilla feedback_completions_match_vanilla'
 add audiences "$scoreboard \$D audiences" 'GLOWBERRY_AUDIENCE_TRACE=$D/vanilla.tsv' command_audiences_match_vanilla
 add helmets 'for who in alice witness; do
     pack=$D/$who/worlds/scoreboard/datapacks/probe

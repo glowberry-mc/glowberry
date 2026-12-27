@@ -1652,21 +1652,8 @@ pub(crate) fn json_to_nbt(value: &serde_json::Value) -> Tag {
     }
 }
 
-pub(super) fn parse_particle(reader: &mut Cursor<'_>) -> Result<(i32, String), CommandError> {
-    let start = reader.pos;
-    let raw = parse_resource_location(reader)?;
-    let full = normalise_id(raw);
-    let id = StaticRegistry::get("minecraft:particle_type")
-        .and_then(|registry| registry.id_of(&full))
-        .ok_or_else(|| {
-            CommandError::with_args(
-                "particle.notFound",
-                [full.as_ref().to_owned().into()],
-                Some(start),
-            )
-        })?;
-    Ok((id as i32, full.into_owned()))
-}
+mod particle;
+pub(super) use particle::{Particle, parse_particle};
 
 /// Vanilla saves custom data predicates as SNBT strings, including those
 /// supplied as compounds in an item argument.
@@ -2242,7 +2229,7 @@ mod tests {
             "argument.literal.incorrect"
         );
 
-        let (id, name) = parse_particle(&mut Cursor::new("flame", 0)).ok().unwrap();
+        let Particle { id, name, .. } = parse_particle(&mut Cursor::new("flame", 0)).ok().unwrap();
         assert_eq!(name, "minecraft:flame");
         assert!(id >= 0);
         assert_eq!(

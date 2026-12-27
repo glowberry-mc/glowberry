@@ -437,6 +437,7 @@ fn bake_names(source: &dyn Source, out: &mut Writer) -> Result<Span<[Str; 2]>, E
                         | "command"
                         | "argument"
                         | "arguments"
+                        | "particle"
                         | "permissions"
                         | "chat"
                         | "parsing"
@@ -451,7 +452,16 @@ fn bake_names(source: &dyn Source, out: &mut Writer) -> Result<Span<[Str; 2]>, E
                 )
             )
         })
-        .filter_map(|(key, value)| Some((key, value.as_str()?)))
+        .filter_map(|(key, value)| {
+            // The wire key still names the old wording. The server uses
+            // the replacement that counts effects as well as targets.
+            let value = if key.starts_with("commands.effect.") {
+                language.get(format!("{key}.new")).unwrap_or(value)
+            } else {
+                value
+            };
+            Some((key, value.as_str()?))
+        })
         .collect();
     names.sort_unstable_by_key(|&(key, _)| key);
     let pairs: Vec<_> = names

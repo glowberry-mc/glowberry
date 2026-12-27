@@ -935,6 +935,11 @@ fn entity_completions_match_vanilla() {
 }
 
 #[test]
+fn feedback_completions_match_vanilla() {
+    offers("GLOWBERRY_FEEDBACK_TRACE", "offers");
+}
+
+#[test]
 fn storage_files_match_vanilla() {
     offers("GLOWBERRY_DATA_TRACE", "restart");
 }
@@ -1007,7 +1012,8 @@ fn offers(folder: &str, mode: &str) {
                 let ours = offered(&mut replay, input);
                 let theirs = format!("{start} {list}");
                 // Clients complete items, slots and numbers themselves.
-                if ours != theirs && !ours.ends_with("[]") && input != "item " {
+                if ours != theirs && (mode == "offers" || !ours.ends_with("[]") && input != "item ")
+                {
                     failures.push(format!("{input}\n   ours: {ours}\n theirs: {theirs}"));
                 }
             }

@@ -219,6 +219,12 @@ alice in the overworld. Each command runs from the console and as alice.
 The rows give recipients, resolved text, feedback and the command result.
 The selector names the sender and the wildcard score belongs to the reader.
 
+The `feedback` replay checks command trees at all five permission levels,
+the help lines for those roots, completions, errors and results. It compares
+each viewer's particle and sound bytes (apart from the random sound seed),
+then runs commands as a pig and moves one recipient to the Nether.
+Run `tools/replays.sh record "$ref" feedback` and `tools/replays.sh run "$ref" feedback`.
+
 The helmets recording uses a fresh world for each wearer of an iron helmet.
 Alice deals a lethal hit to witness with inventory kept. The four criteria in
 [helmet.json](helmet.json) check the victim of the hit and kill, the source
