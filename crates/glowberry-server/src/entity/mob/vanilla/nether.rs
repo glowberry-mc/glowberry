@@ -253,7 +253,8 @@ pub(super) const HOGLIN_TYPE: MobType = MobType {
         metadata: Some(|mob, values| {
             values.extend([
                 (16, EntityData::Bool(mob.age < 0)),
-                (17, EntityData::Bool(immune_to_conversion(mob))),
+                (17, EntityData::Bool(mob.flags.age_locked())),
+                (18, EntityData::Bool(immune_to_conversion(mob))),
             ]);
         }),
         read_field: Some(|mob, key, value| match key {
