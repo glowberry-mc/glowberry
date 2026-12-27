@@ -1526,12 +1526,31 @@ impl GoalMemory {
         self.1[..2].copy_from_slice(&(ticks.clamp(0, i32::from(u16::MAX)) as u16).to_ne_bytes());
     }
 
+    // Adults count up to 60 courtship ticks. Babies use the same byte
+    // for the flower countdown, even when following a parent stops.
+    const FLOWER: u8 = 128;
+
+    fn flower_ticks(self) -> u8 {
+        self.1[2].saturating_sub(Self::FLOWER)
+    }
+
+    fn set_flower_ticks(&mut self, ticks: u8) {
+        self.1[2] = if ticks == 0 { 0 } else { Self::FLOWER + ticks };
+    }
+
     pub fn courtship_ticks(self) -> u8 {
-        self.1[2]
+        if self.flower_ticks() > 0 {
+            0
+        } else {
+            self.1[2]
+        }
     }
 
     pub fn set_courtship_ticks(&mut self, ticks: u8) {
-        self.1[2] = ticks;
+        debug_assert!(ticks < Self::FLOWER);
+        if ticks != 0 || self.flower_ticks() == 0 {
+            self.1[2] = ticks;
+        }
     }
 }
 
@@ -1854,6 +1873,7 @@ pub struct MobTick {
     pub landing: Option<crate::vitals::Landing>,
     pub growth_particle: bool,
     pub rise_in_lava: bool,
+    pub lock_particle: bool,
     pub bubble_surfaces: BubbleSurfaces,
 }
 
@@ -2279,6 +2299,25 @@ impl Mob {
 
     pub fn can_grow(&self) -> bool {
         self.age < 0 && !self.flags.age_locked()
+    }
+
+    pub fn toggle_growth(&mut self) -> bool {
+        let larva = self
+            .ty
+            .hooks
+            .swimmer
+            .is_some_and(|s| s.growth == vanilla::aquatic::Growth::Larva);
+        if self.health <= 0.
+            || self.goals.flower_ticks() != 0
+            || !(larva || self.leaves_nothing())
+            || glowberry_data::tags::entity_type::CANNOT_BE_AGE_LOCKED.contains(self.type_id.0)
+        {
+            return false;
+        }
+        self.flags.0 ^= MobFlags::AGE_LOCKED;
+        self.set_age(if larva { 0 } else { self.ty.hooks.baby_age });
+        self.goals.set_flower_ticks(40);
+        true
     }
 
     pub fn feed_baby(&mut self) {
@@ -3260,6 +3299,11 @@ impl Mob {
                 } else if ticks > 0 {
                     self.goals.set_in_love(ticks - 1);
                 }
+            }
+            let flower = self.goals.flower_ticks();
+            if flower != 0 {
+                result.lock_particle = flower.is_multiple_of(2);
+                self.goals.set_flower_ticks(flower - 1);
             }
             if self.sync.growth_particles() != 0 {
                 result.growth_particle = self.sync.growth_particles().is_multiple_of(4);

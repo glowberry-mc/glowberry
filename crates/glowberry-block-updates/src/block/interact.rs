@@ -198,6 +198,7 @@ pub fn choose_state<W: Host>(
         } => upright_or_wall(&context, upright, wall, attachment, stays)
             .filter(|&state| clear_of(state, pos, obstacles)),
         ItemPlacement::Block(block)
+        | ItemPlacement::BlockAction(block, _)
         | ItemPlacement::TwoTall(block)
         | ItemPlacement::OperatorOnly(block) => {
             (level.rules.behaviour(block.default_state()).placement)(&context, block)

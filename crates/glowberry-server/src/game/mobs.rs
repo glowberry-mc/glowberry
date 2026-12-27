@@ -920,6 +920,14 @@ impl Game {
         if result.growth_particle {
             self.send_growth_particle(slot);
         }
+        if result.lock_particle {
+            let particle = if self.entities.mob(slot).flags.age_locked() {
+                "minecraft:pause_mob_growth"
+            } else {
+                "minecraft:reset_mob_growth"
+            };
+            self.growth_particle(slot, particle);
+        }
         if let Some(drop) = result.drop {
             let mob = self.entities.mob(slot);
             let allowed = !drop.ruled || {

@@ -28,6 +28,7 @@ use glowberry_protocol::{
 struct Seen {
     size: i32,
     baby: bool,
+    locked: bool,
     fuse: i32,
     caught: bool,
     block: String,
@@ -37,6 +38,7 @@ impl Seen {
     const NEW: Self = Self {
         size: 1,
         baby: false,
+        locked: false,
         fuse: -1,
         caught: false,
         block: String::new(),
@@ -48,6 +50,7 @@ impl Seen {
             let kind = value.varint().unwrap();
             match (slot, kind) {
                 (16, 8) => self.baby = value.bool().unwrap(),
+                (17, 8) => self.locked = value.bool().unwrap(),
                 (18, 1) => self.size = value.varint().unwrap(),
                 (19, 1) => self.fuse = value.varint().unwrap(),
                 (20, 8) => self.caught = value.bool().unwrap(),
@@ -800,7 +803,12 @@ fn sound(bytes: &[u8]) -> Option<String> {
                 .entries[id as usize - 1]
         }
     };
-    let own = ["sulfur_cube", "tnt.primed", "flintandsteel"];
+    let own = [
+        "golden_dandelion",
+        "sulfur_cube",
+        "tnt.primed",
+        "flintandsteel",
+    ];
     if !own.iter().any(|part| name.contains(part)) {
         return None;
     }
@@ -818,6 +826,31 @@ fn sound(bytes: &[u8]) -> Option<String> {
         hex(place)
     };
     Some(format!("{name} {} @{placed}", float(8)))
+}
+
+#[test]
+fn a_flower_locks_growth_for_at_least_forty_ticks() {
+    let mut replay = Replay::new();
+    for line in include_str!("../../../../../tools/mob-probe/cubes/flowers.txt")
+        .lines()
+        .take(6)
+    {
+        replay.step(line);
+    }
+    let slot = replay.cubes()[0];
+    let tap = "Alice tap e1 0 0.25 0";
+    replay.step("tick 39");
+    replay.step(tap);
+    let baby = replay.game.entities.mob(slot);
+    assert!(baby.flags.age_locked());
+    assert_eq!(baby.age, -24000);
+    replay.step("tick 1");
+    replay.step(tap);
+    replay.step("tick 1");
+    let baby = replay.game.entities.mob(slot);
+    assert!(!baby.flags.age_locked());
+    assert_eq!(baby.age, -23999);
+    assert_eq!(replay.game.players[0].inventory.main_hand().count(), 1);
 }
 
 #[test]

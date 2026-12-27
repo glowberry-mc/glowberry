@@ -143,6 +143,10 @@ impl Game {
     }
 
     pub(super) fn send_growth_particle(&mut self, slot: Slot) {
+        self.growth_particle(slot, "minecraft:happy_villager");
+    }
+
+    pub(super) fn growth_particle(&mut self, slot: Slot, particle: &str) {
         let mob = self.entities.mob(slot);
         let [width, height, _] = mob.dimensions();
         let [x, y, z] = mob.pos;
@@ -159,7 +163,7 @@ impl Game {
         {
             let body = packet.get_or_insert_with(|| {
                 let id = StaticRegistry::get("minecraft:particle_type")
-                    .and_then(|registry| registry.id_of("minecraft:happy_villager"))
+                    .and_then(|registry| registry.id_of(particle))
                     .expect("vanilla growth particle");
                 encode(&play::LevelParticles {
                     particle_id: id as i32,

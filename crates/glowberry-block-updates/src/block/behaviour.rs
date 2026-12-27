@@ -238,6 +238,7 @@ pub enum ItemAction {
     SpawnEgg,
     /// Applies the stack’s custom name to a mob.
     NameTag,
+    ToggleGrowth,
     /// Hangs the entity with the item’s name on the clicked face.
     Hang,
     /// Lays a cushion where the click landed.
@@ -256,6 +257,8 @@ pub enum ItemPlacement {
     OnWater(BlockId),
     /// Places its block.
     Block(BlockId),
+    /// Places a block or acts on a targeted entity.
+    BlockAction(BlockId, ItemAction),
     /// Torches, signs, banners, heads and coral fans: upright on the floor
     /// (or hanging, for hanging signs), or the wall form against a wall.
     UprightOrWall {
