@@ -3503,7 +3503,10 @@ impl Game {
             .portal_exits
             .retain(|&(_, expires)| expires > self.ticks);
         let held = self.entities.pearl_holds.len();
-        if held != 0 {
+        if held != 0 && self.pace.paused() {
+            // Game time stands still, so the normal expiry would never release these chunks.
+            self.entities.pearl_holds = Vec::new();
+        } else if held != 0 {
             let now = self.world.game_time();
             self.entities
                 .pearl_holds
