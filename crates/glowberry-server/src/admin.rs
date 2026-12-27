@@ -55,6 +55,9 @@ pub struct PlayerBanEntry {
     pub source: String,
     #[serde(default = "forever", deserialize_with = "read_ban_date")]
     pub expires: String,
+    // The API keeps milliseconds until restart. The list file only holds seconds.
+    #[serde(skip)]
+    millis: u16,
     /// Vanilla leaves this out when none was given.
     #[serde(default = "default_reason", deserialize_with = "read_ban_text")]
     pub reason: String,
@@ -70,6 +73,9 @@ pub struct IpBanEntry {
     pub source: String,
     #[serde(default = "forever", deserialize_with = "read_ban_date")]
     pub expires: String,
+    // The API keeps milliseconds until restart. The list file only holds seconds.
+    #[serde(skip)]
+    millis: u16,
     /// Vanilla leaves this out when none was given.
     #[serde(default = "default_reason", deserialize_with = "read_ban_text")]
     pub reason: String,
@@ -126,13 +132,13 @@ impl Listed for IpBanEntry {
 impl PlayerBanEntry {
     /// When the ban ends, or `None` if it doesn't.
     pub fn until(&self) -> Option<OffsetDateTime> {
-        parse_ban_date(&self.expires)
+        expiry(&self.expires, self.millis)
     }
 }
 
 impl IpBanEntry {
     pub fn until(&self) -> Option<OffsetDateTime> {
-        parse_ban_date(&self.expires)
+        expiry(&self.expires, self.millis)
     }
 }
 
@@ -326,6 +332,7 @@ impl AdminLists {
             created: format_ban_date(now()),
             source,
             expires: until.map_or_else(|| "forever".to_owned(), format_ban_date),
+            millis: until.map_or(0, |date| date.millisecond()),
             reason: reason.unwrap_or_else(|| DEFAULT_BAN_REASON.to_owned()),
         };
         self.banned_players.retain(|other| other.uuid != uuid);
@@ -338,6 +345,10 @@ impl AdminLists {
 
     pub fn pardon_player(&mut self, uuid: Uuid) -> bool {
         self.prune_expired_players();
+        self.remove_player_ban(uuid)
+    }
+
+    pub fn remove_player_ban(&mut self, uuid: Uuid) -> bool {
         let mut bans = self.banned_players.iter();
         let Some(index) = bans.position(|entry| entry.uuid == uuid) else {
             return false;
@@ -374,6 +385,7 @@ impl AdminLists {
             created: format_ban_date(now()),
             source,
             expires: until.map_or_else(|| "forever".to_owned(), format_ban_date),
+            millis: until.map_or(0, |date| date.millisecond()),
             reason: reason.unwrap_or_else(|| DEFAULT_BAN_REASON.to_owned()),
         };
         self.banned_ips.retain(|other| other.ip != entry.ip);
@@ -386,6 +398,10 @@ impl AdminLists {
 
     pub fn pardon_ip(&mut self, ip: &str) -> bool {
         self.prune_expired_ips();
+        self.remove_ip_ban(ip)
+    }
+
+    pub fn remove_ip_ban(&mut self, ip: &str) -> bool {
         let before = self.banned_ips.len();
         self.banned_ips.retain(|entry| entry.ip != ip);
         if self.banned_ips.len() == before {
@@ -398,12 +414,21 @@ impl AdminLists {
 
     pub fn banned_players(&mut self) -> Vec<PlayerBanEntry> {
         self.prune_expired_players();
-        self.banned_players.to_vec()
+        self.listed_player_bans().to_vec()
+    }
+
+    /// Management lists even past dates until a login check prunes them.
+    pub fn listed_player_bans(&self) -> &[PlayerBanEntry] {
+        &self.banned_players
     }
 
     pub fn banned_ips(&mut self) -> Vec<IpBanEntry> {
         self.prune_expired_ips();
-        self.banned_ips.to_vec()
+        self.listed_ip_bans().to_vec()
+    }
+
+    pub fn listed_ip_bans(&self) -> &[IpBanEntry] {
+        &self.banned_ips
     }
 
     fn profiles(&self) -> impl Iterator<Item = (Uuid, &str)> {
@@ -471,7 +496,7 @@ impl AdminLists {
         let now = now();
         let before = self.banned_players.len();
         self.banned_players
-            .retain(|entry| !is_expired(&entry.expires, now));
+            .retain(|entry| entry.until().is_none_or(|until| until > now));
         if self.banned_players.len() != before {
             self.banned_players.save(self.dir.as_deref());
         }
@@ -481,7 +506,7 @@ impl AdminLists {
         let now = now();
         let before = self.banned_ips.len();
         self.banned_ips
-            .retain(|entry| !is_expired(&entry.expires, now));
+            .retain(|entry| entry.until().is_none_or(|until| until > now));
         if self.banned_ips.len() != before {
             self.banned_ips.save(self.dir.as_deref());
         }
@@ -511,7 +536,7 @@ fn now() -> OffsetDateTime {
     crate::host::system_time()
         .duration_since(UNIX_EPOCH)
         .ok()
-        .and_then(|since| OffsetDateTime::from_unix_timestamp(since.as_secs() as i64).ok())
+        .and_then(|since| OffsetDateTime::from_unix_timestamp_nanos(since.as_nanos() as i128).ok())
         .unwrap_or(OffsetDateTime::UNIX_EPOCH)
 }
 
@@ -530,6 +555,13 @@ fn local_time(instant: OffsetDateTime) -> OffsetDateTime {
 fn format_ban_date(date: OffsetDateTime) -> String {
     let local = local_time(date).format(BAN_DATE);
     local.expect("every date has the parts of a ban date")
+}
+
+fn expiry(text: &str, millis: u16) -> Option<OffsetDateTime> {
+    if text == "forever" {
+        return None;
+    }
+    parse_ban_date(text)?.replace_millisecond(millis).ok()
 }
 
 fn parse_ban_date(text: &str) -> Option<OffsetDateTime> {
@@ -561,10 +593,6 @@ fn expiry_message(date: OffsetDateTime) -> Option<String> {
         )
     };
     local.format(format).ok()
-}
-
-fn is_expired(expires: &str, now: OffsetDateTime) -> bool {
-    expires != "forever" && parse_ban_date(expires).is_some_and(|until| until <= now)
 }
 
 #[cfg(test)]
@@ -1391,8 +1419,8 @@ mod tests {
             assert_eq!(lists.banned_ips().len(), dates.len());
         }
         // Years before 0000 are over, as in vanilla.
-        assert!(is_expired("0000-01-01 00:00:00 +0100", now()));
-        assert!(is_expired("-9999-01-01 00:00:00 +0100", now()));
+        assert!(parse_ban_date("0000-01-01 00:00:00 +0100").unwrap() <= now());
+        assert!(parse_ban_date("-9999-01-01 00:00:00 +0100").unwrap() <= now());
     }
 
     #[test]

@@ -156,7 +156,7 @@ impl Shape {
     }
 }
 
-/// A date in whole seconds, in UTC. Only the years 0000 to 9999 there can be
+/// A date in milliseconds, in UTC. Only the years 0000 to 9999 there can be
 /// written back as RFC 3339. The offset has Java's limit of 18 hours.
 pub(crate) fn time(value: &Value) -> Option<OffsetDateTime> {
     let time = OffsetDateTime::parse(value.as_str()?, &Rfc3339).ok()?;
@@ -164,7 +164,7 @@ pub(crate) fn time(value: &Value) -> Option<OffsetDateTime> {
         return None;
     }
     let time = time.checked_to_offset(UtcOffset::UTC)?;
-    time.replace_nanosecond(0)
+    time.replace_millisecond(time.millisecond())
         .ok()
         .filter(|time| (0..=9999).contains(&time.year()))
 }

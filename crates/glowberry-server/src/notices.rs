@@ -141,7 +141,17 @@ fn add_terms(ban: &mut Value, reason: &str, source: &str, until: Option<OffsetDa
     }
     ban["source"] = source.into();
     let until = until.and_then(|until| until.checked_to_offset(UtcOffset::UTC));
-    if let Some(until) = until.and_then(|until| until.format(&Rfc3339).ok()) {
+    if let Some(until) = until.and_then(|until| {
+        if until.millisecond() == 0 {
+            return until.format(&Rfc3339).ok();
+        }
+        // Java prints exactly three fractional digits for non-zero milliseconds.
+        until
+            .format(time::macros::format_description!(
+                "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
+            ))
+            .ok()
+    }) {
         ban["expires"] = until.into();
     }
 }
