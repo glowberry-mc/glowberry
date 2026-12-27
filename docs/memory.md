@@ -711,7 +711,7 @@ The table gives medians of three runs in KiB.
 | --- | ---: | ---: | ---: |
 | Before (`ad1924f8d`) | 55,116 | 30,312 | 24,752 |
 | Centre first, skip unreachable neighbours | 56,228 | 30,284 | 25,864 |
-| Including live diagonal faces and holding cardinal neighbours (`e3186059c`) | 56,952 | 30,532 | 26,356 |
+| With live diagonals and departing faces (`7ab0835ec`) | 56,092 | 30,248 | 25,752 |
 
 Each column takes its median independently. The last column accounts for
 most of the RSS difference. These runs do not show a saving in settled
