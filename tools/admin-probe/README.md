@@ -18,8 +18,9 @@ Vanilla silently drops an entry with no name or a bad UUID. Any other bad entry 
 
 Run `tools/replays.sh record "$ref" peers` and `tools/replays.sh run "$ref" peers`.
 Alice sprints, takes damage and gains Speed while Bob watches. Carol joins partway
-through. All three record health, speed modifiers, equipment and entity events
-in order through two hand swaps, healing and death.
+through. The clients record health, speed modifiers, punches, equipment,
+head turns and entity events in order through two hand swaps, raising an
+offhand shield, healing and death.
 
 ## Join announcements and difficulty
 

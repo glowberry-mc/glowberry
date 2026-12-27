@@ -7,12 +7,18 @@ import struct
 import sys
 import tempfile
 
-from tick_end import Client, number, run, var
+from tick_end import Client, data, number, run, var
+
+attributes = json.loads((data / "reports/registries.json").read_text())["minecraft:attribute"]
+speed = attributes["entries"]["minecraft:movement_speed"]["protocol_id"]
 
 
 class Viewer(Client):
+    alice = None
+
     def __init__(self, port, name):
         self.events = []
+        self.hands = 0
         super().__init__(port, name)
 
     def _read_packet(self, auto_accept_tp=True):
@@ -20,14 +26,13 @@ class Viewer(Client):
         if name == "login":
             self.entity = int.from_bytes(body[:4], "big")
         elif self.phase == "play" and name in ("add_entity", "set_entity_data", "entity_event",
-                                                "set_equipment", "update_attributes"):
+                                                "set_equipment", "update_attributes",
+                                                "rotate_head", "swing_animation"):
             buf = io.BytesIO(body)
             target = int.from_bytes(buf.read(4), "big") if name == "entity_event" else number(buf)
             if target == Viewer.alice:
                 self.record(name, buf)
         return name, body
-
-    alice = None
 
     def record(self, name, buf):
         if name == "add_entity":
@@ -44,7 +49,12 @@ class Viewer(Client):
                     for _ in range(number(buf)):
                         number(buf)
                         buf.read(4)  # Coloured effect particle.
-                elif kind in (0, 1, 8, 19, 20, 42):
+                elif kind == 0:
+                    value = buf.read(1)[0]
+                    if slot == 8 and self.hands != value:
+                        self.hands = value
+                        self.events.append(["hands", value])
+                elif kind in (1, 8, 19, 20, 42):
                     number(buf)
                 else:
                     raise ValueError((slot, kind))
@@ -56,7 +66,7 @@ class Viewer(Client):
                 for _ in range(number(buf)):
                     key = buf.read(number(buf)).decode()
                     modifiers.append([key, buf.read(9).hex()])
-                if attribute == 26:
+                if attribute == speed:
                     self.events.append(["speed", base.hex(), sorted(modifiers)])
         else:
             self.events.append([name, buf.read().hex()])
@@ -68,7 +78,8 @@ def visit(connect, sync):
     sync(alice, "op Alice", "gamerule spawn_mobs false", "gamerule keep_inventory true",
          "gamerule natural_health_regeneration false", "tp Alice 0.5 -60 0.5 0 0")
     bob = connect("Bob")
-    bob.until("add_entity")
+    while "spawn" not in bob.events:
+        bob.until("add_entity")
     viewers = [alice, bob]
     trace = []
 
@@ -88,10 +99,14 @@ def visit(connect, sync):
         alice.send("player_command", var(alice.entity) + bytes([action, 0]))
         alice.barrier()
         step("sprint" if action == 1 else "stop")
+    alice.send("punch")
+    alice.barrier()
+    step("punch")
     step("hurt", "damage Alice 6")
     step("speed", "effect give Alice speed 60 1 true")
     carol = connect("Carol")
-    carol.until("add_entity")
+    while "spawn" not in carol.events:
+        carol.until("add_entity")
     viewers.append(carol)
     step("late arrival")
     step("clear", "effect clear Alice")
@@ -101,6 +116,15 @@ def visit(connect, sync):
         alice.send("player_action", bytes([8]) + bytes(10))
         alice.barrier()
         step(label)
+    alice.send_rot(-10, 20)
+    alice.barrier()
+    step("turn")
+    alice.send("use_item", bytes([1, 1]) + struct.pack(">ff", 60, 0))
+    alice.until("block_changed_ack", var(1))
+    step("raise shield")
+    alice.send("player_action", bytes([6]) + bytes(10))
+    alice.barrier()
+    step("lower shield")
     step("heal", "effect give Alice instant_health 1 1")
     step("death", "kill Alice")
     for viewer in viewers:
