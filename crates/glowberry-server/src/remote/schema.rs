@@ -107,6 +107,9 @@ impl Shape {
                 };
                 for field in object.fields {
                     match fields.get(field.name) {
+                        Some(Value::Null) if !field.required && matches!(field.shape, Self::Id) => {
+                            continue;
+                        }
                         Some(value) => field.shape.check(value)?,
                         None if field.required => {
                             return Err(format!("No key {} in {value}", field.name));

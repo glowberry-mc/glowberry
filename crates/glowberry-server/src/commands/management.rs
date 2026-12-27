@@ -1172,6 +1172,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_null_id_leaves_the_player_name_to_resolve() {
+        let (_dir, game, _reader) = crate::game::tests::joined_game();
+        let player = json!({"id": null, "name": "alice"});
+        PLAYER.check(&player).unwrap();
+        assert_eq!(
+            resolve(&game, &player),
+            resolve(&game, &json!({"name": "alice"}))
+        );
+        assert!(resolve(&game, &player).is_some());
+        assert!(PLAYER.check(&json!({"id": "invalid"})).is_err());
+    }
+
+    #[test]
     fn settings_read_back_live_changes() {
         let (_dir, mut game, _reader) = crate::game::tests::joined_game();
         let mut call = |name: &str, value: Value| {
