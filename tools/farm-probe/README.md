@@ -334,3 +334,25 @@ bucket, mined, soaked, dried out and hatched, boxed in, on Peaceful and at the
 edge of a chunk. The replay compares each block change, sound and pending tick
 and where the ghastling appears. `dry_dimension` records that one already
 waterlogged still soaks in the Nether.
+
+## Player farms
+
+Run `tools/replays.sh record <folder> player-farms`, then
+`tools/replays.sh run <folder> player-farms`. Each starts one offline server
+on loopback with a nearby creative player. Five rounds rebuild each plot on
+a flat world with natural spawning and random block ticks off.
+
+* Three villagers sleep before a zombie appears. Over 12,000 ticks, count
+  tagged golems, subtract survivors for kills and count iron in the 26 hoppers
+  under the lava. Glass margins keep spawns away from the walls.
+* Two adults with bread have a spare bed for 6,000 ticks.
+* Three farmers each have a sold out trade, a composter and one ripe wheat
+  plant over a hopper cart and hopper. After 6,000 ticks, check stock,
+  replanting and how much wheat reached the hoppers.
+
+The probe measures elapsed game ticks, finishing a sprint with one ordinary
+step when needed. It checks a lone villager's golem memory through stone and
+reports the golem's position above a hidden zombie after both ordinary steps
+and a sprint. The replay compares fixed counts and block states exactly.
+Read the means in `logs/player-farms.log` for random outcomes. Record vanilla
+again in a fresh folder before treating a difference as a change in yield.
