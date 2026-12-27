@@ -196,6 +196,19 @@ def runs(work, out, binary=None):
 
 if __name__ == "__main__":
     if replay := os.getenv("GLOWBERRY_PACK_TEST_TRACE"):
+        def outcomes(path):
+            running = False
+            for line in path.read_text().splitlines():
+                if line.startswith("case\t"):
+                    running = line.startswith("case\tstructure\t")
+                elif running and line.startswith("got\tL2\tblock_entity_data\t"):
+                    packet = json.loads(line.split("\t", 3)[3])
+                    if packet[:3] == [2, -60, 2]:
+                        data = packet[4]["data"]
+                        if data["status"] == "finished":
+                            yield data["test"], data["size"], data.get("error_message")
+                            running = False
+
         def descriptions(path):
             return [json.loads(line.split("\t", 3)[3]) for line in path.read_text().splitlines()
                     if line.startswith("got\tL2\ttest_instance_block_status\t")]
@@ -207,6 +220,9 @@ if __name__ == "__main__":
                 runs(work, out, str(Path(sys.argv[1]).resolve()))
             expected = descriptions(Path(replay))
             received = descriptions(actual)
+            assert len(expected) == 4 and expected == received, (expected, received)
+            expected = list(outcomes(Path(replay)))
+            received = list(outcomes(actual))
             assert len(expected) == 4 and expected == received, (expected, received)
             sys.exit(0)
     if replay := os.getenv("GLOWBERRY_TEST_INSTANCE_TRACE"):
