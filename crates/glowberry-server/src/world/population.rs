@@ -50,6 +50,36 @@ fn perimeter_bit(x: usize, z: usize) -> Option<usize> {
 }
 
 impl PopulationLight {
+    /// A saved neighbour can only change a spawn check within six steps
+    /// of its edge and below the open sky. Include the inset for wide mobs.
+    pub(super) fn needs_border(chunk: &Chunk, dx: i32, dz: i32) -> bool {
+        if !chunk.light.height().sky || chunk.light.is_lit() {
+            return false;
+        }
+        let distance = |offset, local| match offset {
+            -1 => local + 1,
+            1 => 16 - local,
+            _ => 0,
+        };
+        let reach = usize::from(15 - crate::game::ANIMAL_MIN_LIGHT);
+        for z in 0usize..16 {
+            for x in 0usize..16 {
+                if distance(dx, x) + distance(dz, z) > reach {
+                    continue;
+                }
+                // The surface without leaves is the lower of the two checks.
+                let y = chunk.height(3, x, z);
+                if y < chunk.height(0, x, z)
+                    || (perimeter_bit(x, z).is_some()
+                        && y < chunk.height(0, x.clamp(1, 14), z.clamp(1, 14)))
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     pub(super) fn surface_y_range(chunk: &Chunk) -> (i32, i32) {
         let mut min_y = i32::MAX;
         let mut max_y = i32::MIN;
@@ -918,6 +948,42 @@ mod tests {
         assert!(cases > 0);
         assert!(striped_cases > 0);
         assert!(half_lit_cases > 0);
+    }
+
+    #[test]
+    fn population_sees_saved_neighbour_after_restart() {
+        use crate::world::{
+            pipeline::around,
+            tests::{load_all, temp_world},
+        };
+
+        let west = ChunkPos { x: 3, z: -1 };
+        let target = ChunkPos { x: 4, z: -1 };
+        let config = Config {
+            world: temp_world("population-restart"),
+            level_type: LevelType::Normal,
+            generate_structures: false,
+            seed: Some(42),
+            inline_io: true,
+            ..Config::default()
+        };
+        let mut world = World::open(&config).unwrap();
+        load_all(&mut world, &[west]);
+        world.shutdown();
+
+        let mut world = World::open(&config).unwrap();
+        load_all(&mut world, &[target]);
+        assert!(!world.chunks.contains_key(&west));
+        let before = *world.population_surface_lit(target).unwrap();
+        load_all(&mut world, &around(target, 1).collect::<Vec<_>>());
+        let settled = surface_animal_light(&world.chunks[&target]);
+        world.shutdown();
+        std::fs::remove_dir_all(config.world).unwrap();
+        let changed: Vec<_> = (0..256)
+            .filter(|&i| before[i] != settled[i])
+            .map(|i| (i & 15, i >> 4))
+            .collect();
+        assert!(changed.is_empty(), "changed surface light at {changed:?}");
     }
 
     #[test]

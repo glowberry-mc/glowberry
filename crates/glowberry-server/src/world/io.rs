@@ -1545,53 +1545,51 @@ impl Worker {
                     })
                 })
             });
-            for (pos, region, _) in &mut finished {
+            for (pos, region, borders) in &mut finished {
                 let pos = *pos;
-                for index in [1, 3, 5, 7] {
-                    if region[index].is_some() {
+                for (index, wall) in super::pipeline::around(pos, 1).enumerate() {
+                    if region[index].is_some() || borders[index].is_some() {
                         continue;
                     }
-                    let wall = ChunkPos {
-                        x: pos.x + (index % 3) as i32 - 1,
-                        z: pos.z + (index / 3) as i32 - 1,
-                    };
                     let centre = region[4].as_mut().unwrap();
-                    if let Some(entry) = pending.get(&wall).filter(|entry| entry.stage.is_none()) {
-                        centre
-                            .remember_support(pos, |other| (other == wall).then_some(&entry.chunk));
-                    } else if !pipeline.handed_off(wall)
-                        && let Err(error) = remember_saved_wall(storage, centre, pos, wall)
-                    {
-                        self.failed = true;
-                        log_load_failure(wall, &error);
+                    let queued = pending.get(&wall).filter(|entry| entry.stage.is_none());
+                    if queued.is_none() && pipeline.handed_off(wall) {
+                        continue;
+                    }
+                    let dx = wall.x - pos.x;
+                    let dz = wall.z - pos.z;
+                    let light = super::population::PopulationLight::needs_border(centre, dx, dz);
+                    let cardinal = dx == 0 || dz == 0;
+                    if let Some(entry) = queued {
+                        if cardinal {
+                            centre.remember_support(pos, |other| {
+                                (other == wall).then_some(&entry.chunk)
+                            });
+                        }
+                        if light && entry.chunk.light.has_levels() {
+                            borders[index] = Some(Arc::new(glowberry_light::BorderFaces::saved(
+                                &*entry.chunk,
+                                height,
+                            )));
+                        }
+                    } else if cardinal || light {
+                        match remember_saved_wall(storage, centre, pos, wall, light) {
+                            Ok(border) => borders[index] = border.map(Arc::new),
+                            Err(error) => {
+                                self.failed = true;
+                                log_load_failure(wall, &error);
+                            }
+                        }
                     }
                 }
             }
             let mut ran_inline = false;
-            for (pos, mut region, mut borders) in finished {
+            for (pos, mut region, borders) in finished {
                 // A partial may still be queued from before generation resumed.
                 if let Some(old) = self.pending.remove(&pos) {
                     timing::WRITES.leave();
                     if !old.dispatched {
                         self.order.retain(|&queued| queued != pos);
-                    }
-                }
-                for (slot_idx, ((chunk_slot, border_slot), npos)) in region
-                    .iter()
-                    .zip(borders.iter_mut())
-                    .zip(super::pipeline::around(pos, 1))
-                    .enumerate()
-                {
-                    if matches!(slot_idx, 0 | 2 | 6 | 8)
-                        && chunk_slot.is_none()
-                        && border_slot.is_none()
-                        && let Some(entry) = self.pending.get(&npos)
-                        && entry.chunk.light.has_levels()
-                    {
-                        *border_slot = Some(Arc::new(glowberry_light::BorderFaces::extract(
-                            &*entry.chunk,
-                            self.height,
-                        )));
                     }
                 }
                 let seq = self.next_prelight_seq;
@@ -2169,27 +2167,67 @@ fn read(
 }
 
 /// A saved dependency normally needs only its status. Revisit its raw NBT
-/// only for growth pointing into it, resolving just the requested sections.
+/// for growth pointing into it or for animals in shade near the border.
+/// Only the temporary population pass sees the saved light.
 fn remember_saved_wall(
     storage: &mut RegionStorage,
     centre: &mut Chunk,
     at: ChunkPos,
     wall: ChunkPos,
-) -> Result<(), String> {
+    light: bool,
+) -> Result<Option<glowberry_light::BorderFaces>, String> {
     let mut requests = smallvec::SmallVec::<[_; 4]>::new();
     centre.unresolved_faces(at, |other, face| {
         if ChunkPos::of_block(other) == wall && !requests.contains(&(other, face)) {
             requests.push((other, face));
         }
     });
-    if requests.is_empty() {
-        return Ok(());
+    if !light && requests.is_empty() {
+        return Ok(None);
     }
     let Some(bytes) = storage.read(wall.x, wall.z).map_err(|e| e.to_string())? else {
-        return Ok(());
+        return Ok(None);
     };
+    let data = storage::read_data(&bytes)?;
+    if light && data.light_on {
+        let height = centre.light.height();
+        // Keep only the sections within light range of a spawn check, plus
+        // any that support growth. An omitted sky layer can inherit from
+        // any higher one, so keep those nibbles until extraction too.
+        let (min, max) = super::population::PopulationLight::surface_y_range(centre);
+        let reach = i32::from(15 - crate::game::ANIMAL_MIN_LIGHT);
+        let range = ((min - reach) >> 4)..=((max + reach) >> 4);
+        let mut chunk = Chunk::empty_in(height);
+        let mut sky = vec![None; height.light_sections()];
+        let mut block = vec![None; height.light_sections()];
+        for section in data.sections {
+            let y = i32::from(section.y);
+            let Some(index) = height.light_index(y * 16) else {
+                continue;
+            };
+            if y >= *range.start() {
+                sky[index] = section.sky_light;
+            }
+            if range.contains(&y) {
+                block[index] = section.block_light;
+            }
+            if (1..=height.sections).contains(&index)
+                && (range.contains(&y) || requests.iter().any(|(pos, _)| pos.y >> 4 == y))
+            {
+                chunk.sections[index - 1] = storage::load_section(section.block_states, None)?;
+            }
+        }
+        chunk.light = glowberry_light::ChunkLight::from_saved(height, true, sky, block);
+        if !requests.is_empty() {
+            centre.remember_support(at, |other| (other == wall).then_some(&chunk));
+        }
+        return Ok(Some(glowberry_light::BorderFaces::saved(&chunk, height)));
+    }
+    if requests.is_empty() {
+        return Ok(None);
+    }
     let support = &mut centre.generation.as_mut().unwrap().edge_support;
-    let mut sections = storage::read_data(&bytes)?.sections;
+    let mut sections = data.sections;
     requests.sort_unstable_by_key(|(pos, _)| pos.y >> 4);
     for group in requests.chunk_by(|a, b| a.0.y >> 4 == b.0.y >> 4) {
         // A section omitted from a saved chunk is known to be air.
@@ -2209,7 +2247,7 @@ fn remember_saved_wall(
             ));
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// What the world holds for a chunk, as generation sees it. A chunk that
@@ -2927,7 +2965,7 @@ mod tests {
                 .extend([mark; 2]);
         }
 
-        remember_saved_wall(&mut regions, &mut centre, ORIGIN, east).unwrap();
+        remember_saved_wall(&mut regions, &mut centre, ORIGIN, east, false).unwrap();
         let answers = &centre.generation.as_ref().unwrap().edge_support;
         assert_eq!(answers.len(), 2);
         assert!(answers.contains(&(BlockPos::new(16, 35, 4), true)));
