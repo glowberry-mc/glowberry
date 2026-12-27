@@ -200,7 +200,7 @@ impl<W: Host> Table<W> {
 
     pub fn item_action(&self, item: ItemId) -> Option<ItemAction> {
         match self.item(item) {
-            ItemPlacement::Action(action) => Some(action),
+            ItemPlacement::Action(action) | ItemPlacement::BlockAction(_, action) => Some(action),
             _ => None,
         }
     }

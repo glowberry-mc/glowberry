@@ -1948,6 +1948,7 @@ step the client reports.
 | `contact` | Hot and cold blocks, sticking, leads and seats |
 | `pickup` | Blocks and slimeballs on the ground |
 | `tnt` | Fuses, power, fire and the blast |
+| `flowers` | Golden dandelions on a baby cube and calf, their saved age, lock and the player’s remaining stack |
 | `commands` | Body slot acceptance, stack counts, events and equipment sent to both viewers by `/item` and `/loot` |
 | `early` | What a block does before the cube's first turn with it |
 | `bucket`, `dispense` | Buckets by hand and what a dispenser can do |

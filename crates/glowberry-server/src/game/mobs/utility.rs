@@ -78,6 +78,28 @@ impl Game {
             return false;
         }
         match self.rules.item_action(held.item()) {
+            Some(ItemAction::ToggleGrowth) => {
+                let mob = self.entities.mob_mut(slot);
+                if !mob.toggle_growth() {
+                    return false;
+                }
+                let locked = mob.flags.age_locked();
+                let pos = mob.pos.map(|v| v.floor() + 0.5);
+                let sound = if locked {
+                    "minecraft:item.golden_dandelion.use"
+                } else {
+                    "minecraft:item.golden_dandelion.unuse"
+                };
+                let id = mob.id;
+                self.broadcast_entity(
+                    id,
+                    encode(&play::SetEntityData {
+                        entity_id: id,
+                        values: &[(play::MOB_AGE_LOCKED, EntityData::Bool(locked))],
+                    }),
+                );
+                self.entity_sound_from(sound, pos, 1., 1., play::SoundSource::Players as i32);
+            }
             Some(ItemAction::NameTag) => {
                 let Some(text) = name(held) else { return false };
                 let mob = self.entities.mob_mut(slot);

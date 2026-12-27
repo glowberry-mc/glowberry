@@ -697,6 +697,7 @@ fn placement(item: ItemId, wall_for: impl FnOnce(BlockId) -> Option<BlockId>) ->
     };
     let name = block.name().strip_prefix("minecraft:").unwrap();
     match name {
+        "golden_dandelion" => return ItemPlacement::BlockAction(block, ItemAction::ToggleGrowth),
         "command_block"
         | "repeating_command_block"
         | "chain_command_block"

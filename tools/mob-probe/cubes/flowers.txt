@@ -1,0 +1,22 @@
+plot flowers
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {Size:0,Age:-100,NoAI:1b}
+tick 2
+cmd item replace entity Alice weapon.mainhand with golden_dandelion 3
+Alice tap e1 0 0.25 0
+tick 45
+cmd data get entity @e[type=sulfur_cube,limit=1] AgeLocked
+Alice tap e1 0 0.25 0
+tick 45
+cmd data get entity @e[type=sulfur_cube,limit=1] AgeLocked
+plot calf
+Alice at 8.5 80 6.5 0 0
+cmd summon cow 8.5 80 8.5 {Age:-100,NoAI:1b}
+tick 2
+cmd item replace entity Alice weapon.mainhand with golden_dandelion 3
+Alice tap e1 0 0.25 0
+tick 45
+cmd data get entity @e[type=cow,limit=1] AgeLocked
+Alice tap e1 0 0.25 0
+tick 45
+cmd data get entity @e[type=cow,limit=1] AgeLocked
