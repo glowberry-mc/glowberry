@@ -2608,7 +2608,9 @@ their own accord, `players` uses items and `blocks` works the machines. `quiet`
 tries what is easily sent once too often, too early or out of turn. `rare`
 repeats what only happens now and then.
 
-A plot marked `chance` only compares which events came at all, against
+The replay seeds the plot world's gameplay draws from the recording, so a
+second run of the same file repeats its chances. A plot marked `chance`
+only compares which events came at all, against
 everything any recording heard. The directory can hold several recordings of a
 script under different names, which leaves less to chance. The events in
 `DELIBERATE`, such as `teleport` and `equip`, have to come from the same plot.
