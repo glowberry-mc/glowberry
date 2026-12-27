@@ -40,7 +40,8 @@ use crate::{
 
 fn attributed_death(key: String, victim: Text, killer: Text, weapon: Option<&ItemStack>) -> Text {
     if let Some(stack) = weapon
-        && let Some(Some(Component::Text(_))) = enchanting::component(stack, "minecraft:custom_name")
+        && let Some(Some(Component::Text(_))) =
+            enchanting::component(stack, "minecraft:custom_name")
     {
         let item = super::commands::item_display_name(stack);
         return Text::translate(

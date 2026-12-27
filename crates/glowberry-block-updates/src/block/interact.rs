@@ -203,7 +203,8 @@ pub fn choose_state<W: Host>(
         | ItemPlacement::OperatorOnly(block) => {
             let behaviour = level.rules.behaviour(block.default_state());
             (behaviour.placement)(&context, block).filter(|&state| {
-                stays(state) && (behaviour.place_through_entities || clear_of(state, pos, obstacles))
+                stays(state)
+                    && (behaviour.place_through_entities || clear_of(state, pos, obstacles))
             })
         }
     }?;
