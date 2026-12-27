@@ -480,6 +480,22 @@ fn bank_plot() -> (TestWorld, Game) {
 }
 
 #[test]
+fn a_drowned_at_rest_on_slime_does_not_bounce() {
+    let (_dir, mut game) = bank_plot();
+    game.world
+        .set_block(BlockPos::new(-3, 62, 0), block::SLIME_BLOCK);
+    let at = [-2.5, 63., 0.5];
+    let mut mob = Mob::new(test_type("drowned"), 1, at);
+    for tick in 1..=10 {
+        let result = mob.tick(&game.world, None, None, &mut game.rng);
+        assert!(!result.bounced, "bounce on tick {tick}");
+        assert!(mob.on_ground);
+        assert_eq!(mob.pos, at);
+    }
+    game.world.shutdown();
+}
+
+#[test]
 fn drowned_swimming_routes_match_vanilla() {
     let Some(file) = std::env::var_os("GLOWBERRY_SWIMMING_TRACE") else {
         return;
