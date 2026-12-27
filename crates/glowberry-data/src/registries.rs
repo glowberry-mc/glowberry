@@ -125,6 +125,10 @@ pub fn stock_files() -> impl Iterator<Item = String> {
                 .iter()
                 .map(move |id| glowberry_bake::resource_path(&kind, id))
         })
+        .chain([
+            glowberry_bake::resource_path("test_instance", "minecraft:always_pass"),
+            glowberry_bake::resource_path("test_environment", "minecraft:default"),
+        ])
 }
 
 /// Names the entries packs have files for, as pairs of a registry's directory

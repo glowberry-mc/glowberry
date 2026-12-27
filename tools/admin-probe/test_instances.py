@@ -118,8 +118,8 @@ def drive(work, binary, out):
         p.stop()
 
 
-def runs(work, out):
-    """Record only. Keep the dedicated tree, replies and stored results together."""
+def runs(work, out, binary=None):
+    """Keep the dedicated tree, replies and stored results together."""
     class Tests(Instances):
         def start(self, work, out, binary, people, properties):
             pack = work / "world/datapacks/probe"
@@ -143,7 +143,7 @@ def runs(work, out):
             self.ask("data get storage probe:result")
 
     people = ["L1", "L2"]
-    p = Tests(work / "server", out, None, people)
+    p = Tests(work / "server", out, binary, people)
     try:
         p.row("tree", json.dumps(json.loads((data / "reports/commands.json").read_text())["children"]["test"]))
         p.ask("help test")
@@ -184,7 +184,7 @@ def runs(work, out):
     for client in p.people.values():
         client.close()
     p.people.clear()
-    p.start(work / "server", out, None, people, {})
+    p.start(work / "server", out, binary, people, {})
     try:
         p.row("case", "restart")
         p.ask(READ)
@@ -195,6 +195,20 @@ def runs(work, out):
 
 
 if __name__ == "__main__":
+    if replay := os.getenv("GLOWBERRY_PACK_TEST_TRACE"):
+        def descriptions(path):
+            return [json.loads(line.split("\t", 3)[3]) for line in path.read_text().splitlines()
+                    if line.startswith("got\tL2\ttest_instance_block_status\t")]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            actual = work / "actual.tsv"
+            with actual.open("w") as out:
+                runs(work, out, str(Path(sys.argv[1]).resolve()))
+            expected = descriptions(Path(replay))
+            received = descriptions(actual)
+            assert len(expected) == 4 and expected == received, (expected, received)
+            sys.exit(0)
     if replay := os.getenv("GLOWBERRY_TEST_INSTANCE_TRACE"):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)

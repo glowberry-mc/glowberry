@@ -100,7 +100,7 @@ pub struct Report {
     pub function_tags: BTreeMap<String, Vec<u8>>,
     /// Reloadable content and trade registries in the same layout as the server jar.
     pub files: BTreeMap<String, Vec<u8>>,
-    /// Entries of the registries a client is sent, which only a start applies.
+    /// Registry entries and game tests applied at startup.
     pub registries: BTreeMap<String, Vec<u8>>,
     pub clocks: BTreeSet<String>,
     pub timelines: BTreeMap<String, String>,
@@ -183,7 +183,9 @@ impl Report {
                     report.registries.insert(format!("data/{path}"), bytes);
                     continue;
                 }
-                Kind::Element(kind) if is_open(kind) => {
+                Kind::Element(kind)
+                    if is_open(kind) || matches!(kind, "test_instance" | "test_environment") =>
+                {
                     let bytes = read(&path, MAX_RESOURCE, true)?;
                     report.registries.insert(format!("data/{path}"), bytes);
                     continue;

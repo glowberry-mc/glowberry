@@ -162,7 +162,11 @@ fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
     let mut selected = None;
     if let Some(raw) = name(ctx, "tests") {
         let pattern = normalise_id(raw);
-        selected = glowberry_data::game_tests().find(|test| matches_id(&pattern, test.id));
+        let mut tests = glowberry_data::game_tests().filter(|test| matches_id(&pattern, test.id));
+        selected = tests.next();
+        if tests.next().is_some() {
+            return Err(CommandError::new("Select one test definition at a time."));
+        }
         if selected.is_none() {
             return Err(CommandError::with_args(
                 "argument.resource_selector.not_found",
@@ -259,6 +263,9 @@ fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
             };
             if required && !test.required {
                 continue;
+            }
+            if selected.is_some_and(|previous| previous.id != test.id) {
+                return Err(CommandError::new("Run one test definition at a time."));
             }
             selected = Some(test);
             request.existing.push((pos, b));

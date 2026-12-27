@@ -344,16 +344,59 @@ fn bake_tests(source: &dyn Source, out: &mut Writer) -> Result<Span<TestEntry>, 
                 .as_str()
                 .ok_or_else(|| Error::new(format!("{} has no {key}", file.id)))
         };
-        let environment = field("environment")?;
-        source.json(&resource_path("test_environment", environment))?;
+        let full = |name: &str| -> Result<String, Error> {
+            let (ns, path) = name.split_once(':').unwrap_or(("minecraft", name));
+            let valid = |s: &str| {
+                !matches!(s, "" | "." | "..")
+                    && s.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b)
+                    })
+            };
+            if name.len() > 512 || !valid(ns) || !path.split('/').all(valid) {
+                return Err(Error::new(format!("{}: invalid id {name}", file.path)));
+            }
+            Ok(format!("{ns}:{path}"))
+        };
+        let environment = full(field("environment")?)?;
+        let path = resource_path("test_environment", &environment);
+        let settings = source.json(&path)?;
+        if full(settings["type"].as_str().unwrap_or_default())? != "minecraft:all_of"
+            || !settings["definitions"]
+                .as_array()
+                .is_some_and(Vec::is_empty)
+        {
+            tracing::warn!(test = %file.id, %path, "skipping test with unsupported environment");
+            continue;
+        }
+        let function = match full(field("type")?)?.as_str() {
+            "minecraft:block_based" => String::new(),
+            "minecraft:function" => full(field("function")?)?,
+            kind => {
+                return Err(Error::new(format!(
+                    "{}: unknown test type {kind}",
+                    file.path
+                )));
+            }
+        };
+        let ticks = |name: &str, default: Option<u64>, min: u64, max: u64| {
+            test.get(name)
+                .map_or(default, Value::as_u64)
+                .filter(|n| (min..=max).contains(n))
+                .map(|n| n as u32)
+                .ok_or_else(|| {
+                    Error::new(format!("{}: expected {name} in {min}..={max}", file.path))
+                })
+        };
         entries.push(TestEntry {
             id: out.str(&file.id),
-            structure: out.str(field("structure")?),
-            environment: out.str(environment),
-            dimension: out.str(test["dimension"].as_str().unwrap_or("minecraft:overworld")),
-            function: out.str(test["function"].as_str().unwrap_or_default()),
-            setup: test["setup_ticks"].as_u64().unwrap_or(0).min(1200) as u32,
-            limit: test["max_ticks"].as_u64().unwrap_or(1).clamp(1, 12000) as u32,
+            structure: out.str(&full(field("structure")?)?),
+            environment: out.str(&environment),
+            dimension: out.str(&full(
+                test["dimension"].as_str().unwrap_or("minecraft:overworld"),
+            )?),
+            function: out.str(&function),
+            setup: ticks("setup_ticks", Some(0), 0, 1200)?,
+            limit: ticks("max_ticks", None, 1, 12000)?,
             required: u32::from(test["required"].as_bool().unwrap_or(true)),
         });
     }
@@ -399,9 +442,9 @@ pub fn game_tests() -> impl Iterator<Item = TestInfo> {
 fn test_instance_dimension_comes_from_the_definition() {
     use glowberry_bake::{MemorySource, bake_loose};
     let source = MemorySource::new([
-        (resource_path("test_environment", "minecraft:default"), b"{}".to_vec()),
+        (resource_path("test_environment", "minecraft:default"), br#"{"type":"all_of","definitions":[]}"#.to_vec()),
         (resource_path("test_instance", "minecraft:example"),
-         br#"{"environment":"minecraft:default","structure":"minecraft:empty","dimension":"minecraft:the_nether"}"#.to_vec()),
+         br#"{"type":"block_based","environment":"minecraft:default","structure":"minecraft:empty","dimension":"minecraft:the_nether","max_ticks":40}"#.to_vec()),
     ]);
     let view = bake_loose("tests", |out| bake_tests(&source, out))
         .unwrap()

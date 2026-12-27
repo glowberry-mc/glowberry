@@ -148,6 +148,8 @@ pub fn applied(filter: &Filter) -> bool {
                 "function",
                 "tags",
                 "block_transformer",
+                "test_instance",
+                "test_environment",
                 "villager_trade",
                 "trade_set",
             ]
