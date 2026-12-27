@@ -998,6 +998,9 @@ impl<'a, W: Host> BlockWorld<'a, W> {
     }
 
     fn neighbour_changed(&mut self, at: BlockPos, source: BlockId) {
+        if let Access::Live(world) = &mut self.world {
+            world.debug_neighbour(at);
+        }
         self.source = source;
         let state = self.block(at);
         // A solidifying block notifies lava further along the seam.
@@ -1026,6 +1029,9 @@ impl<'a, W: Host> BlockWorld<'a, W> {
         flags: u32,
         budget: u32,
     ) {
+        if let Access::Live(world) = &mut self.world {
+            world.debug_neighbour(at);
+        }
         let before = self.block(at);
         if flags & flags::KEEP_WIRE_SHAPE != 0 && before.block() == block::REDSTONE_WIRE.block() {
             return;

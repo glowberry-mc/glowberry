@@ -302,6 +302,14 @@ fn sitting_cat(entities: &Entities, above: BlockPos) -> bool {
 }
 
 impl Host for World {
+    fn debug_neighbour(&mut self, pos: BlockPos) {
+        if let Some(queue) = &mut self.debug_events {
+            queue.push(glowberry_protocol::packets::play::DebugEvent::Neighbour(
+                pos,
+            ));
+        }
+    }
+
     fn block_event_source(
         &mut self,
         rules: &Rules,

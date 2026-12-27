@@ -196,7 +196,7 @@ Current redstone limits:
 - **Loot from data packs.** A pack can replace or add loot tables for blocks, mobs, chests, fishing, archaeology, gifts, bartering, trials and advancement rewards. Its predicates work in `execute if predicate`, in selectors and in other files. `/item modify` and `/item replace ... from` take its item modifiers. A chest uses the table in force when it is first opened. A mob can name a table of its own with `DeathLootTable`. A pack that asks for millions of items is cut short so the world keeps ticking.
 - **`/version`.** Shows the Minecraft release the server speaks.
 - **`/debug` and `/perf`.** At level 3, `/debug start` and `/debug stop` time ticks and `/debug function` traces commands in a function or tag. At level 4, `/perf start` runs for ten seconds or until `/perf stop`. Both profilers write a text report in `debug/` with ticks per second, mean and longest tick work, players, entities and loaded and pending chunks. Function traces stop writing at 4 MiB.
-- **Tick chart.** Operators at levels 1 to 4 can subscribe to the client's tick chart. Each sample splits the time between ticks into game work, handling events and waiting.
+- **Debug subscriptions.** Operators at levels 1 to 4 can subscribe to neighbour updates, game events and the client's tick chart. Busy dimensions keep up to 4096 events between flushes and skip events for congested clients. Each sample splits the time between ticks into game work, handling events and waiting.
 - **Not there yet.** World debug overlays. `/jfr` records the Java runtime, which Glowberry doesn't have.
 
 ## World editing commands

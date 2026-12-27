@@ -89,6 +89,8 @@ pub trait Host:
     type BlockRandom;
     /// Draw a fresh age in 0..25 for a new vine or kelp tip, including during shape reads.
     fn tip_age() -> u8;
+    /// A direct notification or shape update reached this block.
+    fn debug_neighbour(&mut self, _pos: BlockPos) {}
     /// Broadcast a block-centred game event to nearby listeners. Whoever is
     /// acting answers for one with a state. One without has nobody behind it.
     fn block_event_source(

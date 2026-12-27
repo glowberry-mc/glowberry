@@ -5,34 +5,95 @@
 
 use std::time::Duration;
 
-use glowberry_protocol::{Text, encode, packets::play::TickSample};
+use glowberry_protocol::{
+    Text, encode,
+    packets::play::{DebugEvent, DebugSubscriptions, TickSample},
+};
 
 use super::{ConnId, Game};
 use crate::{host::Instant, world::World};
 
 pub(super) struct Chart {
-    viewers: Vec<ConnId>,
+    viewers: Vec<(ConnId, DebugSubscriptions)>,
     last: Instant,
 }
 
 impl Game {
-    pub(super) fn subscribe_chart(&mut self, index: usize, enabled: bool) {
+    pub(super) fn subscribe_chart(&mut self, index: usize, request: DebugSubscriptions) {
+        self.send_debug_events();
         let player = &self.players[index];
-        if enabled && self.shared.admin.read().unwrap().is_operator(player.uuid) {
+        let conn = player.conn;
+        if let Some(chart) = &mut self.tick_chart {
+            chart.viewers.retain(|&(id, _)| id != conn);
+        }
+        if request != DebugSubscriptions::default()
+            && self.shared.admin.read().unwrap().is_operator(player.uuid)
+        {
             let chart = self.tick_chart.get_or_insert_with(|| {
                 Box::new(Chart {
                     viewers: Vec::new(),
                     last: Instant::now(),
                 })
             });
-            if !chart.viewers.contains(&player.conn) {
-                chart.viewers.push(player.conn);
+            chart.viewers.push((conn, request));
+        } else if self
+            .tick_chart
+            .as_ref()
+            .is_some_and(|chart| chart.viewers.is_empty())
+        {
+            self.tick_chart = None;
+        }
+        self.refresh_debug_events();
+    }
+
+    fn refresh_debug_events(&mut self) {
+        let mut wanted = DebugSubscriptions::default();
+        if let Some(chart) = &self.tick_chart {
+            for &(conn, request) in &chart.viewers {
+                if self.players.iter().any(|player| player.conn == conn) {
+                    wanted.neighbours |= request.neighbours;
+                    wanted.events |= request.events;
+                }
             }
-        } else if let Some(chart) = &mut self.tick_chart {
-            chart.viewers.retain(|&conn| conn != player.conn);
-            if chart.viewers.is_empty() {
-                self.tick_chart = None;
+        }
+        if wanted.neighbours || wanted.events {
+            self.world
+                .debug_events
+                .get_or_insert_with(Default::default)
+                .subscriptions = wanted;
+        } else {
+            self.world.debug_events = None;
+        }
+    }
+
+    pub(super) fn send_debug_events(&mut self) {
+        if let Some(queue) = &mut self.world.debug_events
+            && !queue.pending.is_empty()
+            && let Some(chart) = &self.tick_chart
+        {
+            let admin = self.shared.admin.read().unwrap();
+            for event in queue.pending.drain(..) {
+                let chunk = match event {
+                    DebugEvent::Neighbour(pos) => crate::world::chunk::ChunkPos::of_block(pos),
+                    DebugEvent::Game(_, [x, _, z]) => {
+                        crate::world::chunk::ChunkPos::containing(x, z)
+                    }
+                };
+                let mut packet = None;
+                for &(conn, request) in &chart.viewers {
+                    if request.accepts(event)
+                        && let Some(player) = self.players.iter().find(|p| p.conn == conn)
+                        && player.chunks.sent.contains(&chunk)
+                        && admin.is_operator(player.uuid)
+                        && player.out.can_send_bulk()
+                    {
+                        player.send_bytes(packet.get_or_insert_with(|| encode(&event)).clone());
+                    }
+                }
             }
+        }
+        if self.tick_chart.is_some() || self.world.debug_events.is_some() {
+            self.refresh_debug_events();
         }
     }
 
@@ -43,18 +104,20 @@ impl Game {
         let now = Instant::now();
         let total = (now - chart.last).max(tick + tasks);
         chart.last = now;
-        let sample = encode(&TickSample(
-            [total, tick, tasks, total - tick - tasks].map(|d| d.as_nanos() as u64),
-        ));
+        let mut sample = None;
+        let times =
+            TickSample([total, tick, tasks, total - tick - tasks].map(|d| d.as_nanos() as u64));
         let admin = self.shared.admin.read().unwrap();
-        chart.viewers.retain(|&conn| {
+        chart.viewers.retain(|&(conn, request)| {
             let Some(player) = self.all_players().find(|p| p.conn == conn) else {
                 return false;
             };
             if !admin.is_operator(player.uuid) {
                 return false;
             }
-            player.send_bytes(sample.clone());
+            if request.tick_chart {
+                player.send_bytes(sample.get_or_insert_with(|| encode(&times)).clone());
+            }
             true
         });
         if !chart.viewers.is_empty() {
