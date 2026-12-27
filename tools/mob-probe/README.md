@@ -2462,6 +2462,10 @@ distance in three dimensions. All four reach sculk, but only a parrot sends
 a sound packet. In `players.txt` a stride due on first finding ground while
 already in water sends a swim. Later grounded strides send steps.
 
+In `impacts.txt`, a mob with a measured fall distance touches down on its
+first turn. Compare the floor state, particle count, recipients and sounds.
+Hay, slime, silent mobs and chickens separate the dust from the damage.
+
 In `eggs.txt`, a player uses pig and cow eggs on stone. The player and the
 nearby listener hear the animal immediately. The observer 16.1 blocks away
 hears nothing. The redstone probe checks the same sounds before the

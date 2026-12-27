@@ -330,6 +330,11 @@ public final class StepProbe {
                     if (this == walker && mover instanceof net.minecraft.world.entity.item.PrimedTnt)
                         heard.add("position " + p.change().position());
                 }
+                case ClientboundLevelParticlesPacket p -> {
+                    if (p.particle() instanceof net.minecraft.core.particles.BlockParticleOption block)
+                        heard.add("dust " + name + " " + Block.getId(block.getState()) + " " + p.x() + " " + p.y() + " " + p.z()
+                            + " " + p.xDist() + " " + p.yDist() + " " + p.zDist() + " " + p.xMaxSpeed() + " " + p.count());
+                }
                 case ClientboundSoundPacket p -> heard.add("sound " + name.toLowerCase(java.util.Locale.ROOT) + " " + p.getSound().value().location().getPath() + " "
                     + p.getSource().getName() + " " + p.getX() + " " + p.getY() + " " + p.getZ() + " " + p.getVolume() + " " + p.getPitch());
                 case ClientboundSoundEntityPacket p -> heard.add("voice " + name.toLowerCase(java.util.Locale.ROOT) + " " + p.getSound().value().location().getPath() + " "

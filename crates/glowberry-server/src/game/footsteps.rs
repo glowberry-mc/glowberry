@@ -212,6 +212,16 @@ impl Game {
         self.mob_event(slot, game_event::SPLASH, pos);
     }
 
+    pub(super) fn landing_dust(&self, pos: [f64; 3], floor: BlockState, excess: f32) {
+        self.send_block_particles(play::BlockParticles {
+            state: floor.0.into(),
+            position: pos,
+            delta: [0.0; 3],
+            speed: 0.15,
+            count: (30. + excess * 10.).min(375.) as i32,
+        });
+    }
+
     /// A mob takes `damage` from a fall.
     pub(super) fn mob_crash(&mut self, slot: Slot, damage: f32) {
         let mob = self.entities.mob(slot);

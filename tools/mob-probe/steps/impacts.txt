@@ -1,0 +1,16 @@
+# One turn finishes a measured fall. The block can soften the damage.
+each 2.75 3 3.25 3.75 4 4.25 5 6 7 8 9 10 15 32 40 60
+case height_%
+cmd summon pig 0.5 100 0.5 {fall_distance:%d,Motion:[0d,-0.1d,0d]}
+
+each hay_block slime_block stone white_wool
+case floor_%
+set 0 -1 0 %
+cmd summon pig 0.5 100 0.5 {fall_distance:10d,Motion:[0d,-0.1d,0d]}
+
+each creeper goat chicken horse
+case mob_%
+cmd summon % 0.5 100 0.5 {fall_distance:10d,Motion:[0d,-0.1d,0d]}
+
+case quiet
+cmd summon pig 0.5 100 0.5 {Silent:1b,fall_distance:10d,Motion:[0d,-0.1d,0d]}
