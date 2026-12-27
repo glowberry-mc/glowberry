@@ -36,6 +36,9 @@ explosion='tools/run-java.sh tools/explosion-probe/ExplosionProbe.java'
 
 # Blocks, fluids and plants
 add player-farms 'python3 tools/farm-probe/farms.py "$D"' 'GLOWBERRY_PLAYER_FARMS="$D/farms.json"' 'drive tools/farm-probe/farms.py'
+for mode in grinders machines pickup end slime; do
+    add "farm-$mode" "python3 tools/farm-probe/farms.py \"\$D\" --mode $mode" "GLOWBERRY_PLAYER_FARMS=\"\$D/$mode.json\"" 'drive tools/farm-probe/farms.py'
+done
 add farm 'tools/farm-probe/run.sh $D' 'GLOWBERRY_FARM_TRACE=$D/farm.txt' matches_vanilla_farm_trace
 add growth 'tools/farm-probe/run.sh $D growth' 'GLOWBERRY_GROWTH_TRACE=$D/growth.txt' matches_vanilla_growth_trace
 add trees 'tools/farm-probe/run.sh $D trees' 'GLOWBERRY_TREE_TRACE=$D/trees.txt' matches_vanilla_tree_trace
