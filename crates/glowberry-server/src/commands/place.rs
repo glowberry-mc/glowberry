@@ -358,9 +358,9 @@ fn lay_out(
     plan: Plan,
     placing: Placing,
 ) -> Result<(), CommandError> {
-    if game.dimension() == Dimension::End && placing.id != "minecraft:end_city" {
+    if game.dimension() == Dimension::End && !plan.supported_in_end() {
         return Err(CommandError::new(
-            "Glowberry can only place End cities in the End.",
+            "This layout is not supported in the End.",
         ));
     }
     // A worker would lay it out even if nobody waited for that.
