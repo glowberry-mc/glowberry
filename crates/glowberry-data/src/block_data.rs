@@ -577,6 +577,7 @@ pub struct ToolData {
     pub rules: &'static [ToolRule],
     pub default_mining_speed: f32,
     pub damage_per_block: u16,
+    pub wear_except_fire: bool,
 }
 
 impl ToolData {

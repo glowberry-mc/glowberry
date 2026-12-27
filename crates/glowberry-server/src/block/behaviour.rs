@@ -4,6 +4,12 @@ use glowberry_block_updates::block::Table;
 use glowberry_data::{BlockId, BlockState, ItemId};
 use std::collections::HashMap;
 
+#[derive(Clone, Copy)]
+pub struct MiningExperience {
+    pub range: [u8; 2],
+    pub affected_by_enchantments: bool,
+}
+
 /// How a landing block affects fall damage and vertical speed.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum LandingRule {
@@ -62,7 +68,7 @@ pub struct Rules {
     /// Blocks that erupt and give off gas under water.
     pub(crate) springs: Vec<BlockId>,
     /// The experience in a block mined by hand, from least to most.
-    experience: Vec<(BlockId, [u8; 2])>,
+    experience: Vec<(BlockId, MiningExperience)>,
     /// One for each block, since whatever falls or slides asks every tick.
     landings: Box<[LandingRule]>,
     table: Table<World>,
@@ -121,7 +127,7 @@ impl Rules {
         }
     }
 
-    pub fn register_experience(&mut self, block: BlockId, range: [u8; 2]) {
+    pub fn register_experience(&mut self, block: BlockId, range: MiningExperience) {
         match self
             .experience
             .binary_search_by_key(&block.0, |(id, _)| id.0)
@@ -131,7 +137,7 @@ impl Rules {
         }
     }
 
-    pub fn experience(&self, block: BlockId) -> Option<[u8; 2]> {
+    pub fn experience(&self, block: BlockId) -> Option<MiningExperience> {
         let index = self
             .experience
             .binary_search_by_key(&block.0, |(id, _)| id.0)

@@ -279,6 +279,50 @@ fn silk_axe() -> ItemStack {
 }
 
 #[test]
+fn only_empty_dry_hives_stack_with_plain_hives() {
+    let (_dir, mut game) = plot();
+    let _packets = join_probe(&mut game, [8.5, 81., 7.5]);
+    game.set_game_mode(0, GameMode::Survival);
+    let mut trace = String::new();
+    for state in [blocks::BEEHIVE, blocks::BEE_NEST] {
+        let plain = ItemStack::new(state.block().as_item(), 1, None);
+        for honey in [0, 5] {
+            for occupants in [&[][..], &[123][..]] {
+                use std::fmt::Write;
+                fill(&mut game, state, honey, false, occupants);
+                game.players[0].inventory.set_slot(HOTBAR.start, silk_axe());
+                assert!(game.destroy_block(0, HIVE));
+                let drop = &game
+                    .entities
+                    .item(game.entities.at(game.entities.len() - 1))
+                    .stack;
+                let stacks = crate::inventory::same_kind(drop, &plain);
+                assert_eq!(stacks, honey == 0 && occupants.is_empty());
+                writeln!(
+                    trace,
+                    "hive {} {honey} {} {stacks}",
+                    state.block().name(),
+                    !occupants.is_empty()
+                )
+                .unwrap();
+            }
+        }
+    }
+    if let Some(dir) = std::env::var_os("GLOWBERRY_VANILLA_DUMP") {
+        let mining =
+            std::fs::read_to_string(std::path::Path::new(&dir).join("mining.txt")).unwrap();
+        assert_eq!(
+            trace.trim_end(),
+            mining
+                .lines()
+                .filter(|line| line.starts_with("hive "))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+}
+
+#[test]
 fn silk_touch_carries_the_bees_and_honey_through_the_item() {
     let (_dir, mut game) = plot();
     game.world

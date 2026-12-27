@@ -105,7 +105,13 @@ impl Rules {
                 _ => {}
             }
             if let Some(range) = mined_experience(name) {
-                rules.register_experience(block, range);
+                rules.register_experience(
+                    block,
+                    super::MiningExperience {
+                        range,
+                        affected_by_enchantments: name != "spawner",
+                    },
+                );
             }
             usable::register(&mut rules, block, name);
             crate::block_entity::transfer::register_vanilla(&mut rules, block);

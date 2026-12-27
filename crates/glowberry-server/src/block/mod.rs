@@ -35,7 +35,7 @@ pub type Effect = engine::Effect<Dispense>;
 pub type InsideAction = engine::InsideAction<World>;
 pub type InsideEffect = engine::InsideEffect<World>;
 pub type Interact = engine::Interact<World>;
-pub use behaviour::{LandingRule, Rules};
+pub use behaviour::{LandingRule, MiningExperience, Rules};
 pub use engine::{
     ItemAction, ItemPlacement, NeighbourChange, Precipitation, ProjectileHit, ProjectileKind,
 };

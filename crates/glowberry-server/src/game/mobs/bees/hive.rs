@@ -306,10 +306,13 @@ impl Game {
             if creative && !occupied && honey == "0" {
                 return None;
             }
-            let mut components = Compound::new().with(
-                "minecraft:block_state",
-                Compound::new().with("honey_level", honey),
-            );
+            let mut components = Compound::new();
+            if honey != "0" {
+                components.insert(
+                    "minecraft:block_state",
+                    Compound::new().with("honey_level", honey),
+                );
+            }
             if occupied && let Some(bees) = data.remove("bees") {
                 components.insert("minecraft:bees", bees);
             }

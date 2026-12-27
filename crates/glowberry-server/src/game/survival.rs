@@ -171,7 +171,13 @@ fn checked_state(state: native::BlockState) -> Option<BlockState> {
 fn mining_wear(tool: &ItemStack, state: BlockState) -> u16 {
     tool.item()
         .tool()
-        .filter(|_| state.block().data().destroy_speed != 0.0)
+        .filter(|data| {
+            if data.wear_except_fire {
+                !tags::block::FIRE.contains(state.block().0)
+            } else {
+                state.block().data().destroy_speed != 0.0
+            }
+        })
         .map_or(0, |data| data.damage_per_block)
 }
 
@@ -555,8 +561,9 @@ impl Game {
         self.apply_effects(effects);
         let drops = self.world.game_rules();
         if drops.get_bool("minecraft:block_drops", true)
-            && let Some([least, most]) = self.rules.experience(state.block())
+            && let Some(xp) = self.rules.experience(state.block())
         {
+            let [least, most] = xp.range;
             let points = self.rng.between(least.into(), most.into());
             self.spawn_experience(block_centre(pos), points as i32);
         }
@@ -781,19 +788,24 @@ impl Game {
                 };
                 self.spawn_block_drop(pos, stack);
             }
-            if let Some([least, most]) = self.rules.experience(state.block()) {
-                let points = self.rng.between(least.into(), most.into()) as f32;
-                let points = enchanting::modify(
-                    &tool,
-                    enchanting::MAIN,
-                    ValueKind::BlockExperience,
-                    points,
-                    EnchantContext {
-                        item: Some(tool.item()),
-                        ..Living::Player(index).enchantment_context(self)
-                    },
-                    Some(&mut self.rng),
-                ) as i32;
+            if let Some(xp) = self.rules.experience(state.block()) {
+                let [least, most] = xp.range;
+                let points = self.rng.between(least.into(), most.into());
+                let points = if xp.affected_by_enchantments {
+                    enchanting::modify(
+                        &tool,
+                        enchanting::MAIN,
+                        ValueKind::BlockExperience,
+                        points as f32,
+                        EnchantContext {
+                            item: Some(tool.item()),
+                            ..Living::Player(index).enchantment_context(self)
+                        },
+                        Some(&mut self.rng),
+                    ) as i32
+                } else {
+                    points as i32
+                };
                 self.spawn_experience(block_centre(pos), points);
             }
         }
@@ -2218,6 +2230,60 @@ mod tests {
     use glowberry_anvil::gamerules::{RuleValue, find_rule};
     use glowberry_data::block;
     use uuid::Uuid;
+
+    #[test]
+    fn mining_matches_vanilla() {
+        let world = TestWorld(std::env::temp_dir().join(Uuid::new_v4().to_string()));
+        let mut game = open_game(&world.0);
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        let _packets = join_probe(&mut game, [8.5, 81., 7.5]);
+        game.set_game_mode(0, GameMode::Survival);
+        game.rng = crate::rng::Rng::seeded(42);
+        let pos = BlockPos::new(8, 80, 8);
+        let mut gives_xp = |state, silk| {
+            let pick = if silk {
+                r#"diamond_pickaxe[enchantments={"minecraft:silk_touch":1}]"#
+            } else {
+                "diamond_pickaxe"
+            };
+            let tool = crate::game::commands::probe_item(pick);
+            // Some ores roll zero. Keep the same number of attempts as the probe.
+            (0..64).any(|_| {
+                game.entities.remove_where(|_, _| true);
+                game.world.set_block(pos, state);
+                game.players[0]
+                    .inventory
+                    .set_slot(crate::inventory::HOTBAR.start, tool.clone());
+                assert!(game.destroy_block(0, pos));
+                game.entities.orb_slots().next().is_some()
+            })
+        };
+        let shears = loot::farm_stack("shears", 1);
+        assert_eq!(mining_wear(&shears, block::TORCH), 1);
+        assert_eq!(mining_wear(&shears, block::FIRE), 0);
+        assert!(gives_xp(block::SPAWNER, true));
+        assert!(!gives_xp(block::SCULK, true));
+        let Ok(dir) = std::env::var("GLOWBERRY_VANILLA_DUMP") else {
+            return;
+        };
+        let trace = std::fs::read_to_string(std::path::Path::new(&dir).join("mining.txt")).unwrap();
+        for line in trace.lines() {
+            let mut fields = line.split_whitespace();
+            let action = fields.next().unwrap();
+            let id = glowberry_data::BlockId::from_name(fields.next().unwrap()).unwrap();
+            if action == "wear" {
+                assert_eq!(
+                    mining_wear(&shears, id.default_state()),
+                    fields.next().unwrap().parse::<u16>().unwrap(),
+                    "{line}"
+                );
+            } else if action == "xp" {
+                let silk = fields.next() == Some("true");
+                let drops = gives_xp(id.default_state(), silk);
+                assert_eq!(drops, fields.next() == Some("true"), "{line}");
+            }
+        }
+    }
 
     #[test]
     fn soft_blocks_cushion_falls() {
