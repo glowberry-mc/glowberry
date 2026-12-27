@@ -395,6 +395,26 @@ impl Game {
         queued
     }
 
+    /// A damaged drop sends a vibration even on its last hit. Orbs stay quiet.
+    pub(crate) fn hurt_item(&mut self, slot: Slot, kind: &str, amount: f32) -> bool {
+        let item = self.entities.item_mut(slot);
+        if item.removed || item_resists(&item.stack, kind) {
+            return false;
+        }
+        let Some(dead) = item.saved.hurt(amount) else {
+            return false;
+        };
+        item.removed = dead;
+        self.world.caused_event(
+            &self.rules,
+            glowberry_data::game_event::ENTITY_DAMAGE,
+            item.pos,
+            false,
+            Default::default(),
+        );
+        true
+    }
+
     pub(super) fn tick_item_cauldron(&mut self, slot: Slot) {
         let item = self.entities.item(slot);
         let pos = item.pos;
@@ -411,17 +431,12 @@ impl Game {
         let (fire, damage) = self.small_entity_cauldron(contact, pos, old_fire, |game| {
             item_resists(&game.entities.item(slot).stack, "minecraft:in_fire")
         });
-        let item = self.entities.item_mut(slot);
-        item.saved.fire = fire;
-        let mut burn_sound = false;
+        self.entities.item_mut(slot).saved.fire = fire;
         if let Some((kind, amount)) = damage
-            && !item_resists(&item.stack, kind)
-            && let Some(dead) = item.saved.hurt(amount)
+            && self.hurt_item(slot, kind, amount)
+            && kind == "minecraft:lava"
+            && (self.entities.item(slot).removed || self.entities.item(slot).age % 10 == 0)
         {
-            item.removed = dead;
-            burn_sound = kind == "minecraft:lava" && (dead || item.age % 10 == 0);
-        }
-        if burn_sound {
             self.lava_sound(pos, 6);
         }
         self.sync_small_entity_fire(id, old_fire, fire);

@@ -132,13 +132,9 @@ fn reshape_two_halves<W: Host>(level: &BlockWorld<'_, W>, change: NeighbourChang
     } else {
         Direction::Up
     };
-    let valid = if change.direction == above {
-        change.neighbour.block() == state.block() && upper(state) != upper(change.neighbour)
-    } else if !upper(state) && change.direction == Direction::Down {
-        survives(level, change.pos, state)
-    } else {
-        true
-    };
+    let paired = change.direction != above
+        || change.neighbour.block() == state.block() && upper(state) != upper(change.neighbour);
+    let valid = paired && survives(level, change.pos, state);
     unless(valid, state)
 }
 
@@ -463,14 +459,14 @@ impl<W: Host> Behaviour<W> {
             }
         },
         scheduled_tick: |level, pos, state| {
-            if !(level.behaviour(state).supported)(level, pos, state) {
-                level.set_block(pos, block::AIR, flags::DEFAULT);
-                return;
-            }
-            let count = level
-                .block_random()
-                .map_or(0, |rng| 2 + W::block_roll(rng, 4)) as u8;
+            let count = (level.behaviour(state).supported)(level, pos, state).then(|| {
+                level
+                    .block_random()
+                    .map_or(0, |rng| 2 + W::block_roll(rng, 4)) as u8
+            });
             level.set_block(pos, block::AIR, flags::DEFAULT);
+            level.emit_game_event(pos, glowberry_data::game_event::BLOCK_DESTROY, state);
+            let Some(count) = count else { return };
             level.play_sound(None, pos, "minecraft:block.frogspawn.hatch", 1.0, 1.0);
             level.emit(Effect::Hatch {
                 pos,

@@ -184,6 +184,9 @@ impl Game {
                 let mut level = blocks!(self);
                 level.level_event(None, LevelEvent::DESTROY_BLOCK, pos, i32::from(state.id()));
                 level.set_block(pos, replacement, updates);
+                if replacement != block::DIRT {
+                    level.emit_machine_event(pos, glowberry_data::game_event::BLOCK_DESTROY);
+                }
                 let effects = level.effects;
                 self.apply_effects(effects);
             }

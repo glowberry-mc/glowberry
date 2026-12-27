@@ -186,6 +186,16 @@ impl Game {
             cargo,
             &mut Player::sink(&player.out),
         ));
+        if slot.pool() == CARTS && self.entities.cart(slot).kind == crate::entity::cart::Kind::Chest
+        {
+            self.world.caused_event(
+                &self.rules,
+                glowberry_data::game_event::CONTAINER_OPEN,
+                pos,
+                false,
+                player.cause(),
+            );
+        }
         if !spectator {
             self.anger_piglins_near_player(index, true);
         }

@@ -206,13 +206,6 @@ impl Game {
                 player.entity_id,
             )
             .map(|pos| {
-                if !matches!(bucket, Bucket::Animal(kind) if !kind.wet) {
-                    level.emit_game_event(
-                        pos,
-                        glowberry_data::game_event::FLUID_PLACE,
-                        level.block(pos),
-                    );
-                }
                 if let Bucket::Animal(_) = bucket {
                     let held = player.inventory.slot(super::bows::hand_slot(player, hand));
                     release = Some((pos, held.clone()));

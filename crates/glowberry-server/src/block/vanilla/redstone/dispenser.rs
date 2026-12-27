@@ -122,6 +122,7 @@ pub(crate) fn fire(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState)
     };
     let Some((slot, stack)) = pick(world, pos) else {
         level.level_event(None, CLICK_EMPTY, pos, 0);
+        level.emit_game_event(pos, glowberry_data::game_event::BLOCK_ACTIVATE, state);
         return;
     };
     let facing = state.get(FACING).unwrap_or(Direction::North);
@@ -297,12 +298,15 @@ impl Pulse {
         match pending {
             Completion::Placed => self.consume(level, Feedback::Click),
             Completion::Shears(stack) => self.wear(level, &stack, 1, Feedback::Click),
-            Completion::Bottle(count, result) => self.exchange(
-                level,
-                count,
-                result,
-                Feedback::Face("minecraft:item.bottle.fill", 1., 1.),
-            ),
+            Completion::Bottle(count, result) => {
+                level.emit_machine_event(self.pos, glowberry_data::game_event::FLUID_PICKUP);
+                self.exchange(
+                    level,
+                    count,
+                    result,
+                    Feedback::Face("minecraft:item.bottle.fill", 1., 1.),
+                );
+            }
         }
     }
 

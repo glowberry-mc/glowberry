@@ -2576,11 +2576,22 @@ script with the same directory and `starting_weapons_match_vanilla`.
 whoever is behind each and the block it is about.
 
 ```sh
-PROBE_DISCARD=1 tools/mob-probe/run.sh "$ref" script "$PWD"/tools/mob-probe/events/*.txt
-GLOWBERRY_EVENT_TRACE="$ref" cargo test -p glowberry-server --lib game_events_match_vanilla
+mkdir -p "$ref/all"
+for n in 1 2 3; do
+    PROBE_DISCARD=1 tools/mob-probe/run.sh "$ref/run$n" script "$PWD"/tools/mob-probe/events/*.txt || exit 1
+    for script in "$PWD"/tools/mob-probe/events/*.txt; do
+        name=$(basename "$script")
+        ln -s "../run$n/$name" "$ref/all/$n-$name"
+    done
+done
+GLOWBERRY_EVENT_TRACE="$ref/all" cargo test -p glowberry-server --lib game_events_match_vanilla
 ```
 
-Five of them are matrices built by `EventProbe.java`, which leaves out whatever
+Run the whole set in order each time. The players carry state from one
+script to the next, so a subset can give different results. Each run starts
+in a fresh world. Only the replay reads all three together.
+
+Five of the scripts are matrices built by `EventProbe.java`, which leaves out whatever
 sends nothing:
 
 | Script | What it tries |
@@ -2604,8 +2615,9 @@ script under different names, which leaves less to chance. The events in
 Matrix rows with several outcomes have to give no outcome vanilla didn't.
 
 Every event is compared but those in `UNCHECKED` in the test, each with the
-place it still differs. They are block breaking and placing, fluids poured and
-scooped, containers opening and closing, `block_activate`, damage and death.
+place it still differs. Damage and death still depend on when hunger, sunlight
+or drowning take health, and on whether an egg thrown into lava hatches.
+The focused event test checks the order of damage from projectiles and blasts.
 The probe only hears what happens within eight blocks of its ears, between
 y 80 and 96, so the replay leaves out the rest. `GAPS` lists tries that come out
 differently for a reason that has nothing to do with events, and leaves them
@@ -2613,6 +2625,17 @@ out.
 `GLOWBERRY_EVENT_FAULTS` names a file for the differences that fail the test. It
 also gets those of the matrices that are only in unchecked events, marked
 `aside:`. It says nothing of the gaps.
+
+An empty dispenser or dropper sends `block_activate`. So does a lever
+switched on or a button pressed by a wind charge, with no source in either
+case. Flint and steel sends `block_place` at the block clicked, a fire charge
+at the new fire. A normal click on a light block does nothing.
+
+A bottle taking water
+from a cauldron sends `block_change` before `fluid_pickup`. Emptying one
+into the cauldron sends only `fluid_place`. None of these names a player.
+A shulker opens and closes at its feet, while a chest cart names the player
+opening it. A snow golem can place snow before it hits the ground.
 
 What `quiet` showed:
 

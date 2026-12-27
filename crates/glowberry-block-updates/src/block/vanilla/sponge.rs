@@ -63,6 +63,9 @@ fn absorb<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, _: BlockState) 
                 continue;
             };
             if level.set_block(next, dry, flags::DEFAULT) {
+                if dry != block::AIR && !super::survives(level, next, dry) {
+                    level.break_unsupported(next);
+                }
                 drained += 1;
                 if drained == 64 {
                     break 'search;

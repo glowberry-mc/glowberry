@@ -68,6 +68,13 @@ pub fn ignite(
     };
     level.play_sound_as(pos, sound, source, 1.0, 1.0);
     level.set_block(pos, fire, flags::DEFAULT);
+    // The steel is heard at the clicked block, the charge at the new fire.
+    let at = if matches!(result, UseResult::WoreTool(_)) {
+        hit.pos
+    } else {
+        pos
+    };
+    level.emit_game_event(at, glowberry_data::game_event::BLOCK_PLACE, fire);
     Some(result)
 }
 

@@ -271,15 +271,20 @@ fn interact_item(
     if item.is_empty() {
         return false;
     }
-    // A whole bucket is heard as a fluid and never as a change.
-    let mut whole = false;
-    let (next, change, sound) = if let Some(row) = level.rules.cauldron_exchange(state, item.item())
+    use glowberry_data::game_event::{BLOCK_CHANGE, FLUID_PICKUP, FLUID_PLACE};
+    let level_of = |state: BlockState| state.get(LEVEL).unwrap_or(0);
+    let (next, change, exchange_event) = if let Some(row) =
+        level.rules.cauldron_exchange(state, item.item())
         && (row.accepts)(item)
     {
         if row.blocked_underwater && level.is_water(relative(pos, Direction::Up)) {
             return true;
         }
-        whole = row.fills_cauldron;
+        let event = if row.fills_cauldron || level_of(row.next) > level_of(state) {
+            FLUID_PLACE
+        } else {
+            FLUID_PICKUP
+        };
         actor.used(level, item);
         actor.award(
             level,
@@ -289,7 +294,11 @@ fn interact_item(
                 stat::USE_CAULDRON
             },
         );
-        (row.next, exchange(row.result.clone()), Some(row.sound))
+        (
+            row.next,
+            exchange(row.result.clone()),
+            Some((row.sound, event)),
+        )
     } else if let Some(Contents::Water(n)) = Contents::of(state)
         && let Some((change, award)) = wash(item)
     {
@@ -299,17 +308,18 @@ fn interact_item(
         return false;
     };
     level.set_block(pos, next, flags::DEFAULT);
-    let level_of = |state: BlockState| state.get(LEVEL).unwrap_or(0);
-    if !whole && level_of(next) + 1 == level_of(state) {
-        level.emit_machine_event(pos, glowberry_data::game_event::BLOCK_CHANGE);
+    // Washing and taking one bottle both lower the water by one level.
+    if level_of(next) + 1 == level_of(state) && !matches!(exchange_event, Some((_, FLUID_PLACE))) {
+        level.emit_machine_event(pos, BLOCK_CHANGE);
     }
     level.effects.push(Effect::ChangeHeldItem {
         entity_id: actor.entity_id,
         hand,
         change,
     });
-    if let Some(sound) = sound {
+    if let Some((sound, event)) = exchange_event {
         level.play_sound(None, pos, sound, 1.0, 1.0);
+        level.emit_machine_event(pos, event);
     }
     true
 }

@@ -11,6 +11,7 @@ use crate::{
     },
 };
 use glowberry_anvil::Difficulty;
+use glowberry_data::game_event;
 
 fn can_attach(game: &Game, at: BlockPos, side: u8) -> bool {
     let support = FACES[usize::from(side)];
@@ -142,9 +143,11 @@ pub(crate) fn watch(game: &mut Game, slot: Slot, _: Option<Target>) -> Option<Ta
     let mob = game.entities.mob_mut(slot);
     let (pos, loud) = (mob.pos, !mob.flags.silent());
     let mut sound = None;
+    let mut event = None;
     if let Some((id, uuid, to)) = prey {
         if previous != id {
             shulker::peek(mob, 100);
+            event = Some(game_event::CONTAINER_OPEN);
             sound = Some("minecraft:entity.shulker.open");
             mob.goal_target = id;
             mob.state[4] = 20;
@@ -162,13 +165,18 @@ pub(crate) fn watch(game: &mut Game, slot: Slot, _: Option<Target>) -> Option<Ta
         }
     } else if previous != 0 || mob.state[4] == 1 {
         close(game, slot);
+        event = Some(game_event::CONTAINER_CLOSE);
         sound = Some("minecraft:entity.shulker.close");
     } else if mob.state[4] != 0 {
         mob.state[4] -= 1;
     } else if mob.goal_update() && game.rng.below(40) == 0 {
         shulker::peek(mob, 30);
+        event = Some(game_event::CONTAINER_OPEN);
         mob.state[4] = 20 + 20 * game.rng.below(3) as u8;
         sound = Some("minecraft:entity.shulker.open");
+    }
+    if let Some(event) = event {
+        game.mob_event(slot, event, pos);
     }
     if loud && let Some(sound) = sound {
         game.entity_sound_from(sound, pos, 1., 1., 5);

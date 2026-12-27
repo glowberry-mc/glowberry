@@ -316,11 +316,13 @@ impl Host for World {
         pos: BlockPos,
         event: u16,
         state: Option<BlockState>,
+        attributed: bool,
     ) {
         let at = crate::world::vibrations::centre(pos);
-        match state {
-            Some(_) => self.game_event(rules, event, at, false, state),
-            None => self.caused_event(rules, event, at, false, Default::default()),
+        let before = (!attributed).then(|| self.blame(Default::default()));
+        self.game_event(rules, event, at, false, state);
+        if let Some(before) = before {
+            self.blame(before);
         }
     }
     type Entities<'a> = crate::game::Present<'a>;

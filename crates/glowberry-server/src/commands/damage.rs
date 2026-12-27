@@ -6,9 +6,7 @@ use super::{
     *,
 };
 use crate::entity::{BOATS, CARTS, CRYSTALS, ITEMS, ORBS, Slot};
-use crate::game::{
-    cauldrons::item_resists, effects::Living, fixtures::Force, projectiles::HitSource,
-};
+use crate::game::{effects::Living, fixtures::Force, projectiles::HitSource};
 use crate::loot::enchantment_level;
 use crate::vitals::DamageKind;
 use glowberry_data::{
@@ -140,15 +138,7 @@ impl Game {
         let blast = kind.has(harm::IS_EXPLOSION);
         let fire = kind.has(harm::IS_FIRE);
         match slot.pool() {
-            ITEMS => {
-                let item = self.entities.item_mut(slot);
-                if item_resists(&item.stack, kind.registry_name()) {
-                    return false;
-                }
-                let gone = item.saved.hurt(amount);
-                item.removed |= gone == Some(true);
-                gone.is_some()
-            }
+            ITEMS => self.hurt_item(slot, kind.registry_name(), amount),
             ORBS => {
                 let orb = self.entities.orb_mut(slot);
                 let gone = orb.saved.hurt(amount);

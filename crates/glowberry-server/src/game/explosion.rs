@@ -275,10 +275,10 @@ impl Game {
                     }
                     let impact =
                         blast.impact(&self.world, pos, ITEM_HEIGHT * 0.85, item.bbox(), 0.0);
-                    let item = self.entities.item_mut(slot);
-                    if !wind && !super::cauldrons::item_resists(&item.stack, kind.registry_name()) {
-                        item.removed = item.saved.hurt(impact.damage) == Some(true);
+                    if !wind {
+                        self.hurt_item(slot, kind.registry_name(), impact.damage);
                     }
+                    let item = self.entities.item_mut(slot);
                     push(&mut item.vel, impact.impulse);
                     item.sync.urgent = true;
                 }

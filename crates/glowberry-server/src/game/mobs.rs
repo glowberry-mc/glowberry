@@ -1360,6 +1360,7 @@ impl Game {
             }
         }
         let (id, pos) = (mob.id, mob.pos);
+        let lost_health = mob.health < previous_health;
         if attacker.is_some() {
             mob.player_damage_ticks = 100;
         }
@@ -1376,7 +1377,9 @@ impl Game {
         if let Some(stung) = mob.ty.hooks.stung.filter(|_| !hurt.killed) {
             stung(self, slot, kind);
         }
-        self.mob_event(slot, glowberry_data::game_event::ENTITY_DAMAGE, pos);
+        if lost_health {
+            self.mob_event(slot, glowberry_data::game_event::ENTITY_DAMAGE, pos);
+        }
         let resented = !kind.has(tags::damage_type::NO_ANGER);
         if let Some((attacker, _)) = attack.cause {
             if resented {

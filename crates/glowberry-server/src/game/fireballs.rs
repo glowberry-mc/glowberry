@@ -603,6 +603,13 @@ impl Game {
             if guided {
                 // It flies on a little, but is heard where they met.
                 self.ball_lands(path.point(time));
+                self.world.game_event(
+                    &self.rules,
+                    glowberry_data::game_event::ENTITY_DAMAGE,
+                    end,
+                    false,
+                    None,
+                );
             }
         } else if border.is_some() {
             fireball.pos = stop;
@@ -649,14 +656,15 @@ impl Game {
                 {
                     self.target_criteria(slot, stop, score);
                 }
+                if !guided && slot.pool() != LARGE_FIREBALLS {
+                    self.fireball_lights(slot, crate::block::relative(pos, face));
+                }
                 self.lands_on(pos);
                 if guided {
                     self.break_guided(slot, false);
                 } else if slot.pool() == LARGE_FIREBALLS {
                     let cause = self.fireball_shooter(owner).map(|(id, _)| id);
                     self.explode_fireball(slot, cause);
-                } else {
-                    self.fireball_lights(slot, crate::block::relative(pos, face));
                 }
             }
         } else {
@@ -905,8 +913,10 @@ impl Game {
 
     fn thrown_hit(&mut self, slot: Slot, victim: Living, part: u8, kind: Thrown) {
         let ball = self.entities.fireball(slot);
+        let shooter = self.fireball_shooter(ball.owner);
         let (source_kind, damage) = match (kind, victim) {
             (Thrown::Ice, _) => (DamageKind::Thrown, ball.ice_damage()),
+            (Thrown::Spit, _) if shooter.is_none() => return,
             (Thrown::Spit, _) => (DamageKind::Spit, 1.),
             (Thrown::Snow, Living::Mob(target))
                 if self.entities.mob(target).type_id.name() == "minecraft:blaze" =>
@@ -918,9 +928,7 @@ impl Game {
         };
         let source = HitSource {
             // A dispenser shot knocks back along its flight even without a shooter.
-            cause: self
-                .fireball_shooter(ball.owner)
-                .or(Some((ball.id, ball.pos))),
+            cause: shooter.or(Some((ball.id, ball.pos))),
             direct: Some(ball.id),
             direction: Some([ball.velocity[0], ball.velocity[2]]),
             part,

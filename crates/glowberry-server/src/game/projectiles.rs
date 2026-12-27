@@ -584,20 +584,8 @@ impl Game {
         if let Some((target, time, _)) = hit {
             arrow.pos = path.point(time);
             self.press_in_flight(slot, before);
-            if matches!(target, Target::Fixture(_)) {
-                let at = self.entities.arrow(slot).pos;
-                let flies_on = self.arrow_hit_entity(slot, target, owner);
-                let event = glowberry_data::game_event::PROJECTILE_LAND;
-                self.world.game_event(&self.rules, event, at, false, None);
-                return flies_on;
-            }
-            self.world.game_event(
-                &self.rules,
-                glowberry_data::game_event::PROJECTILE_LAND,
-                self.entities.arrow(slot).pos,
-                false,
-                None,
-            );
+            let at = self.entities.arrow(slot).pos;
+            let event = glowberry_data::game_event::PROJECTILE_LAND;
             if let Target::Mob(mob, _) = target
                 && self.deflects(super::effects::Living::Mob(mob))
             {
@@ -606,10 +594,13 @@ impl Game {
                 arrow.velocity = arrow.velocity.map(|axis| axis * -0.5);
                 arrow.rotation[0] += spin;
                 arrow.changed = true;
+                self.world.game_event(&self.rules, event, at, false, None);
                 self.deflect_sound(super::effects::Living::Mob(mob));
                 return false;
             }
-            return self.arrow_hit_entity(slot, target, owner);
+            let flies_on = self.arrow_hit_entity(slot, target, owner);
+            self.world.game_event(&self.rules, event, at, false, None);
+            return flies_on;
         } else if border.is_some() {
             arrow.pos = stop;
             arrow.velocity = arrow.velocity.map(|v| -0.1 * v);
