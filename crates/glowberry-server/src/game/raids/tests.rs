@@ -17,6 +17,8 @@ use crate::{
     world::Dimension,
 };
 
+mod raid_life;
+
 const HOME: BlockPos = BlockPos::new(8, -60, 8);
 const HERO: [f64; 3] = [10.5, -60., 8.5];
 

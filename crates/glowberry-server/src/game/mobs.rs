@@ -409,7 +409,9 @@ impl Game {
 
     pub(super) fn tick_entities(&mut self) {
         self.tick_shoulders();
+        self.world.raids.has_hero = false;
         for player in &mut self.players {
+            self.world.raids.has_hero |= player.effects.level("minecraft:hero_of_the_village") != 0;
             player.update_attack_item(self.ticks);
         }
         let shade = self.mob_shade();

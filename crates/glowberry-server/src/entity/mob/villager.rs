@@ -86,7 +86,7 @@ pub struct Brain {
     pub next_food_search: i64,
     pub wanted_item: Option<i32>,
     pub next_social: i64,
-    pub sharing: Option<Sharing>,
+    pub errand: Errand,
     pub courtship: Option<Courtship>,
     pub birth_hearts: bool,
 }
@@ -98,10 +98,24 @@ pub struct Courtship {
     pub initiator: bool,
 }
 
-#[derive(Clone, Copy)]
-pub struct Sharing {
-    pub partner: i32,
-    pub until: i64,
+/// These activities interrupt each other. Keep a hiding place in the same
+/// space as the villager it was sharing food with.
+#[derive(Clone, Copy, Default)]
+pub enum Errand {
+    #[default]
+    None,
+    Share {
+        partner: i32,
+        until: i64,
+    },
+    Alarm {
+        bed: Option<BlockPos>,
+        left: u16,
+    },
+    Warn,
+    Shelter {
+        bed: Option<BlockPos>,
+    },
 }
 
 #[derive(Default)]

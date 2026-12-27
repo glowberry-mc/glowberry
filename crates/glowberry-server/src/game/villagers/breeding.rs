@@ -7,7 +7,7 @@ use crate::{
         item::{BLOCK_DROP_DELAY, HALF_WIDTH, NEVER_PICK_UP},
         mob::{
             BREEDING_COOLDOWN, Mob, Pursuit, Target,
-            villager::{Courtship, MEAL, Sharing, Villager, biome_name},
+            villager::{Courtship, Errand, MEAL, Villager, biome_name},
         },
     },
     game::{Game, ray::Ray},
@@ -178,15 +178,15 @@ impl Game {
         if !matches!(activity, Activity::Idle | Activity::Meet) || mob.age < 0 {
             return None;
         }
-        if let Some(sharing) = villager.brain.sharing {
-            if now < sharing.until
-                && let Some(other) = self.entities.by_id(sharing.partner)
+        if let Errand::Share { partner, until } = villager.brain.errand {
+            if now < until
+                && let Some(other) = self.entities.by_id(partner)
                 && other.pool() == slot.pool()
                 && let Some(target) = self.approach_to_share(slot, other)
             {
                 return Some(target);
             }
-            self.entities.mob_mut(slot).villager_mut()?.brain.sharing = None;
+            self.entities.mob_mut(slot).villager_mut()?.brain.errand = Errand::None;
         }
         let mob = self.entities.mob(slot);
         let villager = mob.villager()?;
@@ -228,10 +228,10 @@ impl Game {
         let other = self.nearest_social_villager(slot, |_, _| true)?;
         let partner = self.entities.mob(other).id;
         let brain = &mut self.entities.mob_mut(slot).villager_mut()?.brain;
-        brain.sharing = Some(Sharing {
+        brain.errand = Errand::Share {
             partner,
             until: now + SHARE_TICKS,
-        });
+        };
         brain.next_social += SHARE_TICKS;
         self.approach_to_share(slot, other)
     }
