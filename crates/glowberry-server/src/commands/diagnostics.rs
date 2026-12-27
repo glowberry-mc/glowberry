@@ -335,7 +335,10 @@ mod tests {
             }
             replay.game.handle_packet(
                 0,
-                play::Serverbound::DebugSubscriptions { tick_chart: true },
+                play::Serverbound::DebugSubscriptions(play::DebugSubscriptions {
+                    tick_chart: true,
+                    ..Default::default()
+                }),
             );
             replay.seen = Some(Vec::new());
             replay.tick();
@@ -348,12 +351,71 @@ mod tests {
                     Reader::new(&body).varint().unwrap() == clientbound::DEBUG_SAMPLE
                 });
             assert_eq!(sent, count != "0", "{row}");
-            replay.game.handle_packet(
-                0,
-                play::Serverbound::DebugSubscriptions { tick_chart: false },
-            );
+            replay
+                .game
+                .handle_packet(0, play::Serverbound::DebugSubscriptions(Default::default()));
         }
         assert_eq!(rows.lines().count(), 5);
+        replay.game.shutdown();
+    }
+
+    #[test]
+    fn neighbour_overlay_matches_vanilla() {
+        use glowberry_data::packets::play::clientbound;
+        use glowberry_protocol::Reader;
+        let Some(root) = std::env::var_os("GLOWBERRY_TICK_TRACE") else {
+            return;
+        };
+        let rows =
+            fs::read_to_string(std::path::Path::new(&root).join("perms/events.tsv")).unwrap();
+        let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+        replay.join("Alice");
+        replay.arrive();
+        let mut checked = 0;
+        for row in rows.lines().take(5) {
+            let mut fields = row.split('\t');
+            let level: u8 = fields.next().unwrap().parse().unwrap();
+            let line = fields.next().unwrap();
+            let uuid = replay.game.players[0].uuid;
+            {
+                let mut admin = replay.game.shared.admin.write().unwrap();
+                admin.deop(uuid);
+                if level != 0 {
+                    admin.grant(uuid, "Alice".into(), level);
+                }
+            }
+            replay.run("setblock 1 -60 1 air");
+            replay.game.handle_packet(
+                0,
+                play::Serverbound::DebugSubscriptions(play::DebugSubscriptions {
+                    neighbours: true,
+                    events: true,
+                    tick_chart: false,
+                }),
+            );
+            replay.seen = Some(Vec::new());
+            replay.run(line);
+            replay.tick();
+            replay.receive();
+            let packets: Vec<_> = replay
+                .seen
+                .take()
+                .unwrap()
+                .into_iter()
+                .filter_map(|(_, body)| {
+                    let mut reader = Reader::new(&body);
+                    (reader.varint().unwrap() == clientbound::DEBUG_EVENT)
+                        .then(|| reader.bytes(reader.remaining()).unwrap().to_vec())
+                })
+                .collect();
+            assert_eq!(packets, fields.map(hex).collect::<Vec<_>>(), "{row}");
+            replay
+                .game
+                .handle_packet(0, play::Serverbound::DebugSubscriptions(Default::default()));
+            assert!(replay.game.world.debug_events.is_none());
+            checked += 1;
+        }
+        assert_eq!(checked, 5);
         replay.game.shutdown();
     }
 

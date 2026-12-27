@@ -2302,8 +2302,8 @@ impl Game {
             }
             // Handled before the credits filter above.
             play::Serverbound::ClientTickEnd | play::Serverbound::MovePlayer(_) => {}
-            play::Serverbound::DebugSubscriptions { tick_chart } => {
-                self.subscribe_chart(index, tick_chart);
+            play::Serverbound::DebugSubscriptions(subscriptions) => {
+                self.subscribe_chart(index, subscriptions);
             }
             play::Serverbound::KeepAlive(id) => {
                 if player.keep_alive_pending == Some(id) {
@@ -3496,6 +3496,7 @@ impl Game {
     /// The end of a dimension's tick: chunk sending, keep-alives, unloading
     /// and the next chunks of a save under way.
     fn finish_dimension_tick(&mut self) {
+        self.send_debug_events();
         self.flush_scores();
         self.track_waypoints();
         self.entities

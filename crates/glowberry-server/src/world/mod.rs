@@ -558,6 +558,21 @@ pub(crate) struct SolidBody {
     pub bounds: glowberry_data::Aabb,
 }
 
+#[derive(Default)]
+pub(crate) struct DebugEvents {
+    pub subscriptions: glowberry_protocol::packets::play::DebugSubscriptions,
+    pub pending: Vec<glowberry_protocol::packets::play::DebugEvent>,
+}
+
+impl DebugEvents {
+    pub fn push(&mut self, event: glowberry_protocol::packets::play::DebugEvent) {
+        // A fill can cause millions of updates in one tick.
+        if self.pending.len() < 4096 && self.subscriptions.accepts(event) {
+            self.pending.push(event);
+        }
+    }
+}
+
 /// One dimension of a world: its chunks, light, pending ticks and IO.
 pub struct World {
     dimension: Dimension,
@@ -639,6 +654,7 @@ pub struct World {
     #[cfg(test)]
     population_surface_lit: HashMap<ChunkPos, [bool; 256]>,
     step_triggers: steps::Triggers,
+    pub(crate) debug_events: Option<Box<DebugEvents>>,
     listeners: vibrations::Listeners,
     catalysts: catalysts::Catalysts,
     springs: springs::Springs,
@@ -1133,6 +1149,7 @@ impl World {
             #[cfg(test)]
             population_surface_lit: HashMap::new(),
             step_triggers: steps::Triggers::default(),
+            debug_events: None,
             listeners: vibrations::Listeners::default(),
             catalysts: Default::default(),
             springs: Default::default(),

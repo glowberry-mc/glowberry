@@ -43,9 +43,7 @@ pub enum Serverbound {
     AcceptTeleportation(i32),
     ClientTickEnd,
     /// The latest subscription list replaces the previous one.
-    DebugSubscriptions {
-        tick_chart: bool,
-    },
+    DebugSubscriptions(DebugSubscriptions),
     MovePlayer(MovePlayer),
     MoveVehicle(VehiclePosition, bool),
     Chat(Box<ChatInput>),
@@ -236,11 +234,16 @@ impl Serverbound {
                 if !(0..=256).contains(&count) {
                     return Err(DecodeError::Invalid("invalid debug subscription count"));
                 }
-                let mut tick_chart = false;
+                let mut subscriptions = DebugSubscriptions::default();
                 for _ in 0..count {
-                    tick_chart |= r.varint()? == 0;
+                    match r.varint()? {
+                        0 => subscriptions.tick_chart = true,
+                        NEIGHBOUR_UPDATES => subscriptions.neighbours = true,
+                        GAME_EVENTS => subscriptions.events = true,
+                        _ => {}
+                    }
                 }
-                Self::DebugSubscriptions { tick_chart }
+                Self::DebugSubscriptions(subscriptions)
             }
             serverbound::MOVE_PLAYER_POS => {
                 let position = Some(position()?);
@@ -867,6 +870,52 @@ impl Clientbound for TickingState {
     fn write(&self, out: &mut BytesMut) {
         out.put_f32(self.rate);
         out.put_bool(self.frozen);
+    }
+}
+
+// minecraft:debug_subscription, from the registry report.
+const NEIGHBOUR_UPDATES: i32 = 14;
+const GAME_EVENTS: i32 = 15;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DebugSubscriptions {
+    pub tick_chart: bool,
+    pub neighbours: bool,
+    pub events: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum DebugEvent {
+    Neighbour(BlockPos),
+    Game(u16, [f64; 3]),
+}
+
+impl DebugSubscriptions {
+    pub fn accepts(self, event: DebugEvent) -> bool {
+        match event {
+            DebugEvent::Neighbour(_) => self.neighbours,
+            DebugEvent::Game(..) => self.events,
+        }
+    }
+}
+
+impl Clientbound for DebugEvent {
+    const ID: i32 = clientbound::DEBUG_EVENT;
+
+    fn write(&self, out: &mut BytesMut) {
+        match *self {
+            Self::Neighbour(pos) => {
+                out.put_varint(NEIGHBOUR_UPDATES);
+                out.put_i64(pos.packed());
+            }
+            Self::Game(id, position) => {
+                out.put_varint(GAME_EVENTS);
+                out.put_varint(id.into());
+                for coordinate in position {
+                    out.put_f64(coordinate);
+                }
+            }
+        }
     }
 }
 

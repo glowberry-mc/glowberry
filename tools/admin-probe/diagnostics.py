@@ -31,6 +31,20 @@ def record(work):
         with (work / "charts.tsv").open("w") as out:
             for level, client in enumerate(clients):
                 print(level, sum(row[0] == "debug_sample" for row in client.reactive), sep="\t", file=out)
+        sync_all(proc, clients, "tp @a 0 -60 0", "gamerule spawn_mobs false", "kill @e[type=!player]")
+        for client in clients:
+            client.clear()
+            client.send("debug_subscription_request", var(2) + var(14) + var(15))
+            client.barrier()
+        with (work / "events.tsv").open("w") as out:
+            for line in ("setblock 1 -60 1 stone", "summon pig 2 -60 2 {NoAI:1b}",
+                         "setblock 3 -60 1 sculk_sensor", "summon pig 2 -60 2 {NoAI:1b}"):
+                sync_all(proc, clients, line)
+                for level, client in enumerate(clients):
+                    client.barrier()
+                    events = [body for kind, body, *_ in client.reactive if kind == "debug/event"]
+                    print(level, line, *events, sep="\t", file=out)
+                    client.clear()
     finally:
         for client in clients:
             client.close()

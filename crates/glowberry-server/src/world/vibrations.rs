@@ -724,6 +724,14 @@ impl World {
                 }
             }
         }
+        if let Some(queue) = &mut self.debug_events
+            && (!targets.is_empty() || !self.listeners.ears.is_empty())
+        {
+            queue.push(glowberry_protocol::packets::play::DebugEvent::Game(
+                event.id,
+                event.source,
+            ));
+        }
         for pos in targets {
             let state = self.block(pos);
             for receive in rules.handlers(state) {
