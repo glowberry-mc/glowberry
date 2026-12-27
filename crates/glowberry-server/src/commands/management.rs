@@ -251,9 +251,9 @@ pub(crate) static METHODS: &[Method] = {
                 let wanted = new_bans(game, value);
                 // A ban whose terms change is lifted and made again.
                 lists(game, |lists| {
-                    for old in lists.banned_players() {
+                    for old in lists.listed_player_bans().to_vec() {
                         if !wanted.iter().any(|new| new.matches(&old)) {
-                            lists.pardon_player(old.uuid);
+                            lists.remove_player_ban(old.uuid);
                         }
                     }
                 });
@@ -277,15 +277,15 @@ pub(crate) static METHODS: &[Method] = {
             ("banlist", BANS),
             |game, value| {
                 for (id, _) in resolve_all(game, value) {
-                    lists(game, |lists| lists.pardon_player(id));
+                    lists(game, |lists| lists.remove_player_ban(id));
                 }
                 bans(game, value)
             },
         ),
         get("bans/clear", ("banlist", BANS), |game, value| {
             lists(game, |lists| {
-                for ban in lists.banned_players() {
-                    lists.pardon_player(ban.uuid);
+                for ban in lists.listed_player_bans().to_vec() {
+                    lists.remove_player_ban(ban.uuid);
                 }
             });
             bans(game, value)
@@ -298,12 +298,12 @@ pub(crate) static METHODS: &[Method] = {
             |game, value| {
                 let wanted = new_ip_bans(game, value);
                 lists(game, |lists| {
-                    for old in lists.banned_ips() {
+                    for old in lists.listed_ip_bans().to_vec() {
                         let same = |(ip, terms): &(String, Terms)| {
                             *ip == old.ip && terms.matches(&old.reason, &old.source, old.until())
                         };
                         if !wanted.iter().any(same) {
-                            lists.pardon_ip(&old.ip);
+                            lists.remove_ip_ban(&old.ip);
                         }
                     }
                 });
@@ -327,15 +327,15 @@ pub(crate) static METHODS: &[Method] = {
             ("banlist", IP_BANS),
             |game, value| {
                 for ip in items(value).iter().filter_map(address) {
-                    lists(game, |lists| lists.pardon_ip(&ip));
+                    lists(game, |lists| lists.remove_ip_ban(&ip));
                 }
                 ip_bans(game, value)
             },
         ),
         get("ip_bans/clear", ("banlist", IP_BANS), |game, value| {
             lists(game, |lists| {
-                for ban in lists.banned_ips() {
-                    lists.pardon_ip(&ban.ip);
+                for ban in lists.listed_ip_bans().to_vec() {
+                    lists.remove_ip_ban(&ban.ip);
                 }
             });
             ip_bans(game, value)
@@ -1007,8 +1007,13 @@ impl NewBan {
 }
 
 fn bans(game: &mut Game, _: &Value) -> Result<Value, String> {
-    let bans = lists(game, |lists| lists.banned_players());
-    Ok(bans.iter().map(notices::ban).collect())
+    Ok(lists(game, |lists| {
+        lists
+            .listed_player_bans()
+            .iter()
+            .map(notices::ban)
+            .collect()
+    }))
 }
 
 fn new_bans(game: &Game, value: &Value) -> Vec<NewBan> {
@@ -1024,7 +1029,10 @@ fn ban_all(game: &mut Game, wanted: Vec<NewBan>) {
     let banned = super::Text::translate("multiplayer.disconnect.banned", []);
     for new in wanted {
         let kept = lists(game, |lists| {
-            lists.banned_players().iter().any(|old| new.matches(old))
+            lists
+                .listed_player_bans()
+                .iter()
+                .any(|old| new.matches(old))
         });
         if kept {
             continue;
@@ -1041,8 +1049,9 @@ fn ban_all(game: &mut Game, wanted: Vec<NewBan>) {
 }
 
 fn ip_bans(game: &mut Game, _: &Value) -> Result<Value, String> {
-    let bans = lists(game, |lists| lists.banned_ips());
-    Ok(bans.iter().map(notices::ip_ban).collect())
+    Ok(lists(game, |lists| {
+        lists.listed_ip_bans().iter().map(notices::ip_ban).collect()
+    }))
 }
 
 /// The one spelling of an address, or `None` for anything else.
@@ -1069,7 +1078,7 @@ fn ban_ips(game: &mut Game, wanted: Vec<(String, Terms)>) {
         let kept = |old: &crate::admin::IpBanEntry| {
             old.ip == ip && terms.matches(&old.reason, &old.source, old.until())
         };
-        if lists(game, |lists| lists.banned_ips().iter().any(kept)) {
+        if lists(game, |lists| lists.listed_ip_bans().iter().any(kept)) {
             continue;
         }
         lists(game, |lists| {
@@ -1182,6 +1191,27 @@ mod tests {
         );
         assert!(resolve(&game, &player).is_some());
         assert!(PLAYER.check(&json!({"id": "invalid"})).is_err());
+    }
+
+    #[test]
+    fn management_lists_past_bans_and_keeps_milliseconds_until_restart() {
+        let (_dir, mut game, _reader) = crate::game::tests::joined_game();
+        let input = json!([{"ip": "192.0.2.7", "expires": "2001-02-03T04:05:06.100987Z"}]);
+        let bans = new_ip_bans(&game, &input);
+        ban_ips(&mut game, bans);
+        let listed = ip_bans(&mut game, &Value::Null).unwrap();
+        assert_eq!(listed[0]["expires"], "2001-02-03T04:05:06.100Z");
+        lists(&game, |lists| {
+            let saved = serde_json::to_vec(&lists.listed_ip_bans()[0]).unwrap();
+            let loaded: crate::admin::IpBanEntry = serde_json::from_slice(&saved).unwrap();
+            assert_eq!(notices::ip_ban(&loaded)["expires"], "2001-02-03T04:05:06Z");
+            assert!(
+                lists
+                    .check_login(Uuid::nil(), "192.0.2.7".parse().unwrap())
+                    .is_ok()
+            );
+            assert!(lists.listed_ip_bans().is_empty());
+        });
     }
 
     #[test]

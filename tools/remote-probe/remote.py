@@ -557,6 +557,9 @@ def management_lists(server):
             ("ip_bans/set", [[{"ip": "192.0.2.1"}, {"ip": "192.0.2.3"}]]),
             ("ip_bans/add", [[{"ip": "192.0.2.1"}]]),
             ("ip_bans/remove", [["192.0.2.3", "192.0.2.4"]]), ("ip_bans/clear",),
+            ("ip_bans/add", [[{"ip": "192.0.2.7", "expires": "2001-02-03T04:05:06Z"},
+                              {"ip": "192.0.2.8", "expires": "2099-01-01T01:02:03.1Z"}]]),
+            ("ip_bans",), ("ip_bans/clear",),
             ("ip_bans/add", [[{"ip": "192.0.2.5", "expires": "9999-12-31T23:59:59Z"},
                               {"ip": "192.0.2.6", "expires": "2099-01-01T00:00:00+18:00"}]]),
             ("ip_bans/remove", [["192.0.2.5", "192.0.2.6"]]),
@@ -587,7 +590,7 @@ def management_lists(server):
             ("kick with a message", "players/kick", [[{
                 "player": {"id": server.alice.upper(), "name": "Else"}, "message": {"literal": "bye"}}]]),
             ("ban", "bans/add", [[{"player": person, "reason": "spam",
-                                   "expires": "2099-01-01T00:00:00Z"}]]),
+                                   "expires": "2099-01-01T00:00:00.123456789Z"}]]),
             ("ip ban", "ip_bans/add", [[{"player": person}]])]:
         run(method, params)
         trace[f"disconnect, {name}"] = disconnected()
