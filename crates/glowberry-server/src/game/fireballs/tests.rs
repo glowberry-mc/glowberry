@@ -1018,10 +1018,15 @@ fn wither_blasts_match_vanilla() {
                     }),
                 )
             };
+            let plot = if kind == "blue" && !grief {
+                "protected"
+            } else {
+                kind
+            };
             let mut checked = false;
             for line in trace.lines() {
                 let fields = line.split_whitespace().collect::<Vec<_>>();
-                if fields[1] != kind {
+                if fields[1] != plot {
                     continue;
                 }
                 match fields[0] {
@@ -1042,7 +1047,7 @@ fn wither_blasts_match_vanilla() {
                         assert!(game.world.trace.as_ref().unwrap().iter().any(|event| matches!(event,crate::world::Traced::Explosion(pos,power) if (pos[0]-x).abs()<1e-6 && (pos[1]-y).abs()<1e-6 && *power==radius)),"{line}");
                         assert_eq!(
                             game.world.block(wall).data().is_air(),
-                            grief && fields[5] == "true",
+                            fields[5] == "true",
                             "{line}"
                         );
                         checked = true;

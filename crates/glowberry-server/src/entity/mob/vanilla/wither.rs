@@ -10,19 +10,7 @@ pub struct Heads {
     pub last_progress: Option<f32>,
     pub idle: [u8; 2],
     pub cooldown: [u8; 3],
-}
-
-impl Heads {
-    // The idle plots average one blue skull per side every 250 ticks.
-    pub fn idle_shot(&mut self, head: usize, rng: &mut Rng) -> bool {
-        if self.cooldown[head] != 0 {
-            return false;
-        }
-        self.cooldown[head] = 11 + rng.below(10) as u8;
-        let idle = &mut self.idle[head - 1];
-        *idle = (*idle + 1) % 16;
-        *idle == 0
-    }
+    pub break_delay: u8,
 }
 
 pub(super) static WITHER: MobType = MobType {
@@ -88,6 +76,17 @@ pub(super) static WITHER: MobType = MobType {
                 || kind.has(tags::damage_type::WITHER_IMMUNE_TO)
                 || shot && mob.health <= mob.max_health() / 2.
         }),
+        on_hurt: Some(|mob| {
+            let heads = mob.data_mut::<Heads>().unwrap();
+            // Each hit brings both idle shots three checks closer.
+            for idle in &mut heads.idle {
+                *idle = (*idle + 3).min(16);
+            }
+            if heads.break_delay == 0 {
+                heads.break_delay = 20;
+            }
+        }),
+        on_kill: Some(crate::game::Game::wither_rose),
         // A freshly dropped star lasts twice as long as ordinary loot.
         death_drop: Some(|_| {
             (

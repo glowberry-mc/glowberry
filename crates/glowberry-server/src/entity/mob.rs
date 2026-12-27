@@ -772,6 +772,8 @@ pub struct MobHooks {
     pub restless: Option<fn(&Mob) -> bool>,
     /// Runs as a blow kills it.
     pub died: Option<fn(&mut Mob)>,
+    /// What the killer leaves at a victim's feet, independently of mob drops.
+    pub(crate) on_kill: Option<fn(&mut crate::game::Game, [f64; 3])>,
     /// Takes what vanilla would not keep out of data a command wrote. Fields
     /// still as they were in the second argument came with the save and stay.
     pub tidy: Option<TidyHook>,
@@ -1197,6 +1199,7 @@ impl MobHooks {
         sync_every: 3,
         restless: None,
         died: None,
+        on_kill: None,
         tidy: None,
         scaled_attributes: &[],
         item_use: None,

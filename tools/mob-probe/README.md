@@ -2191,8 +2191,29 @@ the charge and again at half health. Side head shot times vary between runs.
 The idle plot counts black and blue skulls over 4,000 ticks on Easy, Normal
 and Hard. The replay allows the blue count to vary by a fifth.
 
+Record `wither-fight` in a separate directory and set `GLOWBERRY_WITHER_FIGHT`
+to its `mobs.txt` for `wither_fight_matches_vanilla` and
+`wither_idle_matches_vanilla`. A kill on open soil
+plants a rose. Occupied ground, stone and disabled mob griefing give an item
+instead, even with mob drops off. The damage plots pin the boss in an
+obsidian cage and record the first hole, every broken block and the drops.
+The first hit starts a 20 tick delay. Griefing is checked at the end.
+
+The targeting plots hold a Wither still and remove each new skull before
+it moves. Head metadata identifies the first pig as 1, the second as 2
+and a player as 3. The middle head follows the closest target out to 40
+blocks. Each side chooses separately within 20 blocks and checks its
+target again when due to fire. Compare first shots and repeat intervals
+over 256 seeds, along with how often the sides agree. The idle plots use
+128 seeds each for zero, one and two hits. Each hit brings both idle blue
+skulls forward by three checks, about 44 ticks. The chase plots let
+the boss move, change its target's position and lower it through half
+health. With the skulls removed there was no dash or contact damage.
+
 Use `tools/azbot/run-e2e.sh wither <server> <bot>` for survival placement,
-bossbar progress, surviving damage from the spawn explosion and hurting the boss.
+bossbar progress, surviving the spawn explosion and hurting the boss.
+The second visit checks the same UUID, a depleted bar and a fresh shot
+after a full server restart.
 
 ## Frogs, turtles, dolphins and nautiluses
 

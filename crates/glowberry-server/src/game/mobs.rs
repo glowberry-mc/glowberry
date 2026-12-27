@@ -1548,6 +1548,14 @@ impl Game {
                     self.spawn_experience(pos, points);
                 }
             }
+            if let Some(on_kill) = attack
+                .cause
+                .and_then(|(id, _)| self.entities.by_id(id))
+                .filter(|s| s.is_mob())
+                .and_then(|s| self.entities.mob(s).ty.hooks.on_kill)
+            {
+                on_kill(self, pos);
+            }
         }
         if let Some(index) = attack.cause.and_then(|(attacker, _)| {
             self.players
