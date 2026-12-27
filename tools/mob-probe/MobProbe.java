@@ -282,6 +282,72 @@ public final class MobProbe {
         }
     }
 
+    static int horseFlags(Mob horse) {
+        var data = horse.getEntityData().getNonDefaultValues();
+        if (data != null) for (var field : data) if (field.id() == 18) return (byte)field.value();
+        return 0;
+    }
+
+    static void horseTurns(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        forceArea(world, 1);
+        pushFloor(world, false);
+        var player = anchor(world, 0, 8.5, 106, 8.5, true);
+        for (int i = 0; i < 30; i++) world.tick(() -> true);
+        long id = 8000;
+        for (String mode : List.of("death", "again", "driver", "player", "older", "newer", "fall", "loaded")) {
+            boolean human = mode.equals("driver") || mode.equals("player");
+            boolean moving = mode.equals("older") || mode.equals("newer");
+            player.setGameMode(human ? GameType.SURVIVAL : GameType.SPECTATOR);
+            int trials = mode.equals("again") ? 256 : moving ? 128 : 64;
+            for (int seed = 0; seed < trials; seed++) {
+                // Repeat each pair of hits at all four stages of settling.
+                int draw = mode.equals("again") ? seed / 4 : seed;
+                if (moving) EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+                var pig = mode.equals("older") ? pushSpawn(world, EntityTypes.PIG, 8.5, 100, 8.5, true, true, false, false, seed, id++) : null;
+                var horse = (net.minecraft.world.entity.animal.equine.AbstractHorse)pushSpawn(world,
+                    EntityTypes.HORSE, 8.5, 100, 8.5, !moving && !human, !moving, false, false, draw * 7919L, id++);
+                horse.setYRot(0);
+                horse.setYHeadRot(0);
+                horse.yBodyRot = 0;
+                if (mode.equals("driver")) {
+                    horse.setTamed(true);
+                    horse.setItemSlot(EquipmentSlot.SADDLE, new ItemStack(Items.SADDLE));
+                }
+                if (human) player.setPos(horse.position());
+                else if (pig == null) pig = pushSpawn(world, EntityTypes.PIG, 8.5, 100, 8.5, true, true, false, false, seed, id++);
+                LivingEntity rider = human ? player : pig;
+                if (!rider.startRiding(horse, true, false)) throw new IllegalStateException("Missing rider");
+                if (mode.equals("loaded")) horse.hurtTime = 10;
+                else if (mode.equals("fall")) {
+                    horse.setNoAi(false);
+                    horse.setTamed(true);
+                    horse.setOnGround(false);
+                    horse.fallDistance = 10;
+                    horse.setDeltaMovement(0, -0.1, 0);
+                } else if (!moving && !mode.equals("player")) horse.hurtServer(world, world.damageSources().generic(), 1);
+                for (int tick = 1; tick <= (moving ? 320 : 30); tick++) {
+                    if (tick == 8 && mode.equals("death")) horse.hurtServer(world, world.damageSources().generic(), 100);
+                    if (tick == 21 + seed % 4 && mode.equals("again")) horse.hurtServer(world, world.damageSources().generic(), 1);
+                    int before = rider.tickCount;
+                    int flags = horseFlags(horse);
+                    world.tick(() -> true);
+                    if (human && rider.isPassenger()) horse.positionRider(rider);
+                    if (!moving || !rider.isPassenger() || tick == 320)
+                        dump.printf("%s %d %d %b %d %d %s %.3f %d %d %.1f%n", mode, seed, tick, rider.isPassenger(),
+                            rider.tickCount - before, horseFlags(horse), vec12(rider.position().subtract(horse.position())),
+                            horse.position().distanceTo(new Vec3(8.5, 100, 8.5)), horse.getId() & 1, flags, horse.getHealth());
+                    if (!rider.isPassenger()) break;
+                }
+                rider.stopRiding();
+                if (!human) rider.discard();
+                horse.discard();
+            }
+        }
+        server.getPlayerList().remove(player);
+    }
+
     static void riderPhysics(ServerLevel world) throws Exception {
         world.getGameRules().set(GameRules.SPAWN_MOBS, false, world.getServer());
         forceArea(world, 1);
@@ -301,9 +367,7 @@ public final class MobProbe {
                     if (!mode.equals("wild")) horse.hurtServer(world, world.damageSources().generic(), 1);
                     for (int tick = 1; tick <= 40; tick++) {
                         world.tickNonPassenger(horse);
-                        int flags = 0;
-                        var data = horse.getEntityData().getNonDefaultValues();
-                        if (data != null) for (var field : data) if (field.id() == 18) flags = (byte)field.value();
+                        int flags = horseFlags(horse);
                         dump.printf("seat %b %s %d %d %b %s %.1f %.1f %d%n", pit, mode, seed, tick, pig.isPassenger(),
                             vec12(pig.position().subtract(horse.position())), horse.getHealth(), pig.getHealth(), flags);
                         if (!pig.isPassenger()) break;
@@ -2216,7 +2280,7 @@ public final class MobProbe {
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
             boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
-                "noai-motion", "chase", "shulkers", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
+                "noai-motion", "chase", "shulkers", "horse-turns", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
             boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider", "falls", "falls-pack").contains(args[0]);
@@ -2241,6 +2305,7 @@ public final class MobProbe {
                     case "push" -> push(server.overworld());
                     case "chase" -> chase(server.overworld());
                     case "noai-motion" -> noAiMotion(server.overworld());
+                    case "horse-turns" -> horseTurns(server.overworld());
                     case "rider-physics" -> riderPhysics(server.overworld());
                     case "noai-push" -> noAiPush(server.overworld());
                     case "paintings" -> paintings(server.overworld());

@@ -2491,6 +2491,16 @@ both velocities after both turns for five ticks over 256 seeds.
 Run `tools/replays.sh record <directory> rider-physics` and then
 `tools/replays.sh run <directory> rider-physics`.
 
+The `horse-turns` replay runs the whole world tick. It gives 128 moving
+horses a pig spawned before them and 128 a pig spawned afterwards.
+It records the turn the pig comes off, or its position after 320 turns,
+with the horse's id parity and the number of turns the pig took that tick.
+An older pig misses the turn it comes off. A newer one still takes it.
+The other plots follow the seat and flags through a fatal blow, a second
+hit as the horse settles, a fall, a saved hurt timer and two player rides.
+Run `tools/replays.sh record <directory> horse-turns` and then
+`tools/replays.sh run <directory> horse-turns`.
+
 The `noai-push` replay isolates one push from a player, pig, occupied
 chest boat or occupied moving cart. Each line records the source's x,
 the pig's x velocity, then its x and velocity after one tick without AI

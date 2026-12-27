@@ -2918,6 +2918,8 @@ fn rider_physics_matches_vanilla_when_a_horse_bucks() {
     let trace = std::fs::read_to_string(path).unwrap();
     let (_dir, mut game) = fresh_game();
     game.rng = crate::rng::Rng::seeded(42);
+    // Keep the odd horse ids of the original seat plot.
+    game.next_entity_id |= 1;
     for mode in ["wild", "hurt", "tame"] {
         let prefix = format!("seat false {mode} ");
         let expected = trace
@@ -2949,6 +2951,51 @@ fn rider_physics_matches_vanilla_when_a_horse_bucks() {
             thrown.abs_diff(expected) < 13,
             "{mode}: {thrown} thrown, vanilla {expected}"
         );
+    }
+    game.world.shutdown();
+}
+
+#[test]
+fn horse_turns_match_vanilla_when_a_moving_horse_throws_a_pig() {
+    let Some(path) = std::env::var_os("GLOWBERRY_HORSE_TURNS") else {
+        return;
+    };
+    let rows = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game) = fresh_game();
+    game.rng = crate::rng::Rng::seeded(42);
+    let pos = [8.5, 100., 8.5];
+    let pig = |game: &mut Game| spawn_mob(game, "pig", pos, true, false, false, false);
+    for order in ["older", "newer"] {
+        let mut expected = std::collections::BTreeSet::new();
+        for line in rows.lines().filter(|l| l.starts_with(order)) {
+            let f: Vec<_> = line.split_whitespace().collect();
+            if f[3] == "false" {
+                expected.insert((
+                    f[8].parse::<i32>().unwrap(),
+                    f[2].parse::<u32>().unwrap(),
+                    f[4].parse::<u32>().unwrap(),
+                ));
+            }
+        }
+        let mut actual = std::collections::BTreeSet::new();
+        for seed in 0..512 {
+            clear_entities(&mut game);
+            game.next_entity_id += 1;
+            let older = (order == "older").then(|| pig(&mut game));
+            let horse = spawn_mob(&mut game, "horse", pos, false, false, false, false);
+            let rider = older.unwrap_or_else(|| pig(&mut game));
+            game.entities.mount(horse, rider);
+            let parity = game.entities.mob(horse).id & 1;
+            for tick in 1..=if seed < 8 { 320 } else { 6 } {
+                let before = game.entities.mob(rider).ticks;
+                game.tick_entities();
+                if game.entities.parent(rider).is_none() {
+                    actual.insert((parity, tick, game.entities.mob(rider).ticks - before));
+                    break;
+                }
+            }
+        }
+        assert_eq!(actual, expected, "{order}");
     }
     game.world.shutdown();
 }
