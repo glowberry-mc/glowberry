@@ -2169,6 +2169,19 @@ public final class DragonProbe {
         return newest;
     }
 
+    /** The first podium at the build limit, before and after the dragon dies. */
+    static void ceiling(String[] args) throws Exception {
+        boot("ceiling", 42);
+        end.getChunk(0, 0);
+        inEnd("setblock 0 255 0 stone");
+        join(0, GameType.CREATIVE, new Vec3(100.5, 49, 0.5));
+        arrive();
+        say("first " + fight());
+        inEnd("kill @e[type=ender_dragon]");
+        for (int i = 0; i < 40; i++) step();
+        say("won " + fight());
+    }
+
     /** impacts: one tick straight down at a solid object, then loose dragons dying beside the first fight. */
     static void impacts(String[] args) throws Exception {
         boot("impacts", 42);

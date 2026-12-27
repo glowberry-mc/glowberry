@@ -721,6 +721,44 @@ fn check_aftermath(game: &mut Game, y: i32) {
 }
 
 #[test]
+fn exit_heights_at_both_build_limits_survive_a_restart() {
+    for floor in [false, true] {
+        let dir = test_world();
+        let (mut game, _packets) = visit(&dir, 4);
+        let dragon = arrive(&mut game);
+        game.battle_mut().record.exit = None;
+        let y = if floor {
+            game.world.min_y()
+        } else {
+            game.world.max_y()
+        };
+        if !floor && let Some(path) = std::env::var_os("GLOWBERRY_CEILING_TRACE") {
+            let trace = std::fs::read_to_string(path).unwrap();
+            for phase in ["first ", "won "] {
+                let row = trace.lines().find(|row| row.starts_with(phase)).unwrap();
+                assert!(row.contains(&format!("exit_portal_location:[I;0,{y},0]")));
+            }
+        }
+        let at = BlockPos::new(0, y, 0);
+        game.world.set_block(
+            at,
+            if floor {
+                block::END_PORTAL
+            } else {
+                block::STONE
+            },
+        );
+        game.damage_mob(dragon, f32::MAX, "minecraft:generic_kill", None, 0, true);
+        step(&mut game);
+        assert_eq!(game.battle().record.exit, Some(at));
+        game.shutdown();
+        let (game, _packets) = visit(&dir, 4);
+        assert_eq!(game.battle().record.exit, Some(at));
+        game.shutdown();
+    }
+}
+
+#[test]
 fn a_pause_releases_the_island_and_saves_the_unfinished_exit() {
     let dir = test_world();
     let (mut game, _packets) = visit(&dir, 4);
