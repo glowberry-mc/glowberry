@@ -448,8 +448,10 @@ impl Living {
             }
             Self::Mob(slot) => {
                 let mob = game.entities.mob(slot);
-                for (slot, _, stack) in mob.equipped() {
-                    all.wear(&mob.effects, usize::from(slot), &stack, name);
+                if mob.equipment_applies(name) {
+                    for (slot, _, stack) in mob.equipped() {
+                        all.wear(&mob.effects, usize::from(slot), &stack, name);
+                    }
                 }
                 all.saved(mob.own_modifiers(name).0.iter().map(Modifier::view));
             }
