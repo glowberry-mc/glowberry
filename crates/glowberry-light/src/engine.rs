@@ -1878,6 +1878,27 @@ fn stops_sky(above: BlockState, below: BlockState) -> bool {
     below.data().light_block != 0 || occlusion::shared_face_is_closed(above, below, Direction::Down)
 }
 
+/// Light guaranteed to reach the last block from the open sky directly
+/// above this column, before any light spreads in from the sides.
+pub fn direct_sky(column: impl Iterator<Item = BlockState>) -> u8 {
+    let mut light = 15u8;
+    let mut above = BlockState::AIR;
+    for state in column {
+        if occlusion::shared_face_is_closed(above, state, Direction::Down) {
+            return 0;
+        }
+        let opacity = state.data().light_block;
+        if opacity != 0 || light < 15 {
+            light = light.saturating_sub(opacity.max(1));
+            if light == 0 {
+                break;
+            }
+        }
+        above = state;
+    }
+    light
+}
+
 /// The lowest y in a column that sky light reaches undimmed.
 fn column_top<C: LitChunk>(chunk: &C, height: Height, x: usize, z: usize) -> i32 {
     if !height.sky {

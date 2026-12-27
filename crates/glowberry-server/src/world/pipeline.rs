@@ -99,7 +99,7 @@ pub struct Pipeline {
     queued: HashSet<ChunkPos>,
     /// Finished chunks met as neighbours.
     finished: HashSet<ChunkPos>,
-    /// Handed to the game, with a full save still to land on disk.
+    /// Full chunks still with the game, including those it has saved.
     handed_off: HashSet<ChunkPos>,
     /// Handed off chunks whose pre-light job has not yet returned its borders.
     prelighting: HashSet<ChunkPos>,
@@ -344,10 +344,13 @@ impl Pipeline {
         self.handed_off.contains(&pos)
     }
 
-    /// The finished chunk at `pos` is on disk. A neighbour that is still waiting
-    /// has to go on finding it finished: the job it waits for can end too far
-    /// from `pos` for anything to look at the disk again.
-    pub fn full_saved(&mut self, pos: ChunkPos) {
+    pub fn loaded(&mut self, pos: ChunkPos) {
+        self.handed_off.insert(pos);
+    }
+
+    /// The chunk is on disk or in the write queue. A neighbour waiting on
+    /// a distant job must still find it finished after the game drops it.
+    pub fn released(&mut self, pos: ChunkPos) {
         if self.handed_off.remove(&pos) && self.needed(pos, 2) {
             self.finished.insert(pos);
         }
@@ -880,7 +883,7 @@ mod tests {
         pipeline.want(at(1), Stored::Absent);
         assert!(pipeline.pump(&mut |_| Stored::Full).is_empty());
 
-        pipeline.full_saved(ORIGIN);
+        pipeline.released(ORIGIN);
         let mut region: [Option<Box<Chunk>>; 9] = std::array::from_fn(|_| None);
         region[3] = lent;
         pipeline.return_region(at(3), region, None);

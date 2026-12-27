@@ -51,24 +51,36 @@ pub struct BorderFaces {
 impl BorderFaces {
     /// Extracts the four horizontal sky-light faces of `chunk`.
     pub fn extract<C: LitChunk>(chunk: &C, height: Height) -> Self {
-        Self::collect::<false, _>(chunk, height)
+        Self::collect(chunk, height, None)
     }
 
     /// For an unloaded neighbour the game thread cannot supply block light
     /// either. Both channels lose the same amount crossing the border, and
     /// animal placement only samples their maximum. Keep one nibble as usual.
-    pub fn saved<C: LitChunk>(chunk: &C, height: Height) -> Self {
-        Self::collect::<true, _>(chunk, height)
+    pub fn saved<C: LitChunk>(
+        chunk: &C,
+        height: Height,
+        sections: std::ops::RangeInclusive<i32>,
+    ) -> Self {
+        Self::collect(chunk, height, Some(sections))
     }
 
-    fn collect<const BOTH: bool, C: LitChunk>(chunk: &C, height: Height) -> Self {
+    fn collect<C: LitChunk>(
+        chunk: &C,
+        height: Height,
+        saved: Option<std::ops::RangeInclusive<i32>>,
+    ) -> Self {
         let light = chunk.light();
         let min_light_y = height.min_light_y();
         let sections = height.light_sections();
         let faces = HORIZONTAL.map(|dir| {
             (0..sections)
                 .map(|index| {
-                    if !height.sky {
+                    if !height.sky
+                        || saved.as_ref().is_some_and(|range| {
+                            !range.contains(&((min_light_y >> 4) + index as i32))
+                        })
+                    {
                         return FaceSection::Uniform(0);
                     }
                     let block_section = index.checked_sub(1).filter(|&s| s < height.sections);
@@ -79,7 +91,7 @@ impl BorderFaces {
                                 .is_some_and(|st| !occlusion::has_geometry(st))
                     });
                     if no_occluders
-                        && (!BOTH
+                        && (saved.is_none()
                             || matches!(
                                 light.layer(Channel::Block, index),
                                 SectionLight::Uniform(0)
@@ -99,7 +111,7 @@ impl BorderFaces {
                             let (lx, lz) = dir.face_column(along);
                             let cell = local_index(lx, y, lz);
                             let mut sky = light.get(Channel::Sky, index, cell);
-                            if BOTH {
+                            if saved.is_some() {
                                 sky = sky.max(light.get(Channel::Block, index, cell));
                             }
                             let i = (ly << 4) | along;
