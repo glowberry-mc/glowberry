@@ -75,7 +75,6 @@ impl Pace {
         self.frozen
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn paused(&self) -> bool {
         self.paused
     }

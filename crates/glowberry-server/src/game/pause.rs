@@ -44,6 +44,16 @@ impl Game {
             return;
         }
         if began {
+            // The saved aftermath resumes when the End wakes. A forced
+            // chunk can keep the dimension open while the arena unloads.
+            for world in self.open_worlds() {
+                if let Some(fight) = &mut world.fight {
+                    fight.held = None;
+                    fight.settled = false;
+                    fight.ticks = 0;
+                    fight.viewers.clear();
+                }
+            }
             info!("nobody has been online for {seconds} seconds, pausing");
         }
         let unsaved = self.pause.unsaved;

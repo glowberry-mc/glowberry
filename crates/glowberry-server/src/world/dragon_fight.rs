@@ -12,6 +12,10 @@ use crate::entity::saved::{read_uuid, uuid_words};
 pub(super) const FILE: &str = "dimensions/minecraft/the_end/data/minecraft/ender_dragon_fight.dat";
 /// How many chunks either side of the middle one the fight takes in.
 const ARENA: i32 = 8;
+const ARENA_VIEW: View = View {
+    center: ChunkPos { x: 0, z: 0 },
+    radius: ARENA,
+};
 /// How many gateways a world's kills can open.
 const GATEWAYS: i32 = 20;
 /// Ours, beside vanilla's own keys. Vanilla leaves it out when it saves.
@@ -166,6 +170,44 @@ impl Record {
         }
     }
 
+    /// Leave a contradictory file untouched. In particular, never start a
+    /// respawn while a previous death is still building its exit.
+    fn consistent(&self) -> bool {
+        if let Some(at) = self.exit {
+            let height = super::Dimension::End.settings();
+            let exit = View {
+                center: ChunkPos::of_block(at),
+                radius: 1,
+            };
+            if !exit.chunks().all(|pos| ARENA_VIEW.contains(pos))
+                || at.y <= height.min_y
+                || at.y >= height.min_y + height.height - 4
+            {
+                return false;
+            }
+        }
+        if self.stage.is_some() {
+            return self.killed
+                && self.killed_before
+                && !self.unseen
+                && self.aftermath.is_none()
+                && self.time >= 0
+                && self.crystals.len() >= 4;
+        }
+        match self.aftermath {
+            Some(part) => {
+                self.killed
+                    && !self.unseen
+                    && match part {
+                        Aftermath::Exit => true,
+                        Aftermath::Egg => !self.killed_before,
+                        Aftermath::Gateway => self.killed_before,
+                    }
+            }
+            None => !self.killed || self.killed_before || self.unseen,
+        }
+    }
+
     pub(crate) fn write(&self) -> Compound {
         let mut data = self.unknown.clone();
         data.insert("needs_state_scanning", self.unseen);
@@ -224,8 +266,7 @@ pub(crate) struct Fight {
     /// arena with every chunk of it in.
     pub held: Option<View>,
     pub settled: bool,
-    /// A chunk that the aftermath needs can't be read, so it waits until the
-    /// End is next opened.
+    /// The arena or aftermath needs an unreadable chunk. Retry on reopening.
     pub barred: bool,
     /// Ticks since its dragon was last about.
     pub missing: u32,
@@ -257,6 +298,10 @@ impl Fight {
             })
             .ok()?
             .map(|data| Record::read(data, seed));
+        if saved.as_ref().is_some_and(|record| !record.consistent()) {
+            tracing::warn!("leaving the dragon fight alone, inconsistent data in {FILE}");
+            return None;
+        }
         Some(Box::new(Self {
             record: saved.clone().unwrap_or_else(|| Record::new(seed)),
             saved,
@@ -278,13 +323,13 @@ impl Fight {
     /// The chunks it keeps loaded: the arena while anybody is near, which
     /// goes on after the dragon's death, or else what its aftermath needs.
     pub(crate) fn holds(&self) -> Option<View> {
-        if !self.viewers.is_empty() {
-            return Some(View {
-                center: ChunkPos { x: 0, z: 0 },
-                radius: ARENA,
-            });
+        if self.barred {
+            return None;
         }
-        self.aftermath_view().filter(|_| !self.barred)
+        if !self.viewers.is_empty() {
+            return Some(ARENA_VIEW);
+        }
+        self.aftermath_view()
     }
 
     pub(crate) fn aftermath_view(&self) -> Option<View> {
@@ -297,15 +342,18 @@ impl Fight {
 
 impl World {
     /// Asks for whatever is missing of the arena. True once it is all in.
-    pub(crate) fn load_arena(&mut self) -> bool {
+    pub(crate) fn load_arena(&mut self) -> Result<bool, ChunkPos> {
         let mut ready = true;
         for x in -ARENA..=ARENA {
             for z in -ARENA..=ARENA {
                 let pos = ChunkPos { x, z };
-                ready &= self.chunk(pos).is_some() && self.has_entity_chunk(pos);
+                if self.failed_to_load(pos) {
+                    return Err(pos);
+                }
+                ready &= self.chunk(pos).is_some();
             }
         }
-        ready
+        Ok(ready)
     }
 
     /// Asks for whatever is missing of a view. True once it is all in.
@@ -362,6 +410,48 @@ mod tests {
         }
         record.unknown.insert("later", 1);
         assert_eq!(Record::read(record.write(), 7), record);
+    }
+
+    #[test]
+    fn inconsistent_fights_are_left_on_disk() {
+        let mut record = Record::new(42);
+        record.unseen = false;
+        record.killed = true;
+        record.aftermath = Some(Aftermath::Exit);
+        let opens = |record: &Record| Fight::load(Ok(Some(record.write())), 42).is_some();
+        assert!(opens(&record));
+        record.exit = Some(BlockPos::new(i32::MAX, 60, 0));
+        assert!(!opens(&record));
+        record.exit = None;
+        record.killed = false;
+        assert!(!opens(&record));
+        record.killed = true;
+        record.killed_before = true;
+        record.crystals = vec![1, 2, 3, 4];
+        record.stage = Some(Stage::Pillars);
+        assert!(!opens(&record));
+        record.aftermath = None;
+        assert!(opens(&record));
+    }
+
+    #[test]
+    fn each_unfinished_step_holds_its_own_chunks() {
+        let mut fight = Fight::load(Ok(None), 42).unwrap();
+        let exit = BlockPos::new(33, 61, 2);
+        fight.record.exit = Some(exit);
+        let next = gateway_at(*fight.record.gateways.last().unwrap());
+        for (part, at) in [
+            (Aftermath::Exit, exit),
+            (Aftermath::Egg, BlockPos::new(0, 0, 0)),
+            (Aftermath::Gateway, next),
+        ] {
+            fight.record.aftermath = Some(part);
+            let held = fight.holds().unwrap();
+            assert_eq!(held.center, ChunkPos::of_block(at));
+            assert_eq!(held.chunks().count(), 9);
+        }
+        fight.record.gateways.clear();
+        assert!(fight.holds().is_none());
     }
 
     #[test]
