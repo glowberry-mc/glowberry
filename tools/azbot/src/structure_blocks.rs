@@ -165,6 +165,14 @@ async fn build(bot: &Client) -> eyre::Result<()> {
         mode: TestBlockMode::Accept,
         message: "ready".into(),
     });
+    wait_for(bot, "test block did not enter accept mode", || {
+        Ok(bot
+            .world()?
+            .read()
+            .get_block_state(TEST)
+            .is_some_and(|s| s.to_trait().get_property("mode") == Some("accept")))
+    })
+    .await?;
     bot.write_command_packet("setblock 42 -60 43 redstone_block");
     bot.write_command_packet(r#"execute if block 42 -60 42 test_block[mode=accept]{message:"ready",powered:1b} run say accepted input"#);
     hears(bot, "accepted input").await?;
@@ -182,6 +190,7 @@ async fn build(bot: &Client) -> eyre::Result<()> {
             ..Default::default()
         },
     });
+    super::input_barrier(bot).await?;
     bot.write_command_packet(r#"execute if data block 41 -60 42 {data:{size:[I;2,3,4],rotation:"clockwise_90",ignore_entities:1b}} run say instance edited"#);
     hears(bot, "instance edited").await?;
 
@@ -195,12 +204,13 @@ async fn build(bot: &Client) -> eyre::Result<()> {
         mode: TestBlockMode::Fail,
         message: "forged".into(),
     });
+    super::input_barrier(bot).await?;
     bot.write_command_packet("setblock 42 -60 43 air");
     bot.write_command_packet(r#"execute if block 42 -60 42 test_block[mode=accept]{message:"ready",powered:0b} run say refused edit"#);
     hears(bot, "refused edit").await?;
     press(bot, SAVER, UpdateType::SaveArea, Rotation::None, "stolen");
     grow(bot);
-    bot.wait_ticks(20).await;
+    super::input_barrier(bot).await?;
     eyre::ensure!(
         !SAID
             .lock()

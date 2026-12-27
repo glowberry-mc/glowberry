@@ -529,7 +529,33 @@ pub struct State {
     stay: bool,
 }
 
+// One bot per process, with one outstanding request. Statistics are answered
+// in the play input queue, whereas a command can overtake earlier clicks.
+static INPUT_PROCESSED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+async fn input_barrier(bot: &Client) -> eyre::Result<()> {
+    use azalea::protocol::packets::game::s_client_command::{Action, ServerboundClientCommand};
+    bot.write_packet(ServerboundClientCommand {
+        action: Action::RequestStats,
+    });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        INPUT_PROCESSED.notified(),
+    )
+    .await
+    .map_err(|_| eyre::eyre!("no statistics reply after play input"))
+}
+
 async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
+    if let Event::Packet(packet) = &event
+        && matches!(
+            &**packet,
+            azalea::protocol::packets::game::ClientboundGamePacket::AwardStats(_)
+        )
+    {
+        INPUT_PROCESSED.notify_one();
+    }
+
     if let Some((x, y, z)) = state.ram_position {
         match event {
             Event::Init | Event::Spawn => {

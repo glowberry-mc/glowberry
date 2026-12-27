@@ -159,7 +159,7 @@ async fn run(bot: &Client) -> eyre::Result<()> {
     EDITOR.lock().unwrap().take();
     edit(bot, "say taken over", Mode::Redstone, false);
     click(bot, BLOCK, 3);
-    bot.wait_ticks(10).await;
+    super::input_barrier(bot).await?;
     eyre::ensure!(
         block(BLOCK).as_deref() == Some("repeating_command_block"),
         "a survival player changed the block"

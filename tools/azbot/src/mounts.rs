@@ -180,8 +180,12 @@ async fn run(bot: &Client, restart: bool) -> Result<()> {
     } else {
         let donkey = summoned::<Donkey>(bot, "summon donkey 8.5 -60 9.5 {Tame:1b,NoAI:1b}").await?;
         bot.write_command_packet("give @s chest");
-        select(bot, "minecraft:chest").await?;
+        let chest = select(bot, "minecraft:chest").await?;
         interact(bot, &donkey)?;
+        wait_for(bot, "donkey did not take the chest", || {
+            Ok(bot.menu()?.slots()[chest].is_empty())
+        })
+        .await?;
         bot.write_command_packet("give @s diamond 7");
         select(bot, "minecraft:diamond").await?;
         donkey

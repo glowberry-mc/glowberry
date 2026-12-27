@@ -71,7 +71,12 @@ async fn fight(bot: &Client) -> eyre::Result<()> {
     bot.write_packet(ServerboundAttack {
         entity_id: SHELL.load(Relaxed).into(),
     });
-    bot.wait_ticks(12).await;
+    wait(bot, "shulker survived the attack", || {
+        Ok(bot
+            .entity_by_minecraft_id(SHELL.load(Relaxed).into())?
+            .is_none_or(|mob| mob.health().is_ok_and(|health| health <= 0.)))
+    })
+    .await?;
     bot.write_command_packet("tp @s 10.5 -60 8.5");
     select(bot, "minecraft:shulker_shell").await?;
     for cmd in [

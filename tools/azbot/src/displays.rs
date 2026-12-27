@@ -178,9 +178,11 @@ async fn build(bot: &Client) -> Result<()> {
         location: Vec3::new(0., 1., 0.).into(),
         using_secondary_action: false,
     });
+    super::input_barrier(bot).await?;
     bot.write_command_packet("execute as @e[type=interaction] on target run give @s emerald");
     has(bot, ItemKind::Emerald).await?;
     bot.write_packet(ServerboundAttack { entity_id });
+    super::input_barrier(bot).await?;
     bot.write_command_packet(
         "execute as @e[type=interaction] on attacker run give @s amethyst_shard",
     );
