@@ -1985,6 +1985,7 @@ the full list of differences.
 | --- | --- |
 | `states` | What the blocks above and below make of a spring, and changes to them |
 | `rhythm` | How long springs wait and erupt, by depth and position, and what pauses them |
+| `lift` | Fall distance and upward speed for eyes of ender, thrown items, orbs, TNT, displays, markers and pigs at zero or full health |
 | `plume` | How far an eruption reaches, what stops it and what it lifts |
 | `gas` | Where the gas gets to, through what, and to whom |
 
@@ -1994,11 +1995,11 @@ Known differences:
 * `/setblock`, `/fill` and `/clone` put a block down as written and leave its
   neighbours to shape it, here as for every block. The scripts place a spring
   before what surrounds it.
-* Eyes of ender, evoker fangs, end crystals, effect clouds, ominous item
-  spawners and dying mobs aren't pushed. Vanilla gives them a speed too, which
-  only shows on the eyes and the dying.
-* Orbs, thrown items, TNT, displays and markers don't keep how far they have
-  fallen, so the replay skips that.
+* Evoker fangs, end crystals, effect clouds and ominous item spawners
+  aren't pushed. Vanilla gives them a speed too.
+
+In the health controls the live pig rises and the dying pig stays still.
+The fall distance of the dying pig stays at nine blocks.
 
 ## Displays, interactions and markers
 

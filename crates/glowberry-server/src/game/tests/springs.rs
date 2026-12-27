@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::{
     block::spring::phase,
-    entity::{BOATS, CARTS, FALLING_BLOCKS, STANDS, Slot},
+    entity::{STANDS, Slot},
     game::commands::console,
 };
 use glowberry_data::{
@@ -39,9 +39,8 @@ fn is_spring(state: BlockState) -> bool {
 }
 
 /// Rounded, as some of these are floats on the way.
-fn motion(up: f64, fall: Option<f64>) -> String {
-    let fall = fall.map(|fall| format!("{:.4}", fall + 0.0));
-    format!("{:.4} {}", up + 0.0, fall.unwrap_or_default())
+fn motion(up: f64, fall: f64) -> String {
+    format!("{:.4} {:.4}", up + 0.0, fall + 0.0)
 }
 
 impl Replay {
@@ -123,11 +122,7 @@ impl Replay {
                 Some(Tag::List(list)) => list.get(1).and_then(Tag::as_double),
                 _ => None,
             };
-            // The rest have no use for how far they fell.
-            let falls =
-                slot.is_mob() || [BOATS, CARTS, FALLING_BLOCKS, STANDS].contains(&slot.pool());
-            let fall = falls.then(|| nbt.get("fall_distance").and_then(Tag::as_double));
-            let fall = fall.map(|fall| fall.unwrap_or(0.));
+            let fall = nbt.double("fall_distance").unwrap_or(0.);
             sight.insert(format!("K #{id}"), motion(up.unwrap_or(0.), fall));
         }
         self.sights.push(sight);
@@ -313,8 +308,6 @@ impl Replay {
             for key in ours.keys().chain(theirs.keys()) {
                 let pair = (ours.get(key), theirs.get(key));
                 let alike = pair.0 == pair.1
-                    || matches!(pair, (Some(ours), Some(theirs))
-                        if ours.ends_with(' ') && theirs.starts_with(ours.as_str()))
                     // A broken block pops out with a random hop.
                     || (at.contains("[broken]")
                         && key.starts_with("K ")
@@ -425,7 +418,7 @@ fn sight(line: &str) -> Option<(usize, String, String)> {
         ["K", _, name, "none"] => Some((tick, format!("K {}", &name[1..]), "none".into())),
         ["K", _, name, _, by, fall] => {
             let up = by.split(',').nth(1)?.parse().ok()?;
-            let value = motion(up, Some(fall.parse().ok()?));
+            let value = motion(up, fall.parse().ok()?);
             Some((tick, format!("K {}", &name[1..]), value))
         }
         _ => None,
@@ -565,6 +558,22 @@ fn an_eruption_lifts_what_is_over_it_and_breaks_a_fall() {
     seen.sort_by_key(|entry| entry.1);
     let seen: Vec<_> = seen.into_iter().map(|entry| entry.1.as_str()).collect();
     assert_eq!(seen, ["0.0000 9.0000", "0.2000 1.0000"]);
+}
+
+#[test]
+fn a_spring_lifts_an_eye_and_softens_its_saved_fall() {
+    let mut replay = spring("lava");
+    console(
+        &mut replay.game,
+        "summon eye_of_ender 8.5 82.5 8.5 {fall_distance:9d,Motion:[0d,-0.3d,0d]}",
+    );
+    replay.ticks(2);
+    replay.look();
+    assert!(
+        replay.sights[0]
+            .values()
+            .any(|value| value == "0.1000 1.0000")
+    );
 }
 
 #[test]
