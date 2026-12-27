@@ -1542,7 +1542,7 @@ public final class ScoreboardProbe {
         boolean execution = mode.equals("execute");
         boolean timeData = mode.equals("time-data");
         boolean timeClocks = mode.equals("time-clocks");
-        if (execution || timeData || timeClocks || mode.equals("feedback") || mode.equals("locator")) awaitChunk();
+        if (execution || timeData || timeClocks || mode.equals("feedback") || mode.equals("locator") || mode.equals("body")) awaitChunk();
         var alice = reader("alice");
         var bob = reader("witness");
         var server = world.getServer();
@@ -1585,6 +1585,17 @@ public final class ScoreboardProbe {
                 return !((CommandNode<CommandSourceStack>) node).canUse(bob.createCommandSourceStack());
             }
         };
+        if (mode.equals("body")) {
+            server.getCommands().performPrefixedCommand(source.withSuppressedOutput(), "gamerule spawn_mobs false");
+            server.getCommands().performPrefixedCommand(source.withSuppressedOutput(), "kill witness");
+            for (int time = 0; time <= 23; time++) {
+                if (time != 0) bob.doTick();
+                out.printf("body\t%d\t%b\t%b%n", time, bob.isDeadOrDying(), bob.isRemoved());
+            }
+            server.getPlayerList().remove(bob);
+            server.getPlayerList().remove(alice);
+            return;
+        }
         if (mode.equals("locator")) {
             var commands = server.getCommands();
             commands.performPrefixedCommand(source.withSuppressedOutput(), "gamerule spawn_mobs false");

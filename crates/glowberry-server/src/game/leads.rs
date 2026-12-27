@@ -577,6 +577,7 @@ impl Game {
                 if !player.tracking.contains(&knot.id)
                     && knot_visible(knot, player, percentage)
                     && player.out.can_send_bulk()
+                    && !player.body_gone()
                 {
                     player.tracking.insert(knot.id);
                     let body = packet.get_or_insert_with(|| {

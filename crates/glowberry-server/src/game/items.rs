@@ -265,7 +265,9 @@ impl Game {
             for player in &mut self.players {
                 if player.tracking.contains(&id) {
                     has_viewers = true;
-                } else if visible(entities, slot, player, percentage) && player.out.can_send_bulk()
+                } else if visible(entities, slot, player, percentage)
+                    && player.out.can_send_bulk()
+                    && !player.body_gone()
                 {
                     has_viewers = true;
                     player.tracking.insert(id);
