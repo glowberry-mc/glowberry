@@ -201,8 +201,10 @@ pub fn choose_state<W: Host>(
         | ItemPlacement::BlockAction(block, _)
         | ItemPlacement::TwoTall(block)
         | ItemPlacement::OperatorOnly(block) => {
-            (level.rules.behaviour(block.default_state()).placement)(&context, block)
-                .filter(|&state| stays(state) && clear_of(state, pos, obstacles))
+            let behaviour = level.rules.behaviour(block.default_state());
+            (behaviour.placement)(&context, block).filter(|&state| {
+                stays(state) && (behaviour.place_through_entities || clear_of(state, pos, obstacles))
+            })
         }
     }?;
     Some((pos, state))

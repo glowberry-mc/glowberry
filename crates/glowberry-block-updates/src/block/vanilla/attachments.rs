@@ -228,6 +228,7 @@ fn scaffolding_shape<W: Host>(
 
 impl<W: Host> Behaviour<W> {
     pub const SCAFFOLDING: Self = Behaviour {
+        place_through_entities: true,
         placement: |context, block| {
             Some(waterlog(
                 context,
