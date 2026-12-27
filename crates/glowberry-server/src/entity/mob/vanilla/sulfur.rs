@@ -375,6 +375,8 @@ fn edited(mob: &mut Mob, was: Option<Box<dyn MobData>>) {
 
 fn read(mob: &mut Mob, key: &str, value: &Tag) -> bool {
     match (key, value.as_int()) {
+        // The body slot alone decides whether the cube can take a block.
+        (PICKS_UP, _) => {}
         ("fuse", Some(fuse)) => light(mob, fuse.max(-1)),
         ("pickup_timer", Some(ticks)) => change(mob, |cargo| cargo.sated = ticks.max(0)),
         ("from_bucket", _) => {
