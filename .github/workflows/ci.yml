@@ -249,19 +249,25 @@ jobs:
       - name: Build Glowberry
         run: cargo build --locked --release -p glowberry-server
 
-      - name: Build the Timber server
-        env:
-          GLOWBERRY_EULA: 'true'
-          GLOWBERRY_SOURCE: ${{ github.workspace }}
-        run: |
-          root=$PWD
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          mkdir "$work/mods"
-          cp -R examples/mods/timber "$work/mods/"
-          cd "$work"
-          binary=$("$root/target/release/glowberry" build | tail -n 1)
-          install -D -m 755 "$binary" "$root/e2e-bin/glowberry-timber"
+      - name: Stage the server
+        run: install -D -m 755 target/release/glowberry e2e-bin/glowberry
+
+      - name: Save the server
+        uses: actions/cache/save@v5
+        with:
+          path: &e2e-path e2e-bin
+          # A failed-job rerun reuses the original build and keeps the same run ID.
+          key: &e2e-key e2e-binaries-${{ github.run_id }}
+
+  # Pushes to main run this too, so new pull requests find the bot in its cache.
+  bot:
+    needs: changes
+    if: >-
+      needs.changes.outputs.code == 'true'
+      && !contains(github.event.pull_request.labels.*.name, 'experiment')
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
+    steps:
+      - uses: actions/checkout@v4
 
       # The bot holds no vanilla data and rarely changes, so its binary is
       # cached on its own sources. A hit skips nightly, Azalea and its build.
@@ -269,8 +275,8 @@ jobs:
         id: bot
         uses: actions/cache@v5
         with:
-          path: tools/azbot/target/release/azbot
-          key: azbot-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/azbot/Cargo.*', 'tools/azbot/rust-toolchain.toml', 'tools/azbot/src/**', 'tools/azbot/tests/**', 'tools/azbot/azalea/**') }}
+          path: &bot-path tools/azbot/target/release/azbot
+          key: &bot-key azbot-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/azbot/Cargo.*', 'tools/azbot/rust-toolchain.toml', 'tools/azbot/src/**', 'tools/azbot/tests/**', 'tools/azbot/azalea/**') }}
 
       - name: Fetch the patched Azalea checkout
         if: steps.bot.outputs.cache-hit != 'true'
@@ -284,42 +290,61 @@ jobs:
           cargo build --locked --release
           cargo test --locked --release --test dimension_chunks
 
-      - name: Stage the test binaries
-        run: |
-          install -D -m 755 target/release/glowberry e2e-bin/glowberry
-          install -D -m 755 tools/azbot/target/release/azbot e2e-bin/azbot
-
-      - name: Save the test binaries
-        uses: actions/cache/save@v5
-        with:
-          path: &e2e-path e2e-bin
-          # A failed-job rerun reuses the original build and keeps the same run ID.
-          key: &e2e-key e2e-binaries-${{ github.run_id }}
-
   e2e:
     name: e2e shard ${{ strategy.job-index }}
-    needs: build
+    needs: [build, bot]
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        # Balance by elapsed time. Brewing and guardian each take over a minute.
+        # Balance by elapsed time. Brewing and guardian each take over a minute, and
+        # Timber builds a server of its own first.
         shard:
-          - village-mobs raid villager-breed end portal-entities gravity piston-entities craft stats advancements loot special-crafting maps decor cushions timber slime fire storm warden goat-fox
+          - village-mobs raid villager-breed end portal-entities gravity piston-entities craft stats advancements loot special-crafting maps decor cushions slime fire storm warden goat-fox
           - fortress skeleton hostiles end-eye villager village breed path throw projectiles fish aquatic utility combat damage glide execute functions client-config happy-ghast
           - spawning piglin hopper crafter storage copper wither zombie zombie-variants creeper mob bucket sulphur-cube sleep bees effects enchant-effects chat scoreboard admin remote tick mannequin structure-blocks brew
           - shulkers dragon enderman nether survival walk-seed-42 plants strider ride companions wildlife minecart boat recipe workstations beacon signs interact consume border trials locations far-mobs sulphur-spring world-edit guardian
           - special-mobs brush shelves smelt bundles mounts spider redstone sculk walk-flat sea-life ghast illagers cauldron farm farm-animals allay-sniffer transform adventure growth trees spread natural armour-stands command-blocks displays data datapacks settings
+          - timber
     steps:
       - uses: actions/checkout@v4
 
-      - name: Restore the test binaries
+      - name: Restore the server
         uses: actions/cache/restore@v5
         with:
           path: *e2e-path
           key: *e2e-key
           fail-on-cache-miss: true
+
+      - name: Restore the bot
+        uses: actions/cache/restore@v5
+        with:
+          path: *bot-path
+          key: *bot-key
+          fail-on-cache-miss: true
+
+      - uses: actions/setup-java@v4
+        if: matrix.shard == 'timber'
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Build the Timber server
+        if: matrix.shard == 'timber'
+        env:
+          GLOWBERRY_EULA: 'true'
+          GLOWBERRY_SOURCE: ${{ github.workspace }}
+        run: |
+          rustup toolchain install --profile minimal
+          root=$PWD
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          mkdir "$work/mods"
+          cp -R examples/mods/timber "$work/mods/"
+          cd "$work"
+          binary=$("$root/e2e-bin/glowberry" build | tail -n 1)
+          install -D -m 755 "$binary" "$root/e2e-bin/glowberry-timber"
 
       # Each shard downloads and verifies the pinned jar itself. Fork workflows
       # can restore caches saved on main, so nothing from Mojang is cached.
@@ -337,7 +362,7 @@ jobs:
             if [[ $mode == timber ]]; then
               server=e2e-bin/glowberry-timber
             fi
-            if ! tools/azbot/run-e2e.sh "$mode" "$server" e2e-bin/azbot; then
+            if ! tools/azbot/run-e2e.sh "$mode" "$server" tools/azbot/target/release/azbot; then
               failed+=("$mode")
               echo "::error title=e2e ($mode)::Bot mode $mode failed"
             fi
