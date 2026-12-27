@@ -2642,8 +2642,15 @@ at the new fire. A normal click on a light block does nothing.
 
 A bottle taking water from a cauldron sends `block_change` before `fluid_pickup`. Emptying one
 into the cauldron sends only `fluid_place`. None of these names a player.
-A shulker opens and closes at its feet, while a chest cart names the player
-opening it. A snow golem can place snow before it hits the ground.
+A bottle taking water from a source names the player. A dispenser taking
+water, placing powder snow or lighting a fire reports the block in front.
+A dispensed egg reports the dispenser itself.
+
+A shulker opens and closes at its feet. When an open shell teleports, it
+closes two ticks later at the destination. Chest carts and chest boats name
+the player on opening and closing. A hopper cart does neither. A snow golem
+can place snow before it hits the ground. A dropped item sends
+`entity_damage` even for a hit of zero or an explosion behind obsidian.
 
 What `quiet` showed:
 
