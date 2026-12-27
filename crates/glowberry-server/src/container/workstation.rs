@@ -468,29 +468,37 @@ impl MenuSlots for View<'_> {
         let mut moving = self.get(slot).clone();
         let player_start = self.station.kind.player_start();
         let end = player_start + 36;
-        let (range, reverse) = if slot < player_start {
-            (
-                player_start..end,
-                self.station.kind == StationKind::Enchanting,
-            )
+        let kind = self.station.kind;
+        // A recognised input stays put when its own slot is full. Only
+        // unrelated stacks switch between the backpack and the hotbar.
+        let (range, reverse, fallback) = if slot < player_start {
+            let backwards = matches!(kind, StationKind::Enchanting | StationKind::Beacon);
+            (player_start..end, backwards, false)
         } else {
-            match self.station.kind {
-                StationKind::Enchanting if lapis(&moving) => (1..2, true),
-                StationKind::Enchanting => (0..1, false),
-                StationKind::Stonecutter
-                    if recipes::stonecutting(moving.item()).next().is_none() =>
-                {
-                    (0..0, false)
+            match kind {
+                StationKind::Enchanting if lapis(&moving) => (1..2, true, false),
+                StationKind::Enchanting => (0..1, false, false),
+                StationKind::Beacon if moving.count() != 1 => (0..0, false, true),
+                StationKind::Stonecutter => {
+                    if recipes::stonecutting(moving.item()).next().is_some() {
+                        (0..1, false, false)
+                    } else {
+                        (0..0, false, true)
+                    }
                 }
-                _ => (0..self.station.kind.inputs(), false),
+                StationKind::Cartography | StationKind::Loom => {
+                    let input = (0..kind.inputs()).find(|&i| self.accepts(i, &moving));
+                    (input.map_or(0..0, |i| i..i + 1), false, input.is_none())
+                }
+                StationKind::Grindstone => {
+                    let full = self.station.inputs[..2].iter().all(|s| !s.is_empty());
+                    (0..2, false, full)
+                }
+                StationKind::Anvil => (0..2, false, false),
+                StationKind::Smithing | StationKind::Beacon => (0..kind.inputs(), false, true),
             }
         };
         let mut moved = move_into(self, &mut moving, range, reverse);
-        let fallback = match self.station.kind {
-            StationKind::Enchanting => false,
-            StationKind::Grindstone => self.station.inputs[..2].iter().all(|s| !s.is_empty()),
-            _ => true,
-        };
         if !moved && fallback && slot >= player_start {
             let split = player_start + 27;
             let range = if slot < split {

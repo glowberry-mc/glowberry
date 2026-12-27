@@ -1506,7 +1506,17 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
             for range in [4..5, 3..4, 0..3] {
                 if self.accepts(range.start, &moving) {
                     accepted = true;
-                    if move_into(self, &mut moving, range, false) {
+                    if range.start == 0 {
+                        // Each empty bottle slot takes just one from the stack.
+                        for slot in range {
+                            if moving.is_empty() {
+                                break;
+                            }
+                            if self.get(slot).is_empty() {
+                                self.set(slot, crate::inventory::take(&mut moving, 1));
+                            }
+                        }
+                    } else if move_into(self, &mut moving, range, false) {
                         break;
                     }
                 }
