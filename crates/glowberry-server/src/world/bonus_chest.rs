@@ -152,6 +152,23 @@ mod tests {
     }
 
     #[test]
+    fn shutdown_before_installing_spawn_leaves_it_for_the_next_start() {
+        let dir = scratch("unclaimed");
+        let mut world = World::open(&config(&dir)).unwrap();
+        let first = first_chunk(&world);
+        assert!(world.chunk(first).is_none());
+        // Complete the read and generation without taking the reply on a tick.
+        world.io.drive();
+        assert_eq!(world.waiting_chunks(), 1);
+        world.shutdown();
+
+        let mut world = World::open(&config(&dir)).unwrap();
+        assert_eq!(chests(&mut world, first), 1);
+        world.shutdown();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn one_chest_stays_at_the_first_spawn() {
         let dir = scratch("moved");
         let mut world = World::open(&config(&dir)).unwrap();
