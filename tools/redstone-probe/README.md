@@ -22,7 +22,9 @@ GLOWBERRY_REDSTONE_TRACE="$work/vanilla.txt" \
 ```
 
 The Rust test builds the same circuits, takes the same actions and compares
-every line. Set `GLOWBERRY_REDSTONE_LAYOUTS` to another layouts file, with a
+every line. It seeds the game at the start of each layout and on restart so
+mob movement is repeatable when running a layout alone.
+Set `GLOWBERRY_REDSTONE_LAYOUTS` to another layouts file, with a
 trace recorded from it, to run a few cases, and `GLOWBERRY_REDSTONE_ACTUAL` to a
 scratch file to keep Glowberry's trace for a diff. Keep traces and test worlds outside the
 repository.
