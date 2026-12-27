@@ -11959,10 +11959,15 @@ public final class MobProbe {
         server.getCommands().performPrefixedCommand(source, "time set noon");
         world.environmentAttributes().invalidateTickCache();
         for (var type : List.of(EntityTypes.HUSK, EntityTypes.DROWNED, EntityTypes.BOGGED, EntityTypes.PARCHED)) {
-            var mob = placeMob(world, type.create(world, EntitySpawnReason.COMMAND), 8.5, 110, 8.5);
-            for (int t = 0; t < 80 && !mob.isOnFire(); t++) world.tickNonPassenger(mob);
-            dump.printf("sun %s %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), mob.isOnFire());
-            mob.discard();
+            // A short spell in sunlight can end before the first ignition roll succeeds.
+            boolean burns = false;
+            for (int trial = 0; trial < 8 && !burns; trial++) {
+                var mob = placeMob(world, type.create(world, EntitySpawnReason.COMMAND), 8.5, 110, 8.5);
+                for (int t = 0; t < 80 && !mob.isOnFire(); t++) world.tickNonPassenger(mob);
+                burns = mob.isOnFire();
+                mob.discard();
+            }
+            dump.printf("sun %s %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), burns);
         }
     }
 

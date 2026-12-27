@@ -1091,7 +1091,8 @@ The archers and thrower hold their positions eight blocks from a target for
 ammunition NBT. The bogged is sheared once, then separate kills sample common
 drops. Sixteen swimmers start below a submerged target. Their routes vary,
 so use the positions to compare pursuit and ascent over the whole run.
-The last plot exposes each type to the midday sky. The ruin uses seed 3 at
+The last plot checks whether a mob can catch fire at noon. It tries up to
+eight fresh mobs for 80 ticks each since ignition is random. The ruin uses seed 3 at
 chunk (3, 5) with 33 blocks of water above gravel. Its saved mobs go through
 the entity decoder and take a live tick in the replay.
 
