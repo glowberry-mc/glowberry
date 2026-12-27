@@ -354,8 +354,12 @@ need sight. In `call_piglin` the five others take up the fight on tick 45,
 the tick of the hit. In `mixed_hunt` a piglin with `CannotHunt` sits out.
 The `hunt_still` plot puts a piglin exactly 16 blocks from the hoglin.
 With a brute present, vanilla piglins beyond 12 blocks can repeatedly lose
-and reacquire that same hoglin. The timing varies between recordings.
-So `hunt_still_brute` puts the last hunter at 12 blocks and `hunt_killed`
+and reacquire that same hoglin. Glowberry keeps the target through 16
+blocks, so the replays miss this difference. At 15 blocks the interruptions
+repeat every 20 ticks with different offsets each run. They still occur with
+the brute 31 blocks from the hoglin, but stop if it has no AI or its follow
+range is raised to 16. The timing of each interruption is unresolved.
+The `hunt_still_brute` plot puts the last hunter at 12 blocks and `hunt_killed`
 at 10, leaving room for knockback. Both include a piglin out of range.
 The wither in `fear_wither` has its AI disabled because even at zero
 movement speed it flies out of range.
