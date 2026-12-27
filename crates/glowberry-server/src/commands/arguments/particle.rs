@@ -32,14 +32,26 @@ pub(in crate::game::commands) fn parse_particle(
     })
 }
 
+fn unknown(registry: &str, id: &str) -> String {
+    let name = normalise_id(id);
+    format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:{registry}]: {name}")
+}
+
+fn either(first: &str, second: &str) -> String {
+    format!("Failed to parse either. First: {first}; Second: {second}")
+}
+
+fn absent(key: &str, data: &Compound) -> String {
+    let value = snbt::write(&Tag::compound(data.clone()), 4096).unwrap_or_else(|| "<...>".into());
+    format!("No key {key} in MapLike[{value}]")
+}
+
 fn options(kind: &str, data: &Compound) -> Result<Effect, String> {
     let required = |keys: &[&str]| {
         let mut errors = Vec::new();
         for key in keys {
             if !data.contains(key) {
-                let value = snbt::write(&Tag::compound(data.clone()), 4096)
-                    .unwrap_or_else(|| "<...>".into());
-                errors.push(format!("No key {key} in MapLike[{value}]"));
+                errors.push(absent(key, data));
             }
         }
         if errors.is_empty() {
@@ -77,8 +89,14 @@ fn options(kind: &str, data: &Compound) -> Result<Effect, String> {
                 .as_str()
                 .or_else(|| state?.str("id"))
                 .ok_or("No block id")?;
-            let block = BlockId::from_name(&normalise_id(name))
-                .ok_or_else(|| format!("Unknown block {name}"))?;
+            let block = BlockId::from_name(&normalise_id(name)).ok_or_else(|| {
+                let error = unknown("block", name);
+                if state.is_some() {
+                    either(&either("Not a string", &error), "Not a string")
+                } else {
+                    either(&either(&error, &format!("Not a map: {name:?}")), &error)
+                }
+            })?;
             let mut value = block.default_state();
             if let Some(properties) = state.and_then(|s| s.compound("properties")) {
                 for (key, v) in properties.iter() {
@@ -99,6 +117,19 @@ fn options(kind: &str, data: &Compound) -> Result<Effect, String> {
             } else {
                 tag.as_compound().ok_or("Expected an item stack")?
             };
+            let name = stack.str("id").ok_or_else(|| absent("id", stack))?;
+            let invalid = |why: &str| {
+                if tag.as_str().is_some() {
+                    either(&format!("Not a map: {name:?}"), why)
+                } else {
+                    either(why, "Not a string")
+                }
+            };
+            let item = ItemId::from_name(&normalise_id(name))
+                .ok_or_else(|| invalid(&unknown("item", name)))?;
+            if item.0 == 0 {
+                return Err(invalid(&format!("Item must not be {}", item.name())));
+            }
             if let Some(count) = stack.int("count")
                 && !(1..=99).contains(&count)
             {
@@ -151,7 +182,15 @@ fn options(kind: &str, data: &Compound) -> Result<Effect, String> {
             }
             Effect::Scalar(radius)
         }
-        "bubble_column_up" => Effect::Scalar(0.),
+        "bubble_column_up" => {
+            let chance = data
+                .get("pop_chance")
+                .map_or(Ok(0.), |_| number("pop_chance"))?;
+            if !(0.0..=1.0).contains(&chance) {
+                return Err(format!("Value must be within range [0.0;1.0]: {chance:?}"));
+            }
+            Effect::Scalar(chance)
+        }
         "geyser" | "geyser_base" | "geyser_poof" | "geyser_plume" => {
             let impulse = if matches!(kind, "geyser_base" | "geyser_poof") {
                 required(&["burst_impulse_base", "water_blocks"])?;
@@ -183,9 +222,13 @@ fn options(kind: &str, data: &Compound) -> Result<Effect, String> {
                     return Err("Entity position sources are not allowed".into());
                 }
                 Some("minecraft:block") => {}
-                _ => return Err("Unknown position source".into()),
+                Some(id) => return Err(unknown("position_source_type", id)),
+                None => return Err(absent("type", dest)),
             }
-            let [x, y, z] = vector(dest.get("pos").ok_or("No key pos")?)?.map(|n| n as i32);
+            let pos = dest.get("pos").ok_or_else(|| absent("pos", dest))?;
+            let [x, y, z] = vector(pos)
+                .map_err(|_| "Input is not a list of 3 ints")?
+                .map(|n| n as i32);
             Effect::Vibration {
                 target: VibrationTarget::Block(BlockPos::new(x, y, z)),
                 ticks: integer("arrival_in_ticks")?,
@@ -217,11 +260,11 @@ fn colour(tag: &Tag, alpha: bool) -> Result<u32, String> {
     if let Some(value) = tag.as_int() {
         return Ok(value as u32);
     }
+    let invalid = |why: String| either("Not a number", &why);
     let [r, g, b, a] = if alpha {
-        vector(tag)
-            .map_err(|e| format!("Failed to parse either. First: Not a number; Second: {e}"))?
+        vector(tag).map_err(invalid)?
     } else {
-        let [r, g, b] = vector(tag)?;
+        let [r, g, b] = vector(tag).map_err(invalid)?;
         [r, g, b, 1.]
     };
     Ok(u32::from_be_bytes(

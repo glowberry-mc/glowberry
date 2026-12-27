@@ -280,6 +280,6 @@ fn command_feedback_matches_vanilla() {
         }
         cases += 1;
     }
-    assert_eq!(cases, 143);
+    assert_eq!(cases, 176);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
