@@ -38,6 +38,8 @@ fn close(game: &mut Game, slot: Slot) {
     mob.goal_target = 0;
     mob.state[4] = 0;
     shulker::peek(mob, 0);
+    let pos = mob.pos;
+    game.mob_event(slot, game_event::CONTAINER_CLOSE, pos);
 }
 
 fn relocate(game: &mut Game, slot: Slot) -> bool {
@@ -165,7 +167,6 @@ pub(crate) fn watch(game: &mut Game, slot: Slot, _: Option<Target>) -> Option<Ta
         }
     } else if previous != 0 || mob.state[4] == 1 {
         close(game, slot);
-        event = Some(game_event::CONTAINER_CLOSE);
         sound = Some("minecraft:entity.shulker.close");
     } else if mob.state[4] != 0 {
         mob.state[4] -= 1;
