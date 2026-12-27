@@ -196,6 +196,12 @@ impl Navigation for Water {
     }
 
     fn passed(&self, mob: &Mob, node: BlockPos, [_, y, _]: [f64; 3]) -> bool {
+        // A walk to shore follows the columns of the surface route while sinking.
+        let y = if mob.ty.hooks.seeks_shore && mob.state[1] == 0 && mob.pos[1] < y {
+            mob.pos[1]
+        } else {
+            y
+        };
         mob.at_waypoint([f64::from(node.x) + 0.5, y, f64::from(node.z) + 0.5])
     }
 
@@ -223,9 +229,9 @@ impl Navigation for Water {
             return points;
         }
         if self.amphibious && mob.travel_fluid(view.terrain) != Some(TravelFluid::Water) {
-            // In darkness most walks stay on land. One water search in four
+            // In darkness most walks stay on land. One water search in six
             // fits the crossings over 400 ticks, including repeat walks.
-            if mob.ty.hooks.seeks_shore && !view.terrain.bright_outside() && rng.below(4) != 0 {
+            if mob.ty.hooks.seeks_shore && !view.terrain.bright_outside() && rng.below(6) != 0 {
                 return self.ground.sample(view, mob, rng, false);
             }
             // Look for a shore on this level or a short drop below it.
@@ -248,22 +254,21 @@ impl Navigation for Water {
             }
             return self.ground.sample(view, mob, rng, false);
         }
-        if mob.ty.hooks.seeks_shore && !view.terrain.bright_outside() {
-            // A resting drowned sinks before the next route search. Look for
-            // the waterline above it, then for a walkable bank at that height.
-            let mut surface = at;
-            while surface.y < at.y + 8 && open(view, BlockPos::new(at.x, surface.y + 1, at.z)) {
-                surface.y += 1;
+        if mob.ty.hooks.seeks_shore {
+            // Look for a bank while still at the surface. Once on the bed it
+            // cannot spot a high bank or start a swim towards a dry target.
+            if view.terrain.bright_outside() || open(view, BlockPos::new(at.x, at.y + 1, at.z)) {
+                return points;
             }
             for radius in 1..=8 {
-                for offset in -radius..radius {
+                for offset in (0..=radius).flat_map(|i| [i, -i]) {
                     for (x, z) in [
                         (radius, offset),
-                        (-radius, -offset),
+                        (-radius, offset),
                         (offset, -radius),
-                        (-offset, radius),
+                        (offset, radius),
                     ] {
-                        let pos = BlockPos::new(at.x + x, surface.y + 1, at.z + z);
+                        let pos = BlockPos::new(at.x + x, at.y + 1, at.z + z);
                         if bank(view, pos) {
                             points.push(pos);
                             return points;
@@ -271,6 +276,7 @@ impl Navigation for Water {
                     }
                 }
             }
+            return points;
         }
         for _ in 0..10 {
             let pos = BlockPos::new(

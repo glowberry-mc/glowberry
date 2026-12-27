@@ -2764,6 +2764,18 @@ impl Mob {
             && self.health > 0.0
             && ballast.is_none()
         {
+            if self.ty.hooks.aquatic_hunter {
+                // Only pursuit in water builds up swimming speed. Use the
+                // strafe byte, unused by the trident goal.
+                self.state[1] = if wet
+                    && step.is_some()
+                    && target.is_some_and(|t| physics::in_water(terrain, t.feet))
+                {
+                    self.state[1].saturating_add(1).min(30)
+                } else {
+                    0
+                };
+            }
             stroke = if swimmer.is_some_and(|s| s.amphibious) && !wet {
                 self.steer(target, step, eye_height, None, ground_friction, rng)
             } else if let Some(kind) = swimmer {
@@ -3244,16 +3256,19 @@ impl Mob {
             || self.ticks == 1
             || (self.ticks ^ self.id as u32).is_multiple_of(2);
         if self.ty.hooks.aquatic_hunter {
-            // The trident goal leaves the strafe byte free. The pool recording
-            // reaches cruising speed after about thirty strokes.
-            self.state[1] = if wet && step.is_some() {
-                self.state[1].saturating_add(1).min(30)
-            } else {
-                0
-            };
-            if wet && let Some(next) = step.as_ref() {
+            if self.state[1] > 0
+                && let Some(next) = step.as_ref()
+            {
                 let lift = (next.point[1] - self.pos[1] - 0.25).clamp(-1.0, 1.0);
                 self.vel[1] += 0.00625 + lift * 0.025;
+            } else {
+                // Even the first step on land presses down against the floor.
+                self.vel[1] -= 0.008;
+                let climb = wet && step.as_ref().is_some_and(|next| self.must_climb(next));
+                if self.nav_state.jump(climb) {
+                    self.vel[1] += 0.3;
+                    stroke = true;
+                }
             }
         } else if let Some(depth) = water.or_else(|| around?.lava()) {
             let floats = self.ty.navigation.floats();
@@ -3325,7 +3340,7 @@ impl Mob {
                 } else {
                     f64::from(speed.clamp(0.0, 1.0))
                 };
-                let acceleration = if wet && self.ty.hooks.aquatic_hunter {
+                let acceleration = if wet && self.ty.hooks.aquatic_hunter && self.state[1] > 0 {
                     step.speed * 0.042 * f64::from(self.state[1]) / 30.0
                 } else {
                     let scale = ground_friction.map_or(0.02, |friction| {

@@ -619,27 +619,16 @@ mod tests {
                     }
                     let got_first = first_crack.unwrap_or(-1);
                     let got_break = broke_at.unwrap_or(-1);
-                    // Glowberry's drowned grounds one tick after vanilla (pre-existing
-                    // fall-curve difference), so on even entity ids its door contact
-                    // misses that tick's goal update by two ticks.
-                    if kind == "minecraft:drowned" && want_first >= 0 && (want_id & 1) == 0 {
-                        assert!(
-                            got_first == want_first || got_first == want_first + 2,
-                            "firstCrack {got_first} vs vanilla {want_first}: {line}"
-                        );
+                    assert_eq!(
+                        got_first, want_first,
+                        "firstCrack {got_first} vs vanilla {want_first}: {line}"
+                    );
+                    assert_eq!(
+                        got_break, want_break,
+                        "breakTick {got_break} vs vanilla {want_break}: {line}"
+                    );
+                    if want_break >= 0 {
                         assert_eq!(got_break - got_first, 239, "{line}");
-                    } else {
-                        assert_eq!(
-                            got_first, want_first,
-                            "firstCrack {got_first} vs vanilla {want_first}: {line}"
-                        );
-                        assert_eq!(
-                            got_break, want_break,
-                            "breakTick {got_break} vs vanilla {want_break}: {line}"
-                        );
-                        if want_break >= 0 {
-                            assert_eq!(got_break - got_first, 239, "{line}");
-                        }
                     }
                     game.world.shutdown();
                     checked += 1;
