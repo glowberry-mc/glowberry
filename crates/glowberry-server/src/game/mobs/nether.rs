@@ -787,7 +787,11 @@ impl Game {
                 },
             );
         }
-        self.entities.mob_mut(slot).persist();
+        // Gold to barter with is soon thrown away again. Anything else it
+        // means to keep, so it stays.
+        if taken.item().name() != INGOT {
+            self.entities.mob_mut(slot).persist();
+        }
         self.admire_piglin_item(slot, taken);
         Some(Target {
             feet: self.entities.mob(slot).pos,
