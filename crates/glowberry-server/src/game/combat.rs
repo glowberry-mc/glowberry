@@ -7,6 +7,8 @@ mod tests;
 
 pub(crate) use blocking::can_block;
 
+use std::num::{NonZeroU8, NonZeroU64};
+
 use glowberry_data::{
     Aabb, SoundEventId, StaticRegistry,
     enchantments::{Action, ValueKind},
@@ -45,8 +47,8 @@ pub(super) struct Combat {
     pub credit: u8,
     pub last_use_offhand: bool,
     /// One plus the tick of the last visible swing. A rejected swing still resets attack charge.
-    last_whack: Option<std::num::NonZeroU64>,
-    pub spin: Option<(u8, ItemStack)>,
+    last_whack: Option<NonZeroU64>,
+    pub spin: Option<(NonZeroU8, ItemStack)>,
 }
 
 const SPIN_TICKS: u8 = 20;
@@ -54,7 +56,7 @@ const SPIN_TICKS: u8 = 20;
 impl Player {
     // The hand flag changes on release. The pose and hitbox follow one tick later.
     pub(super) fn in_spin_pose(&self) -> bool {
-        matches!(self.combat.spin, Some((ticks, _)) if ticks < SPIN_TICKS)
+        matches!(self.combat.spin, Some((ticks, _)) if ticks.get() < SPIN_TICKS)
     }
 
     fn charge(&self, tick: u64) -> f32 {
@@ -188,7 +190,7 @@ impl Game {
             glowberry_data::enchantments::Sound::Spin,
             "minecraft:item.trident.throw",
         );
-        player.combat.spin = Some((SPIN_TICKS, weapon));
+        player.combat.spin = Some((NonZeroU8::new(SPIN_TICKS).unwrap(), weapon));
         if let Some(sound) = sound {
             self.combat_sound_except(index, sound);
         }
@@ -213,9 +215,11 @@ impl Game {
         }
         // A pending teleport blocks attack packets, not an ongoing spin.
         let target = self.nearby(index, area).into_iter().next();
-        if ticks > 1 && target.is_none() {
-            self.players[index].combat.spin.as_mut().unwrap().0 -= 1;
-            if ticks == SPIN_TICKS {
+        if let Some(next) = NonZeroU8::new(ticks.get() - 1)
+            && target.is_none()
+        {
+            self.players[index].combat.spin.as_mut().unwrap().0 = next;
+            if ticks.get() == SPIN_TICKS {
                 self.sync_player_use(index);
             }
             return;
@@ -292,7 +296,7 @@ impl Game {
                     return;
                 }
             }
-            player.combat.last_whack = std::num::NonZeroU64::new(now);
+            player.combat.last_whack = NonZeroU64::new(now);
         }
         let body = encode(&swing);
         for other in self
