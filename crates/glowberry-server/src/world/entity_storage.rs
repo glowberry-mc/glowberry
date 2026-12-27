@@ -661,20 +661,6 @@ impl EntityStorage {
 mod tests {
     use super::*;
     use crate::world::{Dimension, entity_homes::Failures};
-    use std::{io::Write, sync::Mutex};
-
-    #[derive(Clone, Default)]
-    struct Log(Arc<Mutex<Vec<u8>>>);
-
-    impl Write for Log {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().write(bytes)
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
 
     #[test]
     fn a_broken_disk_is_logged_once_until_it_works() {
@@ -701,12 +687,7 @@ mod tests {
             storage.reached(homes.begin([Dimension::Overworld].into_iter()));
             storage.retry()
         };
-        let log = Log::default();
-        let writer = log.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(move || writer.clone())
-            .finish();
-        tracing::subscriber::with_default(subscriber, || {
+        let log = crate::test_log::capture(|| {
             let [reads, writes] = [true, false].map(|reads| Failures {
                 reads,
                 writes: !reads,
@@ -721,7 +702,6 @@ mod tests {
                 assert_eq!(homes.outstanding(), [0; 3]);
             }
         });
-        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
         let _ = std::fs::remove_dir_all(dir);
         assert_eq!(log.matches("ERROR").count(), 2, "{log}");
     }

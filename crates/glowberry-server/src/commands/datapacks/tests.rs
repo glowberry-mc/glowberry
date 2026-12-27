@@ -135,12 +135,14 @@ fn sent(replay: &mut Replay) -> Vec<&'static str> {
         .iter()
         .filter(|(name, _)| name == "Alice")
         .filter_map(|(_, packet)| {
-            Some(match Reader::new(packet).varint().unwrap() {
+            let mut reader = Reader::new(packet);
+            Some(match reader.varint().unwrap() {
                 id::UPDATE_TAGS => "tags",
                 id::UPDATE_RECIPES => "recipes",
                 id::RECIPE_BOOK_SETTINGS => "settings",
                 id::RECIPE_BOOK_ADD => "book",
-                id::UPDATE_ADVANCEMENTS => "advancements",
+                id::UPDATE_ADVANCEMENTS if reader.bool().unwrap() => "advancements",
+                id::UPDATE_ADVANCEMENTS => "progress",
                 id::COMMANDS => "commands",
                 id::CONTAINER_SET_CONTENT => "container",
                 _ => return None,
@@ -538,7 +540,14 @@ fn a_reload_gets_along_with_everything_else_going_on() {
     sent(&mut replay);
     run(&mut replay, "reload");
     replay.tick();
-    assert_eq!(sent(&mut replay)[..4], RESENT[..4]);
+    // Even when frozen, a player checks the biome every 20 ticks. Alice
+    // can make progress in the Nether before the reload thread finishes.
+    // Only a full reset belongs to the reload.
+    let packets = sent(&mut replay);
+    assert_eq!(
+        packets.strip_prefix(&["progress"]).unwrap_or(&packets),
+        RESENT
+    );
     assert!(!lines(&replay.chat()).contains(&"load 1".to_owned()));
     run(&mut replay, "tick step 2");
     replay.wait(0.1);

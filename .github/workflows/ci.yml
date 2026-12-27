@@ -223,6 +223,8 @@ jobs:
   # never merged, so they skip staging and the bot shards. Labels are
   # read when a run starts: after removing the label, push or rerun.
   build:
+    outputs:
+      world-version: ${{ steps.version.outputs.world }}
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
@@ -252,6 +254,10 @@ jobs:
 
       - name: Check the release server for embedded generator output
         run: python3 .github/scripts/check-release-data.py target/release/glowberry
+
+      - name: Read the world version for the enchanting fixture
+        id: version
+        run: jq -er '"world=\(.world_version)"' data/generated/version.json >> "$GITHUB_OUTPUT"
 
       - name: Stage the server
         if: "!contains(github.event.pull_request.labels.*.name, 'experiment')"
@@ -307,7 +313,7 @@ jobs:
         # Balance by elapsed time. Brewing and guardian each take over a minute, and
         # Timber builds a server of its own first.
         shard:
-          - village-mobs raid villager-breed end portal-entities gravity piston-entities craft stats advancements loot special-crafting maps decor cushions slime fire storm warden goat-fox
+          - village-mobs raid villager-breed end portal-entities gravity piston-entities craft enchant stats advancements loot special-crafting maps decor cushions slime fire storm warden goat-fox
           - fortress skeleton hostiles end-eye villager village breed path throw projectiles fish aquatic utility combat damage glide execute functions client-config happy-ghast
           - spawning piglin hopper crafter storage copper wither zombie zombie-variants creeper mob bucket sulphur-cube sleep bees effects enchant-effects chat scoreboard admin remote tick mannequin structure-blocks brew
           - shulkers dragon enderman nether survival walk-seed-42 plants strider ride companions wildlife minecart boat recipe workstations beacon signs interact consume border trials locations far-mobs sulphur-spring world-edit guardian
@@ -357,6 +363,7 @@ jobs:
       - name: Run the bots
         env:
           BOT_MODES: ${{ matrix.shard }}
+          GLOWBERRY_WORLD_VERSION: ${{ needs.build.outputs.world-version }}
           GLOWBERRY_CACHE: ${{ github.workspace }}/cache
           GLOWBERRY_EULA: 'true'
         # Every mode runs even after one fails, so a rerun shows them all.
