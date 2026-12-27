@@ -298,7 +298,7 @@ struct LevelState {
 pub enum InventoryTick {
     Furnace(FurnaceTick),
     Playlist,
-    /// A jukebox comes round to a beat with somebody about to dance to it.
+    /// A playing jukebox sends a beat every second.
     Beat,
     SongEnded,
     Campfire([glowberry_protocol::item::ItemStack; 4]),
@@ -2824,7 +2824,7 @@ impl World {
                 // The first beat comes on the turn after the disc goes in.
                 let elapsed = clock.elapsed(self.inventory_clock());
                 if elapsed < song.duration {
-                    return Some(if elapsed % 20 == 0 && self.tunes_wanted() {
+                    return Some(if elapsed % 20 == 0 {
                         InventoryTick::Beat
                     } else {
                         InventoryTick::Idle

@@ -390,8 +390,6 @@ impl Game {
             player.statistics.used(held);
             player.start_cooldown(item, horn.duration);
             let entity_id = player.entity_id;
-            let cause = player.cause();
-            let sneaking = player.sneaking;
             let source = play::SoundSource::Records as i32;
             if let Some(sound) = glowberry_data::SoundEventId::from_name(&horn.sound)
                 .filter(|_| horn.range.is_none())
@@ -424,13 +422,6 @@ impl Game {
                     Some(index),
                 );
             }
-            self.world.caused_event(
-                &self.rules,
-                glowberry_data::game_event::INSTRUMENT_PLAY,
-                pos,
-                sneaking,
-                cause,
-            );
             UseAction::Horn(horn.duration)
         } else if utility == Some(ItemAction::Spyglass) {
             if can_start {
@@ -491,14 +482,15 @@ impl Game {
             self.fire_crossbow(index, packet.hand, slot);
             return;
         }
-        player.draw = Some(Draw {
+        let draw = Draw {
             hand: packet.hand,
             slot,
             start: self.ticks,
             contacts: None,
             stack: player.inventory.slot(slot).clone(),
             action,
-        });
+        };
+        self.begin_use(index, draw);
         if action == UseAction::Spear
             && let Some(spear) = held.spear()
         {
@@ -511,17 +503,25 @@ impl Game {
         self.sync_player_use(index);
     }
 
-    fn stop_using(&mut self, index: usize) -> Option<Draw> {
+    pub(super) fn begin_use(&mut self, index: usize, draw: Draw) {
+        self.use_event(index, &draw.stack, glowberry_data::game_event::ITEM_INTERACT_START);
         let player = &mut self.players[index];
-        let draw = player.take_draw()?;
+        if matches!(draw.action, UseAction::Horn(_)) {
+            self.world.caused_event(&self.rules, glowberry_data::game_event::INSTRUMENT_PLAY,
+                player.position, false, player.cause());
+        }
+        player.draw = Some(draw);
+    }
+
+    fn use_event(&mut self, index: usize, stack: &ItemStack, event: u16) {
+        let player = &self.players[index];
         if self.world.listening() && player.game_mode != GameMode::Spectator {
             let key = "minecraft:use_effects";
-            let vibrates = match enchanting::component(&draw.stack, key) {
+            let vibrates = match enchanting::component(stack, key) {
                 Some(Some(Component::Other(ComponentValue::Record(values)))) => {
                     !matches!(values.get(1), Some(ComponentValue::Bool(false)))
                 }
-                None => draw
-                    .stack
+                None => stack
                     .item()
                     .default_component(key)
                     .is_none_or(|data| data["interact_vibrations"] != false),
@@ -530,13 +530,18 @@ impl Game {
             if vibrates {
                 self.world.caused_event(
                     &self.rules,
-                    glowberry_data::game_event::ITEM_INTERACT_FINISH,
+                    event,
                     player.position,
                     player.sneaking,
                     player.cause(),
                 );
             }
         }
+    }
+
+    fn stop_using(&mut self, index: usize) -> Option<Draw> {
+        let draw = self.players[index].take_draw()?;
+        self.use_event(index, &draw.stack, glowberry_data::game_event::ITEM_INTERACT_FINISH);
         self.sync_player_use(index);
         Some(draw)
     }
@@ -859,14 +864,15 @@ impl Game {
                 self.finish_eating(index, hand, slot, &stack);
                 return true;
             }
-            player.draw = Some(Draw {
+            let draw = Draw {
                 hand,
                 slot,
                 start: self.ticks,
                 contacts: None,
                 stack: stack.clone(),
                 action: UseAction::Eat(meal.ticks),
-            });
+            };
+            self.begin_use(index, draw);
             self.sync_hands(index, Some(hand));
             self.sync_player_use(index);
         }

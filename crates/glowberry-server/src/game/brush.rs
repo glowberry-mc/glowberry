@@ -32,14 +32,15 @@ impl Game {
         if player.draw.is_some() || player.vitals.is_dead() || player.cooldowns.blocks(stack) {
             return;
         }
-        player.draw = Some(Draw {
+        let draw = Draw {
             hand,
             slot,
             start: self.ticks,
             contacts: None,
             stack: stack.clone(),
             action: UseAction::Brush,
-        });
+        };
+        self.begin_use(index, draw);
         self.sync_player_use(index);
     }
 

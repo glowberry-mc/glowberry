@@ -99,9 +99,21 @@ const OCCUPIED: [&str; 6] = [
     "slot_5_occupied",
 ];
 
+fn machine_event(level: &mut BlockWorld<'_>, pos: BlockPos, event: u16) {
+    let rules = level.rules;
+    if let Some(world) = level.world_mut() {
+        world.caused_event(rules, event, crate::world::vibrations::centre(pos), false, Default::default());
+    }
+}
+
+pub fn stop(level: &mut BlockWorld<'_>, pos: BlockPos) {
+    machine_event(level, pos, glowberry_data::game_event::JUKEBOX_STOP_PLAY);
+    level.level_event(None, 1011, pos, 0);
+}
+
 pub fn interrupt(level: &mut BlockWorld<'_>, pos: BlockPos, old: BlockState) {
     if old.get(HAS_RECORD) == Some(true) {
-        level.level_event(None, 1011, pos, 0);
+        stop(level, pos);
     }
 }
 
@@ -138,10 +150,11 @@ pub fn commit(level: &mut BlockWorld<'_>, pos: BlockPos, tell: bool) {
             let stopping = *stop_pending;
             if next != state {
                 level.set_block(pos, next, flags::SEND);
+                machine_event(level, pos, glowberry_data::game_event::BLOCK_CHANGE);
                 if let Some(track) = track {
                     level.level_event(None, 1010, pos, track.id);
                 } else if stopping {
-                    level.level_event(None, 1011, pos, 0);
+                    stop(level, pos);
                 }
                 if tell {
                     level.notify_neighbours(pos, state.block());
@@ -293,8 +306,12 @@ fn click(
             }
         }
     };
+    let inserted = matches!(contents, Contents::Disc { .. }) && !new.is_empty();
     write(level.world_mut().unwrap(), pos, slot, new);
     changed(level, pos);
+    if inserted {
+        level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, state);
+    }
     if let Some(sound) = sound {
         level.play_sound(None, pos, sound, 1., 1.);
     }

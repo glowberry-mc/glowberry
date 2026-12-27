@@ -601,12 +601,6 @@ impl World {
         (ears.len(), ears.capacity() > 0)
     }
 
-    /// Whether a jukebox has anybody to play to.
-    pub(super) fn tunes_wanted(&self) -> bool {
-        let ears = &self.listeners.ears;
-        ears.iter().any(|ear| ear.listens == Listens::Tunes)
-    }
-
     /// The network ids of those who can hear the jukebox at `pos`.
     pub(crate) fn audience(&self, pos: BlockPos) -> Vec<i32> {
         const EARSHOT: u8 = 10;
@@ -677,12 +671,21 @@ impl World {
         sneaking: bool,
         affected: Option<BlockState>,
     ) {
+        self.post_event(rules, id, source, sneaking, affected);
+    }
+
+    /// Return whether the listener grid found an audience for local effects.
+    #[inline]
+    pub(crate) fn post_event(
+        &mut self, rules: &Rules, id: u16, source: [f64; 3], sneaking: bool,
+        affected: Option<BlockState>,
+    ) -> bool {
         #[cfg(test)]
         if let Some(trace) = &mut self.trace {
             trace.push(super::Traced::Heard(id, source));
         }
         if !self.listening() {
-            return;
+            return false;
         }
         let [x, y, z] = source.map(|v| v.floor() as i32);
         let origin = BlockPos::new(x, y, z);
@@ -700,7 +703,9 @@ impl World {
                     cause: self.cause,
                 },
             );
+            return true;
         }
+        false
     }
 
     #[inline(never)]
