@@ -1587,6 +1587,15 @@ public final class FarmProbe {
             out.println("biome " + world.getBiome(P).unwrapKey().orElseThrow().identifier());
             for (int seed = 0; seed < 8; seed++) shape(world, out, "grass_block", "grass_block", "surface", seed);
         }
+        // A row of logs gives several carpets in one patch a second block to climb.
+        var logs = new LinkedHashMap<BlockPos, BlockState>();
+        for (int z = -4; z <= 4; z++) {
+            for (int y = 1; y <= 2; y++) logs.put(P.offset(2, y, z), state("oak_log"));
+        }
+        for (int seed = 0; seed < 8; seed++) {
+            world.getRandom().setSeed(43);
+            shape(world, out, "pale_moss_block", "stone", "surface", seed, logs);
+        }
     }
 
     static void natural(ServerLevel world, PrintWriter out, ServerPlayer player) throws Exception {

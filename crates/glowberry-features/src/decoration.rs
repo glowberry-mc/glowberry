@@ -18,7 +18,7 @@ use std::collections::HashMap;
 
 use glowberry_data::{BlockId, BlockState, FluidId, SyncedRegistry};
 use glowberry_nbt::Compound;
-use glowberry_terrain::random::{Legacy, Rng};
+use glowberry_terrain::random::Rng;
 use serde_json::Value;
 
 pub use crate::tree::TreeFootprint;
@@ -81,13 +81,9 @@ pub trait FeatureWorld {
     /// Decoration tells nobody.
     fn stir(&mut self, _: Stir) {}
     /// Some plants draw from the level independently of feature placement.
-    /// Standalone plots supply a fresh source for each call, as in the probe.
     fn with_level_random<T>(&mut self, draw: impl FnOnce(&mut dyn Rng) -> T) -> T
     where
-        Self: Sized,
-    {
-        draw(&mut Legacy::new(0))
-    }
+        Self: Sized;
 
     /// Decoration can leave entities in a partially generated chunk.
     /// Live growth and other worlds without entity storage ignore them.

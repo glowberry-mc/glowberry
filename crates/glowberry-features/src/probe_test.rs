@@ -104,6 +104,14 @@ impl Layered {
 }
 
 impl FeatureWorld for Layered {
+    fn with_level_random<T>(
+        &mut self,
+        draw: impl FnOnce(&mut dyn glowberry_terrain::random::Rng) -> T,
+    ) -> T {
+        // FeatureProbe supplies a fresh source for each level request.
+        draw(&mut glowberry_terrain::random::Legacy::new(0))
+    }
+
     fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
         self.changed
             .get(&[x, y, z])

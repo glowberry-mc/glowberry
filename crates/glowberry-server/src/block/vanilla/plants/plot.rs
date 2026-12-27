@@ -34,6 +34,8 @@ pub(super) struct Plot<'a, 'w> {
     ticks: Vec<Tick>,
     tree: Option<TreeFootprint>,
     missing: Cell<bool>,
+    // Scratch plots without a live level share one stream for the whole plot.
+    scratch_random: glowberry_terrain::random::Legacy,
 }
 
 impl<'a, 'w> Plot<'a, 'w> {
@@ -46,6 +48,7 @@ impl<'a, 'w> Plot<'a, 'w> {
             ticks: Vec::new(),
             tree: None,
             missing: Cell::new(false),
+            scratch_random: glowberry_terrain::random::Legacy::new(43),
         }
     }
 
@@ -136,6 +139,17 @@ impl<'a, 'w> Plot<'a, 'w> {
 }
 
 impl FeatureWorld for Plot<'_, '_> {
+    fn with_level_random<T>(
+        &mut self,
+        draw: impl FnOnce(&mut dyn glowberry_terrain::random::Rng) -> T,
+    ) -> T {
+        draw(
+            self.level
+                .block_random()
+                .unwrap_or(&mut self.scratch_random),
+        )
+    }
+
     fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
         let pos = BlockPos::new(x, y, z);
         self.blocks
