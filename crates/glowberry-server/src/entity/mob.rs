@@ -798,6 +798,8 @@ pub struct MobHooks {
     pub prey: Option<fn(&Mob, &crate::world::World) -> bool>,
     /// Attribute bases derived from inline state unless explicitly overridden.
     pub scaled_attributes: &'static [ScaledAttribute],
+    /// Some types only save these bases after a change of age.
+    pub save_scaled: fn(&Mob) -> bool,
 
     /// State the type keeps beyond the shared fields, made with each mob.
     pub data: Option<fn() -> Box<dyn MobData>>,
@@ -1204,6 +1206,7 @@ impl MobHooks {
         on_kill: None,
         tidy: None,
         scaled_attributes: &[],
+        save_scaled: |_| true,
         item_use: None,
         mount: None,
         pockets: 0,
@@ -2099,6 +2102,15 @@ impl Mob {
             base
         } else {
             base.map(|axis| f64::from(axis as f32 * scale))
+        }
+    }
+
+    pub(crate) fn saved_scales(&self) -> &'static [ScaledAttribute] {
+        let hooks = &self.ty.hooks;
+        if hooks.scaled_attributes.is_empty() || (hooks.save_scaled)(self) {
+            hooks.scaled_attributes
+        } else {
+            &[]
         }
     }
 
