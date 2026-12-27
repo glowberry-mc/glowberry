@@ -266,6 +266,37 @@ mod tests {
     }
 
     #[test]
+    fn a_distant_teleport_stops_the_old_hopper_before_its_next_turn() {
+        let (_dir, mut game) = test_game();
+        let home = [4.5, -60., 4.5];
+        let _rx = crate::game::entity_chunks::tests::join_probe(&mut game, home);
+        let source = BlockPos::new(4, -60, 6);
+        let below = relative(source, Direction::Down);
+        place(&mut game, below, block::BARREL);
+        place(&mut game, source, block::HOPPER);
+        let hopper = Container::at(&game.world, &game.rules, source).unwrap();
+        assert!(hopper.set(&mut game.world, 0, stack("stone", 2)));
+        game.world.finish_inventory_ticks();
+        game.tick();
+        game.teleport_player(0, [512., -60., 512.], [0.; 2], [false; 5]);
+        game.tick();
+        assert!(game.world.loaded(ChunkPos::of_block(source)).is_none());
+        game.teleport_player(0, home, [0.; 2], [false; 5]);
+        let chunk = ChunkPos::of_block(source);
+        let mut wait = crate::world::wait::Wait::new("return to the hopper");
+        while game.world.chunk(chunk).is_none() {
+            wait.on_world(&game.world);
+            game.tick();
+        }
+        let barrel = Container::at(&game.world, &game.rules, below).unwrap();
+        for _ in 0..7 {
+            assert_eq!(barrel.get(&game.world, 0).count(), 1);
+            game.tick();
+        }
+        assert_eq!(barrel.get(&game.world, 0).count(), 2);
+    }
+
+    #[test]
     fn rejected_pull_reads_the_remaining_slots_again() {
         let (_dir, mut game) = test_game();
         let pos = BlockPos::new(4, 0, 4);
