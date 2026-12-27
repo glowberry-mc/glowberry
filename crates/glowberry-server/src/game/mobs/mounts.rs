@@ -97,14 +97,14 @@ impl Game {
             };
             let mob = self.entities.mob_mut(slot);
             if mob.health >= mob.max_health()
-                && mob.age >= 0
+                && !mob.can_grow()
                 && !love
                 && (tame || temper == 0 || u32::from(mob.state[0]) >= kind.max_temper())
             {
                 return true;
             }
             mob.health = (mob.health + heal).min(mob.max_health());
-            if mob.age < 0 {
+            if mob.can_grow() {
                 mob.set_age((mob.age + growth * 20).min(0));
             }
             if !tame {

@@ -829,6 +829,36 @@ fn sound(bytes: &[u8]) -> Option<String> {
 }
 
 #[test]
+fn locked_mounts_ignore_growth_food_but_can_gain_temper() {
+    let mut replay = Replay::new();
+    for (kind, food, left) in [
+        ("horse", "hay_block", 3),
+        ("llama", "hay_block", 2),
+        ("nautilus", "pufferfish", 3),
+    ] {
+        replay.step("plot feeding");
+        replay.step("Alice at 8.5 80 6.5");
+        replay.step(&format!(
+            "cmd summon {kind} 8.5 80 8.5 {{Age:-10,AgeLocked:1b,NoAI:1b}}"
+        ));
+        replay.step("tick 2");
+        replay.step(&format!(
+            "cmd item replace entity Alice weapon.mainhand with {food} 3"
+        ));
+        replay.step("Alice tap e1 0 0.25 0");
+        replay.step("tick 1");
+        let entities = &replay.game.entities;
+        let baby = entities.mob(entities.mob_slots().next().unwrap());
+        assert_eq!(baby.age, -10, "{kind}");
+        assert_eq!(
+            replay.game.players[0].inventory.main_hand().count(),
+            left,
+            "{kind}"
+        );
+    }
+}
+
+#[test]
 fn a_flower_locks_growth_for_at_least_forty_ticks() {
     let mut replay = Replay::new();
     for line in include_str!("../../../../../tools/mob-probe/cubes/flowers.txt")

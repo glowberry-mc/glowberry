@@ -223,7 +223,7 @@ impl Game {
         mob.persist();
         if !mounts::tame(mob) {
             // A young one only grows on fish, which the shared path sees to.
-            if (mob.can_grow() && mob.ty.breeding.is_some())
+            if (mob.age < 0 && mob.ty.breeding.is_some())
                 || !tags::item::NAUTILUS_TAMING_ITEMS.contains(item.0)
             {
                 return false;
