@@ -683,6 +683,17 @@ impl Game {
                 continue;
             }
             let moved = player.needs_position_sync(self.ticks);
+            // A full position already carries both angles and the head turn.
+            if let Some(from) = player.turn_from.take()
+                && !moved
+                && !player.body_gone()
+            {
+                let viewers = before
+                    .iter()
+                    .chain(after.iter())
+                    .filter(|viewer| together || viewer.peers.contains(&player.entity_id));
+                player.send_turn(from, viewers);
+            }
             if together {
                 if moved {
                     let position = player.position_sync();
@@ -779,6 +790,33 @@ impl Player {
             }));
         }
         packets
+    }
+
+    fn send_turn<'a>(&self, from: [u8; 2], viewers: impl Iterator<Item = &'a Player>) {
+        let angles = [self.yaw, self.pitch].map(play::pack_angle);
+        let mut viewers = viewers.peekable();
+        if angles == from || viewers.peek().is_none() {
+            return;
+        }
+        let entity_id = self.entity_id;
+        let turn = encode(&play::MoveEntityRot {
+            entity_id,
+            yaw: self.yaw,
+            pitch: self.pitch,
+            on_ground: self.on_ground,
+        });
+        let head = (angles[0] != from[0]).then(|| {
+            encode(&play::RotateHead {
+                entity_id,
+                head_yaw: self.yaw,
+            })
+        });
+        for viewer in viewers {
+            viewer.send_bytes(turn.clone());
+            if let Some(body) = &head {
+                viewer.send_bytes(body.clone());
+            }
+        }
     }
 
     fn position_sync(&self) -> bytes::Bytes {

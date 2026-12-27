@@ -2313,6 +2313,77 @@ fn jumps_cost_what_vanilla_charges() {
 }
 
 #[test]
+fn peers_see_head_turns_and_the_aim_of_a_raised_shield() {
+    use glowberry_data::packets::play::clientbound::{
+        ENTITY_POSITION_SYNC, MOVE_ENTITY_ROT, ROTATE_HEAD,
+    };
+    use glowberry_protocol::Reader;
+
+    let (_dir, mut game) = fixture();
+    let mut observer = join_probe(&mut game, [5., 100., 5.]);
+    game.players[0].on_ground = true;
+    game.players[1].chunks.sent.insert(ChunkPos { x: 0, z: 0 });
+    game.sync_peers();
+    while observer.try_recv().is_ok() {}
+    let id = game.players[0].entity_id;
+    let mut turns = |game: &mut Game| {
+        game.sync_peers();
+        std::iter::from_fn(|| observer.try_recv().ok())
+            .filter_map(|body| {
+                let mut r = Reader::new(&body);
+                let kind = r.varint().unwrap();
+                if !matches!(kind, MOVE_ENTITY_ROT | ROTATE_HEAD | ENTITY_POSITION_SYNC)
+                    || r.varint().unwrap() != id
+                {
+                    return None;
+                }
+                Some((kind, r.bytes(r.remaining()).unwrap().to_vec()))
+            })
+            .collect::<Vec<_>>()
+    };
+    let look = |game: &mut Game, yaw, pitch| {
+        game.move_player(
+            0,
+            MovePlayer {
+                position: None,
+                rotation: Some([yaw, pitch]),
+                on_ground: true,
+            },
+        )
+    };
+    look(&mut game, -10., 20.);
+    assert_eq!(
+        turns(&mut game),
+        [
+            (MOVE_ENTITY_ROT, vec![1, 248, 14]),
+            (ROTATE_HEAD, vec![248])
+        ]
+    );
+    look(&mut game, -10., 30.);
+    assert_eq!(turns(&mut game), [(MOVE_ENTITY_ROT, vec![1, 248, 21])]);
+    look(&mut game, -10.01, 30.);
+    assert!(turns(&mut game).is_empty());
+
+    game.players[0]
+        .inventory
+        .set_slot(36, stack("minecraft:shield"));
+    game.handle_packet(
+        0,
+        play::Serverbound::UseItem(UseItem {
+            hand: Hand::Main,
+            sequence: 1,
+            yaw: 60.,
+            pitch: 0.,
+        }),
+    );
+    assert_eq!(
+        turns(&mut game),
+        [(MOVE_ENTITY_ROT, vec![1, 42, 0]), (ROTATE_HEAD, vec![42])]
+    );
+    game.shutdown();
+}
+
+#[test]
 fn peers_skip_only_repeated_grounded_positions() {
     use glowberry_data::packets::play::clientbound::ENTITY_POSITION_SYNC;
     use glowberry_protocol::{Reader, encode};

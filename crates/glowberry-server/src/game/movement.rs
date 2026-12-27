@@ -191,7 +191,7 @@ impl Terrain for Nearby<'_> {
 
 pub(super) struct IdleSync {
     position: [u64; 3],
-    rotation: [u32; 2],
+    rotation: [u8; 2],
     tick: u64,
 }
 
@@ -344,6 +344,13 @@ impl Player {
             && self.gliders().next().is_some()
     }
 
+    pub(super) fn turn(&mut self, yaw: f32, pitch: f32) {
+        self.turn_from
+            .get_or_insert_with(|| [self.yaw, self.pitch].map(play::pack_angle));
+        self.yaw = yaw;
+        self.pitch = pitch.clamp(-90., 90.);
+    }
+
     /// Only coalesce consecutive grounded heartbeats. Compare at broadcast time
     /// since interactions can change the view without a rotation packet.
     pub(super) fn needs_position_sync(&mut self, tick: u64) -> bool {
@@ -360,7 +367,7 @@ impl Player {
             return true;
         }
         let position = self.position.map(f64::to_bits);
-        let rotation = [self.yaw, self.pitch].map(f32::to_bits);
+        let rotation = [self.yaw, self.pitch].map(play::pack_angle);
         // Refresh the absolute position on the first report after 400 ticks.
         if self.last_idle.as_ref().is_some_and(|last| {
             tick - last.tick < 400 && last.position == position && last.rotation == rotation
@@ -639,9 +646,7 @@ impl Game {
         }
         if player.controls.vehicle != 0 {
             if let Some([yaw, pitch]) = movement.rotation {
-                player.yaw = yaw;
-                player.pitch = pitch.clamp(-90., 90.);
-                player.moved = true;
+                player.turn(yaw, pitch);
             }
             return;
         }
@@ -675,8 +680,7 @@ impl Game {
             player.last_active = Instant::now();
         }
         if let Some([yaw, pitch]) = movement.rotation {
-            player.yaw = yaw;
-            player.pitch = pitch.clamp(-90., 90.);
+            player.turn(yaw, pitch);
         }
         player.on_ground = movement.on_ground;
         if movement.position == Some(from)
@@ -685,7 +689,10 @@ impl Game {
             && player.on_ground
         {
             player.idle_report = true;
-        } else {
+        } else if movement.position.is_some()
+            || movement.rotation.is_none()
+            || was_on_ground != player.on_ground
+        {
             player.moved = true;
         }
         if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
