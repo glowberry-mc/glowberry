@@ -44,6 +44,7 @@ pub(super) struct Parked {
     bolts: Vec<super::lightning::Bolt>,
     pathfinder: SearchScratch,
     pub(super) views_changed: bool,
+    pub(super) retire_view: bool,
     /// The tick it was last seen with a player or a chunk.
     last_used: u64,
 }
@@ -102,6 +103,7 @@ impl Game {
                     bolts: Vec::new(),
                     pathfinder: SearchScratch::default(),
                     views_changed: false,
+                    retire_view: false,
                     last_used: self.ticks,
                 });
                 self.parked.len() - 1
@@ -117,6 +119,7 @@ impl Game {
         std::mem::swap(&mut self.bolts, &mut parked.bolts);
         std::mem::swap(&mut self.pathfinder, &mut parked.pathfinder);
         std::mem::swap(&mut self.views_changed, &mut parked.views_changed);
+        std::mem::swap(&mut self.retire_view, &mut parked.retire_view);
     }
 
     /// Forced chunks tick from the start, without a player to open their

@@ -411,6 +411,8 @@ pub(crate) struct Game {
     world: World,
     players: Vec<Player>,
     views_changed: bool,
+    /// A long teleport left the old view behind before the next simulation tick.
+    retire_view: bool,
     after_break: Vec<Box<dyn glowberry_mod_api::BreakHandler>>,
     /// The other open dimensions.
     parked: Vec<dimensions::Parked>,
@@ -986,6 +988,7 @@ impl Game {
             world,
             players: Vec::new(),
             views_changed: false,
+            retire_view: false,
             after_break: Vec::new(),
             parked: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -3172,6 +3175,7 @@ impl Game {
         }
         let previous = std::mem::replace(&mut player.view, view);
         self.views_changed = true;
+        self.retire_view |= !view.contains(previous.center);
         for pos in player.chunks.update(previous, view) {
             player.send(&play::ForgetLevelChunk { x: pos.x, z: pos.z });
         }
@@ -3203,6 +3207,14 @@ impl Game {
         }
     }
 
+    /// Retire the old chunks before advancing time. Hopper cooldowns are
+    /// stored as deadlines until the chunk leaves the world.
+    fn retire_old_view(&mut self) {
+        if std::mem::take(&mut self.retire_view) {
+            self.unload_chunks();
+        }
+    }
+
     fn tick(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         self.filtered();
@@ -3230,6 +3242,7 @@ impl Game {
                 clocks: &[],
             });
         }
+        self.retire_old_view();
         if still {
             self.world.stand_still();
         } else {
@@ -3245,6 +3258,7 @@ impl Game {
                     continue;
                 }
                 self.enter(dimension);
+                self.retire_old_view();
                 if still {
                     self.world.stand_still();
                 } else {
