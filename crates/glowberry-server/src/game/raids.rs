@@ -198,8 +198,8 @@ impl Player {
 
 impl Game {
     /// Bad Omen turns to Raid Omen in a village and Raid Omen calls a raid
-    /// as it runs out. Returns whether this has done the tick's countdown
-    /// of the player's effects: none count down as Raid Omen starts.
+    /// as it runs out. Skip the countdown only on the tick which first adds
+    /// Raid Omen. On the next tick the two overlap and the new omen ages.
     pub(super) fn tick_omens(&mut self, index: usize) -> bool {
         let effects = &self.players[index].effects;
         let brewing = effects.level(RAID_OMEN);
@@ -215,9 +215,6 @@ impl Game {
             return false;
         }
         let target = Living::Player(index);
-        if brewing > 0 {
-            self.tick_effects(target, self.ticks, false);
-        }
         let at = block_at(self.players[index].position);
         if let Some(data) = &mut self.players[index].data {
             data.data
@@ -229,7 +226,7 @@ impl Game {
         if brewing > 0 {
             self.clear_effects(target, EffectId::named(BAD_OMEN));
         }
-        true
+        brewing == 0
     }
 
     fn omen_takes(&self, index: usize) -> bool {
