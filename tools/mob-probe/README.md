@@ -352,6 +352,13 @@ otherwise keeps no grudge. A piglin drops a foe that gets further away than that
 at once, where a hoglin holds on. A hunt, a retreat and the count of the herd do
 need sight. In `call_piglin` the five others take up the fight on tick 45,
 the tick of the hit. In `mixed_hunt` a piglin with `CannotHunt` sits out.
+The `hunt_still` plot puts a piglin exactly 16 blocks from the hoglin.
+With a brute present, vanilla piglins beyond 12 blocks can repeatedly lose
+and reacquire that same hoglin. The timing varies between recordings.
+So `hunt_still_brute` puts the last hunter at 12 blocks and `hunt_killed`
+at 10, leaving room for knockback. Both include a piglin out of range.
+The wither in `fear_wither` has its AI disabled because even at zero
+movement speed it flies out of range.
 The `enemy` plots put the nearest prey behind a wall or beside a player.
 Zoglins check sight in distance order, passing over creepers and other
 zoglins. The `stand` plots put a pig behind a nearer armour stand. Plain
