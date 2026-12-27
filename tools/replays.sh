@@ -190,6 +190,7 @@ mob zombie-doors GLOWBERRY_ZOMBIE_DOORS_TRACE zombie_doors_match_vanilla_probe
 mob mob-pickup GLOWBERRY_MOB_PICKUP_TRACE mob_pickup_matches_vanilla_probe
 mob creeper-drops GLOWBERRY_CREEPER_DROPS_TRACE creeper_drops_match_vanilla_probe
 mob rider-physics GLOWBERRY_RIDER_PHYSICS rider_physics_matches_vanilla
+mob horse-turns GLOWBERRY_HORSE_TURNS horse_turns_match_vanilla
 mob push GLOWBERRY_PUSH_TRACE replay_vanilla_push
 mob noai-motion GLOWBERRY_NOAI_MOTION_TRACE no_ai_motion_matches_vanilla
 mob noai-push GLOWBERRY_NOAI_PUSH_TRACE no_ai_pushes

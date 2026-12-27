@@ -220,7 +220,7 @@ impl Game {
             return;
         }
         if kind == Kind::Horse && player.is_none() && !mob.no_ai {
-            // A mob rider gets three chances to come off, on turns 1, 3 and 5.
+            // A mob rider can come off on the first turn and the next two goal updates.
             // A failed ride never adds temper unless the rider was a player.
             let mob = self.entities.mob_mut(slot);
             let Some(rider) = rider else {
@@ -232,7 +232,7 @@ impl Game {
                 return;
             }
             mob.state[2] += 1;
-            if matches!(turn, 0 | 2 | 4) && self.rng.below(50) == 0 {
+            if (turn == 0 || mob.goal_update()) && self.rng.below(50) == 0 {
                 mob.state[1] = 1;
                 mob.state[2] = 0;
                 mob.sync.dirty = true;
