@@ -85,6 +85,48 @@ fn mineshaft_crosses_the_deep_dark_boundary() {
     }
 }
 
+#[test]
+fn mansion_wall_keeps_the_arm_joined_last() {
+    use crate::block_entity::LocalPos;
+    use glowberry_data::block;
+
+    super::tests::scratch_world("mansion-wall", |world| {
+        // Seed 7. The south neighbour arrives after the east one, while
+        // the next wall up still has only its east arm.
+        let pos = super::BlockPos::new(-3425, 107, -2513);
+        let at = ChunkPos::of_block(pos);
+        let wall = block::COBBLESTONE_WALL
+            .with_str("east", "tall")
+            .unwrap()
+            .with_str("south", "low")
+            .unwrap();
+        let chunk = world.chunks.or_empty(at);
+        chunk.freeze_worldgen_heightmaps();
+        chunk.set_block(15, 107, 15, wall);
+        chunk.set_block(15, 108, 15, wall);
+        chunk
+            .generation
+            .as_mut()
+            .unwrap()
+            .post_processing
+            .push(LocalPos::from_block(pos).unwrap());
+        for (x, z) in [(-3424, -2513), (-3425, -2512)] {
+            let adjacent = super::BlockPos::new(x, 107, z);
+            world
+                .chunks
+                .or_empty(ChunkPos::of_block(adjacent))
+                .set_block(
+                    (x & 15) as usize,
+                    107,
+                    (z & 15) as usize,
+                    block::COBBLESTONE,
+                );
+        }
+        world.finish_generated_shapes(at);
+        assert_eq!(world.block(pos), wall);
+    });
+}
+
 /// Vanilla's TERRAIN chunks for seed 42, with structures disabled.
 #[test]
 fn carved_floors_keep_the_original_water_level_and_aquifer_walls() {
