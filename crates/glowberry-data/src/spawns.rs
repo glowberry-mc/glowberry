@@ -1,6 +1,6 @@
 //! Biome spawn lists, mob categories and spawn settings baked from vanilla data.
 
-pub use crate::bake::gameplay::spawning::environment_colour;
+pub use crate::bake::gameplay::spawning::{EnvironmentMatches, environment_colour};
 
 use crate::{
     EntityTypeId,

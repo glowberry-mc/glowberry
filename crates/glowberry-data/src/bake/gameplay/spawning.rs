@@ -34,6 +34,7 @@ pub(crate) struct Sections {
     variants: Section<VariantRoot>,
     light: Section<LightRoot>,
     colours: Section<Span<Palette>>,
+    environment: Section<Span<EnvironmentValue>>,
     targets: Section<TargetRoot>,
     landmarks: Section<LandmarkRoot>,
 }
@@ -197,6 +198,7 @@ impl Sections {
             variants: out.try_section(|out| variants(source, reader, &files, out))?,
             light: out.try_section(|out| light(source, out))?,
             colours: out.try_section(|out| colours(source, out))?,
+            environment: out.try_section(|out| environment(source, out))?,
             targets: out.try_section(|out| targets(source, out))?,
             landmarks: out.try_section(|out| landmarks(source, out))?,
         })
@@ -317,6 +319,105 @@ struct Palette {
     base: [u32; 3],
     biomes: Span<[u32; 2]>,
     day: Span<[u32; 2]>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct EnvironmentValue {
+    key: Str,
+    // The three dimensions, followed by overrides in biome registry order.
+    index: u32,
+    value: Span<u8>,
+}
+
+fn environment(source: &dyn Source, out: &mut Writer) -> Result<Span<EnvironmentValue>, Error> {
+    let mut rows = Vec::new();
+    let mut add = |file: File, index: usize| -> Result<(), Error> {
+        let doc = file.read(source)?;
+        for (key, value) in doc["attributes"].as_object().into_iter().flatten() {
+            let value = match key.as_str() {
+                "minecraft:gameplay/bed_rule"
+                | "minecraft:gameplay/straw_bed_rule"
+                | "minecraft:visual/default_dripstone_particle"
+                | "minecraft:audio/background_music"
+                | "minecraft:audio/ambient_sounds" => value,
+                "minecraft:visual/ambient_particles" | "minecraft:gameplay/natural_mob_spawns" => {
+                    &value["argument"]
+                }
+                _ => continue,
+            };
+            let mut bytes = Vec::new();
+            crate::bake::nbt::write_root(value, &mut bytes).ok_or_else(|| file.invalid(key))?;
+            rows.push(EnvironmentValue {
+                key: out.str(key),
+                index: index as u32,
+                value: out.slice(&bytes),
+            });
+        }
+        Ok(())
+    };
+    for (index, name) in ["overworld", "the_nether", "the_end"]
+        .into_iter()
+        .enumerate()
+    {
+        add(File::resource("dimension_type", name), index)?;
+    }
+    for (index, name) in SyncedRegistry::get(BIOMES)
+        .unwrap()
+        .entries
+        .iter()
+        .enumerate()
+    {
+        add(File::resource("worldgen/biome", name), index + 3)?;
+    }
+    Ok(out.slice(&rows))
+}
+
+/// Compile an environment predicate once, leaving no NBT to parse when loot rolls.
+pub struct EnvironmentMatches {
+    dimensions: [bool; 3],
+    overrides: Box<[(u16, bool)]>,
+}
+
+impl EnvironmentMatches {
+    pub fn new(key: &str, default: bool, matches: impl Fn(&glowberry_nbt::Tag) -> bool) -> Self {
+        static DATA: OnceLock<glowberry_bake::View<Span<EnvironmentValue>>> = OnceLock::new();
+        let data = DATA.get_or_init(|| crate::bake::section(|root| root.spawning.environment));
+        let mut dimensions = [default; 3];
+        let mut overrides = Vec::new();
+        for row in data
+            .slice(**data)
+            .iter()
+            .filter(|row| data.str(row.key) == key)
+        {
+            let mut bytes = data.slice(row.value);
+            let Ok(value) =
+                glowberry_nbt::read_network_slice(&mut bytes, glowberry_nbt::Limits::network())
+            else {
+                continue;
+            };
+            let yes = matches(&value);
+            if row.index < 3 {
+                dimensions[row.index as usize] = yes;
+            } else {
+                overrides.push(((row.index - 3) as u16, yes));
+            }
+        }
+        Self {
+            dimensions,
+            overrides: overrides.into_boxed_slice(),
+        }
+    }
+
+    pub fn at(&self, dimension: usize, biome: impl FnOnce() -> u16) -> bool {
+        (!self.overrides.is_empty())
+            .then(biome)
+            .and_then(|id| self.overrides.binary_search_by_key(&id, |&(i, _)| i).ok())
+            .map_or_else(
+                || self.dimensions.get(dimension).copied().unwrap_or(false),
+                |i| self.overrides[i].1,
+            )
+    }
 }
 
 /// Only commands that compare colours need this part of the image.

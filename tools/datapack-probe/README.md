@@ -69,7 +69,8 @@ literal summons and edits, stationary entities and splits, a player's thrown
 pearl and fishing bobber, and which slots take loot. `temporary-modifiers`
 removes armour and effect modifiers and checks the next hit. `environment`
 checks number providers and conditions in all three dimensions, with the clock
-set explicitly for each point on the day track. Run each with
+set explicitly for each point on the day track. It compares bed rules, dripstone
+particles, ambient particles, ambient sounds and background music in each dimension. Run each with
 `tools/replays.sh record "$ref" NAME` and `tools/replays.sh run "$ref" NAME`.
 
 `data_commands.py` records `/data`, `/clear` and `/item` on a vanilla server: every

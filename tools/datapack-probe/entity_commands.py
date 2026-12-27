@@ -1044,6 +1044,21 @@ def environment(p):
         test = f'{{type:environment_attribute_check,attribute:"{name}",value:{value}}}'
         p.value(f"compute default integer {{type:conditional,condition:{test},on_true:1,on_false:2}}")
 
+    for dimension in ("overworld", "the_nether", "the_end"):
+        for name, values in {
+            "gameplay/bed_rule": ['{can_set_spawn:always,can_sleep:when_dark,error_message:{translate:"block.minecraft.bed.no_sleep"}}',
+                                  '{can_set_spawn:never,can_sleep:never,destroy_on_use:true}'],
+            "gameplay/straw_bed_rule": ['{can_set_spawn:never,can_sleep:when_dark,destroy_on_leave:true,error_message:{translate:"block.minecraft.bed.no_sleep"}}',
+                                        '{can_set_spawn:never,can_sleep:never,destroy_on_use:true}'],
+            "visual/default_dripstone_particle": ['{type:dripping_dripstone_water}', '{type:dripping_dripstone_lava}'],
+            "visual/ambient_particles": ["[]"],
+            "audio/ambient_sounds": ["{}"],
+            "audio/background_music": ["{}"],
+        }.items():
+            for value in values:
+                test = f'{{type:environment_attribute_check,attribute:"{name}",value:{value}}}'
+                p.value(f'execute in minecraft:{dimension} run compute default integer {{type:conditional,condition:{test},on_true:1,on_false:2}}')
+
     for name in [*registry("environment_attribute"), "minecraft:nope"]:
         number(name)
         number(name, "integer")

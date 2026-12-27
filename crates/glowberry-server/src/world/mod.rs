@@ -1847,6 +1847,22 @@ impl World {
         )
     }
 
+    /// Environment checks in another dimension can reach ungenerated terrain.
+    /// Sample a single quart cell there without requesting a chunk.
+    pub(crate) fn environment_biome(&self, pos: [i32; 3]) -> u16 {
+        let [x, _, z] = pos;
+        if self.overworld.is_none()
+            && let Some(terrain) = &self.staged
+            && !self.chunks.contains_key(&ChunkPos {
+                x: x >> 4,
+                z: z >> 4,
+            })
+        {
+            return terrain.sampler()(pos.map(|v| v >> 2));
+        }
+        self.biome(pos)
+    }
+
     /// The biome of a block: its chunk's own entry where the chunk is
     /// loaded, otherwise the generator's choice for it.
     pub fn biome(&self, [x, y, z]: [i32; 3]) -> u16 {
