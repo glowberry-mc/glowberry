@@ -406,6 +406,7 @@ pub(super) static CAMEL: MobType = MobType {
         cluster_limit: 6,
         alert: true,
         mount: Some(mounts::Kind::Husk),
+        peaceful_egg: true,
         metadata: Some(mounts::metadata),
         loot_table: Some("minecraft:entities/camel_husk"),
         ..MOUNT.hooks

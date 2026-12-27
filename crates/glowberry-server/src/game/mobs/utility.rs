@@ -108,6 +108,9 @@ impl Game {
                     return false;
                 }
                 let ty = self.world.mob_registry().get(kind).unwrap();
+                if !ty.can_hatch(self.world.difficulty()) {
+                    return false;
+                }
                 let mut child = Mob::new(ty, crate::host::uuid().as_u128(), parent.pos);
                 if let Some(breeding) = &parent.ty.breeding {
                     let biome = self.world.biome(parent.pos.map(|v| v.floor() as i32));
@@ -182,6 +185,9 @@ impl Game {
         }
         if face.is_some() && state == blocks::SPAWNER {
             return self.change_spawner(hit, kind);
+        }
+        if !ty.can_hatch(self.world.difficulty()) {
+            return false;
         }
         let pos = match face {
             None if ![blocks::WATER, blocks::LAVA].contains(&state) => return false,

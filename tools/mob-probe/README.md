@@ -8,6 +8,11 @@ The normal world uses vanilla's generator with structures disabled.
 Run `cargo xtask datagen` first. Use a fresh directory under `/tmp` for each
 run. The dump is `mobs.txt` inside that directory.
 
+`egg-use` records the remaining count from two eggs of every kind on
+Peaceful and Normal, in order on stone, water, a matching adult and in
+a dispenser. It also feeds two wild wolves and checks the pack after
+150 ticks. Replay with `GLOWBERRY_EGG_USE` pointing at `mobs.txt`.
+
 `frostbite` measures melee and Freezing, ice ball flight and impact,
 weapon preference, drops, conversion in water and powder snow, and path
 types around the ice blocks. `winter-review` checks ice ball gravity

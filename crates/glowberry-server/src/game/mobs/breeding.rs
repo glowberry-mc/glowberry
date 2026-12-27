@@ -15,7 +15,12 @@ const COURTSHIP_UPDATES: u8 = 30;
 
 fn compatible(entities: &Entities, a: Slot, b: Slot, courting: bool) -> bool {
     if a.pool() == b.pool() {
-        return true;
+        // Wild wolves accept meat and show hearts, but only tame pairs mate.
+        return !courting
+            || entities.mob(a).ty.hooks.companion() != Some(Companion::Wolf)
+            || [a, b]
+                .into_iter()
+                .all(|s| vanilla::companions::owner(entities.mob(s)).is_some());
     }
     if !courting || !b.is_mob() {
         return false;
@@ -35,10 +40,8 @@ fn compatible(entities: &Entities, a: Slot, b: Slot, courting: bool) -> bool {
 impl Game {
     pub(super) fn feed_mob(&mut self, player: usize, slot: Slot, off_hand: bool, item: ItemId) {
         let mob = self.entities.mob_mut(slot);
-        if matches!(
-            mob.ty.hooks.companion(),
-            Some(Companion::Cat | Companion::Wolf)
-        ) && vanilla::companions::owner(mob).is_none()
+        if mob.ty.hooks.companion() == Some(Companion::Cat)
+            && vanilla::companions::owner(mob).is_none()
             || mob.ty.riding.swims() && mob.age >= 0 && !vanilla::mounts::tame(mob)
         {
             return;
