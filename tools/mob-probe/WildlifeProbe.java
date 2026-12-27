@@ -1,3 +1,8 @@
+import io.netty.channel.embedded.EmbeddedChannel;
+import net.minecraft.network.Connection;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeMap;
@@ -43,7 +48,7 @@ final class WildlifeProbe {
         world.getGameRules().set(GameRules.RANDOM_TICK_SPEED, 0, world.getServer());
         MobProbe.forceArea(world, 1);
         client = new Listener();
-        player = client.join(world, "Warden");
+        player = mode.equals("dolphin-boats") ? joinDriver() : client.join(world, "Warden");
         player.setNoGravity(true);
         player.setPos(8.5, 110, 8.5);
         switch (mode) {
@@ -1325,34 +1330,75 @@ final class WildlifeProbe {
         player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
     }
 
+    static EmbeddedChannel wire;
+
+    // Exercise the normal server connection and player tick with a packet
+    // client on the same thread. The client reports each step of its boat.
+    static ServerPlayer joinDriver() {
+        var server = world.getServer();
+        var profile = new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "Driver");
+        var driver = new ServerPlayer(server, world, profile, net.minecraft.server.level.ClientInformation.createDefault());
+        var link = new Connection(PacketFlow.SERVERBOUND);
+        wire = new EmbeddedChannel(new io.netty.channel.ChannelInitializer<io.netty.channel.Channel>() {
+            protected void initChannel(io.netty.channel.Channel channel) {
+                Connection.configureInMemoryPipeline(channel.pipeline(), PacketFlow.SERVERBOUND);
+                link.configurePacketHandler(channel.pipeline());
+            }
+        });
+        link.setupOutboundProtocol(GameProtocols.CLIENTBOUND_TEMPLATE.bind(RegistryFriendlyByteBuf.decorator(world.registryAccess())));
+        server.getPlayerList().placeNewPlayer(link, driver, net.minecraft.server.network.CommonListenerCookie.createInitial(profile, false));
+        driver.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+        wire.writeInbound(new ServerboundPlayerLoadedPacket());
+        return driver;
+    }
+
+    static void driverTick() throws Exception {
+        StandProbe.MinecraftClock.advance(world);
+        wire.writeInbound(ServerboundClientTickEndPacket.INSTANCE);
+        tick();
+        player.connection.tick();
+        wire.runPendingTasks();
+        while (wire.readOutbound() != null) {}
+        if (!wire.isActive()) throw new IllegalStateException("driver disconnected");
+    }
+
     static void boats() throws Exception {
         biome("minecraft:ocean");
         deepSea();
-        for (String mode : List.of("row", "coast", "drift", "far", "stop", "slow", "paddles", "wait")) {
+        for (String mode : List.of("row", "coast", "far", "stop", "slow", "wait", "idle", "leave", "near", "reverse", "fast")) {
             for (int seed = 0; seed < 48; seed++) {
                 settle(27000 + seed);
                 var dolphin = spawn(EntityTypes.DOLPHIN, 8.5, 78, 8.5, seed * 123L);
                 var boat = EntityTypes.OAK_BOAT.create(world, EntitySpawnReason.COMMAND);
-                double start = mode.equals("far") ? 14.5 : 10.5;
+                double start = mode.equals("far") ? 14.5 : mode.equals("near") ? 13.5 : 10.5;
                 boat.setPos(start, 79.6, 8.5);
                 boat.setYRot(-90);
                 world.addFreshEntity(boat);
                 player.setPos(start, 80, 8.5);
                 player.setYRot(-90);
-                if (!mode.equals("drift")) player.startRiding(boat, true, false);
-                double speed = mode.equals("slow") ? 0.1 : 0.2;
+                player.startRiding(boat, true, false);
+                StandProbe.accept(player);
+                player.connection.tick();
                 for (int t = 1; t <= 120; t++) {
-                    boolean row = !mode.equals("coast") && !mode.equals("drift") && !(mode.equals("stop") && t > 60);
-                    if (mode.equals("wait")) speed = t <= 40 ? 0 : 0.2;
-                    boat.setPos(start + speed * Math.max(0, t - (mode.equals("wait") ? 40 : 0)), 79.6, 8.5);
-                    if (mode.equals("paddles")) boat.setPaddleState(true, true);
-                    boat.setDeltaMovement(speed, 0, 0);
-                    if (player.getVehicle() == boat) player.setPos(boat.getX(), 80, 8.5);
-                    player.setLastClientInput(new net.minecraft.world.entity.player.Input(row, false, false, false, false, false, false));
-                    player.zza = row ? 1 : 0;
-                    tick();
-                    if (t % 10 == 0) dump.printf("boat %s %d %d %s %.2f %b %.2f%n", mode, seed, t, MobProbe.vector(dolphin.position()), dolphin.distanceTo(boat), player.getVehicle() == boat, player.zza);
-                    heard();
+                    boolean row = !mode.equals("coast") && !mode.equals("idle") && !(mode.equals("stop") && t > 60)
+                        && !(mode.equals("wait") && t <= 40);
+                    if (mode.equals("leave") && t == 61) player.stopRiding();
+                    boolean aboard = !mode.equals("leave") || t <= 60;
+                    double speed = mode.equals("slow") ? 0.1 : mode.equals("fast") ? 0.4 : mode.equals("idle") ? 0 : 0.2;
+                    double x = start + speed * Math.max(0, t - (mode.equals("wait") ? 40 : 0));
+                    if (mode.equals("stop") && t > 60) x = start + 12;
+                    if (mode.equals("reverse")) x = start - speed * t;
+                    if (aboard) {
+                        wire.writeInbound(new ServerboundPlayerInputPacket(
+                            new net.minecraft.world.entity.player.Input(row, false, false, false, false, false, false)));
+                        wire.writeInbound(new ServerboundPaddleBoatPacket(row, row));
+                        wire.writeInbound(new ServerboundMoveVehiclePacket(net.minecraft.core.PositionAndRotation.of(
+                            new Vec3(x, 79.6, 8.5), -90, 0), false));
+                    }
+                    driverTick();
+                    if (aboard && player.getVehicle() != boat)
+                        throw new IllegalStateException("lost driver " + mode + " " + seed + " " + t);
+                    if (t % 10 == 0) dump.printf("boat %s %d %d %s %.2f %b %.2f%n", mode, seed, t, MobProbe.vector(dolphin.position()), dolphin.distanceTo(boat), player.getVehicle() == boat, boat.getX());
                 }
                 player.stopRiding();
                 player.setPos(8.5, 96, 8.5);
@@ -1364,23 +1410,27 @@ final class WildlifeProbe {
         biome("minecraft:ocean");
         deepSea();
         player.setPos(8.5, 96, 8.5);
-        for (String mode : List.of("wild", "tame", "young", "undead", "inflated", "near", "peaceful", "cod")) {
+        for (String mode : List.of("wild", "tame", "young", "undead", "undead_inflated", "inflated", "near", "peaceful", "cod")) {
             world.getServer().setDifficulty(mode.equals("peaceful") ? net.minecraft.world.Difficulty.PEACEFUL : net.minecraft.world.Difficulty.NORMAL, true);
             for (int seed = 0; seed < 48; seed++) {
                 settle(22000 + seed);
-                var shell = mode.equals("undead") ? spawn(EntityTypes.ZOMBIE_NAUTILUS, 8.5, 74, 8.5, seed * 123L)
+                var shell = mode.startsWith("undead") ? spawn(EntityTypes.ZOMBIE_NAUTILUS, 8.5, 74, 8.5, seed * 123L)
                     : spawn(EntityTypes.NAUTILUS, 8.5, 74, 8.5, seed * 123L);
                 if (mode.equals("tame")) shell.tame(player);
                 if (mode.equals("young")) shell.setAge(-5000);
                 double x = mode.equals("near") ? 10.5 : 14.5;
                 var prey = mode.equals("cod") ? spawn(EntityTypes.COD, x, 74, 8.5, seed)
                     : spawn(EntityTypes.PUFFERFISH, x, 74, 8.5, seed);
-                if (mode.equals("inflated")) ((net.minecraft.world.entity.animal.fish.Pufferfish) prey).setPuffState(2);
+                if (mode.endsWith("inflated")) ((net.minecraft.world.entity.animal.fish.Pufferfish) prey).setPuffState(2);
+                if (!shell.hasLineOfSight(prey)) throw new IllegalStateException("prey out of sight");
                 double travel = 0;
                 int dash = 0, hit = 0, target = 0;
                 for (int t = 1; t <= 600; t++) {
                     travel += shell.getDeltaMovement().length();
+                    StandProbe.MinecraftClock.advance(world);
                     tick();
+                    player.connection.tick();
+                    StandProbe.accept(player);
                     if (sounds().contains("dash") && dash == 0) dash = t;
                     if (shell.getTarget() == prey && target == 0) target = t;
                     if (prey.getHealth() < prey.getMaxHealth()) { hit = t; break; }

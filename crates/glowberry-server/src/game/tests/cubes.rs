@@ -863,12 +863,13 @@ fn a_hoglins_growth_lock_and_conversion_immunity_are_independent() {
 }
 
 #[test]
-fn locked_mounts_ignore_growth_food_but_can_gain_temper() {
+fn locked_babies_keep_their_age_when_fed() {
     let mut replay = Replay::new();
     for (kind, food, left) in [
         ("horse", "hay_block", 3),
         ("llama", "hay_block", 2),
         ("nautilus", "pufferfish", 3),
+        ("dolphin", "cod", 2),
     ] {
         replay.step("plot feeding");
         replay.step("Alice at 8.5 80 6.5");

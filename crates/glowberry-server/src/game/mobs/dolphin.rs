@@ -98,7 +98,14 @@ impl Game {
         if dolphin::dry(self.entities.mob_mut(slot), damp) {
             self.damage_mob(slot, 1., "minecraft:dry_out", None, 0, false);
         }
-        if self.entities.mob(slot).no_ai {
+        let mob = self.entities.mob_mut(slot);
+        let driver = has(mob, dolphin::BOAT).then_some(mob.goal_target);
+        let ahead = has(mob, dolphin::AHEAD);
+        if driver.is_some() {
+            set(mob, dolphin::BOAT | dolphin::AHEAD, false);
+            mob.goal_target = 0;
+        }
+        if mob.no_ai {
             return None;
         }
         self.throw_toy(slot);
@@ -122,6 +129,9 @@ impl Game {
         {
             return Some(target);
         }
+        if let Some(course) = self.follow_boat(slot, driver, ahead) {
+            return Some(course);
+        }
         let mob = self.entities.mob(slot);
         if mob.goal_update() && self.rng.below(LEAP_CHANCE) == 0 && runway(&self.world, mob) {
             self.leap_out(slot);
@@ -131,6 +141,59 @@ impl Game {
         self.swim_along(slot)
             .or_else(|| self.settle_grudge(slot, foe?))
             .or_else(|| self.chase_toy(slot))
+    }
+
+    /// The driver must actually move. Steering packets alone do not count.
+    fn follow_boat(&mut self, slot: Slot, driver: Option<i32>, ahead: bool) -> Option<Target> {
+        let mob = self.entities.mob(slot);
+        if (driver.is_none() && !mob.goal_update())
+            || mob.flags.leashed()
+            || has(mob, GRUDGE | COMPANY | FED | PLAYING)
+        {
+            return None;
+        }
+        let (id, boat, distance) = self
+            .players
+            .iter()
+            .filter_map(|player| {
+                let id = player.entity_id;
+                let hull = player.controls.vehicle;
+                if hull == 0
+                    || driver.is_some_and(|old| old != id)
+                    || player.vitals.is_dead()
+                    || player.game_mode == GameMode::Spectator
+                    || self.entities.links.riders(hull).next() != Some(id)
+                {
+                    return None;
+                }
+                let slot = self.entities.by_id(hull)?;
+                if slot.pool() != crate::entity::BOATS || self.entities.removed(slot) {
+                    return None;
+                }
+                let boat = self.entities.boat(slot);
+                if ![0, 2].into_iter().any(|i| {
+                    player.position[i] != player.last_tick_position[i] || boat.velocity[i] != 0.
+                }) {
+                    return None;
+                }
+                let distance = distance_squared(mob.pos, boat.pos);
+                (driver.is_some() || distance <= 36.).then_some((id, boat, distance))
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2))?;
+        let ahead = if ahead {
+            distance < 144.
+        } else {
+            distance < 20.
+        };
+        let [x, y, z] = boat.pos;
+        let (sin, cos) = f64::from(boat.rotation[0]).to_radians().sin_cos();
+        let lead = if ahead { 10. } else { -1. };
+        let feet = [x - sin * lead, y.floor() - 1., z + cos * lead];
+        let mob = self.entities.mob_mut(slot);
+        mob.goal_target = id;
+        set(mob, dolphin::BOAT, true);
+        set(mob, dolphin::AHEAD, ahead);
+        Some(swim_to(&self.world, mob, feet, 1.))
     }
 
     fn leap_out(&mut self, slot: Slot) {
@@ -429,7 +492,7 @@ impl Game {
         if mob.health <= 0. || !tags::item::FISHES.contains(item.0) {
             return false;
         }
-        let young = mob.age < 0;
+        let young = mob.can_grow();
         if young {
             // A tenth of its childhood, in whole seconds.
             mob.age += (-mob.age / 20 / 10).max(0) * 20;

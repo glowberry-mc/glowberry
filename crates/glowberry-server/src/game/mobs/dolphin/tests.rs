@@ -595,6 +595,51 @@ fn a_mindless_dolphin_keeps_its_toy_and_a_throw_leaves_no_empty_equipment() {
 }
 
 #[test]
+fn a_dolphin_leaves_the_driver_when_the_boat_stops_or_the_driver_gets_out() {
+    let (_dir, mut game) = sea();
+    let _packets = join_probe(&mut game, [10.5, 80., 8.5]);
+    game.set_game_mode(0, GameMode::Survival);
+    let slot = dolphin(&mut game, [8.5, 78., 8.5], Compound::new());
+    let hull = game
+        .summon("minecraft:oak_boat", [10.5, 79.6, 8.5], Compound::new())
+        .unwrap();
+    game.players[0].awaiting_teleport = None;
+    game.interact_boat(0, hull, Hand::Main);
+    for (step, following) in [(0.2, true), (0., false), (0.2, true)] {
+        for _ in 0..3 {
+            let x = game.entities.boat(hull).pos[0] + step;
+            game.move_boat(
+                0,
+                hull,
+                play::VehiclePosition {
+                    position: [x, 79.6, 8.5],
+                    rotation: [-90., 0.],
+                },
+                false,
+            );
+            game.tick_entities();
+            game.tick_player_use(0);
+            game.ticks += 1;
+        }
+        let mob = game.entities.mob(slot);
+        assert_eq!(has(mob, dolphin::BOAT), following);
+        assert_eq!(
+            mob.goal_target,
+            if following {
+                game.players[0].entity_id
+            } else {
+                0
+            }
+        );
+    }
+    game.dismount(0);
+    game.tick_entities();
+    let mob = game.entities.mob(slot);
+    assert!(!has(mob, dolphin::BOAT | dolphin::AHEAD));
+    assert_eq!(mob.goal_target, 0);
+}
+
+#[test]
 fn dolphin_boats_match_vanilla() {
     use glowberry_protocol::packets::block::PlayerInput;
     let Some(text) = recording("dolphin-boats") else {
@@ -604,9 +649,14 @@ fn dolphin_boats_match_vanilla() {
     let _packets = join_probe(&mut game, [8.5, 96., 8.5]);
     game.set_game_mode(0, GameMode::Survival);
     let mut distances = BTreeMap::<_, Sample>::new();
-    for ((mode, _), lines) in group(&text, "boat", 2) {
+    for ((mode, seed), lines) in group(&text, "boat", 2) {
         let slot = dolphin(&mut game, [8.5, 78., 8.5], Compound::new());
-        let start = if mode == "far" { 14.5 } else { 10.5 };
+        game.entities.mob_mut(slot).yaw = seed.parse::<f32>().unwrap() * 360. / 48.;
+        let start = match mode {
+            "far" => 14.5,
+            "near" => 13.5,
+            _ => 10.5,
+        };
         let pos = [start, 79.6, 8.5];
         let hull = game
             .summon("minecraft:oak_boat", pos, Compound::new())
@@ -614,29 +664,43 @@ fn dolphin_boats_match_vanilla() {
         game.entities.boat_mut(hull).rotation[0] = -90.;
         game.players[0].position = [start, 80., 8.5];
         game.players[0].yaw = -90.;
-        if mode != "drift" {
-            game.interact_boat(0, hull, Hand::Main);
-        }
+        game.players[0].awaiting_teleport = None;
+        game.interact_boat(0, hull, Hand::Main);
+        game.players[0].last_tick_position = game.players[0].position;
         for t in 1..=120 {
-            let row = !matches!(mode, "coast" | "drift") && (mode != "stop" || t <= 60);
-            let speed = match mode {
-                "slow" => 0.1,
-                "wait" if t <= 40 => 0.,
-                _ => 0.2,
-            };
-            let boat = game.entities.boat_mut(hull);
-            boat.pos[0] += speed;
-            boat.velocity[0] = speed;
-            boat.set_paddles([mode == "paddles"; 2]);
-            if mode != "drift" {
-                assert_eq!(game.players[0].controls.vehicle, boat.id);
-                game.players[0].position[0] = boat.pos[0];
+            if mode == "leave" && t == 61 {
+                game.dismount(0);
             }
-            game.players[0].controls.input = PlayerInput(u8::from(row));
-            run(&mut game, slot);
+            if mode != "leave" || t <= 60 {
+                let paused =
+                    mode == "stop" && t > 60 || mode == "wait" && t <= 40 || mode == "idle";
+                let row = mode != "coast" && !paused;
+                let speed = match mode {
+                    _ if paused => 0.,
+                    "slow" => 0.1,
+                    "fast" => 0.4,
+                    "reverse" => -0.2,
+                    _ => 0.2,
+                };
+                game.players[0].controls.input = PlayerInput(u8::from(row));
+                game.paddle_boat(0, [row; 2]);
+                let x = game.entities.boat(hull).pos[0] + speed;
+                game.move_boat(
+                    0,
+                    hull,
+                    play::VehiclePosition {
+                        position: [x, 79.6, 8.5],
+                        rotation: [-90., 0.],
+                    },
+                    false,
+                );
+            }
+            game.tick_entities();
+            game.tick_player_use(0);
+            game.ticks += 1;
         }
         let last = lines.last().unwrap();
-        assert_eq!(last[6] == "true", mode != "drift");
+        assert_eq!(last[6] == "true", mode != "leave");
         let distance =
             distance_squared(game.entities.mob(slot).pos, game.entities.boat(hull).pos).sqrt();
         distances
