@@ -1635,7 +1635,8 @@ impl Entities {
             FANGS => [self.fangs(slot).yaw, 0.],
             FRAMES => self.frame(slot).rotation,
             PAINTINGS => self.painting(slot).rotation,
-            CLOUDS | BOBBERS | OMINOUS_ITEMS => [0.; 2],
+            OMINOUS_ITEMS => self.ominous_item(slot).rotation,
+            CLOUDS | BOBBERS => [0.; 2],
             _ => [self.mob(slot).yaw, self.mob(slot).pitch],
         }
     }
@@ -1672,7 +1673,12 @@ impl Entities {
             }
             FRAMES => self.frame_mut(slot).rotation = rotation,
             PAINTINGS => self.painting_mut(slot).rotation = rotation,
-            CLOUDS | BOBBERS | OMINOUS_ITEMS => {}
+            OMINOUS_ITEMS => {
+                let item = self.ominous_item_mut(slot);
+                item.sync.changing(item.now());
+                item.rotation = rotation;
+            }
+            CLOUDS | BOBBERS => {}
             _ => {
                 let mob = self.mob_mut(slot);
                 [mob.yaw, mob.pitch] = rotation;

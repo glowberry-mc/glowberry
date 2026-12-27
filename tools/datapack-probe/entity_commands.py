@@ -320,6 +320,7 @@ CLIENT_ATTRIBUTES = ("max_health", "movement_speed", "scale", "attack_damage", "
 @watched()
 def absorption(p):
     """Which attributes a viewer receives when hearts appear and disappear."""
+    p.do("forceload add 300 300")
     for who, kind in (("Bob", None), ("stand", "armor_stand"), ("pig", "pig")):
         p.layout(who)
         at = p.add(who, kind) if kind else who
@@ -330,6 +331,13 @@ def absorption(p):
                         f"effect give {at} absorption 100 0 true",
                         f"effect clear {at} absorption"):
             p.tp(command, who, keys=("AbsorptionAmount",), ticks=1)
+        p.do(f"tp {at} 300 -60 300")
+        p.server.idle(1)
+        p.do(f"attribute {at} max_absorption base reset")
+        p.do(f"effect give {at} absorption 100 1 true")
+        p.see()
+        p.tp(f"tp {at} 4.5 -60 4.5 0 0")
+        p.tp(f"effect clear {at} absorption", who, keys=("AbsorptionAmount",), ticks=1)
 
 
 @watched()

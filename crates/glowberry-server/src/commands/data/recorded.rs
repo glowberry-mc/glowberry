@@ -87,12 +87,10 @@ fn unkept_by(kind: &str) -> &'static [&'static str] {
         "piglin" => &["equipment"],
         // One nobody described gets its job at random, and a cure its effect.
         "zombie_villager" => &["VillagerData", "VillagerDataFinalized", "active_effects"],
-        // These never move by themselves.
-        "evoker_fangs" | "ominous_item_spawner" | "painting" | "item_frame" | "glow_item_frame" => {
-            &["Motion", "Rotation"]
-        }
+        "ominous_item_spawner" => &["Motion"],
+        "evoker_fangs" | "painting" | "item_frame" | "glow_item_frame" => &["Rotation"],
         // Vanilla has forgotten the first of these and we keep both.
-        "area_effect_cloud" => &["Motion", "Particle", "Rotation", "custom_particle"],
+        "area_effect_cloud" => &["Particle", "Rotation", "custom_particle"],
         // Whole numbers of another width.
         "firework_rocket" => &["FireworksItem"],
         "donkey" | "llama" => &["Items", "ChestedHorse"],
@@ -320,12 +318,9 @@ fn known(mode: &str, kind: &str, line: &str) -> bool {
         "saddled" => line.contains("Alice"),
         "clients" => {
             kind == "command_block_minecart"
-                || [
-                    "VillagerData",
-                    "Radius",
-                ]
-                .iter()
-                .any(|key| line.contains(key))
+                || ["VillagerData", "Radius"]
+                    .iter()
+                    .any(|key| line.contains(key))
         }
         // Vanilla only seats a rider on its first tick, and these get none.
         "targets" => line.contains("Pos") && ["rider", "top"].iter().any(|who| line.contains(who)),
@@ -785,6 +780,10 @@ modes! { "GLOWBERRY_PACK_LOOT_TRACE":
     table_contexts_match_vanilla: "contexts",
     chests_match_vanilla_over_reloads: "chests",
     broken_files_match_vanilla: "broken",
+}
+
+modes! { "GLOWBERRY_MOTION_EDITS":
+    stationary_edits: "motion",
 }
 
 modes! { "GLOWBERRY_LITERAL_TRACE":

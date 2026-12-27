@@ -11,6 +11,7 @@ pub struct OminousItem {
     pub id: i32,
     pub uuid: u128,
     pub pos: [f64; 3],
+    pub rotation: [f32; 2],
     pub stack: ItemStack,
     /// Vanilla saves the whole wait and not the time already spent, so a
     /// reload starts it again.
@@ -28,6 +29,7 @@ impl OminousItem {
             id: 0,
             uuid,
             pos,
+            rotation: [0.; 2],
             stack,
             delay,
             age: 0,
@@ -41,7 +43,7 @@ impl OminousItem {
     pub fn now(&self) -> super::Shown {
         super::Shown {
             pos: self.pos,
-            yaw: 0.,
+            yaw: self.rotation[0],
             on_ground: self.on_ground,
         }
     }

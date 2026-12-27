@@ -337,19 +337,18 @@ impl StoredEntity {
             painting::NAME => read_painting(nbt, base).map(Self::Painting),
             cushion::NAME => Some(Self::Cushion(read_cushion(nbt, base))),
             crystal::NAME => read_crystal(nbt, base).map(Self::Crystal),
-            "minecraft:evoker_fangs" if base.velocity == [0.; 3] => {
-                Some(Self::Fangs(super::Fangs {
-                    sync: Default::default(),
-                    id: 0,
-                    uuid: base.uuid,
-                    pos: base.pos,
-                    yaw: base.rotation[0],
-                    owner: read_uuid(nbt, "Owner").unwrap_or(0),
-                    on_ground: base.on_ground,
-                    warmup: nbt.int("Warmup").unwrap_or(0),
-                    saved: SavedFields::read(nbt, &["Warmup", "Owner"], None),
-                }))
-            }
+            "minecraft:evoker_fangs" => Some(Self::Fangs(super::Fangs {
+                sync: Default::default(),
+                id: 0,
+                uuid: base.uuid,
+                pos: base.pos,
+                yaw: base.rotation[0],
+                owner: read_uuid(nbt, "Owner").unwrap_or(0),
+                on_ground: base.on_ground,
+                warmup: nbt.int("Warmup").unwrap_or(0),
+                saved: SavedFields::read(nbt, &["Warmup", "Owner"], None)
+                    .with_motion(base.velocity),
+            })),
             eye::NAME => read_eye(nbt, base).map(Self::Eye),
             ominous::NAME => read_ominous_item(nbt, base).map(Self::OminousItem),
             name if let Some(kind) = Kind::parse(name) => {
@@ -613,6 +612,16 @@ impl SavedFields {
             no_gravity: nbt.bool("NoGravity").unwrap_or(false),
             extra: (!extra.is_empty()).then(|| Arc::new(extra)),
         }
+    }
+
+    // A cloud or a set of fangs saves the velocity but never travels by it.
+    // Keep the unusual case out of the entity pool's fixed cost.
+    fn with_motion(mut self, velocity: [f64; 3]) -> Self {
+        if velocity != [0.; 3] {
+            Arc::make_mut(self.extra.get_or_insert_default())
+                .insert("Motion", velocity.map(Tag::Double).to_vec());
+        }
+        self
     }
 
     /// Everything here for an entity with no use for its fire but to save it.
@@ -1538,6 +1547,7 @@ fn read_ominous_item(nbt: &Compound, base: Base) -> Option<OminousItem> {
         .ok()?;
     let delay = nbt.long("spawn_item_after_ticks").unwrap_or(0);
     Some(OminousItem {
+        rotation: base.rotation,
         on_ground: base.on_ground,
         saved: SavedFields::read(nbt, &["item", "spawn_item_after_ticks"], None),
         ..OminousItem::new(base.uuid, base.pos, stack, delay)
@@ -1549,7 +1559,7 @@ fn write_ominous_item(entity: OminousItem) -> Compound {
         uuid: entity.uuid,
         pos: entity.pos,
         velocity: [0.; 3],
-        rotation: [0.; 2],
+        rotation: entity.rotation,
         on_ground: entity.on_ground,
     }
     .write(ominous::NAME, entity.saved);
@@ -1607,7 +1617,7 @@ fn write_eye(entity: Eye) -> Compound {
 }
 
 fn read_cloud(nbt: &Compound, base: Base) -> Option<Cloud> {
-    // Preserve specialised particles and moving clouds as dormant entities.
+    // Preserve specialised particles as dormant entities.
     let particle = nbt.get("custom_particle").map(|tag| {
         let particle = tag.as_compound();
         particle.is_some_and(|it| {
@@ -1615,7 +1625,7 @@ fn read_cloud(nbt: &Compound, base: Base) -> Option<Cloud> {
                 && it.float("power").unwrap_or(1.) == 1.
         })
     });
-    if particle == Some(false) || base.velocity != [0.0; 3] {
+    if particle == Some(false) {
         return None;
     }
     let scale = nbt.float("potion_duration_scale").unwrap_or(1.0);
@@ -1662,7 +1672,8 @@ fn read_cloud(nbt: &Compound, base: Base) -> Option<Cloud> {
             "potion_duration_scale",
         ],
         None,
-    );
+    )
+    .with_motion(base.velocity);
     Some(cloud)
 }
 
