@@ -174,6 +174,7 @@ fn stop(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<(), Comman
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Profiles {
     pub(in crate::game) fn running_perf(&self) -> bool {
         self.perf.is_some()
@@ -304,6 +305,80 @@ mod tests {
     }
 
     #[test]
+    fn tick_chart_matches_vanilla() {
+        use bytes::BytesMut;
+        use glowberry_data::packets::play::{clientbound, serverbound};
+        use glowberry_protocol::{Reader, WriteExt};
+
+        let Some(root) = std::env::var_os("GLOWBERRY_TICK_TRACE") else {
+            return;
+        };
+        let trace =
+            fs::read_to_string(std::path::Path::new(&root).join("diagnostics/diagnostics.tsv"))
+                .unwrap();
+        let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+        replay.join("Alice");
+        replay.arrive();
+        let mut checked = 0;
+        for row in trace.split("\nsubscribe\t").skip(1) {
+            let mut rows = row.lines();
+            let (op, kinds) = rows.next().unwrap().split_once('\t').unwrap();
+            if op == "False" {
+                replay
+                    .game
+                    .shared
+                    .admin
+                    .write()
+                    .unwrap()
+                    .deop(Uuid::from_u128(1));
+            }
+            let kinds: Vec<i32> = serde_json::from_str(kinds).unwrap();
+            let mut request = BytesMut::new();
+            request.put_varint(serverbound::DEBUG_SUBSCRIPTION_REQUEST);
+            request.put_varint(kinds.len() as i32);
+            for kind in kinds {
+                request.put_varint(kind);
+            }
+            replay
+                .game
+                .handle_packet(0, play::Serverbound::decode(&request).unwrap());
+            replay.seen = Some(Vec::new());
+            replay.tick();
+            replay
+                .game
+                .record_tick(Duration::from_millis(2), Duration::from_millis(1));
+            replay.receive();
+            // A single sample can already be in flight at unsubscribe.
+            let expected = rows.find_map(|row| {
+                let (count, bytes) = row
+                    .strip_prefix("subscribed\tdebug_sample\t")?
+                    .split_once('\t')?;
+                (count.parse::<u32>().unwrap() > 1).then(|| hex(bytes))
+            });
+            let mut sent = 0;
+            for (_, body) in replay.seen.take().unwrap() {
+                let mut r = Reader::new(&body);
+                if r.varint().unwrap() != clientbound::DEBUG_SAMPLE {
+                    continue;
+                }
+                let mut sample = Reader::new(expected.as_deref().expect("subscribed operator"));
+                assert_eq!(r.varint().unwrap(), sample.varint().unwrap());
+                let [total, tick, tasks, idle] = std::array::from_fn(|_| r.i64().unwrap());
+                assert_eq!([tick, tasks], [2_000_000, 1_000_000]);
+                assert_eq!(total, tick + tasks + idle);
+                sample.bytes(32).unwrap();
+                assert_eq!(r.varint().unwrap(), sample.varint().unwrap());
+                assert_eq!(r.remaining(), 0);
+                sent += 1;
+            }
+            assert_eq!(sent, usize::from(expected.is_some()));
+            checked += 1;
+        }
+        assert_eq!(checked, 8);
+        replay.game.shutdown();
+    }
+
+    #[test]
     fn perf_finishes_on_the_next_tick_and_reports_only_once() {
         let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
         replay.join("Alice");
@@ -318,7 +393,9 @@ mod tests {
                 p.began = p.began - Duration::from_secs(10);
             }
             replay.tick();
-            replay.game.record_tick(Duration::from_millis(7));
+            replay
+                .game
+                .record_tick(Duration::from_millis(7), Duration::ZERO);
             let messages = replay.chat();
             assert_eq!(messages.len(), 2);
             assert!(plain(&messages[0]).starts_with("Stopped performance profiling"));
@@ -390,7 +467,9 @@ mod tests {
                 }
             }
             replay.tick();
-            replay.game.record_tick(Duration::from_millis(2));
+            replay
+                .game
+                .record_tick(Duration::from_millis(2), Duration::ZERO);
             checked += 1;
         }
         assert_eq!(checked, 13);

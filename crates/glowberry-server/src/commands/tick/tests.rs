@@ -641,9 +641,10 @@ fn the_end_of_a_sprint_brings_the_next_save_closer() {
     ] {
         let mut replay = flat_world();
         for _ in 0..crate::game::stats::SAMPLE {
-            replay
-                .game
-                .record_tick(std::time::Duration::from_micros(100));
+            replay.game.record_tick(
+                std::time::Duration::from_micros(100),
+                std::time::Duration::ZERO,
+            );
         }
         replay.game.next_autosave = replay.game.ticks + 1;
         replay.say(0, sprint, 4);
