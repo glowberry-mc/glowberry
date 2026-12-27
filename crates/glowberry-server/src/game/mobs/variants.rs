@@ -545,8 +545,19 @@ fn drowned_swimming_routes_match_vanilla() {
         ticks.sort_unstable();
         let expected = count.parse::<usize>().unwrap();
         let time = ticks.get(ticks.len() / 2).copied().unwrap_or(0_i32);
-        eprintln!("{line} actual {} {time} targets {targeted}", ticks.len());
-        if ticks.len().abs_diff(expected) > 5
+        assert_eq!(
+            targeted,
+            if chase == "true" && sky != "day" {
+                64
+            } else {
+                0
+            },
+            "{line}"
+        );
+        // Daylight crossings from shallow water range from zero to two
+        // between recordings. There is no stable median for those trials.
+        let variation = if sky == "day" { 2 } else { 5 };
+        if ticks.len().abs_diff(expected) > variation
             || (expected >= 32 && time.abs_diff(median.parse().unwrap()) > 4)
             || (x > 9. && !ticks.is_empty())
         {

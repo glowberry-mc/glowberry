@@ -1106,8 +1106,8 @@ impl Mob {
         let recomputed = self.advance_path(terrain, finder, rng);
         let first_swim = goal == Intent::Stroll
             && self.ticks == 1
-            && self.ty.hooks.swimmer.is_some_and(|kind| kind.early_stroll)
-            && self.nav_state.wet();
+            && self.nav_state.wet()
+            && self.ty.hooks.swimmer.is_some_and(|kind| kind.early_stroll);
         // A target acquired before setting off keeps it on the bed. Otherwise
         // it starts the walk as soon as it enters the water after dark.
         let beach = shore && goal == Intent::Stroll && entering;
@@ -1133,10 +1133,15 @@ impl Mob {
             || self.ty.hooks.forced_stroll.is_some_and(|take| take(self))
         {
             true
+        } else if let Some(swimmer) = self.ty.hooks.swimmer {
+            // A larva can also roll an ordinary stroll on its first tick.
+            let settling = self.ticks == 0
+                && swimmer.early_stroll
+                && swimmer.amphibious
+                && self.travel_fluid(terrain) == Some(super::TravelFluid::Water);
+            !settling && rng.below(swimmer.stroll) == 0
         } else {
-            rng.below(if let Some(swimmer) = self.ty.hooks.swimmer {
-                swimmer.stroll
-            } else if self.ty.hooks.seeks_shore {
+            rng.below(if self.ty.hooks.seeks_shore {
                 20
             } else if self.ty.hooks.flight.is_some() {
                 10
