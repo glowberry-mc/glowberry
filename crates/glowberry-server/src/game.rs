@@ -1506,6 +1506,7 @@ impl Game {
             pitch: player.pitch,
             relative_flags: 0,
         });
+        player.send_post_effects();
         let entries: Vec<_> = self.all_players().map(Player::list_entry).collect();
         player.send(&play::PlayerInfoAdd(&entries));
         let arrival = encode(&play::PlayerInfoAdd(&[player.list_entry()]));

@@ -314,3 +314,98 @@ def record(Server, together, work, binary):
         return {"starts": trace}
 
     return together(everything, nothing, optional, starts)
+
+
+def client_commands(Server, work, binary):
+    """Collect complete post effect lists, inline dialogs and command results."""
+    with Server(work / "client-commands", binary, resource_pack=PACK, resource_pack_sha1=SHA1) as server:
+        rcon = Rcon(server.rcon)
+        clients = {name: Joining(server.port, name).join() for name in ("Alice", "Bob")}
+        trace = {}
+
+        def collect(changed=()):
+            heard = {name: [] for name in clients}
+            # A change reaches the client on a later server tick. Wait for
+            # its packet before sending the next command, which could merge it.
+            for name in changed:
+                deadline = time.monotonic() + 10
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError(f"no post effects for {name}")
+                    clients[name].socket.settimeout(remaining)
+                    kind, body = clients[name].next()
+                    if kind in FINAL:
+                        raise AssertionError(kind)
+                    if kind == "keep_alive":
+                        clients[name].send(kind, body)
+                    if kind == "post_effects":
+                        heard[name].append([kind, body.hex()])
+                        clients[name].socket.settimeout(30)
+                        break
+            rcon.run("say boundary")
+            for name, client in clients.items():
+                packets = heard[name]
+                while True:
+                    kind, body = client.next()
+                    if kind == "keep_alive":
+                        client.send(kind, body)
+                    if kind == "disguised_chat" and b"boundary" in body:
+                        break
+                    if kind in (*FINAL, "start_configuration"):
+                        raise AssertionError(kind)
+                    if kind in ("post_effects", "show_dialog", "resource_pack_push", "resource_pack_pop"):
+                        packets.append([kind, body.hex()])
+            return heard
+
+        rcon.run("scoreboard objectives add t dummy")
+        trace["join"] = collect(clients)
+        changes = {
+            "posteffect add Alice z": ["Alice"], "posteffect add Alice custom:a": ["Alice"],
+            "posteffect add @a custom:a": ["Bob"], "posteffect add @a b": clients,
+            "posteffect remove @a z": ["Alice"], "posteffect clear @a": clients,
+            "posteffect add Alice keep": ["Alice"],
+        }
+        for command in [
+                "posteffect list Alice", "posteffect add Alice z", "posteffect add Alice minecraft:z",
+                "posteffect add Alice custom:a", "posteffect list Alice", "posteffect add @a custom:a",
+                "posteffect add @a b", "posteffect remove @a z", "posteffect remove Alice z",
+                "posteffect clear @a", "posteffect clear Alice", "posteffect add Alice keep",
+                'dialog show Alice {type:"notice",title:"Hello"}',
+                'dialog show @a {type:"notice",title:"Hi",body:{type:"plain_message",contents:"Hello"}}',
+                'dialog show Alice {type:"notice",title:{text:"OK"},action:{label:"Go"}}',
+                'dialog show Bob {type:"confirmation",title:"OK?",yes:{label:"Yes"},no:{label:"No"}}',
+                'dialog show Alice {type:"multi_action",title:"Hi",actions:[{label:"A"},{label:"B"}]}',
+                'dialog show Alice {type:"server_links",title:"Links"}',
+                'dialog show Alice {type:"dialog_list",title:"Hi",dialogs:["quick_actions"]}',
+                'dialog show Alice {type:"notice",title:"Hi",action:{label:"Go",action:{type:"run_command",command:"/help"}}}',
+                'dialog show Alice {type:"notice",title:"Hi",inputs:[{type:"text",key:"name",label:"Name"}],action:{label:"Go",action:{type:"dynamic/run_command",template:"/say $(name)"}}}',
+                'dialog show Alice {type:"notice",title:"Hi",inputs:[{type:"boolean",key:"b",label:"Label",initial:1b}]}',
+                'dialog show Alice {type:"notice",title:"Hi",inputs:[{type:"number_range",key:"c",label:"Count",start:1,end:10,step:1}]}',
+                'dialog show Alice {type:"notice",title:"Hi",inputs:[{type:"single_option",key:"x",label:"Choice",options:[{id:"one"},{id:"two",display:"Two",initial:1b}]}]}',
+                'dialog show Bob {type:"notice",title:"Hi",body:{type:"item",item:{id:"stone"}}}',
+                'dialog show Bob {type:"notice",title:"Hi",action:{label:"Go",action:{type:"show_dialog",dialog:"server_links"}}}',
+                'dialog show Bob {type:"notice",title:"Hi",action:{label:"Button",action:{type:"custom",id:"demo:click"}}}',
+                'dialog show Bob {type:"notice",title:"Hi",body:[{type:"plain_message",contents:"One"},{type:"plain_message",contents:"Two",width:150}]}']:
+            reply = rcon.run(command)
+            rcon.run("scoreboard players set r t -7")
+            result = rcon.run("execute store result score r t run posteffect list Alice")
+            score = rcon.run("scoreboard players get r t")
+            trace[f"{len(trace)} {command}"] = [reply, result, score, collect(changes.get(command, ()))]
+        clients["Alice"].close()
+        rcon.run("save-all flush")
+        clients["Alice"] = Joining(server.port, "Alice").join()
+        trace["reconnect"] = [rcon.run("posteffect list Alice"), collect(["Alice"])]
+        properties = server.work / "server.properties"
+        for name, address in [("replace", PACK + ".new"), ("remove", "")]:
+            lines = properties.read_text().splitlines(keepends=True)
+            properties.write_text("".join(f"resource-pack={address}\n" if line.startswith("resource-pack=")
+                                          else line for line in lines))
+            rcon.run("reload")
+            rcon.run("save-all flush")
+            offers = outcome(server, name="Charlie")
+            trace[name] = [collect(), [p for p in offers if p[0] == "resource_pack_push"]]
+        for client in clients.values():
+            client.close()
+        rcon.close()
+        return trace

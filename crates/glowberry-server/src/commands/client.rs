@@ -1,8 +1,11 @@
-//! `/transfer` and `/dialog`, which only ask clients to do something.
+//! Commands that send a player to another server or change what they see.
+
+mod dialog;
 
 use super::*;
 use glowberry_data::SyncedRegistry;
-use glowberry_protocol::{Clientbound, packets::common::Transfer};
+use glowberry_nbt::Tag;
+use glowberry_protocol::{Clientbound, WriteExt, packets::common::Transfer};
 
 const DIALOGS: &str = "minecraft:dialog";
 
@@ -19,6 +22,41 @@ pub(super) fn register(commands: &mut Dispatcher) {
         )
         .suggests(suggest_entities)
     };
+    let effect = || {
+        let mut id = arg("posteffect", CommandArgument::ResourceId);
+        id.node.hints = Hints::PostEffects;
+        id
+    };
+    commands.register(
+        lit("posteffect")
+            .requires(2)
+            .then(
+                lit("list").then(
+                    arg(
+                        "target",
+                        CommandArgument::Entity {
+                            single: true,
+                            players_only: true,
+                        },
+                    )
+                    .suggests(suggest_entities)
+                    .executes(list_effects),
+                ),
+            )
+            .then(lit("add").then(
+                players().then(effect().executes(|g, s, c| change_effects(g, s, c, Change::Add))),
+            ))
+            .then(
+                lit("remove")
+                    .then(players().then(
+                        effect().executes(|g, s, c| change_effects(g, s, c, Change::Remove)),
+                    )),
+            )
+            .then(
+                lit("clear")
+                    .then(players().executes(|g, s, c| change_effects(g, s, c, Change::Clear))),
+            ),
+    );
     let port = CommandArgument::Integer {
         min: Some(1),
         max: Some(65535),
@@ -55,16 +93,18 @@ fn suggest_dialogs(_: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
     functions::complete(dialogs.entries.iter().copied(), prefix)
 }
 
-/// Reads the name of a registered dialog. Dialogs written out in the command
-/// aren't checked yet, and a client drops its connection over a bad one, so
-/// those are refused.
 pub(super) fn parse_dialog<'a>(reader: &mut Cursor<'a>) -> Result<Argument<'a>, CommandError> {
     if reader.peek() == Some('{') {
-        return Err(CommandError::with_args(
-            "argument.resource_or_id.failed_to_parse",
-            ["only registered dialogs are supported".into()],
-            Some(reader.pos),
-        ));
+        let fields = snbt::parse_compound(reader)?;
+        return dialog::inline(&fields)
+            .map(Argument::NbtTag)
+            .map_err(|reason| {
+                CommandError::with_args(
+                    "argument.resource_or_id.failed_to_parse",
+                    [reason.into()],
+                    Some(reader.pos),
+                )
+            });
     }
     let id = arguments::normalise_id(arguments::parse_resource_location(reader)?);
     let index = SyncedRegistry::get(DIALOGS).and_then(|dialogs| dialogs.id_of(&id));
@@ -127,10 +167,11 @@ fn transfer(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Co
 }
 
 fn show_dialog(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
-    let Some(&Argument::Int(dialog)) = ctx.get("dialog") else {
-        unreachable!("the parser requires a dialog");
+    let (who, single) = match ctx.get("dialog") {
+        Some(&Argument::Int(dialog)) => send(game, source, ctx, &play::ShowDialog(dialog as u32))?,
+        Some(Argument::NbtTag(tag)) => send(game, source, ctx, &dialog::Inline(tag))?,
+        _ => unreachable!("the parser requires a dialog"),
     };
-    let (who, single) = send(game, source, ctx, &play::ShowDialog(dialog as u32))?;
     let key = if single {
         "commands.dialog.show.single"
     } else {
@@ -149,4 +190,211 @@ fn clear_dialog(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<()
     };
     feedback(game, source, Text::translate(key, [who]));
     Ok(())
+}
+
+struct PostEffects<'a>(&'a [&'a str]);
+
+impl Clientbound for PostEffects<'_> {
+    const ID: i32 = glowberry_data::packets::play::clientbound::POST_EFFECTS;
+
+    fn write(&self, out: &mut bytes::BytesMut) {
+        out.put_varint(self.0.len() as i32);
+        for id in self.0 {
+            out.put_string(id);
+        }
+    }
+}
+
+impl Player {
+    // Keep the ordered list in the player file, including across dimension changes.
+    fn post_effects(&self) -> Vec<&str> {
+        let Some(ids) = self
+            .data
+            .as_ref()
+            .and_then(|file| file.data.string_list("post_effects"))
+        else {
+            return Vec::new();
+        };
+        let mut effects = Vec::new();
+        let mut room = u16::MAX as usize;
+        for id in ids {
+            let mut reader = Cursor::new(id, 0);
+            if id.len() > 32767
+                || arguments::parse_resource_location(&mut reader).is_err()
+                || !reader.rest().is_empty()
+            {
+                continue;
+            }
+            let Some(left) = room.checked_sub(id.len() + 2) else {
+                break;
+            };
+            room = left;
+            effects.push(id);
+        }
+        effects
+    }
+
+    pub(in crate::game) fn send_post_effects(&self) {
+        self.send(&PostEffects(&self.post_effects()));
+    }
+}
+
+fn list_effects(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+    let Some(Argument::Entity(selector, _)) = ctx.get("target") else {
+        unreachable!()
+    };
+    let targets = selector.select_players(game, source);
+    let player = game
+        .all_players()
+        .find(|p| targets.contains(&p.conn))
+        .ok_or_else(|| CommandError::new("argument.entity.notfound.player"))?;
+    let effects = player.post_effects();
+    let count = effects.len() as i32;
+    let name = display_name(game.world.board(), player);
+    ctx.result.set(Some(count));
+    source.reply(
+        game,
+        if effects.is_empty() {
+            Text::translate("commands.posteffect.list.empty", [name.into()])
+        } else {
+            Text::translate(
+                "commands.posteffect.list.success",
+                [name.into(), count.into(), effects.join(", ").into()],
+            )
+        },
+    );
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum Change {
+    Add,
+    Remove,
+    Clear,
+}
+
+fn change_effects(
+    game: &mut Game,
+    source: Sender,
+    ctx: &Context<'_>,
+    change: Change,
+) -> Result<(), CommandError> {
+    let Some(Argument::Entity(selector, _)) = ctx.get("targets") else {
+        unreachable!()
+    };
+    let targets = selector.select_players(game, source);
+    if targets.is_empty() {
+        return Err(CommandError::new("argument.entity.notfound.player"));
+    }
+    let id = match change {
+        Change::Clear => Cow::Borrowed(""),
+        _ => normalise_id(ctx.word("posteffect")),
+    };
+    let mut count = 0;
+    let mut last = None;
+    for player in game.all_players_mut().filter(|p| targets.contains(&p.conn)) {
+        let mut effects = player.post_effects();
+        match change {
+            Change::Add if !effects.contains(&id.as_ref()) => {
+                // The list reply must still fit in a single NBT string.
+                if id.len() > 32767
+                    || effects.iter().map(|s| s.len() + 2).sum::<usize>() + id.len() + 2
+                        > u16::MAX as usize
+                {
+                    continue;
+                }
+                effects.push(&id);
+            }
+            Change::Remove if effects.contains(&id.as_ref()) => effects.retain(|s| *s != id),
+            Change::Clear if !effects.is_empty() => effects.clear(),
+            _ => continue,
+        }
+        let list: Vec<_> = effects.iter().copied().map(Tag::string).collect();
+        let Some(file) = player.data.as_mut() else {
+            continue;
+        };
+        if list.is_empty() {
+            file.data.remove("post_effects");
+        } else {
+            file.data.insert("post_effects", Tag::list(list));
+        }
+        player.send_post_effects();
+        count += 1;
+        last = Some(player.conn);
+    }
+    let (failed, single, multiple) = match change {
+        Change::Add => (
+            "commands.posteffect.add.failed",
+            "commands.posteffect.add.success.single",
+            "commands.posteffect.add.success.multiple",
+        ),
+        Change::Remove => (
+            "commands.posteffect.remove.failed",
+            "commands.posteffect.remove.success.single",
+            "commands.posteffect.remove.success.multiple",
+        ),
+        Change::Clear => (
+            "commands.posteffect.clear.failed",
+            "commands.posteffect.clear.success.single",
+            "commands.posteffect.clear.success.multiple",
+        ),
+    };
+    let Some(last) = last else {
+        return Err(CommandError::new(failed));
+    };
+    let (key, who): (_, TranslationArg) = if count == 1 {
+        let player = game.all_players().find(|p| p.conn == last).unwrap();
+        (single, display_name(game.world.board(), player).into())
+    } else {
+        (multiple, count.into())
+    };
+    ctx.result.set(Some(count));
+    let text = match change {
+        Change::Clear => Text::translate(key, [who]),
+        _ => Text::translate(key, [id.into_owned().into(), who]),
+    };
+    feedback(game, source, text);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn post_effects_are_ordered_unique_and_saved_on_the_player() {
+        let (_dir, mut game, _reader) = crate::game::tests::joined_game();
+        let uuid = game.players[0].uuid;
+        game.shared.admin.write().unwrap().op(uuid, "alice".into());
+        for id in ["z", "custom:a", "minecraft:z"] {
+            execute(&mut game, 0, &format!("posteffect add @s {id}"));
+        }
+        assert_eq!(game.players[0].post_effects(), ["minecraft:z", "custom:a"]);
+        execute(&mut game, 0, "posteffect remove @s z");
+        assert_eq!(game.players[0].post_effects(), ["custom:a"]);
+        execute(&mut game, 0, "posteffect clear @s");
+        assert!(game.players[0].post_effects().is_empty());
+    }
+
+    #[test]
+    fn inline_dialogs_validate_buttons_and_use_the_direct_holder() {
+        let parse = |input| parse_dialog(&mut Cursor::new(input, 0));
+        let Ok(Argument::NbtTag(tag)) = parse(r#"{type:"notice",title:{text:"Hi"}}"#) else {
+            panic!("missing dialog");
+        };
+        let mut body = bytes::BytesMut::new();
+        dialog::Inline(&tag).write(&mut body);
+        assert_eq!(
+            body.as_ref(),
+            b"\0\x0a\x08\0\x05title\0\x02Hi\x08\0\x04type\0\x10minecraft:notice\0"
+        );
+        for malformed in [
+            r#"{type:"notice"}"#,
+            r#"{type:"confirmation",title:"Hi"}"#,
+            r#"{type:"multi_action",title:"Hi",actions:[]}"#,
+            r#"{type:"notice",title:"Hi",action:{label:"Go",action:{type:"open_url",url:"file:///example"}}}"#,
+        ] {
+            assert!(parse(malformed).is_err());
+        }
+    }
 }
