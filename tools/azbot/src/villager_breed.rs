@@ -224,7 +224,9 @@ async fn check(bot: &Client, wire: &Wire) -> eyre::Result<()> {
 
     place_bed(bot, 43);
     wire.lock().expect("trace").pickups.clear();
-    drop_food(bot, villagers(bot, false)[0].1, "bread", 64);
+    // Both adults can see the centre from anywhere in the pen. A stack left
+    // at a moving adult's last position can end up outside both search radii.
+    drop_food(bot, azalea::Vec3::new(44., -60., 44.), "bread", 64);
     wait_for(bot, 600, "the adults did not share the bread", || {
         let trace = wire.lock().expect("trace");
         parents.iter().all(|(id, _)| trace.pickups.contains(id))
