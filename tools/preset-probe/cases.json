@@ -47,7 +47,7 @@
   "flat_float_height": {"type": "minecraft:flat", "settings": {"layers": [{"block": "minecraft:dirt", "height": 2.7}, {"block": "minecraft:stone", "height": 3}]}},
   "flat_text_height": {"type": "minecraft:flat", "settings": {"layers": [{"block": "minecraft:dirt", "height": "2"}, {"block": "minecraft:stone", "height": 3}]}},
   "flat_block_state": {"type": "minecraft:flat", "settings": {"layers": [{"block": {"Name": "minecraft:stone"}, "height": 3}]}},
-  "flat_exact_height": {"type": "minecraft:flat", "settings": {"layers": [{"block": "minecraft:stone", "height": 384}]}, "spawn": true},
+  "flat_exact_height": {"type": "minecraft:flat", "settings": {"layers": [{"block": "minecraft:stone", "height": 384}]}, "bonus": true, "spawn": true},
   "flat_too_tall": {"type": "minecraft:flat", "settings": {"layers": [{"block": "minecraft:stone", "height": 300}, {"block": "minecraft:dirt", "height": 300}]}, "spawn": true},
   "flat_layer_4064": {"type": "minecraft:flat", "settings": {"layers": [{"block": "minecraft:stone", "height": 4064}]}},
   "flat_layer_4065": {"type": "minecraft:flat", "settings": {"layers": [{"block": "minecraft:stone", "height": 4065}]}},

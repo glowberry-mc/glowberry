@@ -22,7 +22,8 @@ Name cases after the mode to record only those. Each case gets a folder:
   structure sets, ring positions and features its generator reports.
 - `spawn.txt` and `levels.txt`: the world spawn and each dimension's sea level,
   from a server started far enough to pick them. The cases with a bonus chest
-  keep their `world` folder.
+  keep their `world` folder. On `flat_exact_height` the spawn is at y 320
+  and the saved chunk has neither a chest nor its block entity.
 
 `spawns` generates chunks, so it takes a few minutes for all cases. Split them
 over several directories to run side by side.
