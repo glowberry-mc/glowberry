@@ -49,7 +49,7 @@ const RAID_OMEN_TICKS: i32 = 600;
 
 /// How near a raid counts as here: for the bar, for joining it and for a
 /// second omen to feed it.
-const RANGE: i64 = 96;
+pub(super) const RANGE: i64 = 96;
 /// A raider this far out has left.
 const LEASH: i64 = 112;
 /// How far a raider goes for its next bed.

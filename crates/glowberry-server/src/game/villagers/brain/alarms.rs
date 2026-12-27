@@ -1,5 +1,6 @@
 use super::*;
 use crate::entity::mob::{block_at, villager::Errand};
+use crate::game::raids::RANGE;
 use glowberry_block_updates::block::vanilla::ring_bell;
 
 impl Game {
@@ -20,7 +21,7 @@ impl Game {
 
     pub(in crate::game) fn alert_villager(&mut self, slot: Slot) {
         let mob = self.entities.mob(slot);
-        if mob.no_ai || self.world.raids.near(block_at(mob.pos), 96).is_some() {
+        if mob.no_ai || self.world.raids.near(block_at(mob.pos), RANGE).is_some() {
             return;
         }
         let bed = self.hiding_place(slot, dimension_index(self.world.dimension()), 32);
@@ -44,7 +45,7 @@ impl Game {
             .filter(|p| p.dimension == here);
         if !self.world.raids.list.is_empty()
             && self.rng.below(20) == 0
-            && let Some(i) = self.world.raids.near(block_at(pos), 96)
+            && let Some(i) = self.world.raids.near(block_at(pos), RANGE)
         {
             if self.world.raids.list[i].wave == 0 {
                 errand = Errand::Warn;
@@ -55,7 +56,7 @@ impl Game {
             }
         } else if warning
             && self.rng.below(100) == 0
-            && self.world.raids.near(block_at(pos), 96).is_none()
+            && self.world.raids.near(block_at(pos), RANGE).is_none()
         {
             errand = Errand::None;
         }
