@@ -385,6 +385,7 @@ pub(super) static MANNEQUIN: MobType = MobType {
         ..MobSounds::BLOCK
     },
     hooks: MobHooks {
+        spawn_traits: false,
         lifeless: true,
         dimensions: Some(dimensions),
         sync_every: 2,

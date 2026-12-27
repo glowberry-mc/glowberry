@@ -420,6 +420,39 @@ fn an_attribute_is_listed_from_its_first_write() {
 }
 
 #[test]
+fn summoned_mobs_roll_the_recorded_spawn_traits() {
+    let mut replay = open(&[]);
+    replay.frozen = true;
+    let names: Vec<_> = replay.game.world.mob_registry().names().collect();
+    for name in names {
+        let slot = replay
+            .game
+            .summon_command(name, [2., -40., 2.], None)
+            .unwrap();
+        let data = replay.game.entities.snapshot_data(slot).unwrap();
+        let bonus = data
+            .list("attributes")
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|entry| entry.as_compound()?.list("modifiers"))
+            .flatten()
+            .any(|m| {
+                m.as_compound().and_then(|m| m.str("id")) == Some("minecraft:random_spawn_bonus")
+            });
+        assert_eq!(
+            bonus,
+            !matches!(name, "minecraft:mannequin" | "minecraft:cave_spider"),
+            "{name}"
+        );
+        assert_eq!(
+            data.contains("LeftHanded"),
+            name != "minecraft:mannequin",
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn a_changed_follow_range_still_has_a_removable_spawn_bonus() {
     let mut replay = open(&[]);
     replay.run("summon cow 3.5 -60 3.5");

@@ -187,6 +187,7 @@ GLOWBERRY_ENTITY_COMMAND_TRACE="$ref" \
 
 | Mode | What it records |
 | --- | --- |
+| `spawn_traits` | Follow bonuses and handedness after a summon with no tag. Cave spiders and mannequins lack the bonus. |
 | `attributes`, `attribute_ranges`, `attribute_bases*` | Every subcommand, the range of each attribute and the bases of every mob |
 | `literal` (data probe) | Failed writes on new and existing storage, explicit summon data and changed entity metadata |
 | `absorption` | Attribute packets when players, armour stands and mobs gain, strengthen or lose absorption |
