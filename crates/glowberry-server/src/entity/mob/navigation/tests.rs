@@ -339,6 +339,20 @@ fn swimming_routes_match_vanilla() {
 }
 
 #[test]
+fn a_wide_mob_takes_the_first_step_that_helps() {
+    let mut map = Layout::platform();
+    map.set(1, Y, 0, block::STONE_SLAB);
+    map.set(2, Y, 0, block::STONE);
+    let mut horse = Mob::new(test_type("horse"), 1, [0.25, f64::from(Y), 0.5]);
+    horse.on_ground = true;
+    horse.vel = [1.5, -0.08, 0.];
+    horse.tick(&map, None, None, &mut Rng::seeded(42));
+    // The swimming probe drives the horse up to a slab and a full block.
+    assert!((horse.pos[0] - 1.30176).abs() < 0.00001, "{:?}", horse.pos);
+    assert_eq!(horse.pos[1], f64::from(Y) + 0.5);
+}
+
+#[test]
 fn water_routes_turn_only_between_open_faces() {
     let mut pool = Layout::default();
     for x in 0..3 {
