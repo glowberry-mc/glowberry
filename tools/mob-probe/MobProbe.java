@@ -4692,7 +4692,9 @@ public final class MobProbe {
         world.setBlockAndUpdate(new BlockPos(6,80,11), Blocks.AIR.defaultBlockState());
         world.setBlockAndUpdate(new BlockPos(8,80,9), Blocks.POPPY.defaultBlockState());
         // Start on the flower to compare hover durations without aligning path choices.
-        for (int seed = 0; seed < 64; ++seed) {
+        for (int seed = 0; seed < 66; ++seed) {
+            // The last two workers straddle the edge of the pollination area.
+            double offset = seed == 64 ? 0.999 : seed == 65 ? 1 : 0;
             var visitor = EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND);
             var tag = new CompoundTag();
             tag.putIntArray("flower_pos", new int[]{8, 80, 9});
@@ -4700,11 +4702,12 @@ public final class MobProbe {
             placeMob(world, visitor, 8.5, 80.6, 9.5);
             visitor.getRandom().setSeed(seed);
             for (int tick = 1; tick <= 1200; ++tick) {
-                visitor.setPos(8.5, 80.6, 9.5);
+                visitor.setPos(8.5 + offset, 80.6, 9.5);
                 visitor.setDeltaMovement(Vec3.ZERO);
                 world.tickNonPassenger(visitor);
                 if (visitor.hasNectar() || tick == 1200) {
-                    dump.printf("hover %d %d%n", seed, tick);
+                    if (offset == 0) dump.printf("hover %d %d%n", seed, tick);
+                    else dump.printf("radius %s %b%n", offset, visitor.hasNectar());
                     break;
                 }
             }
