@@ -535,6 +535,17 @@ fn replay(folder: &str, mode: &'static str) {
                 }
             }
             "packet" | "watch" | "watched" | "joining" => {}
+            "cast" => {
+                use glowberry_protocol::packets::block::{Hand, UseItem};
+                replay.act(glowberry_protocol::packets::play::Serverbound::UseItem(
+                    UseItem {
+                        hand: Hand::Main,
+                        sequence: row[1].parse().unwrap(),
+                        yaw: 0.,
+                        pitch: 0.,
+                    },
+                ));
+            }
             "use" => {
                 let [x, y, z] = [1, 2, 3].map(|i| row[i].parse().unwrap());
                 replay.click(BlockPos::new(x, y, z));
@@ -768,6 +779,10 @@ modes! { "GLOWBERRY_PACK_LOOT_TRACE":
     table_contexts_match_vanilla: "contexts",
     chests_match_vanilla_over_reloads: "chests",
     broken_files_match_vanilla: "broken",
+}
+
+modes! { "GLOWBERRY_CAST_TRACE":
+    cast_entities: "cast",
 }
 
 modes! { "GLOWBERRY_FITTINGS_TRACE":

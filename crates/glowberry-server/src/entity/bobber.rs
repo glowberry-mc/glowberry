@@ -92,6 +92,21 @@ impl Bobber {
         }
     }
 
+    pub(super) fn set_grounded(&mut self, on: bool) {
+        if on != self.grounded() {
+            self.grounded = u16::from(on);
+        }
+    }
+
+    pub(super) fn rotation(&self) -> [f32; 2] {
+        if let Some([yaw, pitch]) = self.extra.as_ref().and_then(|nbt| nbt.list("Rotation"))
+            && let (Some(yaw), Some(pitch)) = (yaw.as_float(), pitch.as_float())
+        {
+            return [yaw, pitch];
+        }
+        projectile::angles(self.velocity)
+    }
+
     pub fn grounded(&self) -> bool {
         self.grounded != 0
     }

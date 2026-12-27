@@ -332,6 +332,7 @@ add pack-references 'PROBE_ONLY="^(damage_tag_missing|pot_empty|timeline_clock|t
 add pack-broken 'python3 tools/datapack-probe/registries.py $D broken' 'GLOWBERRY_PACK_BROKEN_TRACE=$D' '-p glowberry-data broken_entries'
 add pack-loot "$(modes 'python3 tools/datapack-probe/loot.py' 'broken modifiers predicates players entities numbers selectors modify tables contexts chests')" \
     'GLOWBERRY_PACK_LOOT_TRACE=$D' data::recorded
+add cast 'python3 tools/datapack-probe/data_commands.py $D/cast cast' 'GLOWBERRY_CAST_TRACE=$D' data::recorded::cast_entities
 add fittings 'python3 tools/datapack-probe/data_commands.py $D/fittings fittings' 'GLOWBERRY_FITTINGS_TRACE=$D' data::recorded::container_loot_and_readers
 add motion-edits 'python3 tools/datapack-probe/data_commands.py $D/motion motion' 'GLOWBERRY_MOTION_EDITS=$D' data::recorded::stationary_edits
 add literal 'python3 tools/datapack-probe/data_commands.py $D/literal literal' 'GLOWBERRY_LITERAL_TRACE=$D' data::recorded::literal_edits
