@@ -200,6 +200,7 @@ pub const FIRST_MOB: usize = CUSHIONS + 1;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shown {
     pub pos: [f64; 3],
+    pub pitch: f32,
     pub yaw: f32,
     pub on_ground: bool,
 }
@@ -208,6 +209,8 @@ pub struct Shown {
 /// is waiting for their next tracking update.
 #[derive(Clone, Default)]
 pub struct StationarySync {
+    // Fangs use yaw for their attack. Only the tracker and commands use pitch.
+    pitch: f32,
     delay: u8,
     before: Option<Box<Shown>>,
 }
@@ -252,6 +255,7 @@ impl Fangs {
         Shown {
             pos: self.pos,
             yaw: self.yaw,
+            pitch: self.sync.pitch,
             on_ground: self.on_ground,
         }
     }
@@ -1680,11 +1684,11 @@ impl Entities {
             CUSHIONS => self.cushion(slot).rotation,
             CRYSTALS => self.crystal(slot).rotation,
             EYES => self.eye(slot).rotation,
-            FANGS => [self.fangs(slot).yaw, 0.],
+            FANGS => [self.fangs(slot).yaw, self.fangs(slot).sync.pitch],
             FRAMES => self.frame(slot).rotation,
             PAINTINGS => self.painting(slot).rotation,
             OMINOUS_ITEMS => self.ominous_item(slot).rotation,
-            CLOUDS => [0.; 2],
+            CLOUDS => self.cloud(slot).rotation,
             BOBBERS => self.bobber(slot).rotation(),
             _ => [self.mob(slot).yaw, self.mob(slot).pitch],
         }
@@ -1718,7 +1722,7 @@ impl Entities {
             FANGS => {
                 let f = self.fangs_mut(slot);
                 f.sync.changing(f.now());
-                f.yaw = rotation[0];
+                [f.yaw, f.sync.pitch] = rotation;
             }
             FRAMES => self.frame_mut(slot).rotation = rotation,
             PAINTINGS => self.painting_mut(slot).rotation = rotation,
@@ -1727,7 +1731,11 @@ impl Entities {
                 item.sync.changing(item.now());
                 item.rotation = rotation;
             }
-            CLOUDS => {}
+            CLOUDS => {
+                let cloud = self.cloud_mut(slot);
+                cloud.turned |= cloud.rotation != rotation;
+                cloud.rotation = rotation;
+            }
             BOBBERS => {
                 let extra = self.bobber_mut(slot).extra.get_or_insert_default();
                 std::sync::Arc::make_mut(extra)

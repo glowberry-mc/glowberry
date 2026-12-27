@@ -59,7 +59,9 @@ impl Game {
     /// looking the way they were.
     pub(super) fn face_entity(&mut self, slot: Slot, rotation: [f32; 2]) {
         self.entities.turn(slot, rotation);
-        self.show_put(slot);
+        if slot.pool() != crate::entity::CLOUDS {
+            self.show_put(slot);
+        }
     }
 
     pub(super) fn sync_stationary(&mut self, slot: Slot, has_viewers: bool) {
@@ -76,7 +78,7 @@ impl Game {
                 id,
                 [from.pos, pos],
                 [yaw, pitch, 0.],
-                from.yaw != yaw,
+                from.yaw != yaw || from.pitch != pitch,
                 landed,
                 from.on_ground != landed,
             ) {

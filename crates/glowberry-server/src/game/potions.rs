@@ -238,9 +238,27 @@ impl Game {
         }
     }
 
-    pub(super) fn sync_cloud(&self, slot: Slot, viewers: bool) {
-        let cloud = self.entities.cloud(slot);
-        if viewers && !cloud.removed && (!cloud.waiting() || cloud.age == 1) {
+    pub(super) fn sync_cloud(&mut self, slot: Slot, viewers: bool) {
+        let cloud = self.entities.cloud_mut(slot);
+        if cloud.removed || cloud.waiting() && cloud.age != 1 {
+            return;
+        }
+        // A cloud reports its turn with its next change of size or wait state.
+        if cloud.age > 0 && std::mem::take(&mut cloud.turned) && viewers {
+            let entity_id = cloud.id;
+            let [yaw, pitch] = cloud.rotation;
+            let on_ground = cloud.on_ground;
+            self.broadcast_entity(
+                entity_id,
+                encode(&play::MoveEntityRot {
+                    entity_id,
+                    yaw,
+                    pitch,
+                    on_ground,
+                }),
+            );
+        }
+        if viewers {
             self.send_cloud_size(slot);
         }
     }
@@ -266,11 +284,11 @@ pub(super) fn pairing(cloud: &Cloud) -> [Bytes; 2] {
         uuid: uuid::Uuid::from_u128(cloud.uuid),
         kind: i32::from(EntityTypeId::from_name(cloud::NAME).unwrap().0),
         position: cloud.pos,
-        yaw: 0.0,
-        pitch: 0.0,
+        yaw: cloud.rotation[0],
+        pitch: cloud.rotation[1],
         head_yaw: 0.0,
         data: 0,
-        velocity: [0.0; 3],
+        velocity: cloud.saved.motion(),
     });
     let particle = if cloud.breath {
         EntityData::BreathParticle(1.)

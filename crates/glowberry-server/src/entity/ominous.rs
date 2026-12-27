@@ -44,6 +44,7 @@ impl OminousItem {
         super::Shown {
             pos: self.pos,
             yaw: self.rotation[0],
+            pitch: self.rotation[1],
             on_ground: self.on_ground,
         }
     }
