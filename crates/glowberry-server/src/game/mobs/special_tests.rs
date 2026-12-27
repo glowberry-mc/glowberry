@@ -343,6 +343,23 @@ fn player_kills_drop_membranes() {
 }
 
 #[test]
+fn an_invulnerable_mite_does_not_lure_endermen() {
+    let (_dir, mut game, _client) = plot();
+    game.players[0].game_mode = GameMode::Creative;
+    let mite = game
+        .summon("minecraft:endermite", [7., -60., 8.], Compound::new())
+        .unwrap();
+    game.entities.mob_mut(mite).flags.set_invulnerable();
+    let hunter = game
+        .summon("minecraft:enderman", [8., -60., 8.], Compound::new())
+        .unwrap();
+    for _ in 0..100 {
+        game.tick();
+        assert_eq!(game.entities.mob(hunter).goal_target, 0);
+    }
+}
+
+#[test]
 fn an_enderman_bites_a_visible_mite() {
     let (_dir, mut game, _client) = plot();
     game.players[0].game_mode = GameMode::Creative;
