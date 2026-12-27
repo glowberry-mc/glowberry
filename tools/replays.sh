@@ -363,6 +363,8 @@ add chunk-upgrade 'tools/chunk-probe/upgrade.sh $D' 'GLOWBERRY_UPGRADE_WORLD=$D'
 # World generation. The feature and structure probes' READMEs have more dumps to add by hand.
 add generated-ticks 'printf "level-seed=-7201781277196754223\ngenerate-structures=false\n" > "$D/server.properties"; echo eula=true > "$D/eula.txt"; tools/run-java.sh tools/worlddiff-probe/WorldDiffProbe.java "$D" -6 -6 6 6' \
     'GLOWBERRY_GENERATED_TICKS=$D' generated_tick_queues_match_vanilla
+add cave-vines 'printf "level-seed=42\ngenerate-structures=false\n" > "$D/server.properties"; echo eula=true > "$D/eula.txt"; PROBE_CAVE_VINES=1 tools/run-java.sh tools/worlddiff-probe/WorldDiffProbe.java "$D" -1 -1 1 1' \
+    'GLOWBERRY_VINE_TRACE=$D/vines.txt' marked_lava_exposes_a_cave_vine_tip
 add edge-growth 'for seed in 7 31337; do dir=$D/$seed; mkdir "$dir"; printf "level-seed=%s\ngenerate-structures=false\n" "$seed" > "$dir/server.properties"; echo eula=true > "$dir/eula.txt"; PROBE_EDGE_GROWTH=1 tools/run-java.sh tools/worlddiff-probe/WorldDiffProbe.java "$dir" -4 -4 4 4; done' \
     'GLOWBERRY_EDGE_GROWTH_TRACE=$D' edge_growth_matches_vanilla
 add worldgen 'for d in "" "nether all" "end all"; do tools/worldgen-harness/run.sh $D $d; done' 'GLOWBERRY_WORLDGEN_REF=$D' '-p glowberry-terrain'

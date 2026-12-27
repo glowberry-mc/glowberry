@@ -115,5 +115,26 @@ pub(in crate::block::vanilla) static VINE_BODY: Behaviour = Behaviour {
         level.set_block(pos, set(state, BERRIES, true), flags::SEND);
         Some(meal_used(level, pos))
     },
+    generation: Some(&Behaviour {
+        reshape: |level, change| {
+            use glowberry_terrain::random::{Legacy, Rng, hash::block_seed};
+
+            if change.direction != Direction::Down
+                || change.state.block() != block::CAVE_VINES_PLANT.block()
+                || change.neighbour.block() == block::CAVE_VINES.block()
+                || change.neighbour.block() == block::CAVE_VINES_PLANT.block()
+            {
+                return change.state;
+            }
+            // A marked fluid can take the tip. Vanilla rolls a fresh age
+            // even on the same seed. Keep the roll local to the exposed tip.
+            let BlockPos { x, y, z } = change.pos;
+            let seed = level.world().map_or(0, |world| world.seed());
+            let age = Legacy::new(seed ^ block_seed(x, y, z)).next_int_below(25);
+            let tip = set(block::CAVE_VINES, AGE, age as u8);
+            set(tip, BERRIES, change.state.get(BERRIES).unwrap())
+        },
+        ..Behaviour::DEFAULT
+    }),
     ..Behaviour::GROWING_COLUMN
 };
