@@ -284,6 +284,14 @@ impl Cycle {
     }
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Origin {
+    #[default]
+    Natural,
+    Spawner,
+    Egg,
+}
+
 impl Game {
     pub(super) fn spawn_from_id(
         &mut self,
@@ -291,28 +299,18 @@ impl Game {
         at: [f64; 3],
         yaw: f32,
     ) -> crate::entity::Slot {
-        self.spawn_grouped(ty, at, yaw, setup::Group::default())
+        self.spawn_single(ty, at, yaw, Origin::Natural)
     }
 
-    /// A mob from a block's spawner, set up as `spawn_from_id` does.
-    pub(super) fn spawn_from_spawner(
+    pub(super) fn spawn_single(
         &mut self,
         ty: RegisteredMob,
         at: [f64; 3],
         yaw: f32,
+        origin: Origin,
     ) -> crate::entity::Slot {
         let mut group = setup::Group::default();
-        group.from_spawner = true;
-        self.spawn_grouped(ty, at, yaw, group)
-    }
-
-    fn spawn_grouped(
-        &mut self,
-        ty: RegisteredMob,
-        at: [f64; 3],
-        yaw: f32,
-        mut group: setup::Group,
-    ) -> crate::entity::Slot {
+        group.origin = origin;
         let (at, yaw) = ty
             .hooks()
             .anchored

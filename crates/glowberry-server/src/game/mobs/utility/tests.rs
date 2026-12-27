@@ -471,7 +471,10 @@ fn egg_use_matches_vanilla() {
     let pos = BlockPos::new(8, 80, 8);
     let mut differences = Vec::new();
     let mut cases = 0;
-    for line in trace.lines().filter(|line| line.contains("_spawn_egg")) {
+    for line in trace
+        .lines()
+        .filter(|line| line.starts_with("NORMAL ") || line.starts_with("PEACEFUL "))
+    {
         let mut fields = line.split_whitespace();
         let difficulty = if fields.next() == Some("NORMAL") {
             Difficulty::Normal
@@ -534,6 +537,42 @@ fn egg_use_matches_vanilla() {
     }
     assert_eq!(cases, 89 * 8);
     assert!(differences.is_empty(), "{differences:#?}");
+    game.world.set_difficulty(Difficulty::Normal);
+    game.world.set_block(pos, blocks::STONE);
+    game.players[0].position = [8.5, 81., 6.];
+    let mut samples = 0;
+    for row in trace.lines().filter_map(|line| line.strip_prefix("group ")) {
+        let mut fields = row.split_whitespace();
+        let egg = probe_item(fields.next().unwrap());
+        let trials = fields.next().unwrap().parse::<usize>().unwrap();
+        let expected = fields.next().unwrap().parse::<usize>().unwrap();
+        let mut groups = 0;
+        for _ in 0..trials {
+            game.entities.remove_where(|_, _| true);
+            game.players[0]
+                .inventory
+                .set_slot(crate::inventory::HOTBAR.start, egg.clone());
+            game.use_egg(0, Hand::Main, pos, Some(Direction::Up));
+            let count = game
+                .entities
+                .mob_slots()
+                .filter(|&slot| game.entities.mob(slot).type_id.name() != "minecraft:chicken")
+                .count();
+            assert_ne!(count, 0, "{row}");
+            groups += usize::from(count > 1);
+        }
+        let p = (groups + expected) as f64 / (2 * trials) as f64;
+        let deviation = (2. * trials as f64 * p * (1. - p)).sqrt();
+        eprintln!("{row}: {groups} groups");
+        assert_eq!(groups == 0, expected == 0, "{row}");
+        assert_eq!(groups == trials, expected == trials, "{row}");
+        assert!(
+            groups.abs_diff(expected) as f64 <= 5. * deviation,
+            "{row}: {groups}"
+        );
+        samples += 1;
+    }
+    assert_eq!(samples, 5);
     let (_, feeding) = trace.split_once("feed ").unwrap();
     assert_eq!(wild_wolves(), format!("feed {feeding}"));
 }

@@ -648,7 +648,7 @@ impl Game {
             return Err(Attempt::Blocked);
         }
         let slot = if entity.len() == 1 {
-            self.spawn_from_spawner(ty, at, yaw)
+            self.spawn_single(ty, at, yaw, super::spawning::Origin::Spawner)
         } else {
             entity.insert("Rotation", vec![Tag::Float(yaw), Tag::Float(0.0)]);
             drop_strangers(&mut entity);
