@@ -798,7 +798,7 @@ impl Game {
         before: [f64; 3],
         damage: &mut Option<(Hazard, f32)>,
     ) {
-        self.mob_landing(slot, landing, damage);
+        self.mob_landing(slot, landing, before, damage);
         if landing.distance > 0. {
             let mob = self.entities.mob(slot);
             let reach = mob.dimensions()[0] * 0.5;
@@ -808,10 +808,11 @@ impl Game {
         }
     }
 
-    pub(super) fn mob_landing(
+    fn mob_landing(
         &mut self,
         slot: Slot,
         landing: Landing,
+        before: [f64; 3],
         damage: &mut Option<(Hazard, f32)>,
     ) {
         let mob = self.entities.mob(slot);
@@ -820,14 +821,13 @@ impl Game {
         }
         let (id, pos) = (mob.id, mob.pos);
         // Dust depends on the drop before immunity or the floor softens the blow.
-        if !mob.ty.hooks.lifeless && !self.players.is_empty() && landing.distance >= 1. {
+        if !mob.ty.hooks.lifeless && landing.distance >= 1. && !self.players.is_empty() {
             let excess = (landing.distance - mob.fall_care()[0]).floor();
-            if excess > 0. {
-                let [x, y, z] = pos;
+            if excess > 0. && self.block_particle_viewers(pos).next().is_some() {
                 let floor = self
                     .world
-                    .block(crate::entity::mob::block_at([x, y - 0.2, z]));
-                if floor != glowberry_data::block::AIR {
+                    .tread_floor(pos, before, mob.dimensions()[0] * 0.5);
+                if !floor.data().is_air() {
                     self.landing_dust(pos, floor, excess as f32);
                 }
             }

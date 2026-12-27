@@ -2469,6 +2469,8 @@ check that a louder mob can be heard without anybody within 16 blocks.
 In `impacts.txt`, a mob with a measured fall distance touches down on its
 first turn. Compare the floor state, particle count, recipients and sounds.
 Hay, slime, silent mobs and chickens separate the dust from the damage.
+In `fence-dust.txt` the pig comes to rest above the fence. The fence
+supplies the particles through ordinary air, cave air and void air.
 
 In `eggs.txt`, a player uses pig and cow eggs on stone. The player and the
 nearby listener hear the animal immediately. The observer 16.1 blocks away

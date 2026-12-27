@@ -589,12 +589,19 @@ impl Game {
         });
     }
 
+    pub(super) fn block_particle_viewers(
+        &self,
+        pos: [f64; 3],
+    ) -> impl Iterator<Item = &super::Player> {
+        self.players
+            .iter()
+            .filter(move |player| distance_squared(pos, player.position) < 32. * 32.)
+    }
+
     pub(super) fn send_block_particles(&self, burst: play::BlockParticles) {
-        let body = encode(&burst);
-        for player in &self.players {
-            if distance_squared(burst.position, player.position) < 1024.0 {
-                player.send_bytes(body.clone());
-            }
+        let mut body = None;
+        for player in self.block_particle_viewers(burst.position) {
+            player.send_bytes(body.get_or_insert_with(|| encode(&burst)).clone());
         }
     }
 

@@ -1,0 +1,6 @@
+# The fence supports the pig half a block above the floor.
+each air cave_air void_air
+case fence_%
+set 0 -1 0 oak_fence
+set 0 0 0 %
+cmd summon pig 0.5 100.5 0.5 {fall_distance:10d,Motion:[0d,-0.1d,0d]}
