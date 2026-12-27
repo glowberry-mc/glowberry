@@ -504,6 +504,47 @@ fn taking_off_armour_removes_a_replacement_with_the_same_id() {
 }
 
 #[test]
+fn taking_a_stands_item_updates_the_other_viewer() {
+    use glowberry_protocol::{
+        encode,
+        packets::{block::Hand, play::UpdateAttributes},
+    };
+
+    let mut replay = open(&[]);
+    for line in [
+        "tp Alice 0.5 -60 0.5",
+        "tp Bob 0.5 -60 2.5",
+        "summon armor_stand 1.5 -60 1.5 {Tags:[it],ShowArms:1b}",
+        r#"item replace entity @e[tag=it,limit=1] weapon.mainhand with stick[attribute_modifiers=[{id:"p:a",type:"max_health",amount:5,operation:"add_value",slot:"mainhand"}]]"#,
+    ] {
+        replay.run(line);
+    }
+    replay.wait(0.25);
+    for edit in ["remove p:a", "add p:a 3 add_value"] {
+        assert!(succeeds(
+            &mut replay,
+            &format!("attribute @e[tag=it,limit=1] max_health modifier {edit}")
+        ));
+    }
+    let stand = replay.tagged("it");
+    let entity_id = replay.game.entities.stand(stand).id;
+    replay.seen = Some(Vec::new());
+    assert!(replay.game.use_stand(0, entity_id, Hand::Main, [0.; 3]));
+    replay.receive();
+    let reset = encode(&UpdateAttributes {
+        entity_id,
+        attributes: &[(glowberry_data::attribute::MAX_HEALTH.into(), 20., &[])],
+    });
+    assert!(
+        replay
+            .seen
+            .unwrap()
+            .iter()
+            .any(|(name, packet)| name == "Bob" && *packet == reset)
+    );
+}
+
+#[test]
 fn a_falling_chicken_flaps_after_the_changed_gravity() {
     let mut replay = open(&[]);
     replay.frozen = true;
