@@ -530,6 +530,15 @@ fn impacts() -> Option<String> {
     Some(std::fs::read_to_string(path).unwrap())
 }
 
+fn shooter(kind: &str) -> (&'static str, Option<Blast>) {
+    match kind {
+        "small_fireball" => ("blaze", None),
+        "fireball" => ("ghast", Some(Blast::Fireball(1))),
+        "wither_skull" => ("wither", Some(Blast::Skull { blue: false })),
+        _ => panic!("{kind}"),
+    }
+}
+
 #[test]
 fn solid_impacts_match_vanilla() {
     use crate::game::dragon_fight::tests::{heard, stand};
@@ -545,19 +554,26 @@ fn solid_impacts_match_vanilla() {
     let mut checked = 0;
     for line in text.lines().filter(|line| line.starts_with("impact ")) {
         let row: Vec<_> = line.split_whitespace().collect();
-        let blast = match row[1] {
-            "small_fireball" => None,
-            "fireball" => Some(Blast::Fireball(1)),
-            "wither_skull" => Some(Blast::Skull { blue: false }),
-            _ => panic!("{line}"),
-        };
+        let (_, blast) = shooter(row[1]);
         let target = thing(&mut game, row[2], [0.5, 180., 0.5]);
         let target_id = game.entities.identity(target).0;
         let ball = game.launch_fireball((id, uuid), [0.5, 183., 0.5], [0., -1., 0.], blast);
         game.entities.fireball_mut(ball).velocity = [0., -4., 0.];
         let shot_id = game.entities.identity(ball).0;
         heard(&mut packets);
-        step(&mut game);
+        // Inspect both bodies at the end of the entity tick, before the sweep.
+        game.tick_entities();
+        let y = game.entities.fireball(ball).pos[1];
+        assert!(
+            (y - row[4].parse::<f64>().unwrap()).abs() < 1e-6,
+            "{line}: {y}"
+        );
+        let hurt = match target.pool() {
+            crate::entity::BOATS => game.entities.boat(target).hurt,
+            crate::entity::CARTS => game.entities.cart(target).hurt,
+            _ => 0.,
+        };
+        assert_eq!(hurt, row[6].parse::<f32>().unwrap(), "{line}");
         let gone = |id| {
             game.entities
                 .by_id(id)
@@ -568,6 +584,7 @@ fn solid_impacts_match_vanilla() {
         let events = heard(&mut packets);
         let blasts = events.iter().filter(|event| event.starts_with("blast "));
         assert_eq!(blasts.count().to_string(), row[7], "{line}");
+        game.sweep_entities();
         if let Some(slot) = game.entities.by_id(target_id) {
             discard(&mut game, &[slot]);
         }
