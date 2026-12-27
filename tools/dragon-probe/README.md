@@ -24,7 +24,8 @@ GLOWBERRY_FIGHT_TRACE=<directory>/fight cargo test -p glowberry-server --lib -- 
 `tools/replays.sh` has both, as `dragon-flight` and `dragon-fight`. Its separate
 `dragon-impacts` replay runs `impacts` and sets `GLOWBERRY_IMPACT_TRACE` to
 the resulting `impacts.txt`. The `dragon-ceiling` replay checks the exit at the
-build limit against `GLOWBERRY_CEILING_TRACE` from `ceiling.txt`.
+build limit against `GLOWBERRY_CEILING_TRACE` from `ceiling.txt`. The
+`dragon-mounted` replay reads `mounted.txt` through `GLOWBERRY_MOUNTED_TRACE`.
 
 ## What has to match
 
@@ -52,6 +53,10 @@ build limit against `GLOWBERRY_CEILING_TRACE` from `ceiling.txt`.
   removals and number of explosions. Only a skull sets off the crystal itself.
   An extra summoned dragon pays 500 XP. Starting at `DragonDeathTime` 204
   pays 140 on the next tick, including the regular share at 205.
+- **Mounted shots.** A fireball or skull passes through the shooter's vehicle
+  and fellow passengers until it flies clear. It can hit them on the way back.
+  Deflection preserves `LeftOwner`. A shot at another boat or cart strikes
+  the rider from above and the vehicle from below.
 - **Respawn.** One crystal goes at each of ten moments. Four worlds that vanilla
   saved partway through a respawn carry on to the tick, and so do its dragons in
   the air, on the perch and halfway through their death.

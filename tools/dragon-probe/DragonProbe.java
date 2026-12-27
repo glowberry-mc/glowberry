@@ -2182,6 +2182,70 @@ public final class DragonProbe {
         say("won " + fight());
     }
 
+    /** Mounted shooters, a passenger in the shot's path and a return after flying clear. */
+    static void mounted(String[] args) throws Exception {
+        boot("mounted", 42);
+        var player = join(0, GameType.CREATIVE, new Vec3(100.5, 49, 0.5));
+        arrive();
+        var centre = new Vec3(0.5, 180, 0.5);
+        spots[0] = centre.add(12, 0, 0);
+        step();
+        for (var hull : new String[]{"oak_boat", "minecart"}) {
+            for (var shot : new String[]{"small_fireball", "fireball", "wither_skull"}) {
+                var kind = switch (shot) { case "small_fireball" -> "blaze"; case "fireball" -> "ghast"; default -> "wither"; };
+                for (var test : new String[]{"own", "passenger", "other", "below", "deflected", "fresh", "side"}) {
+                    boolean deflect = test.equals("deflected") || test.equals("fresh") || test.equals("side");
+                    boolean other = test.equals("other") || test.equals("below");
+                    if (deflect && !shot.equals("fireball") || test.equals("passenger") && hull.equals("minecart")) continue;
+                    var vehicle = thing(hull, centre);
+                    var owner = thing(kind, centre.add(9, 0, 0));
+                    Entity shooter = deflect ? player : owner;
+                    if (!other) {
+                        if (!shooter.startRiding(vehicle, true, true)) throw new AssertionError(kind);
+                        shooter.setPos(centre.add(0, 0.4, 0));
+                    }
+                    Entity pig = null;
+                    if (other || test.equals("passenger")) {
+                        pig = thing("pig", centre.add(0, 0.6, 0));
+                        if (!pig.startRiding(vehicle, true, true)) throw new AssertionError("pig");
+                        pig.setPos(centre.add(0, 0.6, 0));
+                    }
+                    boolean below = test.equals("below");
+                    var ball = (net.minecraft.world.entity.projectile.Projectile) thing(shot, centre.add(0, below ? -2 : 2, 0));
+                    ball.setOwner(owner);
+                    if (deflect) {
+                        if (!test.equals("fresh")) {
+                            ball.setPos(centre.add(test.equals("side") ? 0.41 : 0, 6.5, 0));
+                            ball.setDeltaMovement(0, -4, 0);
+                            end.tickNonPassenger(ball);
+                        }
+                        if (ball.isRemoved()) throw new AssertionError("lost incoming shot");
+                        boolean clear = save(ball).getBooleanOr("LeftOwner", false);
+                        player.setXRot(90);
+                        player.attack(ball);
+                        if (ball.getOwner() != player) throw new AssertionError("deflection");
+                        say("deflect " + hull + " " + test + " " + clear + " " + save(ball).getBooleanOr("LeftOwner", false));
+                    }
+                    ball.setDeltaMovement(0, below ? 5 : -5, 0);
+                    end.tickNonPassenger(ball);
+                    say("mounted " + hull + " " + shot + " " + test + " " + ball.isRemoved() + " " + ball.getY());
+                    if (!ball.isRemoved()) {
+                        end.tickNonPassenger(ball);
+                        ball.setDeltaMovement(0, 12, 0);
+                        end.tickNonPassenger(ball);
+                        say("return " + hull + " " + shot + " " + test + " " + ball.isRemoved() + " " + ball.getY());
+                    }
+                    player.stopRiding();
+                    player.setPos(spots[0]);
+                    if (pig != null) pig.discard();
+                    owner.discard();
+                    vehicle.discard();
+                    ball.discard();
+                }
+            }
+        }
+    }
+
     /** impacts: one tick straight down at a solid object, then loose dragons dying beside the first fight. */
     static void impacts(String[] args) throws Exception {
         boot("impacts", 42);

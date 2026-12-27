@@ -292,8 +292,10 @@ impl Game {
         fireball.set_power(fireball::DEFAULT_POWER);
         fireball.owner = player.uuid.as_u128();
         fireball.owner_id = player.entity_id;
-        // Start outside the new owner's hit checks until the ball has left their reach.
-        fireball.left_owner = false;
+        // Redirecting a fireball changes its owner but preserves LeftOwner.
+        if fireball.thrown().is_some() {
+            fireball.left_owner = false;
+        }
         let motion = encode(&play::SetEntityMotion {
             entity_id: id,
             velocity: fireball.velocity,
@@ -421,12 +423,36 @@ impl Game {
         let hits_objects = matches!(fireball.payload, fireball::Payload::Ball { .. });
         // The longer it has flown, the further past a box it still hits.
         let age = u16::from(fireball.flight_ticks) + u16::from(spit);
+        let owner_id = fireball.owner_id;
+        let mount = if hits_objects && !left_owner && self.entities.links.any_riders() {
+            let vehicle = match self.entities.by_id(owner_id) {
+                Some(shooter) => self.entities.parent(shooter),
+                None => self.entities.links.vehicle(owner_id),
+            };
+            vehicle
+                .and_then(|id| self.entities.by_id(id))
+                .map(|slot| self.entities.root(slot))
+        } else {
+            None
+        };
         let margin = f64::from((f32::from(age.saturating_sub(2)) / 20.0).min(0.3));
         let turned_back = |victim| thrown.is_none_or(Thrown::bounces) && self.deflects(victim);
         let mut hit: Option<(Struck, f64, f64)> = None;
         let mut consider = |victim, uuid: u128, position: [f64; 3], bounds: Aabb| {
             if (!left_owner && uuid == owner) || !intersects(&area, &bounds) {
                 return;
+            }
+            if let Some(root) = mount {
+                let seat = match victim {
+                    Struck::Living(Living::Player(index), _) => {
+                        self.entities.by_id(self.players[index].controls.vehicle)
+                    }
+                    Struck::Living(Living::Mob(slot) | Living::Stand(slot), _)
+                    | Struck::Thing(slot) => Some(slot),
+                };
+                if seat.is_some_and(|slot| self.entities.root(slot) == root) {
+                    return;
+                }
             }
             let distance =
                 length_squared(std::array::from_fn(|axis| position[axis] - before[axis]));
@@ -638,7 +664,7 @@ impl Game {
                 fireball.removed || ticket.load_view() != Ticket::new(fireball).load_view();
         }
         if !fireball.removed && !fireball.left_owner {
-            self.update_left_owner(slot);
+            self.update_left_owner(slot, mount);
         }
         self.entities.refile(slot, before);
     }
@@ -1000,9 +1026,28 @@ impl Game {
         }
     }
 
-    /// Whether the shooter has moved out of reach of the fireball, after
-    /// which it can hit them like anyone else.
-    fn update_left_owner(&mut self, slot: Slot) {
+    /// A mounted shooter, their vehicle and its other passengers are
+    /// protected together until the shot has flown clear of all of them.
+    fn near_mount(&self, slot: Slot, area: &Aabb) -> bool {
+        self.entities
+            .bounds(slot)
+            .is_some_and(|bounds| intersects(area, &bounds))
+            || self
+                .entities
+                .links
+                .riders(self.entities.identity(slot).0)
+                .any(|id| {
+                    if let Some(child) = self.entities.by_id(id) {
+                        self.near_mount(child, area)
+                    } else {
+                        self.players
+                            .iter()
+                            .any(|p| p.entity_id == id && intersects(area, &p.hitbox()))
+                    }
+                })
+    }
+
+    fn update_left_owner(&mut self, slot: Slot, mount: Option<Slot>) {
         let fireball = self.entities.fireball(slot);
         let bounds = fireball.hitbox();
         let area = Aabb {
@@ -1013,6 +1058,10 @@ impl Game {
                 bounds.max[axis] + fireball.velocity[axis].max(0.0) + 1.0
             }),
         };
+        if let Some(root) = mount {
+            self.entities.fireball_mut(slot).left_owner = !self.near_mount(root, &area);
+            return;
+        }
         let owner = fireball.owner;
         let owner_area = self
             .entities

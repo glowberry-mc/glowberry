@@ -540,6 +540,114 @@ fn shooter(kind: &str) -> (&'static str, Option<Blast>) {
 }
 
 #[test]
+fn mounted_shots_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_MOUNTED_TRACE") else {
+        return;
+    };
+    let text = std::fs::read_to_string(path).unwrap();
+    let dir = test_world();
+    let mut game = empty_end(&dir);
+    game.players[0].game_mode = GameMode::Creative;
+    let player = game.players[0].entity_id;
+    let mut deflections = text.lines().filter(|line| line.starts_with("deflect "));
+    let mut rows = text
+        .lines()
+        .filter(|line| line.starts_with("mounted ") || line.starts_with("return "));
+    let mut checked = 0;
+    while let Some(line) = rows.next() {
+        let row: Vec<_> = line.split_whitespace().collect();
+        assert_eq!(row[0], "mounted");
+        let (kind, blast) = shooter(row[2]);
+        let case = row[3];
+        let below = case == "below";
+        let incoming = matches!(case, "deflected" | "side");
+        let deflect = incoming || case == "fresh";
+        game.players[0].position = [12.5, 180., 0.5];
+        let start = [
+            if case == "side" { 0.91 } else { 0.5 },
+            if incoming {
+                186.5
+            } else if below {
+                178.
+            } else {
+                182.
+            },
+            0.5,
+        ];
+        // Give the shot its turn before any riders move to their seats.
+        let ball = game.launch_fireball((0, 0), start, [0., -1., 0.], blast);
+        let owner = thing(&mut game, kind, [9.5, 180., 0.5]);
+        let (id, uuid, _) = game.entities.identity(owner);
+        let shot = game.entities.fireball_mut(ball);
+        (shot.owner_id, shot.owner) = (id, uuid);
+        if incoming {
+            shot.velocity = [0., -4., 0.];
+            game.tick_entities();
+        }
+        let centre = [0.5, 180., 0.5];
+        let vehicle = thing(&mut game, row[1], centre);
+        let seat = [0.5, 180.4, 0.5];
+        if deflect {
+            assert!(game.ride(player, game.entities.identity(vehicle).0));
+            game.players[0].position = seat;
+            game.players[0].pitch = 90.;
+            let id = game.entities.identity(ball).0;
+            game.players[0].tracking.insert(id);
+            let before = game.entities.fireball(ball).left_owner;
+            assert!(game.deflect_fireball(0, id));
+            let after = game.entities.fireball(ball);
+            assert_eq!(after.owner_id, player);
+            assert_eq!(
+                deflections.next().unwrap(),
+                format!("deflect {} {case} {before} {}", row[1], after.left_owner)
+            );
+        } else if matches!(case, "own" | "passenger") {
+            game.entities.link_rider(vehicle, owner);
+            game.entities.put(owner, seat);
+        }
+        if matches!(case, "other" | "below" | "passenger") {
+            let pig = thing(&mut game, "pig", [0.5, 180.6, 0.5]);
+            game.entities.link_rider(vehicle, pig);
+        }
+        let check = |game: &Game, line: &str| {
+            let row: Vec<_> = line.split_whitespace().collect();
+            let shot = game.entities.fireball(ball);
+            assert_eq!(shot.removed.to_string(), row[4], "{line}");
+            assert!(
+                (shot.pos[1] - row[5].parse::<f64>().unwrap()).abs() < 1e-6,
+                "{line}: {:?}",
+                shot.pos
+            );
+        };
+        game.entities.fireball_mut(ball).velocity = [0., if below { 5. } else { -5. }, 0.];
+        game.tick_entities();
+        check(&game, line);
+        if !game.entities.fireball(ball).removed {
+            game.tick_entities();
+            // The probe ticks only the projectile. Restore the recorded
+            // positions after the full ticks have moved the boat and riders.
+            game.entities.put(vehicle, centre);
+            if deflect {
+                game.players[0].position = seat;
+            } else {
+                game.entities.put(owner, seat);
+            }
+            game.entities.fireball_mut(ball).velocity = [0., 12., 0.];
+            game.tick_entities();
+            check(&game, rows.next().unwrap());
+        }
+        if deflect {
+            game.get_off(player);
+        }
+        let gone: Vec<_> = game.entities.all_slots().collect();
+        discard(&mut game, &gone);
+        checked += 1;
+    }
+    assert_eq!(checked, 27);
+    game.shutdown();
+}
+
+#[test]
 fn solid_impacts_match_vanilla() {
     use crate::game::dragon_fight::tests::{heard, stand};
 
