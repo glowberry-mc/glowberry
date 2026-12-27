@@ -192,6 +192,7 @@ point `GLOWBERRY_RIVER_TRACE` at the folder that holds them.
 | `floats`, `shallows` | How high each mob settles in still, flowing and shallow water and lava |
 | `breath` | The air and health of every mob held under water for 440 ticks |
 
+A missing cost means the usual one, including both fire costs for shulkers.
 Costs, cells, routes and breath repeat exactly and have to match exactly, apart
 from the route in `KNOWN` and the mobs in `RESTLESS`. A warden and a silverfish
 can leave before a run ends. The replay names those and fails for any other.

@@ -121,8 +121,7 @@ pub struct Swimmer {
     pub stroke: f64,
     /// How hard water pushes it up.
     pub lift: f64,
-    /// Looks straight ahead, so its nose only ever tips as far as it can in a
-    /// tick.
+    /// The goal sets its gaze independently of the swimming stroke.
     pub level: bool,
     pub breath: Breath,
     /// Turns on whoever hits it.
@@ -131,6 +130,8 @@ pub struct Swimmer {
     pub adult: Option<(&'static str, i32, &'static str)>,
     /// Swimming routes can end on the bank.
     pub ashore: bool,
+    /// Can step onto the bank while its feet are still under water.
+    pub steps_ashore: bool,
     pub steer: Option<SwimSteer>,
     pub drift: Option<SwimDrift>,
 }
@@ -165,6 +166,7 @@ pub const FISH: Swimmer = Swimmer {
     resents: None,
     adult: None,
     ashore: false,
+    steps_ashore: true,
     steer: None,
     drift: None,
 };
