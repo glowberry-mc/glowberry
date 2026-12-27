@@ -53,7 +53,6 @@ struct Reacting {
     leaves: Blocks,
     doors: Blocks,
     vegetation_support: Blocks,
-    falling: [BlockId; 8],
     /// What turns the water above it into a column of bubbles.
     bubbling: [BlockId; 2],
 }
@@ -67,17 +66,6 @@ fn reacting() -> &'static Reacting {
         leaves: Blocks::tag("minecraft:leaves"),
         doors: Blocks::tag("minecraft:doors"),
         vegetation_support: Blocks::tag("minecraft:supports_vegetation"),
-        falling: [
-            block::SAND,
-            block::RED_SAND,
-            block::GRAVEL,
-            block::SUSPICIOUS_SAND,
-            block::SUSPICIOUS_GRAVEL,
-            block::ANVIL,
-            block::CHIPPED_ANVIL,
-            block::DAMAGED_ANVIL,
-        ]
-        .map(BlockState::block),
         bubbling: [block::MAGMA_BLOCK, block::SOUL_SAND].map(BlockState::block),
     })
 }
@@ -243,7 +231,7 @@ pub fn updated(
         {
             world.schedule_block_tick(x, y, z, block);
         }
-    } else if reacting.falling.contains(&block) {
+    } else if glowberry_features::block::falling(block) {
         world.schedule_block_tick(x, y, z, block);
     } else if reacting.stairs.contains(state) {
         if sideways {

@@ -499,6 +499,13 @@ impl TreeFootprint {
                 level.schedule_fluid_tick(x, y, z, state.data().fluid.kind());
             }
             state
+        } else if crate::block::falling(block)
+            || (block == glowberry_data::block::DIRT_PATH.block()
+                && from == Direction::Up
+                && neighbour().data().is_solid())
+        {
+            level.schedule_block_tick(x, y, z, block);
+            state
         } else if block == WATER.block() || block == LAVA.block() {
             let fluid = state.data().fluid;
             if fluid.is_source() || neighbour().data().fluid.is_source() {

@@ -4,6 +4,23 @@
 use glowberry_data::{Aabb, BlockId, BlockState, TagKey, property, tags::block as tags};
 use serde_json::Value;
 
+/// Generated blocks that request a gravity check on a shape update.
+pub fn falling(id: BlockId) -> bool {
+    use glowberry_data::block;
+    [
+        block::SAND,
+        block::RED_SAND,
+        block::GRAVEL,
+        block::SUSPICIOUS_SAND,
+        block::SUSPICIOUS_GRAVEL,
+        block::ANVIL,
+        block::CHIPPED_ANVIL,
+        block::DAMAGED_ANVIL,
+    ]
+    .iter()
+    .any(|state| state.block() == id)
+}
+
 /// A block state as the data writes one: a bare id, or an object with
 /// `id` (or `Name`) and `properties`.
 pub fn state(json: &Value) -> BlockState {
