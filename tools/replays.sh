@@ -48,7 +48,7 @@ add sniffer-eggs 'tools/farm-probe/run.sh $D sniffer-eggs' 'GLOWBERRY_SNIFFER_EG
 add dried-ghasts 'tools/farm-probe/run.sh $D dried-ghasts' 'GLOWBERRY_DRIED_GHAST_TRACE=$D/dried-ghasts.txt' matches_vanilla_dried_ghast_trace
 add block-support 'tools/block-support-probe/run.sh $D' 'GLOWBERRY_BLOCK_SUPPORT_TRACE=$D/vanilla.txt' matches_vanilla_block_support_trace
 add blocks 'tools/block-probe/run.sh $D' 'GLOWBERRY_VANILLA_DUMP=$D GLOWBERRY_SPECIAL_BLOCKS=$D/encounters.txt' \
-    'families_match_vanilla wall_posts_match_vanilla tall_breaks_match_vanilla special_blocks_match_vanilla --include-ignored'
+    'mining_matches_vanilla only_empty_dry_hives_stack_with_plain_hives families_match_vanilla wall_posts_match_vanilla tall_breaks_match_vanilla special_blocks_match_vanilla --include-ignored'
 add fluids 'tools/fluid-probe/run.sh $D' 'GLOWBERRY_FLUID_TRACE=$D/vanilla.txt GLOWBERRY_BOTTLE_TRACE=$D/bottles.txt' 'matches_vanilla_fluid bottles_match_vanilla'
 add surface 'tools/run-java.sh tools/fluid-probe/SurfaceProbe.java $D' 'GLOWBERRY_SURFACE_TRACE=$D/surface.txt' matches_vanilla_surface_trace
 add streams 'tools/run-java.sh tools/fluid-probe/StreamProbe.java $D all' 'GLOWBERRY_STREAM_TRACE=$D/streams.txt' streams_match_vanilla

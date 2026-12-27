@@ -550,6 +550,7 @@ struct GeneratedTool {
     rules: Vec<GeneratedToolRule>,
     default_mining_speed: f32,
     damage_per_block: u16,
+    wear_except_fire: bool,
 }
 
 impl ToolTables {
@@ -572,6 +573,7 @@ impl ToolTables {
         rules: Vec<GeneratedToolRule>,
         default_mining_speed: f32,
         damage_per_block: u16,
+        wear_except_fire: bool,
     ) -> u8 {
         let index = u8::try_from(self.tools.len()).expect("too many tools for u8 index");
         assert_ne!(index, u8::MAX, "tool table collided with sentinel");
@@ -579,6 +581,7 @@ impl ToolTables {
             rules,
             default_mining_speed,
             damage_per_block,
+            wear_except_fire,
         });
         index
     }
@@ -610,8 +613,8 @@ impl ToolTables {
             }
             writeln!(
                 out,
-                "], default_mining_speed: {:?}, damage_per_block: {} }},",
-                tool.default_mining_speed, tool.damage_per_block,
+                "], default_mining_speed: {:?}, damage_per_block: {}, wear_except_fire: {} }},",
+                tool.default_mining_speed, tool.damage_per_block, tool.wear_except_fire,
             )
             .unwrap();
         }
@@ -725,7 +728,12 @@ fn item_defaults(
                 correct_for_drops,
             });
         }
-        tool = tools.push_tool(rules, default_mining_speed, damage_per_block);
+        tool = tools.push_tool(
+            rules,
+            default_mining_speed,
+            damage_per_block,
+            name == "minecraft:shears",
+        );
     }
     let (mut damage, mut speed) = (1.0, 4.0);
     let (mut points, mut toughness) = (0.0, 0.0);

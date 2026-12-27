@@ -5,7 +5,9 @@ runs a temporary headless game test server without opening a port.
 It changes the block above each wall connection pattern and records whether
 the wall keeps its post. It also breaks both halves of doors and tall plants
 in creative and survival, recording the lower half after the pre-break hook
-and both halves after the full break.
+and both halves after the full break. `mining.txt` checks which Silk Touch hive drops stack with a plain hive, shears wear on
+every default state and whether ores, sculk and spawners give experience
+with a plain pickaxe and with Silk Touch. Run the `blocks` replay to check it.
 
 ```sh
 tools/block-probe/run.sh /tmp/block-ref

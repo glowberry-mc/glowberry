@@ -21,6 +21,10 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.packs.repository.ServerPacksSource;
 import net.minecraft.util.Util;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -52,6 +56,9 @@ public final class BlockProbe {
                 }
                 try (var writer = new PrintWriter(Files.newBufferedWriter(out.resolve("encounters.txt")))) {
                     encounters(server, writer);
+                }
+                try (var writer = new PrintWriter(Files.newBufferedWriter(out.resolve("mining.txt")))) {
+                    mining(server, writer);
                 }
             }
         } finally {
@@ -110,6 +117,55 @@ public final class BlockProbe {
                 e -> e.getType() == net.minecraft.world.entity.EntityTypes.SILVERFISH);
             out.printf("mine %s %d%n", mode.getName(), fish.size());
             fish.forEach(e -> e.discard());
+        }
+    }
+
+    static void mining(GameTestServer server, PrintWriter out) {
+        var level = server.overworld();
+        var pos = level.getRespawnData().pos().atY(105);
+        var player = new ServerPlayer(server, level, new GameProfile(new UUID(0, 3), "Digger"), ClientInformation.createDefault());
+        player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND), player,
+            CommonListenerCookie.createInitial(player.getGameProfile(), false));
+        player.setGameMode(GameType.SURVIVAL);
+        var silk = new ItemStack(Items.DIAMOND_PICKAXE);
+        silk.enchant(level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT)
+            .getOrThrow(Enchantments.SILK_TOUCH), 1);
+        var area = new net.minecraft.world.phys.AABB(pos).inflate(3);
+        var source = server.createCommandSourceStack().withSuppressedOutput();
+        var axe = new ItemStack(Items.DIAMOND_AXE);
+        axe.enchant(level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT)
+            .getOrThrow(Enchantments.SILK_TOUCH), 1);
+        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, axe);
+        for (var hive : List.of(Blocks.BEEHIVE, Blocks.BEE_NEST)) {
+            var name = BuiltInRegistries.BLOCK.getKey(hive);
+            for (int honey : List.of(0, 5)) for (boolean occupied : List.of(false, true)) {
+                var bees = occupied ? "{bees:[{entity_data:{id:'minecraft:bee'},ticks_in_hive:1,min_ticks_in_hive:600}]}" : "";
+                server.getCommands().performPrefixedCommand(source, "setblock " + pos.getX() + " " + pos.getY() + " " + pos.getZ()
+                    + " " + name + "[honey_level=" + honey + "]" + bees);
+                if (!player.gameMode.destroyBlock(pos)) throw new IllegalStateException(name.toString());
+                var drop = level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, area).getFirst();
+                out.printf("hive %s %d %b %b%n", name, honey, occupied,
+                    ItemStack.isSameItemSameComponents(drop.getItem(), new ItemStack(hive)));
+                drop.discard();
+            }
+        }
+        for (var block : BuiltInRegistries.BLOCK) {
+            var state = block.defaultBlockState();
+            var shears = new ItemStack(Items.SHEARS);
+            shears.mineBlock(level, state, pos, player);
+            out.printf("wear %s %d%n", BuiltInRegistries.BLOCK.getKey(block), shears.getDamageValue());
+            var name = BuiltInRegistries.BLOCK.getKey(block).getPath();
+            if (!(name.endsWith("_ore") || name.startsWith("sculk") || block == Blocks.CALIBRATED_SCULK_SENSOR || block == Blocks.SPAWNER)) continue;
+            for (var tool : List.of(new ItemStack(Items.DIAMOND_PICKAXE), silk)) {
+                boolean drops = false;
+                for (int i = 0; i < 64 && !drops; i++) {
+                    state.spawnAfterBreak(level, pos, tool, true, player);
+                    var orbs = level.getEntitiesOfClass(ExperienceOrb.class, area);
+                    drops = !orbs.isEmpty();
+                    orbs.forEach(orb -> orb.discard());
+                }
+                out.printf("xp %s %b %b%n", BuiltInRegistries.BLOCK.getKey(block), tool == silk, drops);
+            }
         }
     }
 
