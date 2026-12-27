@@ -408,7 +408,6 @@ fn lost_crystals_match_vanilla() {
 fn a_death_ends_wherever_it_starts() {
     let dir = test_world();
     let mut game = empty_end(&dir);
-    game.battle_mut().record.killed_before = true;
     let died = |game: &mut Game, time: i32| {
         let data = Compound::new()
             .with("Health", 0f32)
@@ -430,10 +429,23 @@ fn a_death_ends_wherever_it_starts() {
         }
         panic!("{time} never ends");
     };
-    // The last fifth, and a share of the rest every five ticks before it.
-    assert_eq!(died(&mut game, 198), (2, 100 + 40));
-    assert_eq!(died(&mut game, 200), (1, 100));
-    assert_eq!(died(&mut game, 250), (1, 100));
+    // Vanilla still pays the fifth tick share at 205, even after the end.
+    if let Some(text) = impacts() {
+        let mut checked = 0;
+        for line in text.lines().filter_map(|line| line.strip_prefix("death ")) {
+            let mut numbers = line.split_whitespace().map(|n| n.parse::<i32>().unwrap());
+            let [start, ticks, xp] = std::array::from_fn(|_| numbers.next().unwrap());
+            assert_eq!(died(&mut game, start), (ticks, xp), "{line}");
+            checked += 1;
+        }
+        assert_eq!(checked, 5);
+    } else {
+        assert_eq!(died(&mut game, 198), (2, 140));
+        assert_eq!(died(&mut game, 200), (1, 100));
+        assert_eq!(died(&mut game, 204), (1, 140));
+        assert_eq!(died(&mut game, 250), (1, 100));
+    }
+
     assert_eq!(died(&mut game, i32::MAX - 1).0, 1);
     assert_eq!(died(&mut game, i32::MAX).0, 1);
     assert_eq!(died(&mut game, -5), (205, 500));

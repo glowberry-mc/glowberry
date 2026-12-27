@@ -167,12 +167,6 @@ impl Game {
         self.world.fight.as_ref().map_or(0, |fight| fight.crystals)
     }
 
-    /// Whether a dragon dying here would be the first.
-    pub(super) fn first_dragon(&self) -> bool {
-        let fight = self.world.fight.as_ref();
-        fight.is_some_and(|fight| !fight.record.killed_before)
-    }
-
     // The bar.
 
     fn gather_fighters(&mut self) {
