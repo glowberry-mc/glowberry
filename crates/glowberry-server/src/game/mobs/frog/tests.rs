@@ -382,7 +382,7 @@ fn a_frog_paddles_more_gently_on_a_swim_than_in_pursuit() {
     fill_pool(&mut game);
     let slot = fresh(&mut game, [8.5, 77.2, 8.5]);
     for _ in 0..100 {
-        run(&mut game, slot);
+        game.tick_entities();
         let mob = game.entities.mob(slot);
         if let Some(at) = mob.path_target()
             && game.world.block(at).data().fluid.is_water()
@@ -392,6 +392,13 @@ fn a_frog_paddles_more_gently_on_a_swim_than_in_pursuit() {
                 speed: 1.,
             };
             assert_eq!(game.frog_step(slot, Some(step)).unwrap().speed, 0.75);
+            for (x, pace) in [(21, 1.5), (22, 1.)] {
+                game.entities
+                    .mob_mut(slot)
+                    .retarget_path(BlockPos::new(x, 80, 8));
+                assert_eq!(game.frog_step(slot, Some(step)).unwrap().speed, pace);
+            }
+            game.entities.mob_mut(slot).retarget_path(at);
             begin(game.entities.mob_mut(slot), Act::Idle, 0);
             assert_eq!(game.frog_step(slot, Some(step)).unwrap().speed, 1.);
             return;

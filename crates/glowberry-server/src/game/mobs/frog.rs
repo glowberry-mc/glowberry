@@ -376,13 +376,14 @@ impl Game {
             if mob.travel_fluid(&self.world).is_none() {
                 wander::face(mob, &step);
             } else if act(mob) == Act::Stroll
-                && mob
-                    .path_target()
-                    .is_some_and(|at| self.world.block(at).data().fluid.is_water())
+                && let Some(at) = mob.path_target()
             {
-                // One water stroll covers the probe's slow paddles and full
-                // strokes. Use their mean thrust until heading for the bank.
-                step.speed *= 0.75;
+                if self.world.block(at).data().fluid.is_water() {
+                    step.speed *= 0.75;
+                } else if landing(&self.world, at) && spawning_water(&self.world, at).is_some() {
+                    // A swim to the edge of the bank is faster than a stroll across it.
+                    step.speed *= 1.5;
+                }
             }
             return Some(step);
         }
