@@ -127,7 +127,7 @@ const FISH: &str = "pufferfish_bucket salmon_bucket cod_bucket tropical_fish_buc
                     tropical_fish pufferfish cooked_cod cooked_salmon";
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 44] = [
+const GAPS: [(&str, &str, &str); 45] = [
     (
         "8.5 80 8.5 {Tame:1b,NoAI:0b} ; cmd ride Alice mount @e[type=camel",
         "",
@@ -137,6 +137,11 @@ const GAPS: [(&str, &str, &str); 44] = [
         "put bat 8.5 85 8.5",
         "",
         "a bat never brushes the floor, where vanilla's does once in a while",
+    ),
+    (
+        "ghast 8.5 85 8.5",
+        "",
+        "both ghasts brush the floor now and then, where vanilla keeps them clear of it",
     ),
     (
         "put dolphin 8.5 83 8.5",
