@@ -1372,15 +1372,7 @@ pub(super) mod tests {
             }
             checked += 1;
         }
-        // Older recordings predate the nine extra surfaces.
-        assert_eq!(
-            checked,
-            if trace.contains("ground leaf_roof ") {
-                25
-            } else {
-                16
-            }
-        );
+        assert_eq!(checked, 25);
     }
 
     #[test]

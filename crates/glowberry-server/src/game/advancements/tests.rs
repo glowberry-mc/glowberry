@@ -222,7 +222,6 @@ fn check_step(packets: &mut crate::net::OutboundReceiver, trace: &str, step: &st
     ];
     let mut chat = [0; 3];
     let mut feedback = rows().filter_map(|row| row.strip_prefix("feedback\t"));
-    let recorded_feedback = trace.contains("\tfeedback\t");
     let mut tabs = rows().filter_map(|row| row.strip_prefix("tab\t"));
     let mut book = Vec::new();
     while let Ok(bytes) = packets.try_recv() {
@@ -249,25 +248,23 @@ fn check_step(packets: &mut crate::net::OutboundReceiver, trace: &str, step: &st
                 }
             }
             clientbound::SYSTEM_CHAT => {
-                if recorded_feedback {
-                    let message = glowberry_nbt::read_network(
-                        r.bytes(r.remaining()).unwrap(),
-                        glowberry_nbt::Limits::network(),
-                    )
-                    .unwrap();
-                    if let Some(obj) = message.as_compound()
-                        && let Some(key) = obj.str("translate")
-                        && key.starts_with("commands.advancement.")
-                    {
-                        let count = obj
-                            .list("with")
-                            .and_then(|args| args.first())
-                            .and_then(|n| n.as_int())
-                            .map(|n| n.to_string())
-                            .unwrap_or_default();
-                        let row = format!("{key}\t{count}");
-                        assert_eq!(feedback.next(), Some(row.as_str()), "{step}: feedback");
-                    }
+                let message = glowberry_nbt::read_network(
+                    r.bytes(r.remaining()).unwrap(),
+                    glowberry_nbt::Limits::network(),
+                )
+                .unwrap();
+                if let Some(obj) = message.as_compound()
+                    && let Some(key) = obj.str("translate")
+                    && key.starts_with("commands.advancement.")
+                {
+                    let count = obj
+                        .list("with")
+                        .and_then(|args| args.first())
+                        .and_then(|n| n.as_int())
+                        .map(|n| n.to_string())
+                        .unwrap_or_default();
+                    let row = format!("{key}\t{count}");
+                    assert_eq!(feedback.next(), Some(row.as_str()), "{step}: feedback");
                 }
                 for (i, key) in keys.iter().enumerate() {
                     chat[i] += usize::from(bytes.windows(key.len()).any(|s| s == key.as_bytes()));

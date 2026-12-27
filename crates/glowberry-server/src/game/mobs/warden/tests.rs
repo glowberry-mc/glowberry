@@ -20,7 +20,7 @@ use crate::{
     effects::EffectId,
     entity::{mob::vanilla::warden::NAME, saved::StoredEntity},
     game::{
-        commands::{console, probe_item, probe_tag},
+        commands::{console, probe_tag},
         shriekers::Warnings,
         trials::tests::{Plot, Replay, clear_plot, due, open_replay, plots},
     },
@@ -333,38 +333,6 @@ impl Watch {
                     player.warnings = Warnings::default();
                 }
                 game.change_advancement(0, avoided(), None, false);
-            }
-            "cmd" if rest.starts_with("attribute ") => {}
-            // Stands in for `/item replace`.
-            "cmd" if rest.starts_with("item replace entity P0 armor.") => {
-                let slot = if f[4] == "armor.chest" { 6 } else { 7 };
-                let stack = probe_item(&f[6].replace("protection", "'minecraft:protection'"));
-                game.players[0].inventory.set_slot(slot, stack);
-            }
-            // There is no `/damage` yet.
-            "cmd" if rest.starts_with("damage @e[type=warden") => {
-                let id = if f[5] == "P0" {
-                    game.players[0].entity_id
-                } else {
-                    let pig = game
-                        .entities
-                        .mob_slots()
-                        .find(|&slot| game.entities.mob(slot).type_id.name() == "minecraft:pig");
-                    game.entities.mob(pig.unwrap()).id
-                };
-                let (_, _, feet) = game.creature(id).unwrap();
-                let warden = game
-                    .entities
-                    .mob_slots()
-                    .find(|&slot| game.entities.mob(slot).type_id.name() == NAME);
-                game.damage_mob(
-                    warden.unwrap(),
-                    n(2) as f32,
-                    "minecraft:mob_attack",
-                    Some((id, feet)),
-                    0,
-                    false,
-                );
             }
             "at" => {
                 // Vanilla's players only stand on anything once they walk.

@@ -2016,26 +2016,6 @@ fn live_passes_match_vanilla() {
                     game.world.set_block(BlockPos::new(x, -61, z), floor);
                 }
             }
-        } else if h.len() == 4 {
-            let floor: BlockState = h[1].parse().unwrap_or_else(|_| panic!("{}", h[1]));
-            let bottom: i32 = h[2].parse().unwrap();
-            let top: i32 = h[3].parse().unwrap();
-            for x in 16..128 {
-                for z in -48..64 {
-                    for y in -64..=-58 {
-                        game.world.set_block(BlockPos::new(x, y, z), block::AIR);
-                    }
-                    if bottom > -64 {
-                        game.world.set_block(BlockPos::new(x, bottom - 1, z), floor);
-                    }
-                    for y in bottom..=top {
-                        game.world.set_block(BlockPos::new(x, y, z), block::WATER);
-                    }
-                }
-            }
-            if trace.contains("lightcheck ") {
-                game.world.settle_test_light();
-            }
         } else if name == "minecraft:river" && h.len() == 1 {
             for x in 16..128 {
                 for z in -48..64 {
@@ -2155,11 +2135,10 @@ fn check_attributes(mob: &Mob, setup: &[&str], row: &str) {
     };
     let check = |key: &str, actual: f64| {
         let value = field(key).unwrap();
-        // Older recordings include the base after the effective value.
         let expected = if value == "-" {
             0.
         } else {
-            value.split('/').next().unwrap().parse::<f64>().unwrap()
+            value.parse::<f64>().unwrap()
         };
         assert!(
             (actual - expected).abs() <= 1e-7 * expected.abs().max(1.),
@@ -2176,25 +2155,21 @@ fn check_attributes(mob: &Mob, setup: &[&str], row: &str) {
     if field("minecraft:spawn_reinforcements") != Some("-") {
         check("health", f64::from(mob.health));
     }
-    if field("minecraft:follow_range").is_some() {
-        check("minecraft:follow_range", mob.follow_range());
-    }
-    if let Some(expected) = field("effects") {
-        let mut effects = mob
-            .effects
-            .iter()
-            .map(|effect| {
-                format!(
-                    "{}:{}:{}",
-                    effect.id.name().trim_start_matches("minecraft:"),
-                    effect.duration,
-                    effect.amplifier
-                )
-            })
-            .collect::<Vec<_>>();
-        effects.sort();
-        assert_eq!(effects.join(","), expected, "{row}");
-    }
+    check("minecraft:follow_range", mob.follow_range());
+    let mut effects = mob
+        .effects
+        .iter()
+        .map(|effect| {
+            format!(
+                "{}:{}:{}",
+                effect.id.name().trim_start_matches("minecraft:"),
+                effect.duration,
+                effect.amplifier
+            )
+        })
+        .collect::<Vec<_>>();
+    effects.sort();
+    assert_eq!(effects.join(","), field("effects").unwrap(), "{row}");
 }
 
 #[test]
@@ -2209,11 +2184,6 @@ fn live_setup_matches_vanilla() {
     let mut failures = 0;
     let mut cases = 0;
     let mut skipped = 0;
-    // Allow old equipment-only traces, but never drop a missing attribute row.
-    let has_attributes = trace.contains("attr-setup ");
-    if !has_attributes {
-        eprintln!("legacy setup trace without attributes");
-    }
     let mut recorded = std::collections::HashSet::new();
     let mut rows = trace.lines().peekable();
     game.world.set_day_time(18000);
@@ -2223,13 +2193,6 @@ fn live_setup_matches_vanilla() {
             game.world.set_day_time(time.parse().unwrap());
             game.world
                 .set_test_inhabited(ChunkPos { x: 4, z: 0 }, inhabited.parse().unwrap());
-            continue;
-        }
-        if let Some(region) = row.strip_prefix("inhabited ") {
-            game.world.set_test_inhabited(
-                ChunkPos { x: 4, z: 0 },
-                region.split_whitespace().next().unwrap().parse().unwrap(),
-            );
             continue;
         }
         if !row.starts_with("setup ") {
@@ -2243,12 +2206,11 @@ fn live_setup_matches_vanilla() {
             .collect::<Vec<_>>();
         assert_eq!(gear[0], "gear-setup");
         assert_eq!(gear[1..5], f[1..5]);
-        let doors = gear.get(6).map(|value| value.parse::<bool>().unwrap());
+        let doors = gear[6].parse::<bool>().unwrap();
         let gear = normalise_gear(gear[5]);
-        let attrs = has_attributes.then(|| {
-            rows.next_if(|line| line.starts_with("attr-setup "))
-                .expect("missing attribute row")
-        });
+        let attrs = rows
+            .next_if(|line| line.starts_with("attr-setup "))
+            .expect("missing attribute row");
         recorded.insert(f[2]);
         let Some(ty) = game
             .world
@@ -2288,13 +2250,11 @@ fn live_setup_matches_vanilla() {
         let actual = setup_gear(mob);
         let hand = mob.equipment("mainhand").item().name();
         let bonus = mob.follow_range() / mob.ty.follow_range - 1.;
-        if let Some(attrs) = attrs {
-            check_attributes(mob, &f, attrs);
-        }
+        check_attributes(mob, &f, attrs);
         if (bonus - f[10].parse::<f64>().unwrap()).abs() > 1e-10
             || pickup != (f[7] == "true")
             || gear != actual
-            || doors.is_some_and(|expected| expected != mob.flags.breaks_doors())
+            || doors != mob.flags.breaks_doors()
             || hand != f[8]
             || draw != f[9].parse::<i32>().unwrap()
             || left != (f[6] == "true")
@@ -2302,7 +2262,7 @@ fn live_setup_matches_vanilla() {
         {
             failures += 1;
             eprintln!(
-                "{row} got {draw} left {left} pickup {pickup} {hand} {bonus} gear {actual} want {gear} doors {} want {doors:?} baby {}",
+                "{row} got {draw} left {left} pickup {pickup} {hand} {bonus} gear {actual} want {gear} doors {} want {doors} baby {}",
                 mob.flags.breaks_doors(),
                 mob.age < 0
             );
