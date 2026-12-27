@@ -1468,7 +1468,16 @@ impl Path {
                 along > 0. && x * x + z * z < 4. && aside < 0.5 * dx.hypot(dz)
             })
         };
-        let advanced = reached || ahead || clear || starting || overran;
+        // Several edits in one tick can truncate a route before the queued
+        // search sees the new edge. Keep approaching the last safe centre
+        // until it is within a stride, without aiming across the gap.
+        let approaching = reached
+            && level
+            && usize::from(self.cursor) + 1 == self.nodes.len()
+            && mob.nav_state.pending_goal().is_some()
+            && manhattan(node, self.target) > 1
+            && (point[0] - mob.pos[0]).hypot(point[2] - mob.pos[2]) > mob.speed() * speed;
+        let advanced = (reached && !approaching) || ahead || clear || starting || overran;
         if advanced {
             self.cursor += 1;
             self.node_timeout = 0;

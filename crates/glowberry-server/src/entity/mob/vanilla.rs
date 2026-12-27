@@ -166,7 +166,17 @@ const SPRITE_RIDER: Riding = Riding {
     ..Riding::DEFAULT
 };
 
-static PIG: MobType = MobType {
+// The path probe removes all goals, including the one that paddles.
+#[cfg(test)]
+pub(super) static PATH_PIG: MobType = MobType {
+    hooks: MobHooks {
+        stroke: Some(|_, _| false),
+        ..PIG.hooks
+    },
+    ..PIG
+};
+
+const PIG: MobType = MobType {
     attributes: &[TEMPT_RANGE],
     riding: &Riding {
         height: |_| 0.86875,
