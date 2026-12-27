@@ -445,6 +445,26 @@ fn placed_blocks(
 }
 
 #[test]
+fn tree_growing_beside_pale_carpet_adds_a_low_side() {
+    let carpet = placed_blocks(
+        "bedrock,stone*124,dirt*3,grass_block / 1..1 0..0 : bedrock,stone*124,dirt*3,grass_block,pale_moss_carpet",
+        "minecraft:oak",
+        1,
+        [0, 65, 0],
+        "minecraft:pale_moss_carpet",
+    );
+    assert_eq!(
+        carpet,
+        [(
+            [1, 65, 0],
+            glowberry_data::block::PALE_MOSS_CARPET
+                .with_str("west", "low")
+                .unwrap()
+        )]
+    );
+}
+
+#[test]
 fn sculk_vein_spreads_around_a_corner_instead_of_onto_sculk() {
     for support in ["sculk", "sculk_catalyst", "deepslate"] {
         let plot =

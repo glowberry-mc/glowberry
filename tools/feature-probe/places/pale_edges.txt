@@ -1,0 +1,3 @@
+bedrock,stone*63 / 1..1 0..0 : bedrock,stone*63,oak_leaves*2 | 1..1 | 0 0 0 | minecraft:pale_garden | {"feature":{"type":"minecraft:simple_block","to_place":{"id":"minecraft:pale_moss_carpet"}},"placement":[]}
+bedrock,stone*124,dirt*3,grass_block / 1..1 0..0 : bedrock,stone*124,dirt*3,grass_block,pale_moss_carpet | 1..3 | 0 65 0 | minecraft:pale_garden | {"feature":"minecraft:oak","placement":[]}
+bedrock,stone*124,dirt*3,grass_block / 1..1 0..0 : bedrock,stone*124,dirt*3,grass_block,pale_moss_carpet / 0..0 0..0 : bedrock,stone*125,dirt*3,grass_block | 1..3 | 0 66 0 | minecraft:pale_garden | {"feature":"minecraft:oak","placement":[]}
