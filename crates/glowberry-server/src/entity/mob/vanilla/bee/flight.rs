@@ -32,16 +32,22 @@ impl Navigation for Air {
         true
     }
 
+    fn keep_route_distance(&self, mob: &Mob) -> bool {
+        mob.ty.hooks.flight == Some(FlightGoal::Pollinate)
+    }
+
     fn stop_on_contact(&self, mob: &Mob) -> bool {
         attacking(mob)
     }
 
     fn start(&self, view: &mut View<'_>, mob: &Mob) -> Option<BlockPos> {
-        let mut feet = mob.pos;
-        if attacking(mob) {
-            feet[1] += 0.5;
+        let origin = block_at(mob.pos);
+        if attacking(mob) && mob.pos[1] - f64::from(origin.y) >= 0.5 {
+            let above = relative(origin, Direction::Up);
+            if open(view, above) {
+                return Some(above);
+            }
         }
-        let origin = block_at(feet);
         view.loaded(origin).then_some(origin)
     }
 
@@ -55,10 +61,16 @@ impl Navigation for Air {
         // Prefer open air to skimming the floor. The last step onto a
         // flower can still descend to ground level.
         let clear = |at| {
-            open(view, at)
-                || attack
-                    && view.loaded(at)
-                    && tags::block::WOOL_CARPETS.contains(view.terrain.block(at).block().0)
+            if open(view, at) {
+                return true;
+            }
+            if !attack || !view.loaded(at) {
+                return false;
+            }
+            let id = view.terrain.block(at).block();
+            tags::block::WOOL_CARPETS.contains(id.0)
+                || id == block::MOSS_CARPET.block()
+                || id == block::PALE_MOSS_CARPET.block()
         };
         let mut add = |at| {
             if !clear(at) {

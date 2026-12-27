@@ -832,9 +832,10 @@ in the next 250 ticks.
 
 The `bee-routes` mode holds a hit worker until it starts attacking at each
 of five heights, two and six blocks east of the player. It records every
-cell and the first tick of motion on grass, white carpet and a bottom
-slab. The bee starts in the nearest vertical cell. Its route enters
-carpet but stops short of a slab. An attack aims for the player's own
+cell and the first tick of motion on grass, white carpet, both moss
+carpets and a bottom slab. The bee starts in the nearest vertical cell
+unless a ceiling blocks it. Its route enters carpet but stops short of
+a slab. An attack aims for the player's own
 cell even from two blocks away, where sending a bee to the player
 directly can end a block short. From rest
 six blocks away on grass the first push is 0.1764 blocks up and as far

@@ -160,6 +160,10 @@ pub trait Navigation: Sync {
     fn sees(&self, _: &dyn Terrain, _mob: &Mob, _node: BlockPos) -> bool {
         false
     }
+    /// Count only the chosen route towards the range, ignoring rejected detours.
+    fn keep_route_distance(&self, _mob: &Mob) -> bool {
+        false
+    }
     /// Stop on the first edge into the target, before another path can
     /// replace its approach.
     fn stop_on_contact(&self, _mob: &Mob) -> bool {
@@ -573,6 +577,7 @@ impl SearchScratch {
             .expect("search has a destination");
         let length = |from, to| mob.ty.navigation.length(from, to);
         let remaining = |pos| distance(pos, *preferred);
+        let keep_distance = mob.ty.navigation.keep_route_distance(mob);
         seen.clear();
         nodes.clear();
         open.clear();
@@ -617,10 +622,9 @@ impl SearchScratch {
                     if old.expanded {
                         continue;
                     }
-                    // A worker flying out through an opening keeps the distance
-                    // of its chosen path. A longer detour to the same cell
-                    // would use up its range before it could leave the room.
-                    if mob.ty.hooks.flight != Some(FlightGoal::Pollinate) {
+                    // Most mobs count the last way tried even when a
+                    // shorter path to this cell is kept.
+                    if !keep_distance {
                         old.distance = walked;
                     }
                 }

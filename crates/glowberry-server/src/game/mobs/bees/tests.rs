@@ -1350,6 +1350,40 @@ fn matches_vanilla_bee_farms() {
 }
 
 #[test]
+fn workers_leaving_a_high_nest_sometimes_fly_on_above_the_flowers() {
+    let (_dir, mut game) = plot();
+    for x in 0..16 {
+        for z in 0..16 {
+            game.world
+                .set_block(BlockPos::new(x, 79, z), blocks::GRASS_BLOCK);
+        }
+    }
+    let home = BlockPos::new(8, 85, 7);
+    game.world.set_block(
+        home,
+        blocks::BEE_NEST.with(FACING, Direction::South).unwrap(),
+    );
+    let mut high = 0;
+    for seed in 0..64 {
+        game.rng = Rng::seeded(seed);
+        stock(&mut game, home, false, &[601]);
+        game.tick_hive(home);
+        let slot = game.entities.mob_slots().next().unwrap();
+        let destination = (0..200)
+            .find_map(|_| {
+                tick(&mut game);
+                game.entities.mob(slot).path_target()
+            })
+            .expect("first flight");
+        high += usize::from(destination.y >= home.y);
+        game.discard_entities_for_trace();
+    }
+    // At this height 38 of 256 vanilla workers aimed at least as high
+    // as the nest. Most descend, but a flight can continue in open sky.
+    assert!((4..32).contains(&high), "{high} high flights");
+}
+
+#[test]
 fn a_worker_returns_through_a_single_opening_beyond_the_hive() {
     let (_dir, mut game) = plot();
     let home = BlockPos::new(3, 80, 5);
@@ -1803,6 +1837,8 @@ fn set_surface(game: &mut Game, surface: &str) {
     let (block, height) = match surface {
         "air" => (blocks::AIR, 80.),
         "white_carpet" => (blocks::WHITE_CARPET, 80.0625),
+        "moss_carpet" => (blocks::MOSS_CARPET, 80.0625),
+        "pale_moss_carpet" => (blocks::PALE_MOSS_CARPET, 80.0625),
         "stone_slab" => (blocks::STONE_SLAB, 80.5),
         _ => panic!("{surface}"),
     };
@@ -1821,6 +1857,22 @@ fn first_step(game: &mut Game, x: f64, y: f64) -> Slot {
     bee::set_attack(mob, bee::ATTACK_WAITING);
     tick(game);
     slot
+}
+
+#[test]
+fn an_attacking_bee_starts_below_a_low_ceiling() {
+    let (_dir, mut game, _packets, _) = sting_plot();
+    for x in 11..=16 {
+        for z in 7..=9 {
+            game.world.set_block(BlockPos::new(x, 81, z), blocks::STONE);
+        }
+    }
+    let slot = first_step(&mut game, 14.5, 80.5);
+    let (route, _) = game.entities.mob(slot).route().unwrap();
+    assert_eq!(
+        route,
+        [14, 13, 12, 11, 10, 9, 8].map(|x| BlockPos::new(x, 80, 8).packed())
+    );
 }
 
 #[test]
@@ -1895,18 +1947,16 @@ fn bee_routes_match_vanilla() {
             _ => panic!("{line}"),
         }
     }
-    assert_eq!(paths, 30);
-    assert_eq!(stings.len(), 3);
+    assert_eq!(paths, 50);
+    assert_eq!(stings.len(), 5);
     for (surface, [n, vanilla, observed]) in stings {
         assert_eq!(n, 40);
         eprintln!("{surface}: {observed} stings, vanilla {vanilla}");
-        if vanilla == n {
-            assert_eq!(observed, n, "{surface}");
+        if surface == "stone_slab" {
+            // The two new recordings gave 7/40, the earlier ones 6 and 7.
+            assert!(vanilla.abs_diff(observed) <= 3, "{surface}");
         } else {
-            assert!(
-                (1..n / 2).contains(&vanilla) && (1..n / 2).contains(&observed),
-                "{surface}"
-            );
+            assert_eq!([vanilla, observed], [n, n], "{surface}");
         }
     }
 }
