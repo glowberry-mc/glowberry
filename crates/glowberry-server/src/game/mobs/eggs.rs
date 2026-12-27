@@ -11,8 +11,8 @@ use glowberry_data::BlockState;
 const RANGE: [i32; 2] = [23, 3];
 /// Ticks between looks around.
 const SEARCH: u32 = 20;
-const STAMPS: u8 = 100;
 const FIRST_SOUND: u8 = 40;
+const BREAK: u8 = FIRST_SOUND + 61;
 
 fn is_eggs(state: BlockState) -> bool {
     state.block() == glowberry_data::block::TURTLE_EGG.block()
@@ -37,7 +37,8 @@ impl Game {
         let raid = self.entities.egg_raids.remove(&id);
         let mob = self.entities.mob(slot);
         let pos = mob.pos;
-        let searches = mob.ticks.wrapping_add(id as u32).is_multiple_of(SEARCH);
+        // The first search comes on the first goal update after a second.
+        let searches = mob.ticks >= SEARCH && mob.ticks % SEARCH < 2 && mob.goal_update();
         if mob.no_ai || mob.health <= 0. || busy || mob.panicking() || mob.vehicle != 0 {
             return None;
         }
@@ -60,15 +61,22 @@ impl Game {
                 close: 0.,
             }),
         };
-        if self.entities.mob(slot).on_ground && block_at(pos) == raid.pos {
+        if (mob.on_ground || raid.stamps >= FIRST_SOUND) && block_at(pos) == raid.pos {
             let rules = self.world.game_rules();
             if !rules.get_bool("minecraft:mob_griefing", true) {
                 return None;
             }
             target.pursuit = Some(Pursuit::Hold);
             raid.stamps += 1;
-            if raid.stamps >= STAMPS {
-                self.entities.mob_mut(slot).vel[1] = 0.3;
+            if raid.stamps > FIRST_SOUND {
+                // The first sound starts a run of alternating hops and stamps.
+                self.entities.mob_mut(slot).vel[1] = if raid.stamps.is_multiple_of(2) {
+                    -0.3
+                } else {
+                    0.3
+                };
+            }
+            if raid.stamps >= BREAK {
                 let mut level = blocks!(self);
                 block::crush_eggs(&mut level, raid.pos);
                 let effects = level.effects;
