@@ -27,7 +27,9 @@ pub(super) fn charge(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockStat
     let Some(charges @ 0..=3) = state.get(CHARGES) else {
         return false;
     };
-    level.set_block(pos, set(state, CHARGES, charges + 1), flags::DEFAULT);
+    let charged = set(state, CHARGES, charges + 1);
+    level.set_block(pos, charged, flags::DEFAULT);
+    level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, charged);
     level.play_sound(None, pos, "minecraft:block.respawn_anchor.charge", 1.0, 1.0);
     true
 }

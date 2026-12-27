@@ -68,7 +68,12 @@ pub(super) static CONTAINER: ContainerRules = ContainerRules {
         {
             return false;
         }
-        level.set_block(pos, set(state, LEVEL, 0), flags::DEFAULT);
+        let emptied = set(state, LEVEL, 0);
+        level.set_block(pos, emptied, flags::DEFAULT);
+        // Once for the bone meal and once more for the block, as in vanilla.
+        for _ in 0..2 {
+            level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, emptied);
+        }
         true
     }),
     ..ContainerRules::OPAQUE
@@ -101,7 +106,9 @@ fn layers(level: &mut BlockWorld<'_>, item: &ItemStack, n: u8) -> Option<u8> {
 fn add(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, layers: u8) {
     if layers > 0 {
         let n = (state.get(LEVEL).unwrap() + layers).min(FULL);
-        level.set_block(pos, set(state, LEVEL, n), flags::DEFAULT);
+        let fuller = set(state, LEVEL, n);
+        level.set_block(pos, fuller, flags::DEFAULT);
+        level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, fuller);
     }
     level.level_event(None, 1500, pos, i32::from(layers > 0));
 }

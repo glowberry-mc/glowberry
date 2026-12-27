@@ -24,8 +24,6 @@ const LAYERS: usize = 1;
 const FLAGS: usize = 2;
 const LEFT: u8 = 1;
 const UNLABELLED: u8 = 2;
-/// Whether it stood in water on its last turn. Not saved.
-const WET: u8 = 4;
 /// Set once it has been killed, which shows as a pose of its own and isn't saved.
 const DYING: usize = 3;
 
@@ -216,13 +214,6 @@ fn changed<'a>(mob: &'a Mob, values: &mut Metadata<'a>) {
     if mob.state[DYING] != 0 {
         values.push((play::ENTITY_POSE, EntityData::Pose(EntityPose::Dying)));
     }
-}
-
-/// Notes whether it is in water, and says whether it has just gone in.
-pub(crate) fn soak(mob: &mut Mob, wet: bool) -> bool {
-    let before = mob.state[FLAGS];
-    mob.state[FLAGS] = before & !WET | if wet { WET } else { 0 };
-    wet && before & WET == 0
 }
 
 /// The bed it was left asleep in.

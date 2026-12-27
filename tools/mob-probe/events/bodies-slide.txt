@@ -1,0 +1,100 @@
+affected
+each item{Item:{id:stone},Motion:[0.4,0.0,0.0]} experience_orb{Value:3,Motion:[0.4,0.0,0.0]} tnt{fuse:200,Motion:[0.4,0.0,0.0]} oak_boat{Motion:[0.4,0.0,0.0]} minecart{Motion:[0.4,0.0,0.0]} arrow{Motion:[0.6,0.0,0.0]} armor_stand{Motion:[0.4,0.0,0.0]} mannequin{Motion:[0.6,0.0,0.0]} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; put $ 5.5 80 8.5 ; tick 30
+each pig{Motion:[0.6,0.0,0.0]} zombie{Motion:[0.6,0.0,0.0]} spider{Motion:[0.6,0.0,0.0]} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; put $ 5.5 80 8.5 ; cmd attribute @e[type=!player,limit=1] movement_speed base set 0 ; tick 30
+each item{Item:{id:stone},Motion:[0.4,0.0,0.0]} experience_orb{Value:3,Motion:[0.4,0.0,0.0]} tnt{fuse:200,Motion:[0.4,0.0,0.0]} oak_boat{Motion:[0.4,0.0,0.0]} minecart{Motion:[0.4,0.0,0.0]} arrow{Motion:[0.8,0.0,0.0]} armor_stand{Motion:[0.6,0.0,0.0]} mannequin{Motion:[0.6,0.0,0.0]} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 5 80 5 12 81 12 water ; cmd fill 4 80 4 4 82 13 stone ; cmd fill 13 80 4 13 82 13 stone ; cmd fill 5 80 4 12 82 4 stone ; cmd fill 5 80 13 12 82 13 stone ; put $ 6.5 80.2 8.5 ; tick 30
+each pig{Motion:[0.8,0.0,0.0]} | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 5 80 5 12 81 12 water ; cmd fill 4 80 4 4 82 13 stone ; cmd fill 13 80 4 13 82 13 stone ; cmd fill 5 80 4 12 82 4 stone ; cmd fill 5 80 13 12 82 13 stone ; put $ 6.5 80.2 8.5 ; cmd attribute @e[type=!player,limit=1] movement_speed base set 0 ; tick 30
+# A step over each sort of floor.
+each white_carpet snow snow[layers=3] moss_carpet white_wool soul_sand honey_block slime_block farmland rail powder_snow sculk_sensor mud | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 5 80 8 11 80 8 $ ; put pig{Motion:[0.6,0.0,0.0]} 5.5 81.2 8.5 ; cmd attribute @e[type=!player,limit=1] movement_speed base set 0 ; tick 30
+# A ladder, scaffolding and a minecart on rails.
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 5 80 8 11 80 8 powered_rail[powered=true,shape=east_west]
+cmd summon minecart 6.5 80 8.5 {Motion:[0.4,0.0,0.0]}
+tick 30
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 5 80 8 11 80 8 rail[shape=east_west]
+cmd summon minecart 6.5 80 8.5 {Motion:[0.4,0.0,0.0],Passengers:[{id:pig}]}
+tick 30
+# A boat above a column of bubbles, whichever way it goes.
+each soul_sand magma_block | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 7 80 7 9 80 9 $ ; cmd fill 7 81 7 9 83 9 water ; tick 10 ; cmd summon oak_boat 8.5 84 8.5 ; tick 70
+
+# Things under their own power dive into water.
+each fireball{Motion:[0.0,-0.5,0.0]} small_fireball{Motion:[0.0,-0.5,0.0]} dragon_fireball{Motion:[0.0,-0.5,0.0]} wither_skull{Motion:[0.0,-0.5,0.0]} wind_charge{Motion:[0.0,-0.5,0.0]} breeze_wind_charge{Motion:[0.0,-0.5,0.0]} firework_rocket{LifeTime:200,Motion:[0.0,-0.5,0.0]} spectral_arrow{Motion:[0.0,-0.5,0.0]} experience_bottle{Motion:[0.0,-0.5,0.0]} lingering_potion{Item:{id:lingering_potion},Motion:[0.0,-0.5,0.0]} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 5 80 5 12 81 12 water ; cmd fill 4 80 4 4 82 13 stone ; cmd fill 13 80 4 13 82 13 stone ; cmd fill 5 80 4 12 82 4 stone ; cmd fill 5 80 13 12 82 13 stone ; put $ 8.5 85 8.5 ; tick 30
+
+# Water poured over something at rest, taken away and poured again.
+# After three ticks in the water no item has floated up yet, whichever tick it was to move on.
+each item{Item:{id:stone}} experience_orb{Value:3} tnt{fuse:200} oak_boat minecart hopper_minecart arrow trident armor_stand mannequin | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 7 80 7 9 80 9 stone outline ; cmd setblock 8 80 8 air ; put $ 8.5 80 8.5 ; tick 10 ; cmd setblock 8 80 8 water ; tick 3 ; cmd setblock 8 80 8 air ; tick 4 ; cmd setblock 8 80 8 water ; tick 4
+
+# Wings in the air, on the ground, over water and without a will.
+each allay{NoAI:1b} bee{NoAI:1b} bat{NoAI:1b} parrot{NoAI:1b} phantom{NoAI:1b} chicken{NoAI:1b} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; put $ 8.5 84 8.5 ; tick 30
+each allay bee bat parrot | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; put $ 8.5 80 8.5 ; tick 60
+each allay bee bat parrot phantom | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 5 80 5 12 80 12 water ; cmd fill 4 80 4 4 81 13 stone ; cmd fill 13 80 4 13 81 13 stone ; cmd fill 5 80 4 12 81 4 stone ; cmd fill 5 80 13 12 81 13 stone ; put $ 8.5 81.2 8.5 ; tick 40
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 7 82 7 9 82 9 stone
+put bat{BatFlags:1b} 8.5 81.1 8.5
+tick 30
+
+# Strides and landings of carts along each sort of rail, over ice and down a
+# slope.
+each rail[shape=east_west] powered_rail[powered=true,shape=east_west] powered_rail[powered=false,shape=east_west] activator_rail[powered=false,shape=east_west] | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 5 80 8 12 80 8 $ ; cmd summon minecart 5.5 80 8.5 {Motion:[0.4,0.0,0.0]} ; tick 24
+each rail[shape=east_west] powered_rail[powered=true,shape=east_west] powered_rail[powered=false,shape=east_west] activator_rail[powered=false,shape=east_west] | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 5 80 8 12 80 8 $ ; cmd summon minecart 5.5 80 8.5 {Motion:[0.4,0.0,0.0],Passengers:[{id:pig}]} ; tick 24
+each rail[shape=east_west] powered_rail[powered=true,shape=east_west] powered_rail[powered=false,shape=east_west] activator_rail[powered=false,shape=east_west] | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 5 80 8 12 80 8 $ ; cmd summon chest_minecart 5.5 80 8.5 {Motion:[0.4,0.0,0.0]} ; tick 24
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 5 80 8 12 80 8 rail[shape=east_west]
+cmd summon minecart 5.5 80 8.5 {Motion:[0.4,0.0,0.0]}
+cmd ride Alice mount @e[type=minecart,limit=1]
+tick 24
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 5 80 8 12 80 8 rail[shape=east_west]
+cmd summon minecart 5.5 82 8.5 {Motion:[0.4,0.0,0.0]}
+tick 40
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 7 80 8 rail[shape=ascending_east]
+cmd fill 8 80 8 12 80 8 stone
+cmd fill 8 81 8 12 81 8 rail[shape=east_west]
+cmd summon minecart 7.5 80 8.5 {Motion:[0.4,0.0,0.0]}
+tick 24
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 2 80 8 4 83 8 stone
+cmd fill 5 80 8 5 82 8 stone
+cmd fill 6 80 8 6 81 8 stone
+cmd fill 7 80 8 7 80 8 stone
+cmd fill 3 84 8 4 84 8 rail[shape=east_west]
+cmd setblock 5 83 8 rail[shape=ascending_west]
+cmd setblock 6 82 8 rail[shape=ascending_west]
+cmd setblock 7 81 8 rail[shape=ascending_west]
+cmd setblock 8 80 8 rail[shape=ascending_west]
+cmd fill 9 80 8 13 80 8 rail[shape=east_west]
+cmd summon minecart 4.5 84 8.5 {Motion:[0.3,0.0,0.0]}
+tick 50
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 4 80 8 7 82 8 stone
+cmd fill 4 83 8 7 83 8 rail[shape=east_west]
+cmd summon minecart 4.5 83 8.5 {Motion:[0.4,0.0,0.0]}
+tick 40
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 4 80 7 14 80 9 water
+cmd fill 3 80 6 15 80 10 stone outline
+cmd fill 4 80 7 14 80 9 water
+cmd fill 4 80 8 14 80 8 rail[shape=east_west,waterlogged=true]
+cmd summon minecart 5.5 80 8.5 {Motion:[0.4,0.0,0.0]}
+tick 40
+each item{Item:{id:stone},Motion:[0.6,0.0,0.0]} experience_orb{Value:3,Motion:[0.6,0.0,0.0]} tnt{fuse:200,Motion:[0.6,0.0,0.0]} oak_boat{Motion:[0.6,0.0,0.0]} armor_stand{Motion:[0.6,0.0,0.0]} minecart{Motion:[4.0,0.0,0.0]} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 3 80 7 14 80 9 blue_ice ; put $ 5.5 81 8.5 ; tick 30
+each oak_boat{Motion:[0.8,0.0,0.0]} item{Item:{id:stone},Motion:[0.9,0.0,0.0]} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 4 80 7 14 80 9 water ; cmd fill 3 80 6 15 80 10 stone outline ; cmd fill 4 80 7 14 80 9 water ; put $ 5.5 80.6 8.5 ; tick 40

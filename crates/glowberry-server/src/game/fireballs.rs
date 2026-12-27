@@ -387,6 +387,10 @@ impl Game {
         let fireball = self.entities.fireball_mut(slot);
         // Spit travels one full step before gravity and drag affect the next.
         let spit = fireball.thrown() == Some(Thrown::Spit);
+        // Nothing splashes on its first turn. Spit and bullets only look before
+        // they move, everything else once it has.
+        let first = fireball.flight_ticks == 0;
+        let splashed = fireball.looks_ahead() && fireball.soaked.enters(wet) && !first;
         // Rockets feel the current before they climb, everything else once it has moved.
         let rocket = matches!(fireball.thrown(), Some(Thrown::Rocket { .. }));
         if rocket {
@@ -401,6 +405,10 @@ impl Game {
             let back = fireball.velocity.map(|axis| -axis);
             projectile::turn_towards(&mut fireball.rotation, back);
         }
+        if splashed {
+            self.body_splashes(slot);
+        }
+        let fireball = self.entities.fireball(slot);
         let end: [f64; 3] = std::array::from_fn(|axis| before[axis] + fireball.velocity[axis]);
 
         let ray = Ray::between(before, end);
@@ -552,8 +560,8 @@ impl Game {
             let movement = crate::entity::physics::collide(&self.world, &bounds, fireball.velocity);
             fireball.pos = std::array::from_fn(|i| before[i] + movement.delta[i]);
             let hit_rocket = hit.is_some() || (block.is_some() && fireball.stars() != 0);
-            if let Some((pos, _, _)) = block {
-                self.hit_target_block(pos, stop, 8, false, projectile);
+            if let Some((pos, face, _)) = block {
+                self.hit_target_block((pos, face), stop, 8, false, projectile);
             }
             self.tick_rocket(slot, hit_rocket);
             if let Some((_, time, _)) = hit {
@@ -567,9 +575,11 @@ impl Game {
             } else {
                 path.point(time)
             };
+            self.ball_arrives(slot, first, before);
             self.strike_with(slot, target, before);
         } else if let Some((Struck::Living(victim, part), time, _)) = hit {
             fireball.pos = if guided { end } else { path.point(time) };
+            self.ball_arrives(slot, first, before);
             if let Some(kind) = thrown {
                 if !matches!(kind, Thrown::Bottle | Thrown::Splash | Thrown::Lingering) {
                     self.thrown_hit(slot, victim, part, kind);
@@ -580,16 +590,18 @@ impl Game {
             }
         } else if border.is_some() {
             fireball.pos = stop;
+            self.ball_arrives(slot, first, before);
             if let Some(kind) = thrown {
                 self.break_throwable(slot, kind, Impact::Air, before);
             } else if large {
                 let cause = self.fireball_shooter(owner).map(|(id, _)| id);
                 self.explode_fireball(slot, cause);
             } else {
-                fireball.removed = true;
+                self.entities.fireball_mut(slot).removed = true;
             }
         } else if let Some((pos, face, _)) = block {
             fireball.pos = stop;
+            self.ball_arrives(slot, first, before);
             if let Some(kind) = thrown {
                 // Struck block reacts first (targets, chorus flowers, pots),
                 // then the projectile bursts or splashes. Only wind charges
@@ -599,7 +611,7 @@ impl Game {
                 let mut deferred_drops = Vec::new();
                 let score = if kind.is_wind() {
                     self.hit_target_block_deferring_drops(
-                        pos,
+                        (pos, face),
                         stop,
                         8,
                         false,
@@ -607,7 +619,7 @@ impl Game {
                         &mut deferred_drops,
                     )
                 } else {
-                    self.hit_target_block(pos, stop, 8, false, projectile)
+                    self.hit_target_block((pos, face), stop, 8, false, projectile)
                 };
                 if let Some(score) = score {
                     self.target_criteria(slot, stop, score);
@@ -617,7 +629,8 @@ impl Game {
                     self.apply_effects(deferred_drops);
                 }
             } else {
-                if let Some(score) = self.hit_target_block(pos, stop, 8, false, projectile) {
+                if let Some(score) = self.hit_target_block((pos, face), stop, 8, false, projectile)
+                {
                     self.target_criteria(slot, stop, score);
                 }
                 let event = glowberry_data::game_event::PROJECTILE_LAND;
@@ -666,6 +679,10 @@ impl Game {
             }
         }
         let fireball = self.entities.fireball(slot);
+        if !fireball.removed && !spit {
+            self.ball_arrives(slot, first, before);
+        }
+        let fireball = self.entities.fireball(slot);
         if let Some(ticket) = ticket {
             self.views_changed |=
                 fireball.removed || ticket.load_view() != Ticket::new(fireball).load_view();
@@ -674,6 +691,23 @@ impl Game {
             self.update_left_owner(slot, mount);
         }
         self.entities.refile(slot, before);
+    }
+
+    /// Splashes in and presses what is where it has got to, which comes before
+    /// whatever it hits there. Spit passes plates by.
+    fn ball_arrives(&mut self, slot: Slot, first: bool, before: [f64; 3]) {
+        if self.entities.fireball(slot).thrown() == Some(Thrown::Spit) {
+            return;
+        }
+        self.press_in_flight(slot, before);
+        let fireball = self.entities.fireball_mut(slot);
+        if fireball.looks_ahead() {
+            return;
+        }
+        let wet = projectile::touches_water(&self.world, fireball.body());
+        if fireball.soaked.enters(wet) && !first {
+            self.body_splashes(slot);
+        }
     }
 
     /// A solid object stops the shot. Spit carries on through fixtures.

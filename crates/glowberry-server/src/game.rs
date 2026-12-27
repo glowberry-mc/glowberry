@@ -2356,6 +2356,7 @@ impl Game {
                     return;
                 }
                 let Player { inventory, out, .. } = player;
+                let before = inventory.worn();
                 if !inventory.set_creative(set.slot, set.item, &mut Player::sink(out)) {
                     debug!(slot = set.slot, "ignored creative slot");
                     return;
@@ -2363,6 +2364,7 @@ impl Game {
                 if dropping {
                     player.creative_drop_spam += SPAM_COST;
                 }
+                self.wardrobe_events(index, before);
                 self.throw_from_inventory(index);
             }
             play::Serverbound::SetCommandMinecart {
@@ -2445,6 +2447,7 @@ impl Game {
                 let mut changed_mount = None;
                 let player = &mut self.players[index];
                 let valid = player.menu_valid(&self.world);
+                let before = player.inventory.worn();
                 let (result, workstation_use) = if let Some(container) =
                     player.open_container.as_mut()
                     && click.container_id == container.id()
@@ -2466,6 +2469,7 @@ impl Game {
                     if eligible {
                         let result = if let Some(slot) = vehicle.filter(|s| s.is_mob()) {
                             let mob = self.entities.mob_mut(slot);
+                            let before = ["saddle", "body"].map(|name| mob.equipment(name));
                             let mut menu = MountMenu::read(mob);
                             let result = container.click(
                                 &mut player.inventory,
@@ -2474,7 +2478,7 @@ impl Game {
                                 &mut Player::sink(&player.out),
                             );
                             if menu.write(mob) {
-                                changed_mount = Some(slot);
+                                changed_mount = Some((slot, before));
                             }
                             result
                         } else if let Some(slot) = vehicle {
@@ -2516,7 +2520,9 @@ impl Game {
                         None,
                     )
                 };
-                if let Some(slot) = changed_mount {
+                self.wardrobe_events(index, before);
+                if let Some((slot, before)) = changed_mount {
+                    self.mount_menu_events(slot, before);
                     self.sync_mount_equipment(slot);
                 }
                 if let Some(sound) = result.sound {
@@ -3761,6 +3767,19 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
                 let range = 16.0 * f64::from(sound.volume.max(1.0));
                 (except, encode(&sound), sound.position, range)
             }
+            Effect::NamedNote { pos, name } => {
+                let at = [pos.x, pos.y, pos.z].map(|axis| f64::from(axis) + 0.5);
+                let body = encode(&play::Sound {
+                    id: &name,
+                    fixed_range: None,
+                    source: glowberry_protocol::packets::block::Sound::RECORDS,
+                    position: at,
+                    volume: 3.,
+                    pitch: 1.,
+                    seed: rng.next_u64() as i64,
+                });
+                (None, body, at, 48.)
+            }
             Effect::PotInsert(pos) => {
                 let at = [
                     f64::from(pos.x) + 0.5,
@@ -3833,6 +3852,7 @@ fn send_effects(players: &[Player], rng: &mut Rng, effects: impl IntoIterator<It
             | Effect::Hatch { .. }
             | Effect::UseRespawnBlock { .. }
             | Effect::AwardStat { .. }
+            | Effect::CausedEvent { .. }
             | Effect::EatCake { .. }
             | Effect::Shrieked(_)
             | Effect::ChangeHeldItem { .. } => {
@@ -3877,6 +3897,7 @@ pub(crate) mod tests {
     mod cubes;
     mod decor;
     mod displays;
+    mod events;
     mod fluids;
     mod footsteps;
     mod gamerules;

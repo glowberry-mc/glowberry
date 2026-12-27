@@ -345,6 +345,11 @@ const fn hooks(kind: Kind) -> MobHooks {
     MobHooks {
         comfort: Some(Comfort::Home(glowberry_data::block::GRASS_BLOCK)),
         alert: kind.camel(),
+        stung: if kind.camel() {
+            Some(crate::game::Game::camel_stung)
+        } else {
+            None
+        },
         route_range: match kind {
             Llama | Trader => 40.,
             _ => MobHooks::DEFAULT.route_range,

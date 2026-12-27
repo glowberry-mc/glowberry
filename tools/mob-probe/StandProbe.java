@@ -53,6 +53,7 @@ final class StandProbe {
     static final List<String> events = new ArrayList<>();
     static int now;
     static int sequence;
+    static boolean affected;
     /** The corners of the box whose blocks a plot follows, if it does. */
     static BlockPos[] watched;
     static final Map<String, String> blocks = new LinkedHashMap<>();
@@ -100,6 +101,7 @@ final class StandProbe {
 
     static void record(String line) throws Exception {
         out.println("> " + line);
+        if (affected) out.println("T " + now);
         step(line);
         settle();
     }
@@ -208,6 +210,12 @@ final class StandProbe {
                 tick();
             }
             case "cmd" -> command(line.substring(4));
+            // put pig{Age:-9} 8.5 80 8.5: a summon that fits in one word for "each"
+            case "put" -> {
+                int brace = words[1].indexOf('{');
+                var data = brace < 0 ? "" : " " + words[1].substring(brace);
+                command("summon " + (brace < 0 ? words[1] : words[1].substring(0, brace)) + " " + String.join(" ", words[2], words[3], words[4]) + data);
+            }
             // Separate the pair before their random turns and pushes can move the landings.
             case "drop" -> {
                 var goals = Mob.class.getDeclaredField("goalSelector");
@@ -320,6 +328,15 @@ final class StandProbe {
                 });
                 for (var entity : all.values()) entity.discard();
             }
+            // affected: events also name the block they are about, for the rest of the run
+            case "affected" -> affected = true;
+            // chance: which events come of the rest of the plot is certain, but not when, where or how often
+            case "chance" -> {}
+            // matrix uses: tries every one of something and writes down the events
+            case "matrix" -> {
+                affected = true;
+                EventProbe.matrix(world, clients.get("Alice").player, words[1]);
+            }
             case "join" -> join(words[1]);
             // view 20: how many chunks each player sees, for tracking ranges
             case "view" -> {
@@ -365,6 +382,7 @@ final class StandProbe {
                 if (words.length > 5) {
                     player.setYRot((float) number(words, 5));
                     player.setXRot((float) number(words, 6));
+                    if (affected) player.setYHeadRot(player.getYRot());
                 }
                 world.getChunkSource().move(player);
                 accept(player);
@@ -393,6 +411,17 @@ final class StandProbe {
                 new Vec3(number(words, 3), number(words, 4), number(words, 5)), player.isShiftKeyDown()));
             case "pick", "pickdata" -> player.connection.handlePickItemFromEntity(
                 new ServerboundPickItemFromEntityPacket(id(words[2]), words[1].equals("pickdata")));
+            // click 5 0 PICKUP: a click on a slot of the open menu, or their own
+            case "click" -> player.containerMenu.clicked(Integer.parseInt(words[2]), Integer.parseInt(words[3]),
+                net.minecraft.world.inventory.ContainerInput.valueOf(words[4]), player);
+            // menu: opens that of the newest entity
+            case "menu" -> {
+                var last = entities().getLast();
+                if (last instanceof net.minecraft.world.entity.HasCustomInventoryScreen mount) mount.openCustomInventoryScreen(player);
+            }
+            // leap 100: the jump key let go of on a mount, with the charge it had
+            case "leap" -> player.connection.handlePlayerCommand(new ServerboundPlayerCommandPacket(player,
+                ServerboundPlayerCommandPacket.Action.START_RIDING_JUMP, Integer.parseInt(words[2])));
             case "hit" -> player.connection.handleAttack(new ServerboundAttackPacket(id(words[2])));
             default -> throw new IllegalArgumentException(String.join(" ", words));
         }
@@ -438,6 +467,12 @@ final class StandProbe {
 
     /** One tick in the server's own order: the level, then each connection. */
     static void tick() throws Exception {
+        pass();
+        events();
+    }
+
+    /** A tick that keeps what it heard to itself. */
+    static void pass() throws Exception {
         now++;
         MinecraftClock.advance(world);
         for (var client : clients.values()) {
@@ -450,7 +485,6 @@ final class StandProbe {
             client.player.connection.tick();
             accept(client.player);
         }
-        events();
     }
 
     static void events() {
@@ -575,6 +609,8 @@ final class StandProbe {
     static void reset() throws Exception {
         watched = null;
         for (var client : clients.values()) {
+            // The dead neither ride nor eat, however well they are made after.
+            if (affected && client.player.isDeadOrDying()) throw new IllegalStateException("a player died in the last plot");
             client.player.stopRiding();
             client.player.setShiftKeyDown(false);
             client.player.setSprinting(false);
@@ -593,6 +629,8 @@ final class StandProbe {
         for (int i = 0; i < 2; i++) for (var entity : entities()) entity.discard();
         command("fill 0 78 0 15 90 15 air");
         command("fill 0 79 0 15 79 15 stone");
+        // What stood on the old floor may have dropped as an item.
+        if (affected) for (var entity : entities()) entity.discard();
         for (int i = 0; i < 2; i++) tick();
         names.clear();
         shown.clear();
@@ -626,6 +664,10 @@ final class StandProbe {
         @Override public boolean handleGameEvent(ServerLevel level, Holder<GameEvent> event, GameEvent.Context context, Vec3 pos) {
             if (BlockPos.containing(pos).getY() >> 4 != at.getY() >> 4) return false;
             var source = context.sourceEntity();
+            if (affected) {
+                events.add(EventProbe.row(source, context.affectedState(), event, pos));
+                return false;
+            }
             events.add(event.unwrapKey().orElseThrow().identifier().getPath() + " " + MobProbe.vector(pos) + " "
                 + (source == null ? "-" : source instanceof Player ? names.get(source.getId()) : MobProbeName.of(source)));
             return false;

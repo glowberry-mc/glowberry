@@ -330,6 +330,17 @@ impl Game {
             return;
         }
         self.entities.refile(slot, before);
+        if let Some(event) = path.stride {
+            let y = path.tread.unwrap_or(pos[1].floor());
+            self.hull_strides(slot, event, before, [pos[0], y, pos[2]]);
+        }
+        // A cart reports each landing twice.
+        for _ in 0..2 {
+            self.body_came_down(slot, before, self.entities.cart(slot).on_ground);
+        }
+        if path.splashed {
+            self.body_splashes(slot);
+        }
         let powered = path.activator == Some(true);
         if kind == Kind::Rideable && powered {
             self.eject_vehicle(id);

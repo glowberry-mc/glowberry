@@ -80,6 +80,9 @@ fn interact_item(
     } else {
         return false;
     };
+    if shear {
+        level.emit_game_event(pos, glowberry_data::game_event::SHEAR, state);
+    }
     harvest(level, pos, next, Some((actor.entity_id, hand)), shear);
     true
 }

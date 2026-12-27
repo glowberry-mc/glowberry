@@ -549,6 +549,7 @@ const SNOW_GOLEM: MobType = MobType {
         no_young: true,
         experience: Some(|_, _| 0),
         water_sensitive: true,
+        after_move: Some(crate::game::Game::snow_trail),
         read_field: Some(|mob, key, value| {
             if key != "Pumpkin" {
                 return false;

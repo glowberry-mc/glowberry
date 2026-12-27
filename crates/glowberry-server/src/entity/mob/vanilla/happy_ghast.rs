@@ -221,6 +221,7 @@ pub(super) static HAPPY_GHAST: MobType = MobType {
         ..MobSounds::SILENT
     },
     hooks: MobHooks {
+        alights: true,
         baby_dimensions: Some([0.95_f32 as f64, 0.95_f32 as f64, 0.46875]),
         voice_volume: 4.,
         young_voice: Some((1., 1.)),

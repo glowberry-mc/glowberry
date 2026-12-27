@@ -13,7 +13,9 @@ impl<W: Host> Behaviour<W> {
                 CopperGolemPose::Running => CopperGolemPose::Star,
                 CopperGolemPose::Star => CopperGolemPose::Standing,
             };
-            level.set_block(pos, set(state, COPPER_GOLEM_POSE, pose), flags::DEFAULT);
+            let next = set(state, COPPER_GOLEM_POSE, pose);
+            level.set_block(pos, next, flags::DEFAULT);
+            level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, next);
             true
         },
         comparator_output: |_, _, state, _| state.get(COPPER_GOLEM_POSE).unwrap() as u8 + 1,

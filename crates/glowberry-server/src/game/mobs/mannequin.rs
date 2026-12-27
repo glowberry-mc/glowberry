@@ -1,19 +1,13 @@
 //! What a mannequin does on its turn and when somebody dresses it.
 use super::*;
 use crate::entity::mob::block_at;
-use crate::{
-    entity::{current::Immersion, mob::vanilla::mannequin},
-    game::bows::hand_slot,
-    inventory::equipment,
-};
+use crate::{entity::mob::vanilla::mannequin, game::bows::hand_slot, inventory::equipment};
 use glowberry_data::game_event;
 use glowberry_protocol::packets::play::{EntityPose, SetEquipment};
 
-/// It has no will, so its goal only looks at what it is standing in.
+/// It has no will, so its goal only looks at whether its bed is still there.
 pub(crate) fn live(game: &mut Game, slot: Slot, target: Option<Target>) -> Option<Target> {
     let mob = game.entities.mob(slot);
-    let (pos, vel, silent) = (mob.pos, mob.vel, mob.flags.silent());
-    let wet = Immersion::still(&game.world, mob.bbox()).water().is_some();
     let asleep = mannequin::bed(mob).is_none_or(|[x, y, z]| {
         let bed = game.world.block(BlockPos::new(x, y, z)).block();
         tags::block::BEDS.contains(bed.0)
@@ -22,11 +16,6 @@ pub(crate) fn live(game: &mut Game, slot: Slot, target: Option<Target>) -> Optio
     let id = mob.id;
     if !asleep {
         mannequin::wake_up(mob);
-    }
-    if mannequin::soak(mob, wet) && mob.ticks > 0 {
-        game.splash(pos, vel, silent);
-    }
-    if !asleep {
         let values = &[
             (play::ENTITY_POSE, EntityData::Pose(EntityPose::Standing)),
             (
@@ -57,14 +46,10 @@ pub(crate) fn dress(game: &mut Game, index: usize, slot: Slot, hand: Hand) -> bo
         return false;
     }
     let stack = held.with_count(1);
-    let cause = player.cause();
     game.hang_gear(slot, name, network, stack, gear.sound);
     if game.players[index].game_mode != GameMode::Creative {
         game.players[index].inventory.consume(hand == Hand::Off, 1);
     }
-    let pos = game.entities.mob(slot).pos;
-    game.world
-        .caused_event(&game.rules, game_event::ENTITY_INTERACT, pos, false, cause);
     true
 }
 

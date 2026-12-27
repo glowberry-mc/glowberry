@@ -209,6 +209,12 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         let pos = mob.pos;
         match (mob.type_id.name(), held.item().name()) {
+            // Without Weakness it is refused and kept.
+            (zombie::INFECTED, "minecraft:golden_apple")
+                if mob.effects.level("minecraft:weakness") == 0 =>
+            {
+                return true;
+            }
             (zombie::INFECTED, "minecraft:golden_apple")
                 if mob.effects.level("minecraft:weakness") > 0 =>
             {
@@ -248,6 +254,8 @@ impl Game {
                 mob.state[0] = 0;
                 mob.sync.dirty = true;
                 self.entity_sound("minecraft:entity.snow_golem.shear", pos, 1., 1.);
+                let event = glowberry_data::game_event::SHEAR;
+                self.world.game_event(&self.rules, event, pos, false, None);
                 self.mob_drop(
                     pos,
                     ItemStack::new(
@@ -352,7 +360,8 @@ impl Game {
         self.apply_effects(effects);
     }
 
-    fn snow_trail(&mut self, slot: Slot) {
+    /// Where it has got to, a snow golem takes the heat and then lays snow.
+    pub(crate) fn snow_trail(&mut self, slot: Slot) {
         let [x, y, z] = self.entities.mob(slot).pos;
         let biome = self.world.biome([x, y, z].map(|a| a.floor() as i32));
         if self.world.dimension().settings().snow_golem_melts
@@ -388,9 +397,6 @@ impl Game {
             return None;
         }
         let snow = mob.type_id.name() == SNOW;
-        if snow {
-            self.snow_trail(slot);
-        }
         let mob = self.entities.mob_mut(slot);
         if mob.no_ai || mob.health <= 0. {
             return None;
@@ -672,7 +678,11 @@ impl Game {
             mob.state[0] -= 1;
             if mob.state[0] == 0 {
                 let stack = mob.equipment("mainhand");
-                self.mob_hand(slot, Hand::Main, ItemStack::EMPTY);
+                self.mob_event(slot, glowberry_data::game_event::DRINK, pos);
+                // It has the empty bottle or bucket for a moment.
+                for held in [crate::game::food::remainder(&stack), ItemStack::EMPTY] {
+                    self.mob_takes(slot, Hand::Main, held);
+                }
                 if stack.item().name() == "minecraft:milk_bucket" {
                     self.clear_effects(Living::Mob(slot), None);
                     self.entity_sound("minecraft:entity.wandering_trader.reappeared", pos, 1., 1.);
@@ -698,7 +708,8 @@ impl Game {
                     None,
                 )
             };
-            self.mob_hand(slot, Hand::Main, stack);
+            self.mob_takes(slot, Hand::Main, stack);
+            self.mob_event(slot, glowberry_data::game_event::ITEM_INTERACT_START, pos);
             let sound = if dark {
                 "minecraft:entity.wandering_trader.drink_potion"
             } else {
@@ -894,12 +905,19 @@ pub(super) mod tests {
             1,
             None,
         );
-        assert!(!game.village_interaction(0, infected, Hand::Main, &apple));
+        // Refused without Weakness, which still counts as a click.
+        assert!(game.village_interaction(0, infected, Hand::Main, &apple));
+        let curing = |game: &Game| {
+            let extra = game.entities.mob(infected).extra.as_ref();
+            extra.is_some_and(|extra| extra.int("ConversionTime").is_some_and(|t| t > 0))
+        };
+        assert!(!curing(&game));
         game.add_effect(
             Living::Mob(infected),
             Effect::new(EffectId::named("minecraft:weakness").unwrap(), 100, 0, true),
         );
         assert!(game.village_interaction(0, infected, Hand::Main, &apple));
+        assert!(curing(&game));
         let extra = Arc::make_mut(game.entities.mob_mut(infected).extra.as_mut().unwrap());
         assert!((3600..=6000).contains(&extra.int("ConversionTime").unwrap()));
         extra.insert("ConversionTime", 4);
@@ -1042,6 +1060,7 @@ pub(super) mod tests {
         for t in 1..=100 {
             let before = game.entities.len();
             game.defender_goal(s);
+            game.snow_trail(s);
             if game.entities.len() > before {
                 assert_eq!(game.entities.at(before).pool(), crate::entity::SNOWBALLS);
                 fire.push(t);
@@ -1205,7 +1224,7 @@ pub(super) mod tests {
                     let g = game
                         .summon(SNOW, [8.5, 85., 8.5], Compound::new().with("NoAI", true))
                         .unwrap();
-                    game.defender_goal(g);
+                    game.snow_trail(g);
                     assert_eq!(
                         game.world.block(head) == block::SNOW,
                         *covered == "true",
@@ -1217,7 +1236,7 @@ pub(super) mod tests {
                     let g = game
                         .summon(SNOW, [8.5, 120., 8.5], Compound::new().with("NoAI", true))
                         .unwrap();
-                    game.defender_goal(g);
+                    game.snow_trail(g);
                     assert_eq!(game.entities.mob(g).health, hp.parse::<f32>().unwrap());
                 }
                 _ => continue,

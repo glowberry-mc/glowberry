@@ -234,7 +234,12 @@ impl Game {
             Effort::Wait => {}
         }
         set(mob, LAYING, true);
-        if turtle::dig(mob) < DIG_TICKS {
+        let dug = turtle::dig(mob);
+        if dug < DIG_TICKS {
+            let pos = mob.pos;
+            if dug.is_multiple_of(5) {
+                self.mob_event(slot, glowberry_data::game_event::ENTITY_ACTION, pos);
+            }
             return None;
         }
         turtle::finish_laying(mob);

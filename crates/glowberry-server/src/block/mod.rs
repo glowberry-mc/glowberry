@@ -16,7 +16,7 @@ mod tests;
 mod vanilla;
 use crate::world::World;
 pub use engine::{
-    Blocks, Changes, DirectionExt, EntityView, HORIZONTAL, HeldItemChange, NEIGHBOUR_ORDER,
+    Blocks, Changes, DirectionExt, EntityView, Felt, HORIZONTAL, HeldItemChange, NEIGHBOUR_ORDER,
     Support, flags, horizontal_facing, level, night_active, redstone, relative, shape, table_cos,
     table_sin,
 };

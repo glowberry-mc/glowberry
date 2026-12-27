@@ -1,7 +1,7 @@
 //! Support and shape updates for blocks other than plants.
 
 use glowberry_data::{
-    block,
+    BlockState, block,
     property::{
         DISTANCE, Direction, MOISTURE, PERSISTENT, THICKNESS, Thickness, VERTICAL_DIRECTION,
         VerticalDirection, WATERLOGGED,
@@ -11,10 +11,17 @@ use glowberry_data::{
 use glowberry_protocol::packets::block::BlockPos;
 
 use super::{Behaviour, has, set};
-use crate::block::{Precipitation, flags, relative};
+use crate::block::{BlockWorld, Precipitation, ProjectileHit, ProjectileKind, flags, relative};
 use glowberry_block_updates::block::vanilla::attachments::{
     drop_spike, spike, spike_direction, spike_start, turn_to_dirt,
 };
+
+/// Only a trident breaks a spike.
+fn shatter(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, hit: ProjectileHit) {
+    if hit.kind == ProjectileKind::Trident && super::break_by_projectile(level, pos, state, hit) {
+        level.emit_machine_event(pos, glowberry_data::game_event::BLOCK_DESTROY);
+    }
+}
 
 pub(in crate::block::vanilla) static CAKE: Behaviour = Behaviour {
     family: glowberry_block_updates::block::vanilla::Family::Cake,
@@ -31,12 +38,13 @@ pub(in crate::block::vanilla) static POINTED_DRIPSTONE: Behaviour = Behaviour {
     random_tick: |level, pos, state, rng| {
         super::dripstone::tick(level, pos, state, rng.next_u64() as i64)
     },
-    projectile_hit: Some(|level, pos, state, hit| {
-        if hit.kind == crate::block::ProjectileKind::Trident {
-            super::break_by_projectile(level, pos, state, hit);
-        }
-    }),
+    projectile_hit: Some(shatter),
     ..Behaviour::POINTED_DRIPSTONE
+};
+pub(in crate::block::vanilla) static SPIKE: Behaviour = Behaviour {
+    family: glowberry_block_updates::block::vanilla::Family::Spike,
+    projectile_hit: Some(shatter),
+    ..Behaviour::SPIKE
 };
 pub(in crate::block::vanilla) static ICICLE: Behaviour = Behaviour {
     family: glowberry_block_updates::block::vanilla::Family::Icicle,
@@ -89,6 +97,7 @@ pub(in crate::block::vanilla) static ICICLE: Behaviour = Behaviour {
             }
         }
     },
+    projectile_hit: Some(shatter),
     ..Behaviour::ICICLE
 };
 pub(in crate::block::vanilla) static FARMLAND: Behaviour = Behaviour {

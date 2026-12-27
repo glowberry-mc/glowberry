@@ -369,6 +369,7 @@ impl Game {
             if sound == "minecraft:item.honeycomb.wax_on" {
                 level.level_event(None, 3003, pos, 0);
             }
+            level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, state);
             let effects = level.effects;
             self.apply_effects(effects);
             self.send_block_entity(pos);

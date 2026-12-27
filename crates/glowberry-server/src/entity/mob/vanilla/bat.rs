@@ -37,6 +37,7 @@ pub(super) static BAT: MobType = MobType {
         ..MobSounds::HUSHED
     },
     hooks: MobHooks {
+        alights: true,
         spares_eggs: true,
         summoned: Some(|mob, tag, _, literal| {
             if literal && !tag.contains("BatFlags") {
@@ -44,6 +45,9 @@ pub(super) static BAT: MobType = MobType {
             }
         }),
         flight: Some(FlightGoal::Roost),
+        wingbeat: Some(|mob, _| {
+            (!roosting(mob) && mob.ticks.is_multiple_of(10)).then_some(Tread::Flap(None))
+        }),
         pushable: false,
         pushes: false,
         voice_volume: 0.1,

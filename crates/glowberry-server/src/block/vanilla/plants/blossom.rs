@@ -68,6 +68,7 @@ pub(super) fn change(
     if potted {
         return;
     }
+    level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, next);
     for y in -2..=2 {
         for z in -3..=3 {
             for x in -3..=3 {

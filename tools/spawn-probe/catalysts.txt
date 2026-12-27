@@ -90,6 +90,19 @@ case two_chunks 30
 10 cmd summon blaze 4.5 160 8.5
 12 kill
 
+# Charged in the opposite order to the one they were placed in.
+case turns 40
+0 chart
+0 put sculk_catalyst
+0 cmd setblock -2 160 8 sculk_catalyst
+0 cmd setblock 17 160 8 sculk_catalyst
+2 cmd summon blaze 15.5 160 8.5
+4 kill
+6 cmd summon blaze 0.5 160 8.5
+8 kill
+10 cmd summon blaze 8.5 160 10.5
+12 kill
+
 case bloom_again 30
 0 at 0 8.5 162 12.5
 0 chart

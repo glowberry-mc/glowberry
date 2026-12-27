@@ -11,6 +11,7 @@ use super::{Game, GameMode, mobs::distance_squared, riding::controls};
 use crate::{
     block::LandingRule,
     entity::Slot,
+    entity::current::Immersion,
     entity::mob::{Footstep, Load, Mob, MobSound, Noise, Tread, Underfoot, block_at, stroke},
     entity::physics::{has_footholds, in_water},
     game::mobs::earshot,
@@ -399,6 +400,48 @@ impl Game {
     fn player_swim(&mut self, index: usize) {
         let volume = stroke(self.players[index].motion.velocity()) * 0.35;
         self.player_noise(index, "minecraft:entity.player.swim", volume);
+    }
+
+    /// Anything but a living body goes into water.
+    pub(super) fn body_splashes(&mut self, slot: Slot) {
+        if self.world.listening() {
+            let pos = self.entities.identity(slot).2;
+            self.world
+                .game_event(&self.rules, game_event::SPLASH, pos, false, None);
+        }
+    }
+
+    /// Anything but a living body comes to rest on the ground.
+    pub(super) fn body_lands(&mut self, slot: Slot, before: [f64; 3]) {
+        if self.world.listening()
+            && let Some(bounds) = self.entities.bounds(slot)
+        {
+            let pos = self.entities.identity(slot).2;
+            let half = (bounds.max[0] - bounds.min[0]) * 0.5;
+            self.world.foot_event(
+                &self.rules,
+                game_event::HIT_GROUND,
+                pos,
+                before,
+                half,
+                false,
+            );
+        }
+    }
+
+    /// The same, for one whose fall is over once it is on the ground. Water
+    /// takes the fall away first.
+    pub(super) fn body_came_down(&mut self, slot: Slot, before: [f64; 3], on_ground: bool) {
+        if on_ground
+            && self.entities.identity(slot).2[1] < before[1]
+            && self.world.listening()
+            && self
+                .entities
+                .bounds(slot)
+                .is_some_and(|bounds| !Immersion::touches_water(&self.world, bounds))
+        {
+            self.body_lands(slot, before);
+        }
     }
 
     fn player_splash(&mut self, index: usize) {

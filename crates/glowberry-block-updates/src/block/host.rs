@@ -35,6 +35,10 @@ pub trait BlockEntities {
     fn viewers(&self, _pos: BlockPos) -> u8 {
         0
     }
+    /// The sound a player's head at `pos` was given for the note block under it.
+    fn head_sound(&self, _pos: BlockPos) -> Option<&str> {
+        None
+    }
     /// What decides when the command block at `pos` runs. None without one, or
     /// in a host that runs no commands.
     fn command_switch(&self, _pos: BlockPos) -> Option<CommandSwitch> {
@@ -85,13 +89,14 @@ pub trait Host:
     type BlockRandom;
     /// Draw a fresh age in 0..25 for a new vine or kelp tip, including during shape reads.
     fn tip_age() -> u8;
-    /// Broadcast a block-centred game event to nearby listeners.
+    /// Broadcast a block-centred game event to nearby listeners. Whoever is
+    /// acting answers for one with a state. One without has nobody behind it.
     fn block_event_source(
         &mut self,
         _rules: &Self::Rules,
         _pos: BlockPos,
         _event: u16,
-        _state: BlockState,
+        _state: Option<BlockState>,
     ) {
     }
     /// Draw an integer in 0..n from the borrowed dimension stream. The bound is positive.

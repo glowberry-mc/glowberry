@@ -90,8 +90,8 @@ pub(in crate::block::vanilla) static FLOWER: Behaviour = Behaviour {
     family: glowberry_block_updates::block::vanilla::Family::ChorusFlower,
     random_tick: |level, pos, state, rng| grow(level, pos, state, rng.next_u64() as i64),
     projectile_hit: Some(|level, pos, state, hit| {
-        if hit.is_impact() {
-            crate::block::vanilla::break_by_projectile(level, pos, state, hit);
+        if hit.is_impact() && crate::block::vanilla::break_by_projectile(level, pos, state, hit) {
+            level.emit_game_event(pos, glowberry_data::game_event::BLOCK_DESTROY, state);
         }
     }),
     ..Behaviour::CHORUS_FLOWER

@@ -1,0 +1,287 @@
+# Blocks that change without a click.
+affected
+# Discs in and out of a jukebox by hand, by hopper and by breaking, and one that ends.
+plot
+Bob at 0.5 80 0.5
+cmd setblock 8 80 8 jukebox
+cmd item replace entity Alice hotbar.0 with music_disc_13
+Alice use 8 80 8 north 0.5 0.4 0
+tick 45
+Alice use 8 80 8 north 0.5 0.4 0
+tick 5
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 80 8 jukebox
+cmd setblock 8 81 8 hopper[facing=down]{Items:[{Slot:0b,id:"minecraft:music_disc_11"}]}
+tick 30
+cmd setblock 8 81 8 air
+cmd setblock 8 80 8 stone
+tick 3
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 80 8 jukebox{RecordItem:{id:"minecraft:music_disc_11",count:1}}
+tick 30
+cmd item replace block 8 80 8 container.0 with air
+tick 3
+cmd item replace block 8 80 8 container.0 with music_disc_13
+tick 25
+cmd item replace block 8 80 8 container.0 with music_disc_cat
+tick 25
+cmd setblock 8 79 8 hopper
+tick 12
+cmd setblock 8 80 8 air
+cmd setblock 8 80 8 jukebox[has_record=true]{RecordItem:{id:"minecraft:music_disc_11",count:1},ticks_since_song_started:1410L}
+tick 60
+plot
+Bob at 0.5 80 0.5
+cmd setblock 8 80 8 jukebox
+cmd item replace entity Alice hotbar.0 with music_disc_13
+Alice use 8 80 8 north 0.5 0.4 0
+tick 3
+cmd setblock 8 80 8 air destroy
+tick 3
+# Trampled, dried out and covered.
+each farmland farmland[moisture=7] dirt_path | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 7 80 7 9 80 9 $ ; cmd summon cow 8.5 84 8.5 {NoAI:0b,attributes:[{id:movement_speed,base:0}]} ; tick 20 ; cmd setblock 8 81 8 stone ; tick 5
+plot
+Bob at 0.5 80 0.5
+cmd fill 7 80 7 9 80 9 farmland
+Alice at 8.5 84 8.5
+cmd tp Alice 8.5 84 8.5
+tick 5
+# Turned, lit, put out and filled.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 80 8 campfire[lit=true]
+tick 2
+cmd summon splash_potion 8.5 82 8.5 {Item:{id:"minecraft:splash_potion",components:{"minecraft:potion_contents":{potion:"minecraft:water"}}}}
+tick 12
+each candle[lit=true,candles=2] white_candle[lit=true] campfire[lit=true] | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 80 8 $ ; tick 2 ; cmd setblock 7 80 8 water ; tick 12
+each candle campfire[lit=false] candle_cake | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 80 8 $ ; tick 2 ; cmd summon small_fireball 8.5 82 8.5 {Motion:[0.0,-0.5,0.0],acceleration_power:0.1d} ; tick 12
+each candle campfire[lit=false] candle_cake tnt | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 80 8 $ ; cmd setblock 8 80 9 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:flint_and_steel"}]} ; tick 2 ; cmd setblock 8 81 9 redstone_block ; tick 8
+each flint_and_steel fire_charge shears glass_bottle honeycomb wooden_axe bone_meal water_bucket bucket white_shulker_box brush glowstone potion | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 80 8 stone ; cmd setblock 8 80 9 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:$"}]} ; tick 2 ; cmd setblock 8 81 9 redstone_block ; tick 8
+each beehive[honey_level=5] carved_pumpkin | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 80 8 $ ; cmd setblock 8 80 9 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:shears"}]} ; tick 2 ; cmd setblock 8 81 9 redstone_block ; tick 8
+each beehive[honey_level=5] water_cauldron[level=3] | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 80 8 $ ; cmd setblock 8 80 9 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:glass_bottle"}]} ; tick 2 ; cmd setblock 8 81 9 redstone_block ; tick 8
+each copper_block waxed_copper_block oxidized_copper | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 80 8 $ ; cmd setblock 8 80 9 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:honeycomb"}]} ; tick 2 ; cmd setblock 8 81 9 redstone_block ; tick 8
+each respawn_anchor respawn_anchor[charges=4] | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 80 8 $ ; cmd setblock 8 80 9 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:glowstone"}]} ; tick 2 ; cmd setblock 8 81 9 redstone_block ; tick 8
+# Machines that shear, brush, bottle and compost.
+each sheep{NoAI:1b} mooshroom{NoAI:1b} snow_golem{NoAI:1b} bogged{NoAI:1b} copper_golem{NoAI:1b} pig{NoAI:1b,equipment:{saddle:{id:saddle}}} wolf{NoAI:1b,Owner:[I;0,0,0,1],equipment:{body:{id:wolf_armor}}} happy_ghast{NoAI:1b,equipment:{body:{id:white_harness}}} sulfur_cube{NoAI:1b,equipment:{body:{id:stone}}} | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; put $ 8.5 80 7.5 ; cmd setblock 8 80 8 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:shears"}]} ; tick 3 ; cmd setblock 8 81 8 redstone_block ; tick 8
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 2.5 80 2.5
+cmd summon armadillo 8.5 80 7.5 {NoAI:1b}
+cmd setblock 8 80 8 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:brush"}]}
+tick 3
+cmd setblock 8 81 8 redstone_block
+tick 8
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 80 8 composter[level=6]
+cmd setblock 8 81 8 hopper[facing=down]{Items:[{Slot:0b,id:"minecraft:cake",count:3}]}
+tick 60
+cmd setblock 8 79 8 hopper
+tick 40
+plot
+chance
+Bob at 0.5 80 0.5
+cmd setblock 8 80 8 campfire[lit=true]
+cmd item replace entity Alice hotbar.0 with beef
+Alice use 8 80 8 north 0.5 0.4 0
+cmd data merge block 8 80 8 {CookingTimes:[I;595,0,0,0]}
+tick 20
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 80 8 chiseled_bookshelf[facing=north]
+cmd setblock 8 81 8 hopper[facing=down]{Items:[{Slot:0b,id:"minecraft:book",count:2}]}
+tick 30
+cmd item replace block 8 80 8 container.3 with book
+tick 2
+cmd item replace block 8 80 8 container.3 with air
+tick 2
+# A bed of leaves underfoot and a bee on its way home.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 80 8 bee_nest[facing=north]{bees:[{entity_data:{id:"minecraft:bee",HasNectar:1b},min_ticks_in_hive:20,ticks_in_hive:15}]}
+tick 40
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 81 8 beehive[facing=north]
+cmd summon bee 8.5 81.2 7.5 {HasNectar:1b,hive_pos:[I;8,81,8]}
+tick 200
+# Weather and drips in a cauldron.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 80 8 cauldron
+cmd setblock 8 84 8 stone
+cmd setblock 8 85 8 water
+cmd setblock 8 83 8 pointed_dripstone[vertical_direction=down]
+cmd gamerule random_tick_speed 400
+tick 400
+cmd gamerule random_tick_speed 0
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 80 8 cauldron
+cmd setblock 8 84 8 stone
+cmd setblock 8 85 8 lava
+cmd setblock 8 83 8 pointed_dripstone[vertical_direction=down]
+cmd gamerule random_tick_speed 1000
+tick 400
+cmd gamerule random_tick_speed 0
+# Something hot in water and something burning in a cauldron.
+each water_cauldron[level=3] powder_snow_cauldron[level=3] lava_cauldron | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 80 8 $ ; cmd summon pig 8.5 81 8.5 {Fire:200s,attributes:[{id:movement_speed,base:0}]} ; tick 20
+# A leaf under a weight.
+each none | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 80 8 big_dripleaf ; cmd summon pig 8.5 82 8.5 {attributes:[{id:movement_speed,base:0}]} ; tick 160
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 80 8 big_dripleaf
+tick 2
+cmd summon arrow 8.5 83 8.5
+tick 130
+# A frost walker and a frame.
+plot
+chance
+Bob at 0.5 80 0.5
+cmd fill 6 80 6 10 80 10 water
+cmd item replace entity Alice armor.feet with iron_boots[enchantments={frost_walker:2}]
+Alice at 8.5 81 8.5
+tick 5
+Alice move 8.5 81 9.5
+tick 5
+plot
+chance
+Bob at 0.5 80 0.5
+cmd fill 6 80 9 10 82 9 stone
+cmd summon item_frame 8.5 81.5 8.97 {Facing:2b,Item:{id:"minecraft:stone"}}
+tick 2
+Alice tap last 0 0 0
+tick 2
+Alice hit last
+tick 2
+cmd summon arrow 8.5 81.5 7.5 {Motion:[0.0,0.0,1.0]}
+tick 10
+# A sign, a lectern and a shelf.
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 80 8 lectern[facing=north,has_book=true]{Book:{id:"minecraft:written_book",components:{"minecraft:written_book_content":{pages:["a","b"],title:"t",author:"a"}}}}
+tick 2
+cmd item replace block 8 80 8 container.0 with air
+tick 3
+# Fires and candles put out by a splash and lit by an arrow.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 80 8 candle[lit=true]
+cmd setblock 9 80 8 candle_cake[lit=true]
+tick 2
+cmd summon splash_potion 8.5 82 8.5 {Item:{id:"minecraft:splash_potion",components:{"minecraft:potion_contents":{potion:"minecraft:water"}}}}
+tick 12
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 80 8 campfire[lit=false]
+cmd summon arrow 8.5 82 8.5 {Fire:200s,HasVisualFire:1b}
+tick 12
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 80 8 candle_cake[lit=false]
+cmd summon arrow 8.5 82 8.5 {Fire:200s,HasVisualFire:1b}
+tick 12
+# Water let into a fire and a candle, by hand and by a dispenser.
+each campfire[lit=true] candle[lit=true] | plot ; Bob at 0.5 80 0.5 ; Alice at 8.5 80 5.5 0 29 ; cmd setblock 8 80 8 $ ; cmd item replace entity Alice hotbar.0 with water_bucket ; Alice air ; tick 3
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 80 8 campfire[lit=true]
+cmd setblock 8 80 9 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:water_bucket"}]}
+tick 2
+cmd setblock 8 81 9 redstone_block
+tick 8
+# Rain in empty cauldrons and on half full ones.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 4 80 4 12 80 8 cauldron
+cmd fill 4 80 9 12 80 12 water_cauldron[level=1]
+cmd weather rain
+tick 1500
+cmd weather clear
+tick 120
+# A turtle and its clutch.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd setblock 8 79 8 sand
+cmd setblock 8 80 8 turtle_egg[eggs=4]
+cmd summon zombie 8.5 80.6 8.5 {NoAI:0b,attributes:[{id:movement_speed,base:0}]}
+tick 200
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd time set 22000
+cmd setblock 8 79 8 sand
+cmd setblock 8 80 8 turtle_egg[eggs=1]
+cmd gamerule random_tick_speed 3000
+tick 60
+cmd gamerule random_tick_speed 0
+cmd time set 6000
+# Brittle ice underfoot.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 7 80 7 9 80 9 brittle_ice
+cmd summon cow 8.5 81 8.5 {NoAI:0b,attributes:[{id:movement_speed,base:0}]}
+tick 200
+# Every way to treat a sign that says something.
+each honeycomb red_dye black_dye glow_ink_sac ink_sac | plot ; Bob at 0.5 80 0.5 ; cmd setblock 8 80 8 oak_sign[rotation=8]{front_text:{messages:["a","b","c","d"]}} ; cmd item replace entity Alice hotbar.0 with $ 2 ; Alice use 8 80 8 north 0.5 0.4 0 ; tick 2 ; Alice use 8 80 8 north 0.5 0.4 0 ; tick 2
+# Every way to be rid of a jukebox.
+plot
+Bob at 0.5 80 0.5
+Alice at 8.5 80 5.5
+cmd setblock 8 80 8 jukebox
+cmd setblock 8 80 8 stone
+cmd setblock 8 80 8 jukebox
+cmd setblock 8 80 8 air destroy
+cmd setblock 8 80 8 jukebox
+cmd fill 8 80 8 8 80 8 air destroy
+cmd setblock 8 80 8 jukebox
+cmd fill 8 80 8 8 80 8 stone
+cmd setblock 8 80 8 jukebox
+cmd setblock 8 80 8 jukebox[has_record=true]
+cmd setblock 8 80 8 air strict
+cmd setblock 8 80 8 jukebox[has_record=true]{RecordItem:{id:"minecraft:music_disc_11",count:1}}
+tick 3
+cmd summon tnt 8.5 81 8.5 {fuse:1}
+tick 3
+# Bottles poured into a cauldron, and a burning body put out in one.
+each cauldron water_cauldron[level=1] water_cauldron[level=3] | plot ; Bob at 0.5 80 0.5 ; cmd setblock 8 80 8 $ ; cmd item replace entity Alice hotbar.0 with potion[potion_contents=water] ; Alice use 8 80 8 north 0.5 0.4 0 ; tick 2
+each water_cauldron[level=1] water_cauldron[level=3] | plot ; chance ; Bob at 0.5 80 0.5 ; cmd setblock 8 80 8 $ ; put cow{Fire:200s,NoAI:1b} 8.5 80.4 8.5 ; tick 12
+
+# A player's own arrow and a machine's strike the same switches.
+each bell[attachment=floor,facing=west] target oak_button[face=floor] oak_pressure_plate | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 80 8 $ ; cmd summon arrow 6.0 80.3 8.5 {Motion:[0.7,0.0,0.0],Owner:[I;0,0,0,1]} ; tick 45
+each bell[attachment=floor,facing=west] target oak_button[face=floor] oak_pressure_plate | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 80 8 $ ; cmd summon arrow 6.0 80.3 8.5 {Motion:[0.7,0.0,0.0]} ; tick 45

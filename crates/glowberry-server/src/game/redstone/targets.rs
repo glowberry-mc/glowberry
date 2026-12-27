@@ -47,9 +47,13 @@ impl Game {
                     && player.inventory.slot(slot).is_empty()
             })
         {
+            let before = player.inventory.worn();
             player.inventory.set_slot(slot, stack.with_count(1));
-            let pos = player.position;
+            let (pos, conn) = (player.position, player.conn);
             self.dispenser_sound(pos, gear.sound, 1., 1., 7);
+            if let Some(index) = self.locate(conn) {
+                self.wardrobe_events(index, before);
+            }
             return true;
         }
         let mut candidates = smallvec::SmallVec::<[Slot; 4]>::new();
@@ -156,13 +160,7 @@ impl Game {
                 } else {
                     continue;
                 };
-            self.world.game_event(
-                &self.rules,
-                glowberry_data::game_event::EQUIP,
-                pos,
-                false,
-                None,
-            );
+            self.gear_event(slot, &ItemStack::EMPTY, stack);
             self.broadcast_entity(
                 id,
                 encode(&SetEquipment {

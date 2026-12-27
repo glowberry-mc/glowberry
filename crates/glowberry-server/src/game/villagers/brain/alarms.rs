@@ -144,6 +144,11 @@ impl Game {
                         ring_bell(&mut level, place.pos, state);
                         let effects = level.effects;
                         self.apply_effects(effects);
+                        self.mob_event(
+                            slot,
+                            glowberry_data::game_event::BLOCK_CHANGE,
+                            crate::world::vibrations::centre(place.pos),
+                        );
                     }
                     Some(visit(place.pos, 0.75, 2.))
                 } else {

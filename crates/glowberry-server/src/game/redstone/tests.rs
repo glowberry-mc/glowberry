@@ -398,7 +398,7 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
                 .data
                 .save_nbt(pos, world.game_time());
             let old = level.block(pos);
-            crate::block::display::interrupt(&mut level, pos, old);
+            (level.behaviour(old).gone)(&mut level, pos);
             let world = level.world_mut().unwrap();
             // The probe removes and re-adds the entity, moving its ticker to the end.
             world.remove_inventory_ticker(pos);
@@ -575,6 +575,11 @@ fn drain_trace(out: &mut String, prefix: &str, layout: &Layout<'_>, game: &mut G
                 )
                 .unwrap();
             }
+            Traced::NamedNote(pos, name) if layout.inside(pos) => {
+                let [x, y, z] = [pos.x, pos.y - layout.y, pos.z].map(|v| f64::from(v) + 0.5);
+                let name = name.split_once(':').unwrap().1;
+                writeln!(out, "{prefix}p {name} {x:?} {y:?} {z:?} 3.0 1.0").unwrap();
+            }
             Traced::Sound(sound) => {
                 let [x, y, z] = sound.position;
                 let at = sound.position.map(|v| v.floor() as i32);
@@ -725,7 +730,7 @@ fn touch(game: &mut Game, pos: BlockPos, action: &str, out: &mut String, prefix:
         "arrow" | "flame" => {
             let point = [pos.x, pos.y, pos.z].map(|c| c as f64 + 0.5);
             game.hit_target_block(
-                pos,
+                (pos, glowberry_data::property::Direction::North),
                 point,
                 20,
                 action == "flame",
@@ -1441,7 +1446,9 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
         {
             continue;
         }
-        if kind == "p" && rest.starts_with("entity.arrow.") {
+        if kind == "p"
+            && (rest.starts_with("entity.arrow.") || rest.starts_with("item.trident.hit_ground "))
+        {
             // An arrow's own sounds go straight to players, past the blocks.
             continue;
         }

@@ -3,13 +3,13 @@
 
 use crate::block::Host;
 use glowberry_data::{
-    BlockState, Instrument,
+    BlockState, Instrument, SoundEventId,
     property::{Direction, NOTE, POWERED},
 };
 use glowberry_protocol::packets::block::{BlockPos, Sound};
 
 use super::super::set;
-use crate::block::{Behaviour, BlockWorld, DirectionExt, flags, interact::Actor, relative};
+use crate::block::{Behaviour, BlockWorld, DirectionExt, Effect, flags, interact::Actor, relative};
 
 impl<W: Host> Behaviour<W> {
     pub const NOTE_BLOCK: Self = Behaviour {
@@ -47,10 +47,11 @@ impl<W: Host> Behaviour<W> {
                 }
                 _ => 1.0,
             };
-            // A player's head has no sound of its own.
-            if instrument.name != "custom_head" {
-                level.play_sound_as(pos, instrument.sound, Sound::RECORDS, 3.0, pitch);
+            // A player's head has no sound but the one it was given.
+            if instrument.name == "custom_head" {
+                return play_head(level, pos);
             }
+            level.play_sound_as(pos, instrument.sound, Sound::RECORDS, 3.0, pitch);
             true
         },
         ..Behaviour::DEFAULT
@@ -102,6 +103,24 @@ fn play<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState
         level.emit_game_event(pos, glowberry_data::game_event::NOTE_BLOCK_PLAY, state);
         level.queue_block_event(pos, 0, 0);
     }
+}
+
+/// Plays what the head on top holds. Clients hear of the note only if there is
+/// a sound.
+fn play_head<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos) -> bool {
+    let above = relative(pos, Direction::Up);
+    let Some(name) = level.world().and_then(|world| world.head_sound(above)) else {
+        return false;
+    };
+    let name = match name.contains(':') {
+        true => name.into(),
+        false => format!("minecraft:{name}").into_boxed_str(),
+    };
+    match SoundEventId::from_name(&name) {
+        Some(sound) => level.play_sound_as(pos, sound, Sound::RECORDS, 3.0, 1.0),
+        None => level.emit(Effect::NamedNote { pos, name }),
+    }
+    true
 }
 
 fn tune<W: Host>(

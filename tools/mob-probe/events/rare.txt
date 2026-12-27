@@ -1,0 +1,1246 @@
+# Longer goes at what a mob only does now and then, for the union the shorter
+# plots are checked against. Swimmers are walled in, or some run would strand one.
+affected
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put rabbit 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put rabbit 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put rabbit 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put rabbit 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put cod 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put cod 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put cod 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put cod 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put parrot 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put parrot 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put parrot 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put parrot 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put bee 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put bee 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put bee 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put bee 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put bat 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put bat 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put bat 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put bat 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put enderman 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put enderman 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put enderman 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put enderman 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put blaze 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put blaze 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put blaze 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put blaze 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put fox 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put fox 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put fox 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put fox 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put camel 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put camel 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put camel 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put camel 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put magma_cube 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put magma_cube 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put magma_cube 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put magma_cube 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put allay 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put allay 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put allay 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put allay 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put chicken 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put chicken 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put chicken 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put chicken 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put parrot 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put parrot 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put parrot 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put parrot 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put bat 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put bat 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put bat 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put bat 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put bee 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put bee 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put bee 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put bee 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put allay 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put allay 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put allay 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put allay 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put enderman 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put enderman 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put enderman 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put enderman 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put cod 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put cod 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put cod 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put cod 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put squid 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put squid 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put squid 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put squid 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 90 13 stone
+cmd fill 13 80 4 13 90 13 stone
+cmd fill 5 80 4 12 90 4 stone
+cmd fill 5 80 13 12 90 13 stone
+put dolphin 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 90 13 stone
+cmd fill 13 80 4 13 90 13 stone
+cmd fill 5 80 4 12 90 4 stone
+cmd fill 5 80 13 12 90 13 stone
+put dolphin 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 90 13 stone
+cmd fill 13 80 4 13 90 13 stone
+cmd fill 5 80 4 12 90 4 stone
+cmd fill 5 80 13 12 90 13 stone
+put dolphin 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 90 13 stone
+cmd fill 13 80 4 13 90 13 stone
+cmd fill 5 80 4 12 90 4 stone
+cmd fill 5 80 13 12 90 13 stone
+put dolphin 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put nautilus 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put nautilus 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put nautilus 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+put nautilus 8.5 83 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 3 80 3 13 85 13 glass
+cmd fill 4 80 4 12 84 12 water
+Alice at 8.5 80 5.5
+cmd summon nautilus 8.5 81 8.5
+tick 5
+Alice hit last
+tick 200
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 3 80 3 13 85 13 glass
+cmd fill 4 80 4 12 84 12 water
+Alice at 8.5 80 5.5
+cmd summon nautilus 8.5 81 8.5
+tick 5
+Alice hit last
+tick 200
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 3 80 3 13 85 13 glass
+cmd fill 4 80 4 12 84 12 water
+Alice at 8.5 80 5.5
+cmd summon nautilus 8.5 81 8.5
+tick 5
+Alice hit last
+tick 200
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 3 80 3 13 85 13 glass
+cmd fill 4 80 4 12 84 12 water
+Alice at 8.5 80 5.5
+cmd summon nautilus 8.5 81 8.5
+tick 5
+Alice hit last
+tick 200
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 3 80 3 13 85 13 glass
+cmd fill 4 80 4 12 84 12 water
+Alice at 8.5 80 5.5
+cmd summon nautilus 8.5 81 8.5
+tick 5
+Alice hit last
+tick 200
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 3 80 3 13 85 13 glass
+cmd fill 4 80 4 12 84 12 water
+Alice at 8.5 80 5.5
+cmd summon nautilus 8.5 81 8.5
+tick 5
+Alice hit last
+tick 200
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put slime{Size:1} 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put slime{Size:1} 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put slime{Size:1} 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+put slime{Size:1} 8.5 85 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd summon enderman 8.5 80 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd summon enderman 8.5 80 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd summon enderman 8.5 80 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd summon enderman 8.5 80 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+cmd summon bee 5.5 80.6 8.5 {Motion:[1.0d,0.0d,0.0d]}
+tick 10
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+cmd summon bee 5.5 80.6 8.5 {Motion:[0.7d,0.0d,0.0d]}
+tick 10
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+cmd summon bee 5.5 80.6 8.5 {Motion:[0.5d,0.0d,0.0d]}
+tick 10
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+cmd summon bee 5.5 80.6 8.5 {Motion:[0.3d,0.0d,0.0d]}
+tick 10
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd summon shulker 8.5 80 8.5 {Health:14.0f}
+tick 2
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd summon shulker 8.5 80 8.5 {Health:14.0f}
+tick 2
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd summon shulker 8.5 80 8.5 {Health:14.0f}
+tick 2
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd summon shulker 8.5 80 8.5 {Health:14.0f}
+tick 2
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+cmd damage @e[type=shulker,limit=1] 0.5 generic
+tick 12
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+cmd summon allay 5.5 80.6 8.5 {Motion:[1.0d,0.0d,0.0d]}
+tick 20
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+cmd summon allay 5.5 80.6 8.5 {Motion:[0.7d,0.0d,0.0d]}
+tick 20
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+cmd summon allay 5.5 80.6 8.5 {Motion:[0.5d,0.0d,0.0d]}
+tick 20
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd effect give Alice resistance 1000 4
+cmd effect give Bob resistance 1000 4
+cmd fill 5 80 5 12 81 12 water
+cmd fill 4 80 4 4 82 13 stone
+cmd fill 13 80 4 13 82 13 stone
+cmd fill 5 80 4 12 82 4 stone
+cmd fill 5 80 13 12 82 13 stone
+cmd summon allay 5.5 80.6 8.5 {Motion:[0.3d,0.0d,0.0d]}
+tick 20
+# Wings beat as long as the feet are in air, however close the water or the floor is.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 7 80 7 9 80 9 stone
+cmd fill 8 80 8 8 80 8 water
+cmd summon bee 8.5 81.1 8.5 {Motion:[0.0d,0.02d,0.0d]}
+tick 2
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 7 80 7 9 80 9 stone
+cmd fill 8 80 8 8 80 8 stone
+cmd summon bee 8.5 81.1 8.5 {Motion:[0.0d,0.02d,0.0d]}
+tick 2

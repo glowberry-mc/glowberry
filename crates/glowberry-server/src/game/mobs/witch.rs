@@ -4,7 +4,7 @@ use crate::{
     game::{effects::Living, projectiles::Shot, ray::Ray},
     potion,
 };
-use glowberry_data::ItemId;
+use glowberry_data::{ItemId, game_event};
 
 pub(super) fn bottle(item: &str, contents: &str) -> ItemStack {
     let id = StaticRegistry::get("minecraft:potion")
@@ -83,7 +83,8 @@ impl Game {
             mob.state[0] -= 1;
             if mob.state[0] == 0 {
                 let held = mob.equipment("mainhand");
-                self.mob_hand(slot, Hand::Main, ItemStack::default());
+                self.mob_takes(slot, Hand::Main, ItemStack::default());
+                self.mob_event(slot, game_event::DRINK, [x, y, z]);
                 for effect in potion::scaled(&held) {
                     self.apply_potion(Living::Mob(slot), effect, 1., HitSource::default());
                 }
@@ -109,7 +110,7 @@ impl Game {
             };
             if let Some(name) = drink {
                 mob.state[0] = 33;
-                self.mob_hand(slot, Hand::Main, bottle("minecraft:potion", name));
+                self.mob_takes(slot, Hand::Main, bottle("minecraft:potion", name));
                 if !silent {
                     let pitch = 0.8 + self.rng.next_f32() * 0.4;
                     self.entity_sound("minecraft:entity.witch.drink", [x, y, z], 1., pitch);

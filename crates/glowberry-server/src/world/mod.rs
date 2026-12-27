@@ -213,10 +213,19 @@ pub(crate) enum Traced {
     Queued(usize),
     Eject([f64; 3], [f64; 3], glowberry_data::ItemId, i32),
     Sound(glowberry_protocol::packets::block::Sound),
+    NamedNote(BlockPos, Box<str>),
     Level(glowberry_protocol::packets::block::LevelEvent),
     Explosion([f64; 3], f32),
     Scheduled(BlockPos, u16, u32, i8),
     Heard(u16, [f64; 3]),
+    /// The same with whoever did it and the block it is about, though only
+    /// while something listens.
+    Sent(
+        u16,
+        [f64; 3],
+        vibrations::Cause,
+        Option<glowberry_data::BlockState>,
+    ),
     /// A player did something that an advancement may ask for.
     Criterion(i32, Box<str>),
     /// A command block or cart gives its command.
@@ -337,9 +346,6 @@ enum TickerStatus {
 }
 
 impl InventoryTicker {
-    /// A loaded chunk registers tickers in the iteration order of its fastutil
-    /// position map. Rebuild only the slot indices, including non-ticking block
-    /// entities because they affect collisions and when the table doubles.
     fn load_chunk(tickers: &mut Vec<Self>, pos: ChunkPos, chunk: &Chunk) {
         let entries = &chunk.block_entities;
         let mut ticking = entries.iter().filter(|entry| entry.data.ticks_in_order());
@@ -348,7 +354,20 @@ impl InventoryTicker {
             tickers.push(Self::for_entity(first.pos.world_pos(pos), &first.data));
             return;
         }
+        for local in Self::load_order(pos, chunk) {
+            if let Some(entry) = chunk.block_entity(local)
+                && entry.data.ticks_in_order()
+            {
+                tickers.push(Self::for_entity(entry.pos.world_pos(pos), &entry.data));
+            }
+        }
+    }
 
+    /// A loaded chunk registers its block entities in the iteration order of
+    /// its fastutil position map. Rebuild only the slot indices, including
+    /// non-ticking block entities because they affect collisions and when the
+    /// table doubles.
+    fn load_order(pos: ChunkPos, chunk: &Chunk) -> impl Iterator<Item = LocalPos> + use<> {
         // Empty containers and decorative blocks can have no stored data here.
         // Check each palette first and unpack only sections with block entities.
         let mut positions = smallvec::SmallVec::<[LocalPos; 32]>::new();
@@ -402,13 +421,8 @@ impl InventoryTicker {
                 slots = larger;
             }
         }
-        for index in slots.into_iter().rev().filter(|&i| i != u32::MAX) {
-            if let Some(entry) = chunk.block_entity(positions[index as usize])
-                && entry.data.ticks_in_order()
-            {
-                tickers.push(Self::for_entity(entry.pos.world_pos(pos), &entry.data));
-            }
-        }
+        let filled = slots.into_iter().rev().filter(|&i| i != u32::MAX);
+        filled.map(move |index| positions[index as usize])
     }
 
     fn for_entity(pos: BlockPos, data: &BlockEntityData) -> Self {
@@ -2716,6 +2730,27 @@ impl World {
 
     pub(crate) fn wake_inventory_at(&mut self, pos: BlockPos) {
         Self::register_inventory(&mut self.inventory_tickers, InventoryTicker::new(pos));
+    }
+
+    /// A catalyst takes its turn after the charged ones that were there first.
+    fn wake_catalyst(&mut self, pos: BlockPos) {
+        let turn = self.catalysts.turn(pos);
+        let waiting = |ticker: &InventoryTicker| ticker.status != TickerStatus::Removed;
+        let tickers = &self.inventory_tickers;
+        // Indices have to stay put during a pass.
+        let place = (!self.ticking_inventories && tickers.iter().all(|t| t.pos() != pos))
+            .then(|| {
+                tickers
+                    .iter()
+                    .position(|t| waiting(t) && self.catalysts.turn(t.pos()) > turn)
+            })
+            .flatten();
+        match place {
+            Some(index) => self
+                .inventory_tickers
+                .insert(index, InventoryTicker::new(pos)),
+            None => self.wake_inventory_at(pos),
+        }
     }
 
     fn register_inventory(tickers: &mut Vec<InventoryTicker>, entry: InventoryTicker) {

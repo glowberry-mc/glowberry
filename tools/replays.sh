@@ -232,6 +232,7 @@ add status 'tools/mob-probe/run.sh $D script $repo/tools/mob-probe/{status,punch
 script stands GLOWBERRY_STAND_TRACE
 add placed-data 'tools/mob-probe/run.sh $D script "$repo/tools/mob-probe/placed.txt" "$repo/tools/mob-probe/gaps.txt" "$repo/tools/mob-probe/placing.txt"' 'GLOWBERRY_PLACED_TRACE=$D' tests::stands::placement
 script cubes GLOWBERRY_CUBE_TRACE
+script events GLOWBERRY_EVENT_TRACE
 script springs GLOWBERRY_SPRING_TRACE
 script displays GLOWBERRY_DISPLAY_TRACE
 script mannequins GLOWBERRY_MANNEQUIN_TRACE

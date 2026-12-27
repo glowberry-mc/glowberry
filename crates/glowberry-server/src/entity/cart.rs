@@ -3,7 +3,10 @@ use glowberry_data::Aabb;
 use glowberry_nbt::Compound;
 use glowberry_protocol::packets::play::CartStep;
 
-use super::riding::{Cargo, MotionSync};
+use super::{
+    current::Soaked,
+    riding::{Cargo, MotionSync, Stride},
+};
 use crate::block_entity::StorageKind;
 
 mod travel;
@@ -78,6 +81,8 @@ pub struct Cart {
     pub command_delay: u8,
     pub flipped: bool,
     pub first: bool,
+    pub soaked: Soaked,
+    pub stride: Stride,
     pub age: u32,
     pub sync: MotionSync,
     pub steps: Vec<CartStep>,
@@ -111,6 +116,8 @@ impl Cart {
             command_delay: COMMAND_DELAY,
             flipped: false,
             first: true,
+            soaked: Soaked::default(),
+            stride: Stride::default(),
             age: 0,
             sync: MotionSync {
                 base: pos,

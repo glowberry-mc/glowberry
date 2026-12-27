@@ -1454,7 +1454,8 @@ fn parse_block_data(reader: &mut Cursor<'_>) -> Result<Option<Box<Compound>>, Co
 pub(super) struct BlockInput {
     pub state: BlockState,
     pub data: Option<Box<Compound>>,
-    pub occupied: Option<bool>,
+    /// The properties that were written out. An edit never reshapes those.
+    pub given: Vec<(String, String)>,
 }
 
 pub(super) fn parse_block_state(reader: &mut Cursor<'_>) -> Result<BlockInput, CommandError> {
@@ -1471,21 +1472,17 @@ pub(super) fn parse_block_state(reader: &mut Cursor<'_>) -> Result<BlockInput, C
             Some(start),
         )
     })?;
-    let props = parse_block_properties(reader, Some(block))?;
+    let given = parse_block_properties(reader, Some(block))?;
     let nbt = parse_block_data(reader)?;
-    let state = props
+    let state = given
         .iter()
         .fold(block.default_state(), |state, (key, value)| {
             state.with_str(key, value).unwrap_or(state)
         });
-    let occupied = props
-        .iter()
-        .find(|(key, _)| key == "occupied")
-        .map(|(_, value)| value == "true");
     Ok(BlockInput {
         state,
         data: nbt,
-        occupied,
+        given,
     })
 }
 

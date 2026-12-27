@@ -438,6 +438,7 @@ impl Game {
             let player = &mut self.players[index];
             let stack = player.inventory.slot(slot);
             if let Some(wearable) = equipment::player_wearable(stack).filter(|w| w.swappable) {
+                let before = player.inventory.worn();
                 if can_start && player.inventory.equip(slot) {
                     player.statistics.used(held);
                     // Equipment changes are silent until the player's first tick.
@@ -447,6 +448,7 @@ impl Game {
                         let pos = player.position;
                         self.entity_sound_from(sound.name(), pos, 1., 1., 7);
                     }
+                    self.wardrobe_events(index, before);
                     self.throw_from_inventory(index);
                 }
                 self.acknowledge(index, packet.sequence);
@@ -504,11 +506,20 @@ impl Game {
     }
 
     pub(super) fn begin_use(&mut self, index: usize, draw: Draw) {
-        self.use_event(index, &draw.stack, glowberry_data::game_event::ITEM_INTERACT_START);
+        self.use_event(
+            index,
+            &draw.stack,
+            glowberry_data::game_event::ITEM_INTERACT_START,
+        );
         let player = &mut self.players[index];
         if matches!(draw.action, UseAction::Horn(_)) {
-            self.world.caused_event(&self.rules, glowberry_data::game_event::INSTRUMENT_PLAY,
-                player.position, false, player.cause());
+            self.world.caused_event(
+                &self.rules,
+                glowberry_data::game_event::INSTRUMENT_PLAY,
+                player.position,
+                false,
+                player.cause(),
+            );
         }
         player.draw = Some(draw);
     }
@@ -541,7 +552,11 @@ impl Game {
 
     fn stop_using(&mut self, index: usize) -> Option<Draw> {
         let draw = self.players[index].take_draw()?;
-        self.use_event(index, &draw.stack, glowberry_data::game_event::ITEM_INTERACT_FINISH);
+        self.use_event(
+            index,
+            &draw.stack,
+            glowberry_data::game_event::ITEM_INTERACT_FINISH,
+        );
         self.sync_player_use(index);
         Some(draw)
     }
@@ -892,23 +907,6 @@ impl Game {
                 if slot == 0 {
                     swapped = same_stack(&stack, &player.sent_equipment[1])
                         && same_stack(player.inventory.off_hand(), previous);
-                }
-                if slot >= 2
-                    && previous.item() != stack.item()
-                    && player.game_mode != GameMode::Spectator
-                {
-                    let event = if stack.is_empty() {
-                        glowberry_data::game_event::UNEQUIP
-                    } else {
-                        glowberry_data::game_event::EQUIP
-                    };
-                    self.world.caused_event(
-                        &self.rules,
-                        event,
-                        player.position,
-                        player.sneaking,
-                        player.cause(),
-                    );
                 }
                 if slot == 2 {
                     player.boots_changed = true;

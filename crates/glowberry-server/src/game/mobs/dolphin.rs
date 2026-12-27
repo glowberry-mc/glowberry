@@ -352,6 +352,7 @@ impl Game {
         set(mob, PLAYING, false);
         mob.set_equipment("mainhand", &stack, Some(2.));
         let id = mob.id;
+        self.gear_event(slot, &ItemStack::EMPTY, &stack);
         self.broadcast_entity(
             item_id,
             encode(&play::TakeItemEntity {
@@ -394,6 +395,7 @@ impl Game {
                 extra.remove("equipment");
             }
         }
+        self.gear_event(slot, &stack, &ItemStack::EMPTY);
         self.show_toy(id, ItemStack::EMPTY);
         self.spawn_item(pos, vel, stack, crate::entity::item::THROWN_DELAY, None);
     }

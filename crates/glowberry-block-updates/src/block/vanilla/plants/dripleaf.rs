@@ -65,6 +65,7 @@ fn tilt<W: Host>(
             .world_mut()
             .map_or(1.0, |w| 0.8 + w.sound_pitch_draw() * 0.4);
         level.play_sound(None, pos, sound, 1.0, pitch);
+        level.emit_machine_event(pos, glowberry_data::game_event::BLOCK_CHANGE);
     }
     match next {
         DripleafTilt::None => {}

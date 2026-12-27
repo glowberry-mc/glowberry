@@ -408,13 +408,25 @@ fn distance_to_drop<W: Host>(
 }
 
 use super::vanilla::{has, set};
-use glowberry_data::{property::LIT, tags};
-pub fn snuff<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> bool {
+use glowberry_data::{game_event, property::LIT, tags};
+/// Puts out a candle, by the hand of whoever is acting or without anybody.
+pub fn snuff<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+    by_hand: bool,
+) -> bool {
     if state.get(LIT) != Some(true) {
         return false;
     }
-    level.set_block(pos, set(state, LIT, false), flags::DEFAULT);
+    let out = set(state, LIT, false);
+    level.set_block(pos, out, flags::DEFAULT);
     level.play_sound(None, pos, "minecraft:block.candle.extinguish", 1.0, 1.0);
+    if by_hand {
+        level.emit_game_event(pos, game_event::BLOCK_CHANGE, out);
+    } else {
+        level.emit_machine_event(pos, game_event::BLOCK_CHANGE);
+    }
     true
 }
 
@@ -430,7 +442,8 @@ pub fn waterlog<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, wet: Bloc
             1.0,
         );
         level.set_block(pos, set(wet, LIT, false), flags::DEFAULT);
-    } else if !has(tags::block::CANDLES, wet) || !snuff(level, pos, wet) {
+        level.emit_machine_event(pos, game_event::BLOCK_CHANGE);
+    } else if !has(tags::block::CANDLES, wet) || !snuff(level, pos, wet, false) {
         level.set_block(pos, wet, flags::DEFAULT);
     }
     (level.rules.behaviour(wet).waterlogged)(level, pos);

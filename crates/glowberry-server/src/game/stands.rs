@@ -23,7 +23,7 @@ use super::{
     effects::Living,
     fixtures::item_data,
     items::{moved, step_packet},
-    mobs::{distance_squared, utility::name},
+    mobs::{distance_squared, pickup::change_event, utility::name},
     projectiles::HitSource,
 };
 use crate::{
@@ -38,6 +38,7 @@ use crate::{
         physics,
         stand::{self, Flags, Stand},
     },
+    inventory::same_kind,
     vitals::Landing,
     world::chunk::ChunkPos,
 };
@@ -429,12 +430,9 @@ impl Game {
             {
                 self.entity_sound_from(sound.name(), pos, 1.0, 1.0, NEUTRAL);
             }
-            let event = if fits {
-                game_event::EQUIP
-            } else {
-                game_event::UNEQUIP
-            };
-            self.world.game_event(&self.rules, event, pos, false, None);
+            if !same_kind(&before, &stack) {
+                self.mob_event(slot, change_event(&stack), pos);
+            }
         }
         self.send_gear(id, to, stack);
     }
@@ -762,6 +760,10 @@ impl Game {
         }
         if let Some(landing) = moved.landing {
             self.land_stand(slot, landing, before);
+        }
+        if moved.swam {
+            self.world
+                .game_event(&self.rules, game_event::SWIM, pos, false, None);
         }
         if moved.stepped {
             if !self.entities.stand(slot).is(Flags::SILENT) {

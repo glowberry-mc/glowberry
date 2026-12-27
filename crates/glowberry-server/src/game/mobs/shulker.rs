@@ -85,13 +85,8 @@ fn relocate(game: &mut Game, slot: Slot) -> bool {
         if loud {
             game.entity_sound_from("minecraft:entity.shulker.teleport", before, 1., 1., 5);
         }
-        game.world.game_event(
-            &game.rules,
-            glowberry_data::game_event::TELEPORT,
-            before,
-            false,
-            None,
-        );
+        let from = crate::world::vibrations::centre(origin);
+        game.mob_event(slot, glowberry_data::game_event::TELEPORT, from);
         return true;
     }
     false

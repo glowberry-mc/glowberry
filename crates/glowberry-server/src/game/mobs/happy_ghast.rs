@@ -63,7 +63,6 @@ pub(crate) fn handle(game: &mut Game, index: usize, slot: Slot, hand: Hand) -> b
         return false;
     }
     let (id, pos, silent) = (mob.id, mob.pos, mob.flags.silent());
-    let cause = player.cause();
     if !harnessed(mob) {
         let held = player
             .inventory
@@ -92,17 +91,12 @@ pub(crate) fn handle(game: &mut Game, index: usize, slot: Slot, hand: Hand) -> b
             game.entity_sound(sound.name(), pos, 1., 1.);
         }
     } else if player.controls.vehicle != id {
-        if game.shear_gear(index, slot, hand) {
-            return true;
-        }
         let player = &game.players[index];
         if player.sleep.bed.is_some() || game.entities.links.riders(id).count() >= SEATS {
             return false;
         }
         game.climb_aboard(index, id);
     }
-    game.world
-        .caused_event(&game.rules, game_event::ENTITY_INTERACT, pos, false, cause);
     true
 }
 

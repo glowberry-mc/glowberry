@@ -6,7 +6,10 @@ use glowberry_data::{Aabb, BlockState, ItemId};
 use glowberry_nbt::Compound;
 use glowberry_protocol::item::ItemStack;
 
-use super::projectile::{self, Flight, angles, length_squared};
+use super::{
+    current::Soaked,
+    projectile::{self, Flight, angles, length_squared},
+};
 
 pub const NAME: &str = "minecraft:arrow";
 
@@ -121,6 +124,7 @@ pub struct Arrow {
     pub no_gravity: bool,
     pub left_owner: bool,
     pub has_been_shot: bool,
+    pub soaked: Soaked,
     pub removed: bool,
     pub changed: bool,
 }
@@ -158,6 +162,7 @@ impl Arrow {
             no_gravity: false,
             left_owner: false,
             has_been_shot: false,
+            soaked: Soaked::default(),
             removed: false,
             changed: false,
         }

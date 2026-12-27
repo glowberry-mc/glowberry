@@ -262,6 +262,9 @@ impl Game {
         restart(nbt);
         nbt.remove("registered_players");
         self.set_trial(pos, state, TrialPhase::WaitingForPlayers, ominous);
+        let mut level = blocks!(self);
+        let state = level.block(pos);
+        level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, state);
         true
     }
 

@@ -289,7 +289,7 @@ fn pot_breaks_match_vanilla() {
             .set_block_entity(POS, BlockEntityData::from_nbt(Box::new(saved)));
         if tool == "arrow" {
             game.hit_target_block(
-                POS,
+                (POS, glowberry_data::property::Direction::North),
                 [0.5, 140.5, 1.],
                 20,
                 false,

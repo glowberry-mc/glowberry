@@ -271,12 +271,15 @@ fn interact_item(
     if item.is_empty() {
         return false;
     }
+    // A whole bucket is heard as a fluid and never as a change.
+    let mut whole = false;
     let (next, change, sound) = if let Some(row) = level.rules.cauldron_exchange(state, item.item())
         && (row.accepts)(item)
     {
         if row.blocked_underwater && level.is_water(relative(pos, Direction::Up)) {
             return true;
         }
+        whole = row.fills_cauldron;
         actor.used(level, item);
         actor.award(
             level,
@@ -296,6 +299,10 @@ fn interact_item(
         return false;
     };
     level.set_block(pos, next, flags::DEFAULT);
+    let level_of = |state: BlockState| state.get(LEVEL).unwrap_or(0);
+    if !whole && level_of(next) + 1 == level_of(state) {
+        level.emit_machine_event(pos, glowberry_data::game_event::BLOCK_CHANGE);
+    }
     level.effects.push(Effect::ChangeHeldItem {
         entity_id: actor.entity_id,
         hand,
@@ -328,7 +335,9 @@ fn precipitation(
         (Some(Contents::Snow(n @ 1..=2)), Precipitation::Snow) => Contents::Snow(n + 1),
         _ => return,
     };
-    level.set_block(pos, next.state(), flags::DEFAULT);
+    if level.set_block(pos, next.state(), flags::DEFAULT) {
+        level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, next.state());
+    }
 }
 
 pub fn accepts_drip(state: BlockState, lava: bool) -> bool {
@@ -351,11 +360,13 @@ fn receive_drip(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) {
     };
     if level.set_block(pos, next.state(), flags::DEFAULT) {
         level.level_event(None, if lava { 1046 } else { 1047 }, pos, 0);
+        level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, next.state());
     }
 }
 
 fn extinguish(level: &mut BlockWorld<'_>, pos: BlockPos) {
     if let Some(Contents::Water(n) | Contents::Snow(n)) = Contents::of(level.block(pos)) {
         level.set_block(pos, Contents::Water(n - 1).state(), flags::DEFAULT);
+        level.emit_machine_event(pos, glowberry_data::game_event::BLOCK_CHANGE);
     }
 }

@@ -40,6 +40,7 @@ use glowberry_nbt::Compound;
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use crate::{
+    block::Felt,
     rng::Rng,
     world::{ChunkHasher, chunk::ChunkPos},
 };
@@ -56,7 +57,7 @@ use item::DroppedItem;
 use mob::{Mob, MobRegistry};
 use ominous::OminousItem;
 use orb::Orb;
-use physics::{BubbleSurfaces, Terrain};
+use physics::Terrain;
 use saved::StoredEntity;
 use tnt::PrimedTnt;
 
@@ -143,6 +144,14 @@ impl Slot {
     /// Whether one blow is all it takes to break it.
     pub fn is_fixture(self) -> bool {
         matches!(self.pool(), FRAMES | PAINTINGS | CUSHIONS)
+    }
+
+    /// Whether it is an arrow, a trident or anything else shot or thrown.
+    pub fn is_projectile(self) -> bool {
+        matches!(
+            self.pool(),
+            ARROWS | FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES
+        )
     }
 
     /// Whether it stands in a projectile's way without being alive.
@@ -1036,7 +1045,7 @@ impl Entities {
             }
             FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
                 let entity = self.fireball(slot);
-                (!entity.removed).then(|| entity.hitbox())
+                (!entity.removed).then(|| entity.body())
             }
             CRYSTALS => {
                 let crystal = self.crystal(slot);
@@ -1095,12 +1104,17 @@ impl Entities {
         slot.pool() == PROPS || slot.pool() == STANDS && self.stand(slot).is(stand::Flags::MARKER)
     }
 
-    /// How many entities' boxes meet `area`, living ones alone with `living`.
-    /// Cushions are too light to count.
-    pub fn count_in(&self, area: &Aabb, living: bool) -> u32 {
+    /// How many entities' boxes meet `area`, of those a block feels. Cushions
+    /// are too light to count.
+    pub fn count_in(&self, area: &Aabb, felt: Felt) -> u32 {
         let mut count = 0;
         self.visit_sections(area, |slot| {
-            if (!living || slot.is_mob() || slot.pool() == STANDS)
+            let counts = match felt {
+                Felt::Anything => true,
+                Felt::Living => slot.is_mob() || slot.pool() == STANDS,
+                Felt::Arrows => slot.pool() == ARROWS,
+            };
+            if counts
                 && !self.intangible(slot)
                 && slot.pool() != CUSHIONS
                 && self
@@ -1456,8 +1470,12 @@ impl Entities {
 
     /// Moves an entity to the section list for where it now is.
     pub fn refile(&mut self, slot: Slot, before: [f64; 3]) {
-        let from = section_of(before);
-        let to = section_of(self.identity(slot).2);
+        self.file(slot, before, self.identity(slot).2);
+    }
+
+    /// Moves an entity from the section list of one place to that of another.
+    pub fn file(&mut self, slot: Slot, from: [f64; 3], to: [f64; 3]) {
+        let (from, to) = (section_of(from), section_of(to));
         if from != to {
             unfile(&mut self.sections, from, slot);
             self.sections.entry(to).or_default().push(slot);
@@ -1987,7 +2005,7 @@ impl Entities {
         slot: Slot,
         terrain: &dyn Terrain,
         rng: &mut Rng,
-    ) -> Option<(bool, BubbleSurfaces)> {
+    ) -> Option<item::Drift> {
         let item = self.item(slot);
         let before = item.pos;
         if item.removed || !terrain.is_loaded(ChunkPos::containing(before[0], before[2])) {
@@ -2011,8 +2029,8 @@ impl Entities {
     fn tick(&mut self, terrain: &dyn Terrain, rng: &mut Rng) {
         for index in 0..self.len() {
             let slot = self.at(index);
-            if let Some((moved, _)) = self.move_item(slot, terrain, rng) {
-                self.finish_item_tick(slot, moved);
+            if let Some(drift) = self.move_item(slot, terrain, rng) {
+                self.finish_item_tick(slot, drift.moved);
             }
         }
     }

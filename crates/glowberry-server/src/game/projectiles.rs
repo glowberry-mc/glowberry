@@ -303,7 +303,8 @@ impl Game {
     }
 
     pub(super) fn tick_arrow(&mut self, slot: Slot) {
-        let before = self.entities.arrow(slot).pos;
+        let arrow = self.entities.arrow(slot);
+        let (before, stuck) = (arrow.pos, arrow.in_ground);
         let wet = self.advance_arrow(slot);
         let crossing = self.tick_arrow_cauldron(slot, before);
         let Some(wet) = wet else {
@@ -314,12 +315,21 @@ impl Game {
             self.shot_event(arrow.owner, arrow.pos);
         }
         let arrow = self.entities.arrow_mut(slot);
+        let first = arrow.flight_ticks == 0;
         if !crossing {
             arrow.finish_flight(wet);
         }
-        if !arrow.in_ground {
-            Immersion::of(&self.world, arrow.hitbox()).carry(&mut arrow.velocity);
+        if !stuck {
+            let around = Immersion::of(&self.world, arrow.hitbox());
+            if !arrow.in_ground {
+                around.carry(&mut arrow.velocity);
+            }
+            // Nothing splashes on its first turn.
+            if arrow.soaked.enters(around.water().is_some()) && !first {
+                self.body_splashes(slot);
+            }
         }
+        let arrow = self.entities.arrow_mut(slot);
         if arrow.fire > 0 {
             arrow.fire -= 1;
             arrow.changed |= arrow.fire == 0;
@@ -392,7 +402,9 @@ impl Game {
                 }
                 // Support cannot change between block edits or chunk changes.
                 arrow.support_revision = revision;
+                self.press_in_flight(slot, before);
             }
+            let arrow = self.entities.arrow_mut(slot);
             arrow.ground_ticks = arrow.ground_ticks.saturating_add(1);
             if matches!(arrow.kind, Kind::Trident { loyalty: 1.., .. })
                 && arrow.pickup == Pickup::Allowed
@@ -429,25 +441,25 @@ impl Game {
                 FLIGHT.apply_drag(&mut arrow.velocity, true);
             }
         }
-        self.move_arrow(slot, end);
+        self.move_arrow(slot, before, end);
         Some(wet)
     }
 
-    fn move_arrow(&mut self, slot: Slot, end: [f64; 3]) {
-        while self.move_arrow_step(slot, end) {}
+    fn move_arrow(&mut self, slot: Slot, before: [f64; 3], end: [f64; 3]) {
+        while self.move_arrow_step(slot, before, end) {}
     }
 
     /// A piercing arrow can continue along this tick's remaining sweep.
-    fn move_arrow_step(&mut self, slot: Slot, end: [f64; 3]) -> bool {
+    fn move_arrow_step(&mut self, slot: Slot, before: [f64; 3], end: [f64; 3]) -> bool {
         let arrow = self.entities.arrow(slot);
         let origin = arrow.pos;
         let ray = Ray::between(origin, end);
-        let block = ray.collision(&self.world);
+        let block = ray.collision_face(&self.world);
         let border = ray.border_exit(
             self.world.border().bounds(),
-            block.map_or(1., |(_, time)| time),
+            block.map_or(1., |(.., time)| time),
         );
-        let stop = border.unwrap_or_else(|| block.map_or(end, |(_, time)| ray.point(time)));
+        let stop = border.unwrap_or_else(|| block.map_or(end, |(.., time)| ray.point(time)));
         let path = Ray::between(origin, stop);
         let bounds = arrow.hitbox();
         let area = Aabb {
@@ -569,8 +581,9 @@ impl Game {
 
         if let Some((target, time, _)) = hit {
             arrow.pos = path.point(time);
+            self.press_in_flight(slot, before);
             if matches!(target, Target::Fixture(_)) {
-                let at = arrow.pos;
+                let at = self.entities.arrow(slot).pos;
                 let flies_on = self.arrow_hit_entity(slot, target, owner);
                 let event = glowberry_data::game_event::PROJECTILE_LAND;
                 self.world.game_event(&self.rules, event, at, false, None);
@@ -579,7 +592,7 @@ impl Game {
             self.world.game_event(
                 &self.rules,
                 glowberry_data::game_event::PROJECTILE_LAND,
-                arrow.pos,
+                self.entities.arrow(slot).pos,
                 false,
                 None,
             );
@@ -599,14 +612,11 @@ impl Game {
             arrow.pos = stop;
             arrow.velocity = arrow.velocity.map(|v| -0.1 * v);
             arrow.changed = true;
-        } else if let Some((pos, _)) = block {
-            self.world.game_event(
-                &self.rules,
-                glowberry_data::game_event::PROJECTILE_LAND,
-                crate::world::vibrations::centre(pos),
-                false,
-                Some(self.world.block(pos)),
-            );
+            self.press_in_flight(slot, before);
+        } else if let Some((pos, face, _)) = block {
+            arrow.pos = stop;
+            self.press_in_flight(slot, before);
+            let arrow = self.entities.arrow_mut(slot);
             let velocity_sign = |v: f64| if v == 0.0 { 0.0 } else { v.signum() };
             arrow.pos = std::array::from_fn(|axis| {
                 stop[axis] - velocity_sign(arrow.velocity[axis]) * f64::from(0.05_f32)
@@ -631,6 +641,7 @@ impl Game {
                 arrow.kind.name(),
                 arrow.owner,
             );
+            let score = self.hit_target_block((pos, face), stop, 20, burning, projectile);
             self.arrow_hit_sound(slot);
             if trident {
                 // A hit exactly on a face still belongs to the rod's block.
@@ -643,11 +654,19 @@ impl Game {
                     None,
                 );
             }
-            if let Some(score) = self.hit_target_block(pos, stop, 20, burning, projectile) {
+            self.world.game_event(
+                &self.rules,
+                glowberry_data::game_event::PROJECTILE_LAND,
+                crate::world::vibrations::centre(pos),
+                false,
+                Some(self.world.block(pos)),
+            );
+            if let Some(score) = score {
                 self.target_criteria(slot, stop, score);
             }
         } else {
             arrow.pos = end;
+            self.press_in_flight(slot, before);
         }
         false
     }

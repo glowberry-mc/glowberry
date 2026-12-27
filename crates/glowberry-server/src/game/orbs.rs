@@ -283,6 +283,7 @@ impl Game {
             .orb_mut(slot)
             .tick(&self.world, &self.players, &mut self.rng);
         self.entities.refile(slot, before);
+        self.body_came_down(slot, before, self.entities.orb(slot).on_ground);
         self.bubble_particles(bubbles);
         self.tick_orb_cauldron(slot);
     }

@@ -204,8 +204,10 @@ pub(super) static ALLAY: MobType = MobType {
         ..MobSounds::SILENT
     },
     hooks: MobHooks {
+        alights: true,
         experience: Some(|_, _| 0),
         flight: Some(FlightGoal::Fetch),
+        wingbeat: Some(|_, _| Some(Tread::Flap(None))),
         flees_from: Some(tags::damage_type::PANIC_CAUSES),
         item_use: Some(ItemUse::Game(crate::game::mobs::allay::offer)),
         after_move: Some(crate::game::mobs::allay::after_move),

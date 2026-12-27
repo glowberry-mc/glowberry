@@ -62,6 +62,7 @@ pub(super) static GHAST: MobType = MobType {
         ..MobSounds::BLOCK
     },
     hooks: MobHooks {
+        alights: true,
         comfort: Some(Comfort::Anywhere),
         voice_volume: 5.,
         cluster_limit: 1,

@@ -214,13 +214,24 @@ impl<W: Host> Behaviour<W> {
     };
 }
 
+/// Power makes the dragon's and the piglin's heads move, though every head
+/// keeps it.
+fn power_head<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
+    let powered = level.is_powered(pos);
+    if state.get(POWERED) != Some(powered) {
+        level.set_block(pos, set(state, POWERED, powered), super::flags::SEND);
+    }
+}
+
 /// Heads look the way the player does, and need no support.
 impl<W: Host> Behaviour<W> {
     pub const SKULL: Self = Behaviour {
         placement: |context, block| {
             let rotation = sixteenths(context.yaw());
-            Some(set(block.default_state(), ROTATION, rotation))
+            let state = set(block.default_state(), ROTATION, rotation);
+            Some(set(state, POWERED, context.level.is_powered(context.pos())))
         },
+        neighbour_changed: power_head,
         ..Behaviour::DEFAULT
     };
 }
@@ -234,7 +245,9 @@ impl<W: Host> Behaviour<W> {
                 let wall = context.block(relative(context.pos(), direction));
                 !(context.level.rules.behaviour(wall).replaceable)(context, wall)
             })
+            .map(|state| set(state, POWERED, context.level.is_powered(context.pos())))
         },
+        neighbour_changed: power_head,
         ..Behaviour::DEFAULT
     };
 }
@@ -355,11 +368,37 @@ fn bell_holds<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, bell: BlockStat
     }
 }
 
-/// Queue the bell swing and play its sound for both redstone and wind charges.
+/// Queues the swing and the sound of a bell nobody knocked on. The caller
+/// sends the event, since it knows who answers for it.
 pub fn ring_bell<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let facing = state.get(FACING).unwrap_or(Direction::North);
     level.queue_block_event(pos, 1, super::direction_id(facing));
     level.play_sound(None, pos, "minecraft:block.bell.use", 2.0, 1.0);
+}
+
+/// Swings the bell for a knock on `face`, at that height in its block, unless
+/// it lands on the frame or on a side it can't swing towards.
+fn strike_bell<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+    face: Direction,
+    height: f64,
+) -> bool {
+    if !face.is_horizontal() || height >= 0.8125 {
+        return false;
+    }
+    let parallel = state.get(FACING).unwrap_or(Direction::North).axis() == face.axis();
+    let rings = match state.get(ATTACHMENT) {
+        Some(Attachment::Floor) => parallel,
+        Some(Attachment::Ceiling) => true,
+        _ => !parallel,
+    };
+    if rings {
+        level.queue_block_event(pos, 1, super::direction_id(face));
+        level.play_sound(None, pos, "minecraft:block.bell.use", 2.0, 1.0);
+    }
+    rings
 }
 
 /// Bells stand on floors, hang from ceilings, or swing from one or two
@@ -368,32 +407,34 @@ pub fn ring_bell<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: B
 impl<W: Host> Behaviour<W> {
     pub const BELL: Self = Behaviour {
         interact_item: |level, hit, state, actor, hand, _| {
-            if hand != glowberry_protocol::packets::block::Hand::Main
-                || !hit.face.is_horizontal()
-                || hit.cursor[1] >= 0.8125
-            {
-                return false;
-            }
-            let parallel = state.get(FACING).unwrap_or(Direction::North).axis() == hit.face.axis();
-            let rings = match state.get(ATTACHMENT) {
-                Some(Attachment::Floor) => parallel,
-                Some(Attachment::Ceiling) => true,
-                _ => !parallel,
-            };
+            let rings = hand == glowberry_protocol::packets::block::Hand::Main
+                && strike_bell(level, hit.pos, state, hit.face, f64::from(hit.cursor[1]));
             if rings {
-                level.queue_block_event(hit.pos, 1, super::direction_id(hit.face));
-                level.play_sound(None, hit.pos, "minecraft:block.bell.use", 2.0, 1.0);
                 level.emit_game_event(hit.pos, glowberry_data::game_event::BLOCK_CHANGE, state);
                 actor.award(level, glowberry_data::custom_stat::BELL_RING);
             }
             rings
         },
+        projectile_hit: Some(|level, pos, state, hit| {
+            if strike_bell(level, pos, state, hit.face, hit.point[1] - f64::from(pos.y)) {
+                let event = glowberry_data::game_event::BLOCK_CHANGE;
+                match hit.shooter {
+                    Some(entity_id) => level.effects.push(crate::block::Effect::CausedEvent {
+                        entity_id,
+                        pos,
+                        event,
+                    }),
+                    None => level.emit_machine_event(pos, event),
+                }
+            }
+        }),
         block_event: |_, _, _, kind, _| kind == 1,
         neighbour_changed: |level, pos, state| {
             let powered = level.is_powered(pos);
             if state.get(POWERED) != Some(powered) {
                 if powered {
                     ring_bell(level, pos, state);
+                    level.emit_machine_event(pos, glowberry_data::game_event::BLOCK_CHANGE);
                 }
                 level.set_block(pos, set(state, POWERED, powered), super::flags::DEFAULT);
             }

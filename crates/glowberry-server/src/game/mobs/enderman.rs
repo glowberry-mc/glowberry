@@ -450,7 +450,7 @@ impl Game {
             ],
         };
         let own = u32::from(intersects(&cell, &mob.bbox()));
-        let occupied = self.entities.count_in(&cell, false) > own
+        let occupied = self.entities.count_in(&cell, crate::block::Felt::Anything) > own
             || self.players.iter().any(|player| {
                 player.game_mode != GameMode::Spectator && intersects(&cell, &player.hitbox())
             });
@@ -598,13 +598,7 @@ impl Game {
         mob.sync.mark_urgent();
         mob.reset_navigation();
         let (id, silent) = (mob.id, mob.flags.silent());
-        self.world.game_event(
-            &self.rules,
-            glowberry_data::game_event::TELEPORT,
-            from,
-            false,
-            None,
-        );
+        self.mob_event(slot, glowberry_data::game_event::TELEPORT, from);
         self.entities.refile(slot, from);
         self.broadcast_entity(
             id,

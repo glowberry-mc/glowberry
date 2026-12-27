@@ -1,0 +1,33 @@
+# What a player does with what they hold.
+affected
+each bow shield spyglass goat_horn trident crossbow brush apple potion milk_bucket honey_bottle chorus_fruit wooden_spear fishing_rod snowball ender_pearl carrot_on_a_stick writable_book bundle experience_bottle firework_rocket cookie | plot ; chance ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with $ 1 ; cmd item replace entity Alice hotbar.1 with arrow 4 ; cmd effect give Alice hunger 1 200 ; tick 5 ; Alice air ; tick 45 ; Alice air ; tick 10 ; cmd clear Alice ; tick 3
+# A meal for a player who is full, and a cake eaten slice by slice.
+plot
+Bob at 0.5 80 0.5
+cmd item replace entity Alice hotbar.0 with apple
+Alice air
+tick 40
+plot
+Bob at 0.5 80 0.5
+cmd effect give Alice hunger 1 250
+cmd setblock 8 80 8 cake
+tick 30
+Alice use 8 80 8 north 0.5 0.4 0
+tick 2
+cmd setblock 8 80 8 cake[bites=6]
+Alice use 8 80 8 north 0.5 0.4 0
+tick 2
+# A line cast into a pool and wound in again.
+plot
+chance
+Bob at 0.5 80 0.5
+cmd fill 4 78 9 13 78 18 stone
+cmd fill 5 79 10 12 79 17 water
+cmd item replace entity Alice hotbar.0 with fishing_rod
+tick 3
+Alice air
+tick 40
+Alice air
+tick 5
+cmd fill 4 78 9 13 78 18 air
+cmd fill 5 79 10 12 79 17 stone

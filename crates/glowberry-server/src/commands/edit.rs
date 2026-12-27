@@ -8,7 +8,7 @@
 use std::task::Poll;
 
 use glowberry_block_updates::scheduled::TickStorage;
-use glowberry_data::{BlockId, BlockState};
+use glowberry_data::{BlockId, BlockState, FluidId, property::WATERLOGGED};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::packets::block::BlockPos;
 
@@ -443,31 +443,36 @@ fn load(game: &mut Game, pos: BlockPos, data: &Compound) -> bool {
 }
 
 /// Puts a block down with the data it should hold. Unless `flags` are the
-/// strict ones it takes its shape from what is around it.
+/// strict ones it takes its shape from what is around it, and asks for the
+/// ticks that calls for.
 fn put(
     game: &mut Game,
     pos: BlockPos,
     state: BlockState,
     data: Option<&Compound>,
-    occupied: Option<bool>,
+    given: &[(String, String)],
     flags: u32,
 ) -> bool {
     let old = game.world.block(pos);
     let changed = act(game, Some(pos), |level| {
         let shaped = match flags {
             flags::STRICT => state,
-            _ => level.shaped_by_neighbours(pos, state),
+            _ => level.settled_by_neighbours(pos, state),
         };
         let state = if shaped.data().is_air() {
             state
         } else {
             shaped
         };
-        // Only an omitted occupancy takes its value from the other half.
-        let state = occupied
-            .and_then(|value| state.with(glowberry_data::property::OCCUPIED, value))
-            .unwrap_or(state);
-        level.set_block(pos, state, flags)
+        // What was written out holds, whatever the neighbours say.
+        let state = given.iter().fold(state, |state, (name, value)| {
+            state.with_str(name, value).unwrap_or(state)
+        });
+        let changed = level.set_block(pos, state, flags);
+        if flags != flags::STRICT && state.get(WATERLOGGED) == Some(true) {
+            level.schedule_fluid(pos, FluidId::WATER, 5);
+        }
+        changed
     });
     let changed = changed | data.is_some_and(|data| load(game, pos, data));
     if changed
@@ -528,7 +533,7 @@ fn setblock(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Co
         pos,
         block.state,
         block.data.as_deref(),
-        block.occupied,
+        &block.given,
         flags,
     ) && !destroy
     {
@@ -560,7 +565,7 @@ struct Fill {
     area: Area,
     state: BlockState,
     data: Option<Box<Compound>>,
-    occupied: Option<bool>,
+    given: Vec<(String, String)>,
     pick: Pick,
     inside: Inside,
     destroy: bool,
@@ -579,7 +584,7 @@ fn fill(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comman
         area,
         state: block.state,
         data: block.data,
-        occupied: block.occupied,
+        given: block.given,
         pick: if ctx.has_literal("keep") {
             Pick::Air
         } else {
@@ -626,7 +631,7 @@ impl Fill {
                 false => (self.state, self.data.as_deref()),
             };
             let broke = self.destroy && game.demolish(pos);
-            if put(game, pos, state, data, self.occupied, flags) || broke {
+            if put(game, pos, state, data, &self.given, flags) || broke {
                 count += 1;
                 if !self.strict {
                     unheard.set(index);

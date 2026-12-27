@@ -630,12 +630,41 @@ tools/redstone-probe/run.sh "$ref" "$GLOWBERRY_REDSTONE_LAYOUTS"
 GLOWBERRY_REDSTONE_TRACE="$ref/vanilla.txt" cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
 ```
 
+## Projectiles, bells and heads
+
+`switches.txt` shoots at things that react. Its rows are the usual ones, with
+`summon` for the shots.
+
+```sh
+export GLOWBERRY_REDSTONE_LAYOUTS="$PWD/tools/redstone-probe/switches.txt"
+tools/redstone-probe/run.sh "$ref" "$GLOWBERRY_REDSTONE_LAYOUTS"
+GLOWBERRY_REDSTONE_TRACE="$ref/vanilla.txt" cargo test -p glowberry-server --lib matches_vanilla_redstone_traces
+```
+
+What it showed:
+
+- Only arrows, spectral arrows and tridents press a wooden button, and only by
+  touching its outline as it stands. The button looks again every 30 ticks and
+  stays in while an arrow touches the pressed outline. Stone ones never notice.
+- Every projectile but llama spit presses plates and tripwires, on its own turn
+  after moving and before its hit.
+- A target changes state before the hit sound. Arrows and tridents hold it for
+  20 ticks, everything else for eight.
+- A bell takes the same sides from a projectile as from a hand. A wind charge
+  rings it twice, once for the hit and once for the burst.
+- A note block plays the head on top of it. A player head plays its
+  `note_block_sound`, or nothing without one. Heads on a wall don't count.
+- Every head and skull follows power, on the floor or on a wall.
+
 ## World edits
 
 `edits.txt` runs `/setblock`, `/fill`, `/clone` and `/place` beside wire,
 lamps, observers and comparators: the order rows fill in, `strict`, `destroy`,
 clones that overlap, move or carry pending ticks, a feature and a template.
-Its rows are the command block ones above.
+The `command_shape_` cases put down one of nearly everything in the air, on
+stone, on sand and beside water. A block takes its shape from its neighbours
+and asks for the ticks that calls for, so a cactus on nothing breaks a tick
+later. Its rows are the command block ones above.
 
 ```sh
 export GLOWBERRY_REDSTONE_LAYOUTS="$PWD/tools/redstone-probe/edits.txt"

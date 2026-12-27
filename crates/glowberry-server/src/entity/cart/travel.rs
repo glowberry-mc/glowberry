@@ -25,6 +25,12 @@ pub struct Passage {
     pub landed: f64,
     pub contacts: u8,
     pub off_rail: bool,
+    /// How high it stood as it set off along a rail. On a slope that is the
+    /// top of it.
+    pub tread: Option<f64>,
+    pub splashed: bool,
+    /// The game event of the stride it ended.
+    pub stride: Option<u16>,
 }
 
 struct Track {
@@ -242,8 +248,8 @@ impl Cart {
         if lava {
             self.fall *= 0.5;
         }
-        let start = self.pos[1];
-        let path = self.travel(world, limit, occupied, push, obstacles, water);
+        let from = self.pos;
+        let mut path = self.travel(world, limit, occupied, push, obstacles, water);
         let grip = f64::from(physics::grip(world, self.pos, || {
             physics::footing(world, &self.bounds(), None, physics::REACH)
         }));
@@ -253,6 +259,14 @@ impl Cart {
         let slid = self.touch(world);
         let around = Immersion::of(world, self.bounds());
         around.carry(&mut self.velocity);
+        let delta = std::array::from_fn(|axis| self.pos[axis] - from[axis]);
+        // Over the lip of a slope there is nothing under it for a tick.
+        let grounded = path.tread.map_or(self.on_ground, |y| {
+            let under = block_at([self.pos[0], y - 1., self.pos[2]]);
+            !world.block(under).data().is_air()
+        });
+        path.stride = self.stride.travel(delta, grounded, water);
+        path.splashed = self.soaked.enters(around.water().is_some());
         if lava {
             // A cart already in lava loses far more of its fall than a boat.
             self.fall *= 0.25;
@@ -261,7 +275,7 @@ impl Cart {
             self.fall *= 0.5;
         }
         if slid {
-            self.fall = start - self.pos[1];
+            self.fall = from[1] - self.pos[1];
         }
         // Unlike a mob, it can drop clean through water without a splash.
         if self.fall > 0. && Immersion::touches_water(world, self.bounds()) {
@@ -307,7 +321,10 @@ impl Cart {
         };
         self.on_ground = false;
         self.fall = 0.;
-        let mut path = Passage::default();
+        let mut path = Passage {
+            tread: Some(track.ends[0][1].max(track.ends[1][1]).floor()),
+            ..Passage::default()
+        };
         track.visit(&mut path);
         let loaded = occupied && !(improved && path.activator == Some(true));
         let course = Course {

@@ -646,6 +646,7 @@ impl Game {
                     _ => {}
                 }
             }
+            self.mob_event(slot, glowberry_data::game_event::ENTITY_ACTION, pos);
         }
         if attack > 0 {
             let mob = self.entities.mob_mut(slot);

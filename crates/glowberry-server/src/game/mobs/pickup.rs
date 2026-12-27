@@ -1,14 +1,22 @@
 //! General mob ground-item pickup, equipment comparison and persistence.
 
-use glowberry_data::{EquipmentSlot, enchantments::Action, tags};
-use glowberry_protocol::{encode, item::ItemStack, packets::play};
+use glowberry_data::{EquipmentSlot, enchantments::Action, game_event, tags};
+use glowberry_protocol::{
+    encode,
+    item::ItemStack,
+    packets::play::{self, GameMode},
+};
 use smallvec::SmallVec;
 
 use super::{Game, Mob, Slot, armour, melee_attribute};
 use crate::{
     enchantments,
     entity::mob::EquipmentPickup,
-    inventory::equipment::{self, Wearable},
+    inventory::{
+        ARMOUR,
+        equipment::{self, Wearable},
+        same_kind,
+    },
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,7 +45,42 @@ fn slot_descriptor(slot: Option<EquipmentSlot>) -> (&'static str, u8, SlotKind) 
     }
 }
 
+/// What anybody listening makes of a slot that now holds `stack`. Only what
+/// is made to be worn sounds put on, whichever slot it went in.
+pub(in crate::game) fn change_event(stack: &ItemStack) -> u16 {
+    match crate::inventory::equipment_slot(stack) {
+        Some(_) if !stack.is_empty() => game_event::EQUIP,
+        _ => game_event::UNEQUIP,
+    }
+}
+
 impl Game {
+    /// A mob has `stack` where it had `old`, in a hand or anywhere else. Wear
+    /// and a different count go unheard, and so does what it arrived with.
+    pub(in crate::game) fn gear_event(&mut self, slot: Slot, old: &ItemStack, stack: &ItemStack) {
+        let mob = self.entities.mob(slot);
+        if mob.ticks > 0 && !same_kind(old, stack) {
+            self.mob_event(slot, change_event(stack), mob.pos);
+        }
+    }
+
+    /// A player has changed clothes since they had `before` on.
+    pub(in crate::game) fn wardrobe_events(&mut self, index: usize, before: [ItemStack; 4]) {
+        let player = &self.players[index];
+        if player.age == 0 || player.game_mode == GameMode::Spectator {
+            return;
+        }
+        for (old, slot) in before.iter().zip(ARMOUR) {
+            let stack = player.inventory.slot(slot);
+            if !same_kind(old, stack) {
+                let (event, pos) = (change_event(stack), player.position);
+                let (quiet, cause) = (player.sneaking, player.cause());
+                self.world
+                    .caused_event(&self.rules, event, pos, quiet, cause);
+            }
+        }
+    }
+
     /// Scans ground items within vanilla's horizontal reach around `slot`,
     /// equipping any upgrades, dropping replaced gear and marking the mob
     /// persistent.
@@ -124,6 +167,7 @@ impl Game {
             self.entity_sound_from(sound, at, 1.0, 1.0, source);
         }
 
+        self.gear_event(slot, &held, &stack);
         let mob = self.entities.mob_mut(slot);
         mob.equip_loot(name, &stack);
         let id = mob.id;

@@ -12,7 +12,7 @@ use glowberry_data::property::{Axis, Direction};
 use glowberry_protocol::packets::block::BlockPos;
 pub use host::*;
 pub use interact::{Actor, UseResult};
-pub use level::{BlockWorld, Blocks, Changes, Effect, EntityView, HeldItemChange, flags};
+pub use level::{BlockWorld, Blocks, Changes, Effect, EntityView, Felt, HeldItemChange, flags};
 pub use place::Placing;
 pub use shape::Support;
 

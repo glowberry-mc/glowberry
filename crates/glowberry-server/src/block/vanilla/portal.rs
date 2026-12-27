@@ -56,6 +56,7 @@ pub fn ignite(
             super::set(target, glowberry_data::property::LIT, true),
             flags::DEFAULT,
         );
+        level.emit_game_event(hit.pos, glowberry_data::game_event::BLOCK_CHANGE, target);
         return Some(result);
     }
     let pos = relative(hit.pos, hit.face);

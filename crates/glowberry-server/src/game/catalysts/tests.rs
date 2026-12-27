@@ -432,11 +432,6 @@ fn replay(trace: &str, script: &str, loose: impl Fn(&str) -> bool) {
         if !name.starts_with(&only) || name.starts_with("break_") {
             continue;
         }
-        // Two charged catalysts share the random. Glowberry's take turns in the
-        // order they were charged, vanilla's as they were placed.
-        if name == "two_chunks" {
-            continue;
-        }
         cases += 1;
         let start = start.trim().parse().unwrap();
         let outcome = run(&mut replay, plot, start, body, &loose);

@@ -598,8 +598,13 @@ impl Game {
             }
             BlockEntityData::Lectern(desk) => self.spawn_block_drop(pos, desk.book),
             BlockEntityData::Display(d) => {
+                let playing = d.contents.playing();
                 for stack in d.into_items(pos, &mut self.world) {
                     self.spawn_block_drop(pos, stack);
+                }
+                if playing {
+                    // The jukebox has told of its end. So does the disc.
+                    self.edit_blocks(|level| crate::block::display::stop(level, pos));
                 }
             }
             BlockEntityData::Campfire(fire) => {
@@ -906,6 +911,9 @@ impl Game {
                 let sent = match &effect {
                     block::Effect::Event { event, .. } => Some(Traced::Level(*event)),
                     block::Effect::Sound { sound, .. } => Some(Traced::Sound(*sound)),
+                    block::Effect::NamedNote { pos, name } => {
+                        Some(Traced::NamedNote(*pos, name.clone()))
+                    }
                     _ => None,
                 };
                 if let Some(sent) = sent {
@@ -1099,6 +1107,17 @@ impl Game {
                     {
                         self.open_menu(index, pos);
                     }
+                }
+                block::Effect::CausedEvent {
+                    entity_id,
+                    pos,
+                    event,
+                } => {
+                    let player = self.players.iter().find(|p| p.entity_id == entity_id);
+                    let cause = player.map_or_else(Default::default, Player::cause);
+                    let at = crate::world::vibrations::centre(pos);
+                    self.world
+                        .caused_event(&self.rules, event, at, false, cause);
                 }
                 block::Effect::AwardStat {
                     entity_id,

@@ -154,7 +154,7 @@ impl Game {
             return;
         }
         self.mob_drop(pos, held);
-        self.mob_hand(slot, Hand::Main, ItemStack::EMPTY);
+        self.mob_takes(slot, Hand::Main, ItemStack::EMPTY);
         let rest = 10 + self.rng.below(150) as u8;
         panda::set_meal_rest(self.entities.mob_mut(slot), rest);
     }
@@ -558,7 +558,9 @@ impl Game {
         panda::set_counter(mob, 0);
         if count > MEAL && holds_food(mob) {
             show(mob, panda::SITTING, false);
-            self.mob_hand(slot, Hand::Main, ItemStack::EMPTY);
+            let pos = mob.pos;
+            self.mob_takes(slot, Hand::Main, ItemStack::EMPTY);
+            self.mob_event(slot, glowberry_data::game_event::EAT, pos);
         }
     }
 
@@ -572,6 +574,7 @@ impl Game {
             return;
         }
         mob.set_equipment("mainhand", &stack, Some(2.));
+        self.gear_event(slot, &ItemStack::EMPTY, &stack);
         self.take_from_ground(slot, item, &stack);
         self.mob_hand(slot, Hand::Main, stack);
     }
@@ -605,6 +608,7 @@ impl Game {
         }
         let mob = self.entities.mob(slot);
         let (pos, old) = (mob.pos, mob.equipment("mainhand"));
+        self.gear_event(slot, &old, &food);
         if !old.is_empty() && self.players[index].game_mode != GameMode::Creative {
             self.mob_drop(pos, old);
         }
