@@ -320,7 +320,7 @@ reopening just the lichen chunk. A departing chunk also answers marked
 faces in its neighbours before it can unload. All 658 marked positions
 in the two recordings match.
 
-A second read of an unloaded neighbour can answer both an unresolved
+A second read of a saved neighbour can answer both an unresolved
 face and an animal placement check in shade within six steps of the edge.
 Grass and flowers leave the sky open. Only sections needed for support
 or near the surface have their block palettes resolved. The temporary
@@ -329,7 +329,19 @@ light pass takes the brighter channel at each border cell within reach.
 On seed 42 with structures, loading the 17 rows from z -8 to 8 around
 the origin and saving after row 0 used to cause 38 extra border reads
 (37 for light and one for growth). All the chunks were still loaded.
-Tracking them until unload removes all 38 reads.
+The game settles light and checks growth directly against loaded
+cardinal neighbours. Ten reads remain, all for light from diagonals
+in row 0 reaching shaded corners in row 1 through a neighbour still
+in generation. If a cardinal neighbour unloads between the worker
+checking it and the centre arriving, the centre can miss its light or
+a support answer that was not already recorded.
+
+The temporary light pass uses a cached diagonal face when available,
+then a queued full save, then the last full save on disk. Edits since
+that snapshot are invisible to this pass. A fresh diagonal without a
+cached face or a queued save has no light to contribute through a
+partial neighbour. This can affect initial animal placement. The game
+settles permanent light from the loaded blocks.
 
 With seed 42 and structures off, loading (3, -1),
 saving and reopening just (4, -1) used to leave six of 256 surface checks
