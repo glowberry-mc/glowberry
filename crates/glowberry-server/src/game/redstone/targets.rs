@@ -182,7 +182,12 @@ impl Game {
         let Some((kind, mut data)) = super::super::mobs::utility::egg_data(stack) else {
             return false;
         };
-        if self.world.mob_registry().get(kind).is_none() {
+        if self
+            .world
+            .mob_registry()
+            .get(kind)
+            .is_none_or(|ty| !ty.can_hatch(self.world.difficulty()))
+        {
             return false;
         }
         if let Some(Some(Component::Text(name))) =

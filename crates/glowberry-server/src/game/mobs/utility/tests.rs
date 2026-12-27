@@ -441,3 +441,133 @@ fn starting_weapons_match_vanilla() {
     }
     assert!(rows > 0);
 }
+
+#[test]
+fn egg_use_matches_vanilla() {
+    use glowberry_anvil::Difficulty;
+    let Some(path) = std::env::var_os("GLOWBERRY_EGG_USE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game) = fixture();
+    game.set_game_mode(0, GameMode::Survival);
+    let pos = BlockPos::new(8, 80, 8);
+    let mut differences = Vec::new();
+    let mut cases = 0;
+    for line in trace.lines().filter(|line| line.contains("_spawn_egg")) {
+        let mut fields = line.split_whitespace();
+        let difficulty = if fields.next() == Some("NORMAL") {
+            Difficulty::Normal
+        } else {
+            Difficulty::Peaceful
+        };
+        let egg = probe_item(fields.next().unwrap()).with_count(2);
+        let kind = egg_data(&egg).unwrap().0;
+        for mode in ["block", "water", "parent", "dispenser"] {
+            game.entities.remove_where(|_, _| true);
+            game.players[0].position = [8.5, 82., 8.5];
+            game.players[0]
+                .inventory
+                .set_slot(crate::inventory::HOTBAR.start, egg.clone());
+            game.world.set_difficulty(difficulty);
+            game.world.set_block(
+                pos,
+                if mode == "water" {
+                    blocks::WATER
+                } else {
+                    blocks::STONE
+                },
+            );
+            let count = match mode {
+                "dispenser" => {
+                    2 - i32::from(game.dispenser_target(
+                        pos,
+                        crate::block::dispenser::Target::Spawn,
+                        &egg,
+                    ))
+                }
+                _ => {
+                    if mode == "parent" {
+                        game.world.set_difficulty(Difficulty::Normal);
+                        let parent = game
+                            .summon(kind.name(), [8.5, 81., 8.5], Compound::new())
+                            .unwrap();
+                        game.world.set_difficulty(difficulty);
+                        let id = game.entities.mob(parent).id;
+                        game.players[0].tracking.insert(id);
+                        game.interact_mob(0, id, Hand::Main);
+                        game.close_open_container(0, false);
+                    } else {
+                        game.use_egg(
+                            0,
+                            Hand::Main,
+                            pos,
+                            (mode == "block").then_some(Direction::Up),
+                        );
+                    }
+                    game.players[0].inventory.main_hand().count()
+                }
+            };
+            let expected = fields.next().unwrap().parse::<i32>().unwrap();
+            if count != expected {
+                differences.push(format!("{line}: {mode} got {count}"));
+            }
+            cases += 1;
+        }
+    }
+    assert_eq!(cases, 89 * 8);
+    assert!(differences.is_empty(), "{differences:#?}");
+    let (_, feeding) = trace.split_once("feed ").unwrap();
+    assert_eq!(wild_wolves(), format!("feed {feeding}"));
+}
+
+#[test]
+fn wild_wolves_eat_and_show_hearts_without_breeding() {
+    assert_eq!(
+        wild_wolves(),
+        "feed 1 true\nfeed 0 true\nwolf false false\nwolf false false\n"
+    );
+}
+
+fn wild_wolves() -> String {
+    let mut trace = String::new();
+    let (_dir, mut game) = fixture();
+    game.set_game_mode(0, GameMode::Survival);
+    game.players[0].inventory.set_slot(
+        crate::inventory::HOTBAR.start,
+        probe_item("beef").with_count(2),
+    );
+    let wolves = [8., 9.].map(|x| {
+        let slot = game
+            .summon("minecraft:wolf", [x, 81., 8.], Compound::new())
+            .unwrap();
+        let id = game.entities.mob(slot).id;
+        game.players[0].tracking.insert(id);
+        game.interact_mob(0, id, Hand::Main);
+        writeln!(
+            trace,
+            "feed {} {}",
+            game.players[0].inventory.main_hand().count(),
+            game.entities.mob(slot).goals.in_love() > 0
+        )
+        .unwrap();
+        slot
+    });
+    assert!(game.players[0].inventory.main_hand().is_empty());
+    for _ in 0..150 {
+        for slot in wolves {
+            game.animal_goal(slot, None);
+        }
+    }
+    for slot in game.entities.all_slots().filter(|slot| slot.is_mob()) {
+        let mob = game.entities.mob(slot);
+        writeln!(
+            trace,
+            "wolf {} {}",
+            mob.age < 0,
+            vanilla::companions::owner(mob).is_some()
+        )
+        .unwrap();
+    }
+    trace
+}
