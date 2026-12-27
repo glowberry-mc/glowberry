@@ -691,6 +691,14 @@ fn peers_follow_each_view_and_retry_a_busy_connection() {
     drain(&mut alice);
     drain(&mut bob);
     for player in &mut game.players {
+        player.inventory.set_slot(
+            36,
+            glowberry_protocol::item::ItemStack::new(
+                glowberry_data::ItemId::from_name("minecraft:stick").unwrap(),
+                1,
+                None,
+            ),
+        );
         player.view.radius = 2;
         player.chunks.sent.insert(ChunkPos { x: 0, z: 0 });
         player.chunks.sent.insert(ChunkPos { x: 2, z: 0 });
