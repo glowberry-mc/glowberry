@@ -29,7 +29,7 @@ use uuid::Uuid;
 use super::{
     FIRST_MOB,
     current::Immersion,
-    physics::{self, BlockContact, BubbleSurfaces, Terrain},
+    physics::{self, BubbleSurfaces, Floor, Terrain},
     saved,
 };
 use crate::{rng::Rng, vitals::DamageKind};
@@ -2549,7 +2549,9 @@ impl Mob {
         {
             self.fall = 0.;
         } else if self.on_ground {
-            self.land(terrain, [0., dy, 0.], false, &mut result);
+            let bounds = self.bbox();
+            let mut floor = Floor::new(terrain, &bounds, [0., dy, 0.], true);
+            self.land(terrain, &mut floor, dy, false, &mut result);
         } else if dy < 0. {
             self.fall -= dy;
         }
@@ -2647,21 +2649,15 @@ impl Mob {
             || self.ty.hooks.holds_breath.is_some_and(|holds| holds(self))
     }
 
-    /// The rule of the block that holds it up, having moved by `delta`.
-    fn landing_rule(&self, terrain: &dyn Terrain, delta: [f64; 3]) -> crate::block::LandingRule {
-        let floor = physics::footing(terrain, &self.bbox(), Some(delta), physics::CONTACT);
-        terrain.landing_rule(floor)
-    }
-
-    /// `delta` is the way it moved, or fell since it last touched water.
+    /// `dy` is the descent since it last touched water.
     fn land(
         &mut self,
         terrain: &dyn Terrain,
-        delta: [f64; 3],
+        floor: &mut Floor<'_>,
+        dy: f64,
         in_lava: bool,
         result: &mut MobTick,
     ) {
-        let dy = delta[1];
         // Entering a bush and landing can be the same move. Only that
         // move still counts towards damage and trampling.
         if self.fall > 0.0 && !self.ty.hooks.ignores_bushes && terrain.in_berry_bush(self.bbox()) {
@@ -2683,7 +2679,7 @@ impl Mob {
         self.fall = 0.0;
         let landing = crate::vitals::Landing {
             distance,
-            rule: self.landing_rule(terrain, delta),
+            rule: terrain.landing_rule(floor.at(physics::CONTACT)),
         };
         result.landing = Some(landing);
         if !in_lava && !self.fall_damage_immune() {
@@ -3105,14 +3101,15 @@ impl Mob {
         if self.health > 0. || self.ty.hooks.lifeless {
             result.tread = self.tread(terrain, moved.delta, &around);
         }
+        let bounds = self.bbox();
+        let mut floor = Floor::new(terrain, &bounds, moved.delta, self.on_ground);
         if self.on_ground {
-            let [dx, _, dz] = moved.delta;
-            self.land(terrain, [dx, descent, dz], in_lava, &mut result);
+            self.land(terrain, &mut floor, descent, in_lava, &mut result);
             let gravity = if has_slow_falling { 0.01 } else { gravity };
             if moved.landed(down) && !stuck && down < -gravity {
                 // Slow Falling can rebound again without leaving the surface.
                 let rule = result.landing.map_or_else(
-                    || self.landing_rule(terrain, moved.delta),
+                    || terrain.landing_rule(floor.at(physics::CONTACT)),
                     |landing| landing.rule,
                 );
                 let [bounce, keeps] = handling
@@ -3210,10 +3207,7 @@ impl Mob {
             let lift = depth + 0.2 * (sway - self.dimensions()[1]);
             self.vel[1] += (0.04 * lift).clamp(0., 0.04);
         }
-        let landed = self.on_ground.then_some(moved.delta);
-        let factor = physics::grip(terrain, self.pos, || {
-            physics::footing(terrain, &self.bbox(), landed, physics::REACH)
-        });
+        let factor = physics::grip(terrain, self.pos, || floor.at(physics::REACH));
         if factor != 1. && !soars {
             let efficiency = self.effects.location_efficiency().clamp(0., 1.);
             let scale = f64::from(factor + (1. - factor) * efficiency);
@@ -3238,13 +3232,7 @@ impl Mob {
             }
         }
         if self.health > 0.0 {
-            let contact = BlockContact::apply(
-                terrain,
-                self.bbox(),
-                [moved.delta, wanted],
-                self.on_ground,
-                &mut self.vel,
-            );
+            let contact = floor.contact(wanted, &mut self.vel);
             if contact.submerged {
                 self.fall = 0.0;
             } else if contact.slid {

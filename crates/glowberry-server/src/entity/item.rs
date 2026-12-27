@@ -5,7 +5,7 @@ use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 
 use super::{
     current::{Immersion, Soaked},
-    physics::{self, BlockContact, BubbleSurfaces, Terrain},
+    physics::{self, BubbleSurfaces, Floor, Terrain},
     saved::SavedFields,
 };
 use crate::{rng::Rng, world::chunk::MIN_Y};
@@ -185,17 +185,22 @@ impl DroppedItem {
             .into_iter()
             .zip(bounds)
             .all(|(axis, [lo, hi])| self.pos[axis] > lo - 1. && self.pos[axis] < hi + 1.);
-        let stuck = physics::is_stuck(terrain, &bbox);
+        let can_rest = self.on_ground && (self.ticks as i64 + i64::from(self.id)) % 4 != 0;
+        let mut floor = Floor::new(terrain, &bbox, [0.; 3], true);
+        let stuck = if can_rest && Floor::sliding(self.vel) {
+            floor.item_stuck()
+        } else {
+            physics::is_stuck(terrain, &bbox)
+        };
         // A push from the border still lets the item land on the floor.
         if stuck || (near_edge && !physics::inside_border(bounds, &bbox, 1e-7)) {
             self.push_out(terrain, rng);
         }
 
-        let resting = self.on_ground
-            && self.vel[0] * self.vel[0] + self.vel[2] * self.vel[2] <= f64::from(1.0e-5f32)
-            && (self.ticks as i64 + i64::from(self.id)) % 4 != 0;
+        let resting = can_rest
+            && self.vel[0] * self.vel[0] + self.vel[2] * self.vel[2] <= f64::from(1.0e-5f32);
         let bubbles = if resting && !stuck {
-            BlockContact::apply(terrain, self.bbox(), [[0.0; 3]; 2], true, &mut self.vel).surfaces
+            floor.contact([0.; 3], &mut self.vel).surfaces
         } else if !resting {
             self.step(terrain, stuck)
         } else {
@@ -262,17 +267,10 @@ impl DroppedItem {
         if moved.collided[2] {
             self.vel[2] = 0.0;
         }
+        let bounds = self.bbox();
+        let mut floor = Floor::new(terrain, &bounds, moved.delta, self.on_ground);
         if self.on_ground {
-            let falls = [0.04, f64::from(0.98_f32)];
-            let bounds = self.bbox();
-            physics::touch_down(
-                terrain,
-                &bounds,
-                moved.delta,
-                wanted[1],
-                falls,
-                &mut self.vel,
-            );
+            floor.touch_down(wanted[1], [0.04, f64::from(0.98_f32)], &mut self.vel);
         } else if moved.collided[1] {
             self.vel[1] = 0.0;
         }
@@ -280,27 +278,20 @@ impl DroppedItem {
         let bubbles = if through_blocks {
             BubbleSurfaces::new()
         } else {
-            BlockContact::apply(
-                terrain,
-                self.bbox(),
-                [moved.delta, wanted],
-                self.on_ground,
-                &mut self.vel,
-            )
-            .surfaces
+            floor.contact(wanted, &mut self.vel).surfaces
         };
         let air = f64::from(0.98f32);
         self.vel[1] *= air;
         // What is underneath only matters to an item sliding over it.
         if self.vel[0] != 0.0 || self.vel[2] != 0.0 {
-            let landed = self.on_ground.then_some(moved.delta);
-            let bounds = self.bbox();
-            let footing = || physics::footing(terrain, &bounds, landed, physics::LONG_REACH);
-            let floor = self.on_ground.then(footing);
-            let friction = floor.map_or(1.0, |floor| floor.block().data().friction);
+            let friction = if self.on_ground {
+                floor.at(physics::LONG_REACH).block().data().friction
+            } else {
+                1.
+            };
             let ground = f64::from(0.98f32 * friction);
             let grip = f64::from(physics::grip(terrain, self.pos, || {
-                floor.unwrap_or_else(footing)
+                floor.at(physics::LONG_REACH)
             }));
             for axis in [0, 2] {
                 self.vel[axis] = self.vel[axis] * ground * grip;
@@ -415,6 +406,26 @@ mod tests {
         entity.on_ground = true;
         entity.tick(&ice, &mut rng);
         assert!((entity.vel[0] - 0.1 * f64::from(0.98f32 * 0.98)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn tiny_sideways_speed_still_feels_slime_between_moves() {
+        crate::world::tests::scratch_world("tiny-slide", |world| {
+            let pos = BlockPos::new(0, 63, 0);
+            world.set_block(pos, block::SLIME_BLOCK);
+            let mut entity = item(64., [1e-20, 0., 0.]);
+            entity.id = 4;
+            let mut rng = Rng::seeded(1);
+            // Vanilla keeps slowing the item even when its position cannot change.
+            for speed in [3.1360001564025874e-21, 1.2794880638122557e-21] {
+                entity.tick(world, &mut rng);
+                assert_eq!(entity.vel[0], speed);
+            }
+            world.set_block(pos, block::STONE);
+            let speed = entity.vel[0];
+            entity.tick(world, &mut rng);
+            assert_eq!(entity.vel[0], speed);
+        });
     }
 
     #[test]

@@ -24,7 +24,7 @@ enum Step {
     },
 }
 
-const BLOCKS: [BlockState; 9] = [
+const BLOCKS: [BlockState; 11] = [
     block::BUBBLE_COLUMN,
     block::HONEY_BLOCK,
     block::SLIME_BLOCK,
@@ -34,18 +34,21 @@ const BLOCKS: [BlockState; 9] = [
     block::STONE_SLAB,
     block::OAK_FENCE,
     block::AIR,
+    block::FARMLAND,
+    block::HOPPER,
 ];
 
 /// Around a corner where four chunks and two sections meet.
-fn draw(rng: &mut Rng) -> Vec<Step> {
+fn draw(rng: &mut Rng, heights: [i32; 3]) -> Vec<Step> {
+    let low = [-3, heights[rng.below(3) as usize] - 3, -3];
     let puts = 1 + rng.below(12);
     let mut steps: Vec<_> = (0..puts)
         .map(|_| Step::Put {
-            at: [-3, 13, -3].map(|low| low + rng.below(6) as i32),
+            at: low.map(|low| low + rng.below(6) as i32),
             block: BLOCKS[rng.below(BLOCKS.len() as u32) as usize],
         })
         .collect();
-    steps.extend((0..20).map(|_| {
+    steps.extend((0..20).map(|i| {
         // Sixteenths put a good many of them right against a block.
         let snap = |v: f64| (v * 16.).round() / 16.;
         let exact = rng.below(2) == 0;
@@ -53,8 +56,13 @@ fn draw(rng: &mut Rng) -> Vec<Step> {
             let v = rng.between_f64(low, high);
             if exact { snap(v) } else { v }
         };
-        let min = [-3., 13., -3.].map(|low| within(low, low + 6.));
-        let size = [within(0.1, 1.4), within(0.1, 2.)];
+        let min = low.map(f64::from).map(|low| within(low, low + 6.));
+        // The first sweep always exceeds the 256 block shortcut.
+        let size = if i == 0 {
+            [within(7., 9.), within(7., 9.)]
+        } else {
+            [within(0.1, 1.4), within(0.1, 2.)]
+        };
         let far = within(0.1, 3.);
         let delta = [(); 3].map(|()| within(-far, far));
         let wanted = delta.map(|v| v + within(-0.2, 0.2));
@@ -172,9 +180,13 @@ fn run(world: &mut World, steps: &[Step]) -> Checked {
                 "{step:?} left {ours:?} at {quick:?}, not {want:?} at {plain:?}"
             ));
         }
-        for moved in [None, Some(path[0])] {
-            for reach in [0.000_001, CONTACT, 0.500_001, LONG_REACH] {
-                let ours = footing(world, &bounds, moved, reach);
+        for moved in [None, Some(path[0]), Some([0.; 3])] {
+            let mut floor = Floor::new(world, &bounds, moved.unwrap_or_default(), moved.is_some());
+            if moved == Some([0.; 3]) && floor.item_stuck() != is_stuck(world, &bounds) {
+                return Err(format!("{step:?} disagrees on clearance"));
+            }
+            for reach in [CONTACT, REACH, LONG_REACH, 0.000_001] {
+                let ours = floor.at(reach);
                 let want = plain_footing(world, &bounds, moved, reach);
                 if ours != want {
                     return Err(format!(
@@ -190,6 +202,33 @@ fn run(world: &mut World, steps: &[Step]) -> Checked {
 #[test]
 fn contact_matches_reading_every_block() {
     scratch_world("random-contact", |world| {
-        compare(0..1_500, draw, simpler, |steps| run(world, steps));
+        let heights = [world.min_y(), 16, world.max_y()];
+        compare(
+            0..1_500,
+            |rng| draw(rng, heights),
+            simpler,
+            |steps| run(world, steps),
+        );
     });
+}
+
+#[test]
+fn contact_at_coordinate_limits() {
+    let grid = tests::Grid::default();
+    let mut blocks = Blocks::new(&grid);
+    assert!(BlockContact::nears(
+        &mut blocks,
+        [[i32::MIN; 3], [i32::MAX; 3]],
+        false,
+        &|_| None
+    ));
+    let bounds = Aabb {
+        min: [f64::from(i32::MAX); 3],
+        max: [f64::from(i32::MAX) + 1.; 3],
+    };
+    let mut velocity = [0.; 3];
+    assert_eq!(
+        BlockContact::apply(&grid, bounds, [[0.; 3]; 2], false, &mut velocity),
+        BlockContact::default()
+    );
 }
