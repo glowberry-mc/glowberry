@@ -23,8 +23,8 @@ import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from locations import FLAT, Server, payload, root, text  # noqa: E402
-from tick_end import Client, Disconnected, data, number, string, var, version  # noqa: E402
+from locations import FLAT, Server, payload, text  # noqa: E402
+from tick_end import Client, Disconnected, data, number, string, var  # noqa: E402
 
 registries = json.loads((data / "reports/registries.json").read_text())
 CLOCK = re.compile(r"\[\d\d:\d\d:\d\d\]")

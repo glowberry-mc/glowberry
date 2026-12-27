@@ -45,7 +45,6 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.entity.monster.zombie.ZombifiedPiglin;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.BlocksAttacks;
 import net.minecraft.world.item.component.KineticWeapon;
@@ -804,7 +803,6 @@ public final class MobProbe {
             pushFloor(world, true);
             world.getGameRules().set(GameRules.MAX_ENTITY_CRAMMING, 2, server);
             pushClear(world);
-            var batPigs = new ArrayList<Mob>();
             var bp0 = pushSpawn(world, EntityTypes.PIG, 8.5, 100.0, 8.5, true, true, false, false, 540, nextUuid++);
             var bat1 = pushSpawn(world, EntityTypes.BAT, 8.5, 100.0, 8.5, true, true, false, true, 541, nextUuid++);
             var bat2 = pushSpawn(world, EntityTypes.BAT, 8.5, 100.0, 8.5, true, true, false, true, 542, nextUuid++);
@@ -13131,7 +13129,6 @@ public final class MobProbe {
 
         // 6. Follow-up pickup edge cases: mainhand occupied during armour comparison, named vs dmg/enchant,
         // gates (mob_griefing, NoAI, CanPickUpLoot:0b, pickup_delay, dead, passenger), equip sounds, packet trace.
-        var ironHelm = new ItemStack(Items.IRON_HELMET);
         for (String[] pair : new String[][]{
             {"leather_helm", "copper_helm"},
             {"copper_helm", "gold_helm"},

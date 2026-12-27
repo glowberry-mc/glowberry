@@ -690,9 +690,6 @@ public final class StructureProbe {
       final List<net.minecraft.world.level.block.state.BlockState> layers;
       final List<Box> boxes = new ArrayList<>();
       final Holder<net.minecraft.world.level.biome.Biome> biome;
-      /** When set, the biome outside this chunk. */
-      Holder<net.minecraft.world.level.biome.Biome> outside;
-      ChunkPos inside;
       final StringBuilder log;
       final int brightness = Integer.parseInt(System.getenv().getOrDefault("PROBE_BRIGHTNESS", "0"));
       boolean quiet;
@@ -744,8 +741,8 @@ public final class StructureProbe {
       net.minecraft.world.level.chunk.ProtoChunk chunk(final int x, final int z) {
          return chunks.computeIfAbsent(new ChunkPos(x, z), pos -> {
             var chunk = new net.minecraft.world.level.chunk.ProtoChunk(pos, net.minecraft.world.level.chunk.UpgradeData.EMPTY, HEIGHT, factory(biome), null);
-            chunk.fillNoiseBiomesFromNoise(factory, (qx, qy, qz) -> biomeAt(qx >> 2, qz >> 2));
-            chunk.fillBiomes((bx, by, bz) -> biomeAt(bx >> 4, bz >> 4));
+            chunk.fillNoiseBiomesFromNoise(factory, (qx, qy, qz) -> biome);
+            chunk.fillBiomes((bx, by, bz) -> biome);
             for (int y = BOTTOM; y < TOP; y++) {
                var section = chunk.getSection(chunk.getSectionIndex(y));
                for (int i = 0; i < 256; i++) {
@@ -773,10 +770,6 @@ public final class StructureProbe {
          } else if (blockEntities.containsKey(pos)) {
             blockEntities.get(pos).setBlockState(state);
          }
-      }
-
-      Holder<net.minecraft.world.level.biome.Biome> biomeAt(final int chunkX, final int chunkZ) {
-         return outside != null && (chunkX != inside.x() || chunkZ != inside.z()) ? outside : biome;
       }
 
       /** A column's height. The worldgen heightmaps stop at the terrain, as a real chunk's do once decoration begins. */
@@ -878,12 +871,12 @@ public final class StructureProbe {
                var pos = args[0] instanceof net.minecraft.core.BlockPos p ? p
                   : new net.minecraft.core.BlockPos((Integer)args[0], (Integer)args[1], (Integer)args[2]);
                line("biome " + pos.getX() + " " + pos.getY() + " " + pos.getZ());
-               return biomeAt(pos.getX() >> 4, pos.getZ() >> 4);
+               return biome;
             }
             case "getNoiseBiome":
             case "getUncachedNoiseBiome":
                line("noisebiome " + args[0] + " " + args[1] + " " + args[2]);
-               return biomeAt((Integer)args[0] >> 2, (Integer)args[2] >> 2);
+               return biome;
             case "getLevel": return serverLevel();
             case "getChunk":
                if (args[0] instanceof net.minecraft.core.BlockPos pos) return chunk(pos.getX() >> 4, pos.getZ() >> 4);
@@ -991,13 +984,6 @@ public final class StructureProbe {
       initialise.setAccessible(true);
       initialise.invoke(server);
       return server;
-   }
-
-   static void bindField(final Class<?> owner, final Object target, final Object value) throws Exception {
-      var field = java.util.Arrays.stream(owner.getDeclaredFields())
-         .filter(f -> f.getType().isInstance(value)).findFirst().orElseThrow();
-      field.setAccessible(true);
-      field.set(target, value);
    }
 
    static net.minecraft.world.level.chunk.PalettedContainerFactory factory;

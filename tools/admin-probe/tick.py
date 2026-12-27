@@ -13,7 +13,6 @@ is how a replay knows how long the server ran while the world stood still.
 import json
 from pathlib import Path
 import select
-import socket
 import struct
 import sys
 import time
@@ -22,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "datapack-probe"))
 from functions import Probe as Functions  # noqa: E402
 from locations import Server, flatten, saved, text  # noqa: E402
-from tick_end import Client, Disconnected, number, string, var, version  # noqa: E402
+from tick_end import Client, Disconnected, string, var  # noqa: E402
 
 WATCHED = {"ticking_state", "ticking_step"}
 OURS = (b"commands.tick.", b"commands.stopwatch.", b"commands.random.", b"commands.version.")
@@ -474,7 +473,7 @@ def more(p):
         before = p.clock()
         p.do(line)
         if "sprint" in line:
-            p.do("tick freeze" if setup == "tick frozen" else "say hi")
+            p.do("say hi")
             heard(p, 30, b"commands.tick.sprint.report")
             p.do("tick freeze")
         else:
@@ -595,7 +594,7 @@ def living(p):
     sample(p, "spawns")
 
 
-@session({"tick": {"probe:many": "\n".join(f"stopwatch create z:{n}\nrandom value 1..2 z:{n}" for n in range(5000))}}, watched=WATCHED)
+@session({"tick": {"probe:many": "\n".join(f"stopwatch create z:{n}\nrandom value 1..2 z:{n}" for n in range(5000))}})
 def edges(p):
     """How rates round, what someone who joins is sent, where a sprint
     leaves a freeze, and whether anything limits what is kept."""

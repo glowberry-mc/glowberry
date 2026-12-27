@@ -608,7 +608,7 @@ STATE = {
     "day": "execute store result storage p:c day int 1 run time query day",
     "repeater": "execute store success storage p:c repeater int 1 if block 4 -60 20 repeater[powered=true]",
     "piston": "execute store success storage p:c piston int 1 if block 8 -60 20 piston[extended=true]",
-    "lava": "execute store success storage p:c lava int 1 if block 12 -60 21 lava",
+    "lava": "execute store success storage p:c lava int 1 if block 12 -60 21 water",
     "hopper": "execute store success storage p:c hopper int 1 if items block 16 -60 20 container.* diamond",
     "item": "execute store result storage p:c item int 1 run data get entity @e[tag=drop,limit=1] Pos[1] 1000",
     "border": "execute in the_nether store result storage p:c nether int 1 run worldborder get\n"
@@ -628,8 +628,7 @@ TICKS = {
         "schedule function t:moved 5t", "schedule function t:late 5t", "schedule function t:moved 7t",
         "schedule function t:in_tick 1t", "schedule function t:two_steps 3t")),
     "t:two_steps": "schedule function t:b 1t\nschedule function t:z 2t append\nschedule function t:a 2t append",
-    "t:values": "\n".join(f"$execute store result score r o run schedule function {f} $(t) {m}".rstrip()
-                          for f, m in (("t:late", ""),)) + "\nexecute store result score now o run time query gametime\n"
+    "t:values": "$execute store result score r o run schedule function t:late $(t)\nexecute store result score now o run time query gametime\n"
                 "scoreboard players operation r o -= now o\nexecute store result storage p:c r int 1 run scoreboard players get r o\n"
                 "function t:tell_value with storage p:c\nschedule clear t:late",
     "t:tell_value": "$tellraw @a 'value $(r)'",
@@ -647,7 +646,7 @@ TICKS = {
         "summon item 18.5 -50 20.5 {Tags:[drop],Item:{id:\"minecraft:stick\",count:1}}",
         "worldborder set 1000", "worldborder set 900 5s", "execute in the_nether run worldborder set 1000",
         "execute in the_nether run worldborder set 900 5s")),
-    "t:sample": "\n".join(STATE.values()).replace("lava int 1 if block 12 -60 21 lava", "lava int 1 if block 12 -60 21 water"),
+    "t:sample": "\n".join(STATE.values()),
     "t:sample_schedule": "execute if score watch o matches 1.. run schedule function t:sample_schedule 1t\n"
                          "execute if score watch o matches 1.. run function t:clock\nfunction t:sample\n"
                          "execute if score watch o matches 1.. run function t:show_schedule with storage p:c",

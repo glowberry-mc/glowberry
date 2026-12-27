@@ -824,15 +824,15 @@ public class PlayerProbe {
 
     /** One course for a client that holds jump. The trace carries every packet, so the replay needs no client. */
     record Course(String name, String mode, boolean sprint, int boost, String floor, String fill, int depth,
-                  int ceiling, int step, String timing, int jumps) {
-        Course(String name, boolean sprint) { this(name, "survival", sprint, 0, "stone", "air", 1, 0, 0, "steady", 3); }
-        Course mode(String to) { return new Course(name, to, sprint, boost, floor, fill, depth, ceiling, step, timing, jumps); }
-        Course boost(int to) { return new Course(name, mode, sprint, to, floor, fill, depth, ceiling, step, timing, jumps); }
-        Course floor(String to) { return new Course(name, mode, sprint, boost, to, fill, depth, ceiling, step, timing, jumps); }
-        Course fill(String to, int deep) { return new Course(name, mode, sprint, boost, floor, to, deep, ceiling, step, timing, jumps); }
-        Course ceiling(int to) { return new Course(name, mode, sprint, boost, floor, fill, depth, to, step, timing, jumps); }
-        Course step(int to) { return new Course(name, mode, sprint, boost, floor, fill, depth, ceiling, to, timing, jumps); }
-        Course timing(String to) { return new Course(name, mode, sprint, boost, floor, fill, depth, ceiling, step, to, jumps); }
+                  int ceiling, int step, String timing) {
+        Course(String name, boolean sprint) { this(name, "survival", sprint, 0, "stone", "air", 1, 0, 0, "steady"); }
+        Course mode(String to) { return new Course(name, to, sprint, boost, floor, fill, depth, ceiling, step, timing); }
+        Course boost(int to) { return new Course(name, mode, sprint, to, floor, fill, depth, ceiling, step, timing); }
+        Course floor(String to) { return new Course(name, mode, sprint, boost, to, fill, depth, ceiling, step, timing); }
+        Course fill(String to, int deep) { return new Course(name, mode, sprint, boost, floor, to, deep, ceiling, step, timing); }
+        Course ceiling(int to) { return new Course(name, mode, sprint, boost, floor, fill, depth, to, step, timing); }
+        Course step(int to) { return new Course(name, mode, sprint, boost, floor, fill, depth, ceiling, to, timing); }
+        Course timing(String to) { return new Course(name, mode, sprint, boost, floor, fill, depth, ceiling, step, to); }
         double ground(double z) {
             if (step > 0 && z + 0.3 > step) return 101;
             return floor.equals("soul_sand") ? 99.875 : floor.equals("honey_block") ? 99.9375 : 100;
@@ -941,7 +941,7 @@ public class PlayerProbe {
                 // Gravity 0.08 then drag 0.98, with a new jump on the tick after each landing.
                 double vy = 0, power = (0.42F + 0.1F * c.boost) * (c.floor.equals("honey_block") ? 0.5 : 1);
                 boolean grounded = true;
-                for (int jump = 0; jump < c.jumps || !grounded; ) {
+                for (int jump = 0; jump < 3 || !grounded; ) {
                     if (grounded) { vy = Math.max(vy, power); jump++; }
                     double next = z + pace;
                     if (y >= c.ground(next)) z = next;

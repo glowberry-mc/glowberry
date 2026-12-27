@@ -6,15 +6,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
-import java.util.function.Predicate;
 import net.minecraft.SharedConstants;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestServer;
@@ -50,7 +47,6 @@ import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.entity.raid.Raid;
 import net.minecraft.world.entity.raid.Raider;
 import net.minecraft.world.entity.raid.Raids;
@@ -62,7 +58,6 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.levelgen.WorldGenSettings;
 import net.minecraft.world.level.levelgen.WorldOptions;
@@ -73,7 +68,6 @@ import net.minecraft.world.level.storage.PlayerDataStorage;
 import net.minecraft.world.level.storage.PrimaryLevelData;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** Runs whole raids as a black box and records what a client, the saves and the raiders show. */
@@ -244,8 +238,6 @@ public class RaidProbe {
                 case ClientboundBlockDestructionPacket p -> events.add("crack:" + p.getPos().toShortString().replace(" ", "") + ":" + p.getProgress());
                 case ClientboundLevelEventPacket p -> events.add("level:" + p.getType() + ":" + p.getData());
                 case ClientboundEntityEventPacket p -> { if (loud) events.add("event:" + p.getEventId()); }
-                case ClientboundSystemChatPacket p -> {}
-                case ClientboundUpdateAdvancementsPacket p -> { }
                 default -> { }
             }
         }
@@ -835,7 +827,6 @@ public class RaidProbe {
                     // One at a time, so nobody already in the raid can bring them along.
                     wave();
                     run(10);
-                    var first = raiders();
                     for (int d : new int[]{60, 90, 95, 97, 105, 111, 115, 130}) {
                         var mob = volunteer(EntityTypes.PILLAGER, 8.5 + d, 8.5);
                         mob.setNoAi(true);
@@ -851,7 +842,6 @@ public class RaidProbe {
                     var first = raiders();
                     for (var r : first) if (r != first.getFirst()) r.discard();
                     var member = first.getFirst();
-                    int k = 0;
                     for (int d : new int[]{6, 14, 17, 20}) for (boolean up : new boolean[]{false, true}) {
                         member.setNoAi(false);
                         var mob = volunteer(EntityTypes.PILLAGER, 108.5 + (up ? 0 : d), 8.5);
@@ -921,7 +911,6 @@ public class RaidProbe {
                 }
                 case "expiry" -> {
                     wave();
-                    var r = raiders();
                     for (int i = 0; i < 47000; i++) world.getRaids().tick(world);
                     watch(begin);
                     for (int i = 0; i < 3000 && !raid().isEmpty(); i++) { world.getRaids().tick(world); watch(begin); }

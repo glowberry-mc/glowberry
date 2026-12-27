@@ -14,13 +14,11 @@ import json
 from pathlib import Path
 import struct
 import sys
-import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from data_commands import session  # noqa: E402
-from functions import pack  # noqa: E402
 import teleport  # noqa: E402
-from locations import flatten, saved, text  # noqa: E402
+from locations import saved, text  # noqa: E402
 from tick_end import Client, data, string, var  # noqa: E402
 
 REGISTRIES = json.loads((data / "reports/registries.json").read_text())

@@ -31,15 +31,12 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityProcessor;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.UpdateInterval;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.HopperBlock;
 import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.gamerules.GameRules;
@@ -342,7 +339,6 @@ public final class StreamProbe {
         if (kind.equals("falling_block")) stage.forEach((pos, state) -> world.setBlock(pos, state, Block.UPDATE_SKIP_ALL_SIDEEFFECTS));
     }
 
-    static final String ITEM = "{Item:{id:'minecraft:netherite_ingot',count:1}}";
     static final String SAFE = "Invulnerable:1b";
     static final List<String> FLOATERS = List.of("item", "experience_orb");
 

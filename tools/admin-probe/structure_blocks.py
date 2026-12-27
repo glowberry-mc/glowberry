@@ -26,7 +26,6 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import command_blocks  # noqa: E402
 from command_blocks import Probe as Players, at, identifier, nbt, stack, where  # noqa: E402
 from locations import payload, root, saved, text  # noqa: E402
 from tick_end import data, number, string, var  # noqa: E402

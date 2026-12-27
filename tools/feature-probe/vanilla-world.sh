@@ -58,7 +58,6 @@ echo "forceload add $((x1 * 16)) $((z1 * 16)) $((x2 * 16)) $((z2 * 16))" >&3
 quiet=0
 while [ "$quiet" -lt 8 ]; do
     sleep 1
-    cpu="$(ps -o %cpu= -p "$java_pid" | tr -d ' ')"
     ticks1="$(awk '{print $14 + $15}' "/proc/$java_pid/stat")"
     sleep 1
     ticks2="$(awk '{print $14 + $15}' "/proc/$java_pid/stat")"
