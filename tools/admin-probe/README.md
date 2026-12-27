@@ -41,6 +41,15 @@ The held item plot checks knowledge books in both hands, debug stick selection a
 
 Run `tools/replays.sh record "$ref" survival-tools` in a fresh directory, then `tools/replays.sh run "$ref" survival-tools`. This accepts the EULA for a temporary offline server on loopback. Alice clicks with either hand while Bob watches. Each row in `tools.json` gives the tool, target, hand, other stack and sneak input, then both clients’ events, sounds and particles. The final flags check the block predicate, whether the original item remains, one use, one break and, for pumpkins, four dropped seeds. Wheat and carrots test whether the crop stayed at age zero because the growth amount varies.
 
+## Harvests, placement and shared inventories
+
+Use `tools/replays.sh record "$ref" harvest-drops placement-obstacles shared-chest using-items` with a fresh directory. Replace `record` with `run` to compare Glowberry. Each recording accepts the EULA for an offline server on loopback.
+
+* `harvest-drops` watches all four horizontal faces from near and far. Both players must see the same spawns and pickups. Random draws vary, so each trace checks the fixed coordinates, packed velocity bounds and immediate pickup of four seeds. Hives, vines and bushes use ordinary drops.
+* `placement-obstacles` checks the item count, sound and block updates when Bob stands in the way.
+* `shared-chest` measures the cursor and both views of the chest after creative middle drags. Bob then kills Alice with a named sword and both clients check the item tooltip.
+* `using-items` compares spyglass interruptions, throw sounds and cooldowns in packet order.
+
 ## Game rules
 
 Run `python3 tools/admin-probe/gamerules.py "$ref"` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for two temporary offline servers on loopback: a stock world (58 active rules) and a world with `minecraft:minecart_improvements` enabled (all 59 rules). Set `GLOWBERRY_SERVER_JAR` to select another bundled jar. Replay both recordings with `GLOWBERRY_GAMERULE_TRACE="$ref" python3 tools/admin-probe/gamerules.py target/debug/glowberry`.
