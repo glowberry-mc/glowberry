@@ -288,21 +288,29 @@ def end_platform(p):
                  "setblock 513 116 0 oak_trapdoor[open=true,facing=west]",
                  "tp @s 512 70 3", "setblock 512 69 3 glass"):
         p.do(line)
-    p.do("scoreboard players set end farm 0")
+    for counter in ("end", "shaft", "landed"):
+        p.do(f"scoreboard players set {counter} farm 0")
     p.do("gamerule spawn_mobs true")
     advance(p, 2400)
     p.do("gamerule spawn_mobs false")
     return dict(spawned=p.number("scoreboard players get end farm"),
                 alive=p.number("execute if entity @e[type=enderman]"),
+                shaft=p.number("scoreboard players get shaft farm"),
+                landed=p.number("scoreboard players get landed farm"),
                 pearls=sum(p.number(f"execute if items block {x} 69 {z} container.* ender_pearl")
                            for x in range(511, 514) for z in range(-1, 2)),
                 bait=p.number("execute if entity @e[type=endermite]"),
                 hopper=p.number("execute if block 512 69 0 hopper"))
 
 
-END_PACK = {"farm": {"#minecraft:tick": ["farm:count"], "farm:count":
-    "execute in minecraft:the_end as @e[type=enderman,tag=!seen] run scoreboard players add end farm 1\n"
-    "execute in minecraft:the_end run tag @e[type=enderman,tag=!seen] add seen"}}
+def end_pack():
+    counter = []
+    for key, area in (("end", ""), ("shaft", ",x=511,y=90,z=-1,dx=2,dy=7,dz=2"),
+                      ("landed", ",x=511,y=69,z=-1,dx=2,dy=2,dz=2")):
+        target = f"@e[type=enderman,tag=!{key}{area}]"
+        counter.extend([f"execute in minecraft:the_end as {target} run scoreboard players add {key} farm 1",
+                        f"execute in minecraft:the_end run tag {target} add {key}"])
+    return {"farm": {"#minecraft:tick": ["farm:count"], "farm:count": "\n".join(counter)}}
 
 
 CROPS = ("sugar_cane", "bamboo", "cactus", "kelp", "melon", "pumpkin")
@@ -543,7 +551,7 @@ def run(binary, mode, runs):
     elif mode == "slime":
         pack = slime_pack()
     elif mode == "end":
-        pack = END_PACK
+        pack = end_pack()
     with tempfile.TemporaryDirectory() as folder:
         p = Probe(Path(folder) / "server", io.StringIO(), binary, pack, difficulty="normal")
         try:
