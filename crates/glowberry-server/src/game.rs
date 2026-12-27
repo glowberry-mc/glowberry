@@ -570,6 +570,8 @@ pub(crate) struct Player {
     game_mode: GameMode,
     previous_game_mode: Option<GameMode>,
     vitals: Vitals,
+    /// Reaches 20 when the body disappears, then stays there until respawn.
+    death_ticks: u8,
     effects: crate::effects::Effects,
     frozen_ticks: u8,
     air: i16,
@@ -1336,6 +1338,7 @@ impl Game {
             previous_game_mode: restored.as_ref().and_then(|r| r.previous_game_mode),
             vitals,
             effects,
+            death_ticks: 0,
             frozen_ticks,
             air,
             experience: restored

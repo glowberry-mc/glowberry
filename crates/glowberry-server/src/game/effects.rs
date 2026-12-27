@@ -593,10 +593,16 @@ impl Game {
 
     pub(super) fn tick_player_effects(&mut self, index: usize) {
         if self.players[index].vitals.is_dead() {
-            if self.players[index].effects.death_tick() {
+            let player = &mut self.players[index];
+            if player.body_gone() {
+                return;
+            }
+            player.death_ticks += 1;
+            if player.body_gone() {
                 self.release_effects(Living::Player(index));
                 self.players[index].effects = Effects::default();
                 self.sync_player_effect_data(index);
+                self.remove_body(index);
             } else {
                 self.tick_effects(Living::Player(index), self.ticks, false);
             }

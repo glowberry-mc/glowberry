@@ -616,17 +616,13 @@ fn known(mode: &str, layout: &str, command: &str, what: &str) -> bool {
         || packet.starts_with("sound minecraft:item.armor.equip")
         || layout.starts_with("zombie equipment:") && field("Health")
         || layout.starts_with("wolf equipment:") && packet.starts_with("update_attributes ");
-    // Vanilla takes a dead player's body away after a second. Glowberry
-    // leaves it until they come back.
+    // The client acknowledges teleports while on the death screen.
     let body = command.contains("1000 ")
         || command.contains("p:die_twice")
         || ["credit", "dead"].contains(&layout);
     let body = body
-        && (any(&[
-            "entity_event Bob 60",
-            "remove_entities ",
-            "player_position ",
-        ]) || ["credit", "dead", "dead in a function"].contains(&layout));
+        && (any(&["player_position "])
+            || ["credit", "dead", "dead in a function"].contains(&layout));
     if burns || speed || gear || body {
         return true;
     }

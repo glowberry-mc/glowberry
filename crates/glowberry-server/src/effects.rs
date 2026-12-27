@@ -336,7 +336,6 @@ pub struct Effects(Option<Box<Active>>);
 struct Active {
     effects: SmallVec<[Effect; 2]>,
     absorption: f32,
-    death_ticks: u8,
     location_groups: u8,
     location_speed: f32,
     location_efficiency: f32,
@@ -399,13 +398,6 @@ impl Effects {
         self.trim();
     }
 
-    pub fn death_tick(&mut self) -> bool {
-        let Some(active) = &mut self.0 else {
-            return false;
-        };
-        active.death_ticks += 1;
-        active.death_ticks == 20
-    }
     pub fn load(nbt: &Compound) -> Self {
         let mut active = Active::default();
         for effect in nbt

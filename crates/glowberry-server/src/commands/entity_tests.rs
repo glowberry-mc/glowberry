@@ -88,6 +88,38 @@ fn numbers_without_bounds_stay_in_bounds() {
 }
 
 #[test]
+fn body_lifetime_matches_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BODY_TRACE") else {
+        return;
+    };
+    let mut replay = open(&[]);
+    let victim = replay.game.players[1].entity_id;
+    dispatch(&mut replay.game, Sender::Player(0), "kill Bob", 4);
+    let mut tick = 0;
+    for row in std::fs::read_to_string(path).unwrap().lines() {
+        let Some(body) = row.strip_prefix("body\t") else {
+            continue;
+        };
+        let mut fields = body.split('\t');
+        assert_eq!(fields.next().unwrap().parse::<usize>().unwrap(), tick);
+        if tick != 0 {
+            replay.tick();
+        }
+        let players = &replay.game.players;
+        assert_eq!(
+            players[1].vitals.is_dead(),
+            fields.next() == Some("true"),
+            "{row}"
+        );
+        let removed = fields.next() == Some("true");
+        assert_eq!(!players[0].peers.contains(&victim), removed, "{row}");
+        assert_eq!(players[1].peers.is_empty(), removed, "{row}");
+        tick += 1;
+    }
+    assert!(tick > 20);
+}
+
+#[test]
 fn a_command_outlives_what_it_kills() {
     let mut replay = open(&[
         (

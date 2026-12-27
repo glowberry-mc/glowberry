@@ -234,3 +234,5 @@ The helmets recording uses a fresh world for each wearer of an iron helmet.
 Alice deals a lethal hit to witness with inventory kept. The four criteria in
 [helmet.json](helmet.json) check the victim of the hit and kill, the source
 of the damage and the source and direct entity of the killing blow.
+
+The `body` replay records each player tick after `/kill` through the removal of the body. The `deaths` plot of the entity command probe also records what both viewers see.

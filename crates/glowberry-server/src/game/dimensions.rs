@@ -562,10 +562,31 @@ impl Game {
         }
     }
 
+    /// The connection still owns the death screen and can respawn.
+    pub(super) fn remove_body(&mut self, index: usize) {
+        let entity_id = self.players[index].entity_id;
+        let puff = encode(&play::EntityEvent {
+            entity_id,
+            event: 60,
+        });
+        for viewer in &self.players {
+            if viewer.peers.contains(&entity_id) {
+                viewer.send_bytes(puff.clone());
+            }
+        }
+        self.unpair_player(index);
+        let player = &mut self.players[index];
+        if !player.tracking.is_empty() {
+            let gone: Vec<_> = player.tracking.drain().collect();
+            player.send(&play::RemoveEntities(&gone));
+            player.remove_untracked_bars();
+        }
+    }
+
     pub(super) fn unpair_player(&mut self, index: usize) {
         let id = self.players[index].entity_id;
         let player = &mut self.players[index];
-        if player.credits_pending && !player.peers.is_empty() {
+        if (player.credits_pending || player.body_gone()) && !player.peers.is_empty() {
             player.send(&play::RemoveEntities(
                 &player.peers.iter().copied().collect::<Vec<_>>(),
             ));
@@ -632,7 +653,7 @@ impl Game {
                 }
                 continue;
             }
-            if !refresh && !moved {
+            if !refresh && !moved || player.body_gone() {
                 continue;
             }
             let id = player.entity_id;
@@ -642,7 +663,7 @@ impl Game {
             let mut pairing = None;
             let mut gone = None;
             for viewer in before.iter_mut().chain(after) {
-                if viewer.credits_pending {
+                if viewer.credits_pending || viewer.body_gone() {
                     continue;
                 }
                 if !super::items::in_range(
@@ -683,6 +704,10 @@ impl Game {
 }
 
 impl Player {
+    pub(super) fn body_gone(&self) -> bool {
+        self.death_ticks == 20
+    }
+
     fn forget_peer(&mut self, entities: &Entities, id: i32, gone: &mut Option<bytes::Bytes>) {
         if self.peers.remove(&id) {
             super::leads::pair_links(entities, self, id);
