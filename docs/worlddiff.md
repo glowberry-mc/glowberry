@@ -180,7 +180,7 @@ light channels agree. The saved tick queues still differ in some chunks.
 The seed 7 mansion at `(197, 126)` matches all 103,308 blocks inside its
 pieces, its start, 30 reference chunks, nine block entities and 17 mobs.
 
-Two 26.4 samples used `--structures --exact-order --twice`. Each server
+Two earlier 26.4 samples used `--structures --exact-order --twice`. Each server
 repeated its own block states exactly across both squares. Both starts
 and all their references match between servers.
 
@@ -191,6 +191,35 @@ and all their references match between servers.
 - Seed 42, ancient city at `(51, -47)`, radius 10. Inside its pieces,
   2,947 of 395,664 blocks and 95 of 466 block entities differ. Most
   block differences across the square involve sculk or sculk veins.
+
+With the same centres and radii, the 26.4 exact order comparison now gives
+the following counts across the whole squares. A structure's box can
+overlap another, so the piece counts above do not add up to these totals.
+
+| Seed and centre | Compared blocks | Different before | Different now |
+| --- | ---: | ---: | ---: |
+| 7, mansion (-214, -155) | 16,613,376 | 31,492 | 0 |
+| 42, ancient city (51, -47) | 43,352,064 | 16,157 | 0 |
+
+At the mansion, pale moss draws from the level for its tall sides. Taking
+those draws from decoration changed the rest of the forest and which ores
+followed it. Wall joins also depend on which side changed last, and a
+template can take the support from leaf litter. At the city, rounding the
+clipped mineshaft's centre towards zero moved a biome check from x 903 to
+902. Placing the missing tunnel changed where sculk spread. Two remaining
+vein faces came from spreading onto sculk.
+
+Both squares now match light, structure starts and references. Inside
+the structures, entity types and positions, block entity types and loot
+also match. Raw block entity tags still
+differ on 29 empty chests (no `Items` list) and two comparators (no empty
+`components`). Saved block tick lists differ in six mansion chunks and
+42 city chunks.
+
+On seed 42 at (31, -79), radius 4, the cold ocean ruin already matched
+all 6,154 blocks in its pieces, 68 block entities and 21 drowned and
+riders. Five outlying ruins left 15 of the 24 layers at y 90 in the
+start record. Their origins and bounding boxes now start at y 47.
 
 The abandoned bamboo jungle camp at `(-56, -125)` on seed 7 and the forest
 camp at `(-103, 16)` on seed 42 match all 1,012 and 812 blocks inside their
@@ -288,9 +317,16 @@ the shape pass with only the centre chunk in the world. At (-33, 35, -12)
 on seed 7, waterlogged lichen faces east onto stone in the next chunk.
 The server checks this case again after saving the stone chunk and
 reopening just the lichen chunk. A departing chunk also answers marked
-faces in its neighbours before it can unload. A saved wall needs a second
-region read only when an unanswered face points into it. Only the requested
-sections have their block palettes resolved.
+faces in its neighbours before it can unload. All 658 marked positions
+in the two recordings match.
+
+A second read of a saved neighbour can answer both an unresolved face
+and an animal placement check in shade within six steps of the edge.
+Only the sections needed for support or near the surface have their block
+palettes resolved. The temporary light pass takes the brighter channel
+at each border cell. With seed 42 and structures off, loading (3, -1),
+saving and reopening just (4, -1) used to leave six of 256 surface checks
+too dark. All 256 now agree with the light after loading the neighbours.
 
 ### Random sweeps
 
@@ -523,9 +559,12 @@ lighting queue to drain gave 0 light differences.
 The fresh sweep found a cave vine whose tip lava removes during
 post-processing at `(3021,-24,-570)`. Vanilla turns the body above it into
 a new tip. The original save has age 22 and a replay with the same
-decoration order has age 19. Glowberry still leaves the body there.
-Matching the exact tip state will also need the post-processing random
-draw, which the decoration replay currently cannot reproduce.
+decoration order has age 19. In 26.4 the same plot had air above the
+lava on both servers. The `cave-vines` replay puts marked lava beside
+two tips, one below a stem with berries. Both become level 2 lava and
+both stems become tips, keeping their berries. Vanilla rolled ages 1 and
+10 in one run and 2 and 7 in another. Glowberry chooses an age from 0
+to 24 using the world seed and position so it stays stable across workers.
 
 The fresh cave-vine sample also had 189 block light differences. A
 second comparison after draining vanilla's lighting queue matched

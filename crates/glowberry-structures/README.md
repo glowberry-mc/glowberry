@@ -194,14 +194,16 @@ The tests skip without `GLOWBERRY_STRUCTURE_PROBE`. See
 formats and [World generation comparisons](../../docs/worlddiff.md) for the
 second.
 
+On seed 1, saving and loading the pyramid start between each pair of
+chunk placements kept the suspicious sand at (66, 63, 92). The cold ruin
+on seed 3 and warm ruin on seed 5 also kept the same blocks, block entities
+and start records across those saves.
+
 ## Known gaps
 
 - A desert pyramid over ground below y 0 looks for its ground again in
   every chunk, as vanilla's does, but vanilla also fills the buried room
   where the last chunk left it. No desert is that low.
-- Vanilla doesn't save which block of a pyramid's roof holds suspicious
-  sand, so a world saved halfway through a pyramid loses it. Glowberry
-  works it out again from the seed.
 - A template tells the terrain beside it that it has changed, and
   `shape.rs` knows what water, lava, sand, gravel, stairs, wooden fences,
   gates, walls, panes, leaves, grass and doors make of that. Other blocks
@@ -217,10 +219,13 @@ second.
   reaches, so none is saved: vanilla loads the mob without them. A
   drowned is made up as Normal difficulty would in a chunk nobody has
   lived in; only Hard could also let it pick up loot there.
-- Ocean ruin records are updated by chunks within one chunk of the start.
-  A small ruin two chunks away settles at the right height during placement
-  and keeps its original height in the saved record. Vanilla looks for the
-  ruin's ground again in each decorated chunk.
+- A small ocean ruin can lie beyond the nine chunks lent to decoration.
+  The chunk containing its template origin saves four integers per distant
+  layer in `glowberry:ruin_heights` (start coordinates, piece index and
+  height). The IO thread can then update the start in either save order.
+  Vanilla checks the ground again in each decorated chunk. If later work
+  changes the ground under a distant piece that crosses a chunk edge, its
+  final recorded height can still differ.
 - Where two biomes are equally near a cell's climate, vanilla keeps
   whichever its thread found last, so a Nether fossil whose biome check
   lands on such a cell can start in one world and not the other. One of
