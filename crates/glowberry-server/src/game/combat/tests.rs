@@ -46,6 +46,26 @@ fn arena() -> (TestWorld, Game, [OutboundReceiver; 2]) {
     (dir, game, [left, right])
 }
 
+#[test]
+fn armour_resists_knockback_from_the_first_turn() {
+    let (_dir, mut game, _ears) = arena();
+    game.world.set_day_time(18000);
+    for (x, after_tick, expected) in [(4., false, 0.4), (12., true, 0.36)] {
+        let chest = Compound::new().with("id", "minecraft:netherite_chestplate");
+        let nbt = Compound::new()
+            .with("NoAI", true)
+            .with("equipment", Compound::new().with("chest", chest));
+        let slot = game.summon("minecraft:zombie", [x, 100., 8.], nbt).unwrap();
+        if after_tick {
+            game.tick_entities();
+        }
+        let attacker = (game.players[0].entity_id, [x - 1., 100., 8.]);
+        assert!(game.damage_mob(slot, 3., "minecraft:mob_attack", Some(attacker), 0, false));
+        assert!((game.entities.mob(slot).vel[0] - expected).abs() < 1e-7);
+    }
+    game.world.shutdown();
+}
+
 fn use_hand(game: &mut Game, index: usize, hand: Hand) {
     game.use_equipped_item(
         index,
