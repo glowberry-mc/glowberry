@@ -301,6 +301,10 @@ add teleports "$(modes 'python3 tools/admin-probe/teleport.py' 'forms mobs flyin
 add lists 'python3 tools/admin-probe/lists.py $D' 'GLOWBERRY_LIST_TRACE=$D' damaged_lists_match_vanilla
 add anger 'python3 tools/admin-probe/anger.py $D' 'GLOWBERRY_ANGER_TRACE=$D/universal-anger.json GLOWBERRY_PACK_ALERT_TRACE=$D/pack-alerts.json' replays_vanilla_recording
 add game-modes 'python3 tools/admin-probe/modes.py $D' 'GLOWBERRY_MODE_TRACE=$D' 'drive tools/admin-probe/modes.py'
+add harvest-drops 'python3 tools/admin-probe/harvest.py $D' 'GLOWBERRY_HARVEST_TRACE=$D' 'drive tools/admin-probe/harvest.py'
+add placement-obstacles 'python3 tools/admin-probe/obstacles.py $D' 'GLOWBERRY_OBSTACLE_TRACE=$D' 'drive tools/admin-probe/obstacles.py'
+add shared-chest 'python3 tools/admin-probe/shared.py $D' 'GLOWBERRY_SHARED_TRACE=$D' 'drive tools/admin-probe/shared.py'
+add using-items 'python3 tools/admin-probe/using.py $D' 'GLOWBERRY_USING_TRACE=$D' 'drive tools/admin-probe/using.py'
 add survival-tools 'python3 tools/admin-probe/tools.py $D' 'GLOWBERRY_TOOL_TRACE=$D' 'drive tools/admin-probe/tools.py'
 add held-items 'python3 tools/admin-probe/held.py $D' 'GLOWBERRY_HELD_TRACE=$D' 'drive tools/admin-probe/held.py'
 add spectator 'python3 tools/admin-probe/spectator.py $D' 'GLOWBERRY_SPECTATOR_TRACE=$D' 'drive tools/admin-probe/spectator.py'
