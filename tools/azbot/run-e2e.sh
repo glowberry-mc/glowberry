@@ -145,7 +145,7 @@ JSON
     }
     # Protect the bot during setup, including the fortress trip, until it can set the game rules.
     case "$mode" in
-        special-mobs|maps|village|villager|villager-breed|village-mobs|fortress|hopper|illagers|glide|wither|spider|brew|smelt|ghast|zombie|skeleton|redstone|sculk|warden|enderman|locations|allay-sniffer|happy-ghast) echo 'difficulty=peaceful' > server.properties ;;
+        special-mobs|maps|village|villager|villager-breed|village-mobs|fortress|hopper|illagers|glide|wither|spider|brew|smelt|enchant|ghast|zombie|skeleton|redstone|sculk|warden|enderman|locations|allay-sniffer|happy-ghast) echo 'difficulty=peaceful' > server.properties ;;
         admin)
             printf "enforce-whitelist=true\nop-permission-level=2\n" > server.properties
             printf '%s\n' '[{"uuid":"40f5db53-a47a-33ee-b1f6-db0e20deded4","name":"alice"}]' > whitelist.json
@@ -196,13 +196,14 @@ PROPERTIES
         python3 - "$generated/version.json" <<'PYTHON'
 import gzip
 import json
+import os
 from pathlib import Path
 import struct
 import sys
 
 player = Path("world/players/data/40f5db53-a47a-33ee-b1f6-db0e20deded4.dat")
 player.parent.mkdir(parents=True, exist_ok=True)
-version = json.loads(Path(sys.argv[1]).read_text())["world_version"]
+version = int(os.getenv("GLOWBERRY_WORLD_VERSION") or json.loads(Path(sys.argv[1]).read_text())["world_version"])
 with gzip.open(player, "wb") as data:
     data.write(b"\x0a\0\0")
     for key, value in [(b"DataVersion", version), (b"XpSeed", 42), (b"XpLevel", 33)]:

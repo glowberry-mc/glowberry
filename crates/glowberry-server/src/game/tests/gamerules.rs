@@ -281,7 +281,7 @@ fn gamerule_packets_permissions_and_cross_dimension_updates() {
 
 #[test]
 fn command_block_output_and_log_admin_commands_on_minecart() {
-    let (dir, mut game, mut alice) = joined_game();
+    let (_dir, mut game, mut alice) = joined_game();
     load_area(&mut game);
     let mut bob = join_reader(&mut game, 2, "bob");
     game.shared
@@ -319,12 +319,7 @@ fn command_block_output_and_log_admin_commands_on_minecart() {
     // Default: command_block_output=true, send_command_feedback=true, log_admin_commands=true.
     drain(&mut alice);
     drain(&mut bob);
-    let log_path = dir.0.join("cbo.log");
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(std::fs::File::create(&log_path).unwrap())
-        .finish();
-    tracing::subscriber::with_default(subscriber, || {
-        tracing::callsite::rebuild_interest_cache();
+    let log = crate::test_log::capture(|| {
         run_cart(&mut game, true, "time set 1000");
 
         // command_block_output=false suppresses both op chat and admin log.
@@ -357,7 +352,6 @@ fn command_block_output_and_log_admin_commands_on_minecart() {
 
     // Console log recorded only 1000 (not 2000 because cbo=false, not 3000 because
     // TrackOutput=false, not 4000 because log_admin_commands=false).
-    let log = std::fs::read_to_string(log_path).unwrap();
     assert!(log.contains("1000"), "{log}");
     assert!(!log.contains("2000"), "{log}");
     assert!(!log.contains("3000"), "{log}");

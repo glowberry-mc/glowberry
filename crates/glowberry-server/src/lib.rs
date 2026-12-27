@@ -25,6 +25,8 @@ mod experience;
 #[cfg(not(target_arch = "wasm32"))]
 mod files;
 mod game;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod test_log;
 #[cfg(any(test, feature = "embedded"))]
 pub use game::embedded;
 #[cfg(feature = "block-updates")]

@@ -10,15 +10,11 @@ fn messages(rx: &mut OutboundReceiver, id: i32) -> Vec<bytes::Bytes> {
 
 #[test]
 fn unchanged_difficulty_uses_the_translated_name() {
-    let (dir, mut game, mut alice) = joined_game();
-    let path = dir.0.join("console.log");
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_writer(std::fs::File::create(&path).unwrap())
-        .finish();
+    let (_dir, mut game, mut alice) = joined_game();
     commands::console(&mut game, "op alice");
-    tracing::subscriber::with_default(subscriber, || {
-        for name in ["Peaceful", "Easy", "Normal", "Hard"] {
+    let names = ["Peaceful", "Easy", "Normal", "Hard"];
+    let log = crate::test_log::capture(|| {
+        for name in names {
             let mode = name.to_lowercase();
             let line = format!("difficulty {mode}");
             commands::console(&mut game, &line);
@@ -32,32 +28,24 @@ fn unchanged_difficulty_uses_the_translated_name() {
                 reply.contains(&format!("options.difficulty.{mode}")),
                 "{reply}"
             );
-            assert!(
-                std::fs::read_to_string(&path)
-                    .unwrap()
-                    .contains(&format!("already set to {name}"))
-            );
         }
     });
+    for name in names {
+        assert!(log.contains(&format!("already set to {name}")), "{log}");
+    }
     game.shutdown();
 }
 
 #[test]
 fn public_announcements_reach_the_log_once() {
-    let (dir, mut game, _alice) = joined_game();
-    let path = dir.0.join("console.log");
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .with_writer(std::fs::File::create(&path).unwrap())
-        .finish();
-    tracing::subscriber::with_default(subscriber, || {
+    let (_dir, mut game, _alice) = joined_game();
+    let log = crate::test_log::capture(|| {
         let _bob = join_reader(&mut game, 2, "bob");
         commands::console(&mut game, r#"tellraw bob "PrivateMarker""#);
         commands::console(&mut game, "advancement grant bob only story/mine_stone");
         commands::console(&mut game, "kill bob");
         game.leave(2, None);
     });
-    let log = std::fs::read_to_string(path).unwrap();
     for line in [
         "bob joined the game",
         "bob has made the advancement [Stone Age]",
@@ -115,18 +103,13 @@ fn join_announcement_precedes_the_new_tab_entry_for_observers() {
 
 #[test]
 fn console_grant_logs_the_advancement_title() {
-    let (dir, mut game, _alice) = joined_game();
-    let path = dir.0.join("console.log");
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(std::fs::File::create(&path).unwrap())
-        .finish();
-    tracing::subscriber::with_default(subscriber, || {
+    let (_dir, mut game, _alice) = joined_game();
+    let log = crate::test_log::capture(|| {
         commands::console(
             &mut game,
             "advancement grant alice only minecraft:story/mine_stone",
         );
     });
-    let log = std::fs::read_to_string(path).unwrap();
     assert!(
         log.contains("System chat: Granted the advancement [Stone Age] to alice"),
         "{log}"
