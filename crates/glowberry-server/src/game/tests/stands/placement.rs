@@ -817,6 +817,49 @@ fn shelf_output_tracks_occupied_slots() {
 }
 
 #[test]
+fn plain_blocks_go_down_as_in_vanilla() {
+    let mut r = plot();
+    // Looking north at the west side of a block, the shelf still faces south.
+    r.game.players[0].yaw = 180.;
+    let base = crate::block::relative(AT, Direction::East);
+    for (name, before, expected) in [
+        ("oak_shelf", "air", ("facing", "south")),
+        ("light", "water", ("waterlogged", "false")),
+    ] {
+        r.game.world.set_block(base, glowberry_data::block::STONE);
+        let before = glowberry_data::BlockId::from_name(&format!("minecraft:{before}")).unwrap();
+        r.game.world.set_block(AT, before.default_state());
+        r.game.players[0]
+            .inventory
+            .set_slot(HOTBAR.start, crate::loot::farm_stack(name, 1));
+        r.game.use_item_on(
+            0,
+            UseItemOn {
+                hand: Hand::Main,
+                sequence: 1,
+                hit: BlockHit {
+                    pos: base,
+                    face: Direction::West,
+                    cursor: [0.5; 3],
+                    inside: false,
+                    world_border: false,
+                },
+            },
+        );
+        let state = r.game.world.block(AT);
+        assert_eq!(state.block().name(), format!("minecraft:{name}"));
+        assert_eq!(state.get_str(expected.0), Some(expected.1), "{name}");
+        r.game.world.set_block(base, glowberry_data::block::AIR);
+    }
+    place(&mut r, 0, "{id:vault}");
+    let vault = r.game.world.block_entity(AT).unwrap().data.view_nbt(AT, 0);
+    let key = vault
+        .compound("config")
+        .and_then(|c| c.compound("key_item"));
+    assert_eq!(key.and_then(|k| k.str("id")), Some("minecraft:trial_key"));
+}
+
+#[test]
 fn placement_clicks_match_vanilla() {
     use crate::block::DirectionExt;
     let Some(path) = std::env::var_os("GLOWBERRY_PLACEMENT_CLICKS") else {
