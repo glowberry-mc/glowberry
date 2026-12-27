@@ -1620,6 +1620,13 @@ public final class ScoreboardProbe {
                     alice.doTick();
                     bob.doTick();
                 }
+                for (double x : new double[]{0, 331.99, 0, 332, 0, 332.01, 0, 332.49, 0, 332.5, 0, 332.75,
+                        0, 332.99, 0, 333, 332.75, 332.5, 332.25, 332, 331.99, 331.75, 331.5, 0, -332.01, 0, -332.75}) {
+                    out.println("walk\t" + x);
+                    alice.setPos(x + 0.5, 140, 2.5);
+                    alice.doTick();
+                    bob.doTick();
+                }
                 for (var block : List.of(net.minecraft.world.level.block.Blocks.STONE, net.minecraft.world.level.block.Blocks.AIR)) {
                     for (int y = 139; y < 145; y++) world.setBlockAndUpdate(new net.minecraft.core.BlockPos(4, y, 2), block.defaultBlockState());
                     out.println("wall\t" + block);
