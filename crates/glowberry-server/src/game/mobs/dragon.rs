@@ -15,8 +15,6 @@ use glowberry_protocol::packets::block::LevelEvent;
 
 /// How far its box reaches for a crystal to feed on.
 const CRYSTAL_REACH: f64 = 32.;
-/// The first dragon's experience, and any later one's.
-const EXPERIENCE: [i32; 2] = [12_000, 500];
 const ITS_DEATH: i32 = 1028;
 /// Ticks its death takes.
 const FADE: i32 = 200;
@@ -570,9 +568,12 @@ impl Game {
             .game_rules()
             .get_bool("minecraft:mob_drops", true)
         {
-            let total = EXPERIENCE[usize::from(!self.first_dragon())];
-            let pos = self.entities.mob(slot).pos;
-            self.spawn_experience(pos, (total as f32 * share) as i32);
+            let mob = self.entities.mob(slot);
+            let first = self.world.fight.as_ref().is_some_and(|fight| {
+                !fight.record.killed_before && fight.record.dragon == mob.uuid.as_u128()
+            });
+            let total = if first { 12_000. } else { 500. };
+            self.spawn_experience(mob.pos, (total * share) as i32);
         }
     }
 }

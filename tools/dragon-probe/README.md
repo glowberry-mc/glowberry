@@ -49,6 +49,8 @@ the resulting `impacts.txt`.
 - **Impacts.** Fireballs and wither skulls stop on crystals, vehicles, falling
   blocks and primed TNT. The probe records the impact height, vehicle damage,
   removals and number of explosions. Only a skull sets off the crystal itself.
+  An extra summoned dragon pays 500 XP. Starting at `DragonDeathTime` 204
+  pays 140 on the next tick, including the regular share at 205.
 - **Respawn.** One crystal goes at each of ten moments. Four worlds that vanilla
   saved partway through a respawn carry on to the tick, and so do its dragons in
   the air, on the perch and halfway through their death.
