@@ -17,6 +17,10 @@ pub const RESTLESS: u8 = 1 << 3;
 pub const LOYAL: u8 = 1 << 4;
 /// Keeping a swimmer company.
 pub const COMPANY: u8 = 1 << 5;
+/// The driver occupies goal_target until the boat stops.
+pub const BOAT: u8 = 1 << 6;
+/// Within reach, it races ahead of the bow.
+pub const AHEAD: u8 = 1 << 7;
 pub const STROLL: u32 = 10;
 
 const AIR: i16 = 4800;
@@ -106,7 +110,10 @@ fn swim(mob: &mut Mob, step: Option<Step>, wet: bool, rng: &mut Rng) -> bool {
     let pitch = -y.atan2(flat).to_degrees() as f32;
     mob.pitch = approach_angle(mob.pitch, pitch.clamp(-85., 85.), PITCH);
     let thrust = step.speed
-        * if has(mob, COMPANY) && !breathless(mob) && !has(mob, FED) {
+        * if has(mob, BOAT) {
+            // Cruise at 0.42 blocks per tick and ease off near the bow.
+            0.035 * (flat / 4.).min(1.)
+        } else if has(mob, COMPANY) && !breathless(mob) && !has(mob, FED) {
             COMPANY_THRUST
         } else {
             THRUST
@@ -155,6 +162,7 @@ static POD: aquatic::Swimmer = aquatic::Swimmer {
     resents: Some(Resentment {
         pod: 16.,
         remember: |mob, attacker, struck| {
+            set(mob, BOAT | AHEAD, false);
             mob.goal_target = attacker;
             set(mob, GRUDGE, true);
             set(mob, LOYAL, !struck);

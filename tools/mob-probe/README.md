@@ -2284,11 +2284,13 @@ GLOWBERRY_WILDLIFE_TRACE="$ref/traces" cargo test -p glowberry-server --lib -- \
   and mobs with `mob_griefing` on and off.
 - `dolphins` records roaming, surfacing, leaping, drying out and stranding.
   `dolphin-company` places a swimmer, a pod and a dropped toy nearby.
-  `dolphin-boats` starts a dolphin near a boat and checks the separation after
-  120 ticks over 48 seeds per course. The rider stays aboard for every course
-  except the empty boat. In two runs, rowing at 0.2 blocks per tick left a
-  mean gap of 27.2 and 28.8 blocks, coasting 27.6 and 27.7. Neither run showed
-  sustained pursuit, including with both paddles turning.
+  `dolphin-boats` connects an in-memory packet client and ticks the driver.
+  It sends input, paddle and vehicle packets across open water, recording
+  both positions and the gap every ten ticks. Across two runs of 48 seeds
+  per course, dolphins finished 8.3 and 8.4 blocks from a boat rowing at
+  0.2 blocks per tick, usually ahead of it. Coasting gave 8.4 and 8.0.
+  Starting six blocks away left a gap over 31 blocks in both runs.
+  Other courses vary speed, reverse, start late, stop or lose the driver.
   `dolphin-anger` strikes one, alone or with a friend, then moves the attacker
   about, swims a bystander past it and counts who gets grace.
   With the attacker still, a grudge ends once the dolphin has wandered off, so
@@ -2296,9 +2298,9 @@ GLOWBERRY_WILDLIFE_TRACE="$ref/traces" cargo test -p glowberry-server --lib -- \
   `dolphin-treasure` follows a fed dolphin to an ocean ruin.
 - `nautiluses` records roaming, rams, taming, feeding, growth and time on deck.
   `nautilus-hunt` watches for a target, dash and first hit over 600 ticks.
-  Two runs of 48 seeds per case saw no pufferfish targeted or hurt, even
-  beside wild adults, young, tame or undead nautiluses. The cod control
-  was also unharmed.
+  It checks sight at the start and includes puffed and unpuffed fish
+  beside wild adults of both kinds. Two runs of 48 seeds in each of nine
+  cases saw no target, dash or hit, including the cod control.
   `nautilus-rides` drives a saddled one through each input, a dash and its rest.
   `zombie-nautiluses` tames and rides the undead kind and lists its coats.
   `undead-shells` puts both kinds through Peaceful, dry land and daylight and

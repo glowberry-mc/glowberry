@@ -678,7 +678,7 @@ fn nautilus_hunt_matches_vanilla() {
         let ["hunt", mode, _, _, hit, health, _, targeted, _] = fields[..] else {
             panic!("{row}")
         };
-        let kind = KINDS[usize::from(mode == "undead")];
+        let kind = KINDS[usize::from(mode.starts_with("undead"))];
         let difficulty = if mode == "peaceful" {
             glowberry_anvil::Difficulty::Peaceful
         } else {
@@ -698,7 +698,7 @@ fn nautilus_hunt_matches_vanilla() {
         };
         let x = if mode == "near" { 10.5 } else { 14.5 };
         let mut data = Compound::new();
-        if mode == "inflated" {
+        if mode.ends_with("inflated") {
             data.insert("PuffState", 2_i32);
         }
         let fish = game.summon(species, [x, 74., 8.5], data).unwrap();
