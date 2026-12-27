@@ -15,31 +15,7 @@ import tempfile
 import time
 import uuid
 
-root = Path(__file__).resolve().parents[2]
-data = root / "data/generated"
-version = json.loads((data / "version.json").read_text())
-packets = json.loads((data / "reports/packets.json").read_text())
-
-
-def var(n):
-    return bytes([n]) if n < 128 else bytes([128 | (n & 127)]) + var(n >> 7)
-
-
-def string(s):
-    raw = s.encode()
-    return var(len(raw)) + raw
-
-
-def number(stream):
-    n = 0
-    for shift in range(0, 35, 7):
-        b = stream.read(1)
-        if not b:
-            raise EOFError("server closed connection")
-        n |= (b[0] & 127) << shift
-        if b[0] < 128:
-            return n
-    raise ValueError("invalid VarInt")
+from tick_end import data, number, packets, root, string, var, version
 
 
 def read_str(stream):

@@ -3,15 +3,14 @@
 //! Each rule is stored under its namespaced id (`minecraft:advance_time`, etc.)
 //! as a byte (boolean) or int tag inside `data`. Unknown keys are kept on save.
 
-use std::{
-    fs::{self, File},
-    io::{BufReader, ErrorKind, Write},
-    path::{Path, PathBuf},
+use std::path::{Path, PathBuf};
+
+use glowberry_nbt::Compound;
+
+use crate::{
+    Result,
+    world_state::{read_saved_data, write_saved_data},
 };
-
-use glowberry_nbt::{Compound, Limits, Tag};
-
-use crate::{Error, Result};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuleKind {
@@ -238,39 +237,12 @@ impl GameRules {
     }
 
     pub fn read(world: &Path) -> Result<Option<Self>> {
-        let path = Self::path(world);
-        let file = match File::open(&path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
-        };
-        let (_, root) = glowberry_nbt::read_disk_gzip(BufReader::new(file), Limits::level_data())?;
-        let mut root = root
-            .into_compound()
-            .ok_or_else(|| Error::corrupt(format!("{} is not a compound", path.display())))?;
-        let data_version = root.int("DataVersion").unwrap_or(0);
-        let data = root
-            .remove("data")
-            .and_then(Tag::into_compound)
-            .ok_or_else(|| Error::corrupt(format!("{} has no data compound", path.display())))?;
-        Ok(Some(Self { data, data_version }))
+        read_saved_data(&Self::path(world))
+            .map(|opt| opt.map(|(data, data_version)| Self { data, data_version }))
     }
 
     pub fn write(&self, world: &Path) -> Result<()> {
-        let path = Self::path(world);
-        let dir = path.parent().expect("path has parent");
-        fs::create_dir_all(dir)?;
-        let temp = path.with_extension("dat.tmp");
-        let root = Compound::new()
-            .with("data", self.data.clone())
-            .with("DataVersion", self.data_version);
-        let mut file = File::create(&temp)?;
-        glowberry_nbt::write_disk_gzip(&mut file, "", &Tag::compound(root))?;
-        file.flush()?;
-        file.sync_all()?;
-        fs::rename(&temp, &path)?;
-        File::open(dir)?.sync_all()?;
-        Ok(())
+        write_saved_data(&Self::path(world), &self.data, self.data_version)
     }
 
     pub fn get(&self, rule: &RuleDef) -> RuleValue {
@@ -338,6 +310,7 @@ impl GameRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn gamerules_round_trip_in_vanilla_26_3_format() {

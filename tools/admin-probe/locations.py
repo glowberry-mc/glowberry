@@ -21,7 +21,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tick_end import Client, data, number, root, string, var, version  # noqa: E402
+from tick_end import Client, data, root, string, var, version  # noqa: E402
 
 
 def payload(stream, kind):

@@ -128,8 +128,7 @@ impl Record {
 }
 
 pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Span<Record>, Error> {
-    let mut files = source.resources("sulfur_cube_archetype")?;
-    files.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+    let files = source.resources("sulfur_cube_archetype")?;
     let records = files
         .into_iter()
         .map(|file| {

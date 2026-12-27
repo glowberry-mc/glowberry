@@ -131,30 +131,20 @@ fn main() {
     println!("cargo:rerun-if-changed={}", data.display());
     let block_tags = gen_tags(&mut out, &data, &ids);
     gen_fluids(&mut out, &ids["minecraft:fluid"]);
+    let items = data_dir.join("reports/minecraft/components/item");
+    println!("cargo:rerun-if-changed={}", items.display());
     block_data::generate(
         &data_dir.join("glowberry/block_data.json"),
-        &data_dir.join("reports/minecraft/components/item"),
+        &items,
         &out_dir,
         &blocks,
         &static_registries,
         &block_tags,
     );
-    enchantments::generate(
-        &out_dir,
-        &data_dir.join("reports/minecraft/components/item"),
-        &static_registries,
-    );
-    food::generate(
-        &out_dir,
-        &data_dir.join("reports/minecraft/components/item"),
-        &static_registries,
-    );
+    enchantments::generate(&out_dir, &items, &static_registries);
+    food::generate(&out_dir, &items, &static_registries);
     properties::generate(&out_dir, &blocks, &static_registries);
-    cooking_components::generate(
-        &out_dir,
-        &data_dir.join("reports/minecraft/components/item"),
-        &static_registries,
-    );
+    cooking_components::generate(&out_dir, &items, &static_registries);
     fs::write(out_dir.join("generated.rs"), out).unwrap();
 
     // The data image's key includes the baker, layouts and every fact
@@ -211,6 +201,25 @@ fn gen_dimension_types(out: &mut String, root: &Path) {
         )
         .unwrap();
     }
+}
+
+fn item_report(dir: &Path, name: &str) -> Value {
+    let path = name.strip_prefix("minecraft:").unwrap();
+    read_json(&dir.join(format!("{path}.json")))
+}
+
+fn item_reports<'a>(
+    dir: &'a Path,
+    registries: &'a Value,
+) -> impl Iterator<Item = (usize, Value)> + 'a {
+    let mut items: Vec<_> = block_data::registry_entries(registries, "minecraft:item")
+        .iter()
+        .map(|(name, entry)| (entry["protocol_id"].as_u64().unwrap() as usize, name))
+        .collect();
+    items.sort_unstable_by_key(|&(id, _)| id);
+    items
+        .into_iter()
+        .map(move |(id, name)| (id, item_report(dir, name)))
 }
 
 fn read_json(path: &Path) -> Value {
@@ -444,7 +453,9 @@ fn gen_packs(out: &mut String, report: &Value, data_root: &Path) {
     .unwrap();
 
     let mut files = Vec::new();
-    collect_files(data_root, data_root, &mut files);
+    visit_files(data_root, data_root, &mut |path| {
+        files.push(path.to_str().unwrap().replace('\\', "/"));
+    });
     let mut hashes: Vec<u64> = files
         .iter()
         .filter(|path| {
@@ -469,15 +480,13 @@ fn gen_packs(out: &mut String, report: &Value, data_root: &Path) {
     .unwrap();
 }
 
-/// Every file under `dir`, as a path relative to `root` with forward slashes.
-fn collect_files(root: &Path, dir: &Path, out: &mut Vec<String>) {
+fn visit_files(root: &Path, dir: &Path, visit: &mut impl FnMut(&Path)) {
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            collect_files(root, &path, out);
+            visit_files(root, &path, visit);
         } else {
-            let relative = path.strip_prefix(root).unwrap();
-            out.push(relative.to_str().unwrap().replace('\\', "/"));
+            visit(path.strip_prefix(root).unwrap());
         }
     }
 }
@@ -546,7 +555,7 @@ fn gen_synced_registries(out: &mut String, data_root: &Path, registries: &[Strin
         let mut entries = Vec::new();
         if dir.exists() {
             println!("cargo:rerun-if-changed={}", dir.display());
-            collect_json_ids(&dir, &dir, "minecraft", &mut entries);
+            collect_json_ids(&dir, "minecraft", &mut entries);
         }
         entries.sort();
         writeln!(
@@ -569,19 +578,16 @@ fn gen_synced_registries(out: &mut String, data_root: &Path, registries: &[Strin
 }
 
 /// Collects `<namespace>:<relative path>` for every JSON file under `dir`.
-fn collect_json_ids(root: &Path, dir: &Path, namespace: &str, out: &mut Vec<String>) {
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            collect_json_ids(root, &path, namespace, out);
-        } else if path.extension().is_some_and(|e| e == "json") {
-            let relative = path.strip_prefix(root).unwrap().with_extension("");
+fn collect_json_ids(root: &Path, namespace: &str, out: &mut Vec<String>) {
+    visit_files(root, root, &mut |path| {
+        if path.extension().is_some_and(|e| e == "json") {
+            let id = path.with_extension("");
             out.push(format!(
                 "{namespace}:{}",
-                relative.to_str().unwrap().replace('\\', "/")
+                id.to_str().unwrap().replace('\\', "/")
             ));
         }
-    }
+    });
 }
 
 /// Flattens every tag of every networked registry into id lists. Tags for
@@ -610,7 +616,7 @@ fn gen_tags(out: &mut String, data_root: &Path, ids: &IdMaps) -> TagMap {
                 continue;
             }
             let mut names = Vec::new();
-            collect_json_ids(&dir, &dir, namespace, &mut names);
+            collect_json_ids(&dir, namespace, &mut names);
             let tags = raw.get_mut(registry).unwrap();
             for name in names {
                 let file = dir.join(format!("{}.json", name.split_once(':').unwrap().1));

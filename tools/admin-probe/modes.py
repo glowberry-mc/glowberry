@@ -10,30 +10,11 @@ import sys
 import tempfile
 import time
 
-root = Path(__file__).resolve().parents[2]
-data = root / "data/generated"
-version = json.loads((data / "version.json").read_text())
-packets = json.loads((data / "reports/packets.json").read_text())
-
-
-def var(n):
-    return bytes([n]) if n < 128 else bytes([128 | (n & 127)]) + var(n >> 7)
+from tick_end import data, number, packets, root, var, version
 
 
 def string(s):
     return var(len(s)) + s.encode()
-
-
-def number(stream):
-    n = 0
-    for shift in range(0, 35, 7):
-        b = stream.read(1)
-        if not b:
-            raise EOFError("server closed connection")
-        n |= (b[0] & 127) << shift
-        if b[0] < 128:
-            return n
-    raise ValueError("invalid VarInt")
 
 
 class Client:

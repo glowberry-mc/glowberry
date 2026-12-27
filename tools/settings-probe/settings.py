@@ -13,7 +13,7 @@ import time
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "remote-probe"))
-from clients import Management, Query, Rcon
+from clients import Management, Rcon
 from connections import admission
 from players import Player, frame, legacy, status
 from remote import MANAGEMENT, Server, compare

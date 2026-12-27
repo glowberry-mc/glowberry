@@ -494,8 +494,7 @@ impl LootRecord for Str {
 
 #[cold]
 pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<LootRoot, Error> {
-    let mut tables = source.resources("loot_table")?;
-    tables.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+    let tables = source.resources("loot_table")?;
     let predicates: HashMap<_, _> = source
         .resources("predicate")?
         .into_iter()

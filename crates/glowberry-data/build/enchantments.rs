@@ -6,18 +6,10 @@ use serde_json::Value;
 
 pub(super) fn generate(out_dir: &Path, reports: &Path, registries: &Value) {
     let mut out = String::new();
-    let mut items: Vec<_> = super::block_data::registry_entries(registries, "minecraft:item")
-        .iter()
-        .collect();
-    items.sort_unstable_by_key(|(_, definition)| definition["protocol_id"].as_u64().unwrap());
     let mut enchantability = Vec::new();
     out.push_str("static REPAIR_MATERIALS: &[(u16, Set)] = &[\n");
-    for (name, entry) in items {
-        let id = entry["protocol_id"].as_u64().unwrap() as usize;
-        let json = super::read_json(
-            &reports.join(format!("{}.json", name.strip_prefix("minecraft:").unwrap())),
-        );
-        let components = &json["components"];
+    for (id, report) in super::item_reports(reports, registries) {
+        let components = &report["components"];
         if let Some(value) = components["minecraft:enchantable"]["value"].as_u64() {
             enchantability.resize(id + 1, 0);
             enchantability[id] = value as u8;

@@ -3,17 +3,9 @@ use std::{fmt::Write, fs, path::Path};
 use serde_json::Value;
 
 pub(super) fn generate(out_dir: &Path, reports: &Path, registries: &Value) {
-    println!("cargo:rerun-if-changed={}", reports.display());
-    let mut items: Vec<_> = super::block_data::registry_entries(registries, "minecraft:item")
-        .iter()
-        .map(|(name, entry)| (name, entry["protocol_id"].as_u64().unwrap()))
-        .collect();
-    items.sort_unstable_by_key(|item| item.1);
     let mut out = String::from("static CONSUMABLES: &[(u16, Consumable)] = &[\n");
     let mut cooldowns = String::from("static COOLDOWNS: &[(u16, u16, Option<&str>)] = &[\n");
-    for (name, id) in items {
-        let path = reports.join(format!("{}.json", name.strip_prefix("minecraft:").unwrap()));
-        let report = super::read_json(&path);
+    for (id, report) in super::item_reports(reports, registries) {
         let components = &report["components"];
         let cooldown = &components["minecraft:use_cooldown"];
         if let Some(seconds) = cooldown["seconds"].as_f64() {

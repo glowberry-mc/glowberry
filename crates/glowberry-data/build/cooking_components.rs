@@ -6,7 +6,6 @@ use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path};
 use serde_json::Value;
 
 pub fn generate(out: &Path, components: &Path, registries: &Value) {
-    println!("cargo:rerun-if-changed={}", components.display());
     let mut providers: BTreeMap<String, Vec<u16>> = BTreeMap::new();
     let mut compost: BTreeMap<String, Vec<u16>> = BTreeMap::new();
     let mut brewing = Vec::new();
@@ -14,8 +13,7 @@ pub fn generate(out: &Path, components: &Path, registries: &Value) {
     let mut station = BTreeMap::<&str, BTreeMap<u16, String>>::new();
     let items = registries["minecraft:item"]["entries"].as_object().unwrap();
     for (name, entry) in items {
-        let path = name.strip_prefix("minecraft:").unwrap();
-        let report = super::read_json(&components.join(format!("{path}.json")));
+        let report = super::item_report(components, name);
         let id = u16::try_from(entry["protocol_id"].as_u64().unwrap()).unwrap();
         for (method, key) in [
             ("dye", "minecraft:dye"),
