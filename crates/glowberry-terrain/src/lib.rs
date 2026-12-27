@@ -21,7 +21,7 @@ mod temperature;
 mod test_util;
 
 pub use bake::IMAGE;
-pub use biome::{zoom_section, zoom_seed};
+pub use biome::{zoom, zoom_section, zoom_seed};
 pub use data::{Worldgen, noise_params};
 pub use end::End;
 pub use generator::{

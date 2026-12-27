@@ -274,7 +274,7 @@ pub(super) fn check(map: Map<'_>) -> Decoded<Check> {
                     return Ok(Check::Composite(spawns::EnvironmentMatches::new(
                         key,
                         empty,
-                        |v| v == value,
+                        |v| equivalent(key, v, value),
                     )));
                 }
                 "visual/default_dripstone_particle" => {
@@ -295,7 +295,7 @@ pub(super) fn check(map: Map<'_>) -> Decoded<Check> {
                     return Ok(Check::Composite(spawns::EnvironmentMatches::new(
                         key,
                         fields.fields.is_empty(),
-                        |v| v == value,
+                        |v| equivalent(key, v, value),
                     )));
                 }
                 _ => {
@@ -307,4 +307,50 @@ pub(super) fn check(map: Map<'_>) -> Decoded<Check> {
     };
     let expected = flag(value)?;
     Ok(Check::Flag(sample, expected))
+}
+
+/// Compare the decoded fields of a composite attribute. Only registry ids
+/// accept an implicit namespace, never text such as a translation key.
+fn equivalent(field: &str, a: &glowberry_nbt::Tag, b: &glowberry_nbt::Tag) -> bool {
+    use glowberry_nbt::{Compound, Tag};
+
+    fn fields_match(field: &str, a: &Compound, b: &Compound, compare: bool) -> bool {
+        a.iter().all(|(key, value)| {
+            let other = if field == "spawn_costs" {
+                b.iter()
+                    .find(|(id, _)| plain(id) == plain(key))
+                    .map(|(_, v)| v)
+            } else {
+                b.get(key)
+            };
+            match other {
+                Some(other) => !compare || equivalent(key, value, other),
+                None => match key {
+                    "destroy_on_use" | "destroy_on_leave" | "replace_current_music" => {
+                        value.as_bool() == Some(false)
+                    }
+                    "spawn_costs" | "spawns_by_category" => {
+                        value.as_compound().is_some_and(Compound::is_empty)
+                    }
+                    _ => false,
+                },
+            }
+        })
+    }
+
+    match (a, b) {
+        (Tag::Compound(a), Tag::Compound(b)) => {
+            fields_match(field, a, b, true) && fields_match(field, b, a, false)
+        }
+        (Tag::List(a), Tag::List(b)) => {
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| equivalent(field, x, y))
+        }
+        _ if field == "probability" => a.as_float().is_some() && a.as_float() == b.as_float(),
+        _ if matches!(field, "type" | "sound" | "loop") => a
+            .as_str()
+            .zip(b.as_str())
+            .is_some_and(|(x, y)| plain(x) == plain(y)),
+        _ if a.as_double().is_some() => a.as_double() == b.as_double(),
+        _ => a == b,
+    }
 }

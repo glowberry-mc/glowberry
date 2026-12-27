@@ -1858,7 +1858,10 @@ impl World {
                 z: z >> 4,
             })
         {
-            return terrain.sampler()(pos.map(|v| v >> 2));
+            let seed = glowberry_terrain::zoom_seed(self.seed());
+            let [x, y, z] = glowberry_terrain::zoom(seed, x, pos[1], z);
+            let y = y.clamp(self.min_y() >> 2, self.max_y() >> 2);
+            return terrain.sampler()([x, y, z]);
         }
         self.biome(pos)
     }
