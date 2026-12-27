@@ -121,6 +121,31 @@ floor, in the lava sea and on stepped ground, fortresses over a floor, a
 void, lava and a hill, and each kind of bastion, two of them on peaceful.
 `PROBE_CHUNK='0 0'` starts a dump's structure in another chunk than 3,5.
 
+The placement replay saves and reads back desert pyramid and ocean ruin
+starts between chunks. The spawn replay compares the base, operation,
+id and amount of the follow range bonus as well as equipment, handedness
+and mounts. Two cold ocean runs of 1,000 drowned matched on these fields.
+Knockback resistance and reinforcement chance differed on all 1,000 pairs.
+
+### Nether fossil biome ties
+
+For `draws`, setting `PROBE_PREVIOUS_CELL` looks up a quart cell first
+and enables the structure's real biome filter. On seed 42 the candidate
+at quart cell (978, 0, -4862) is equally close to soul sand valley and
+crimson forest. The preceding lookup chooses the winner.
+
+```sh
+for z in -4863 -4861; do
+    PROBE_DIMENSION=the_nether PROBE_PREVIOUS_CELL="977,0,$z" \
+        tools/structure-probe/run.sh draws minecraft:nether_fossil 42 244 -1216 normal
+done
+```
+
+The first call writes the piece `fossil_12` at (3912, 90, -19445).
+The second finds no start. Glowberry decides ties without worker history
+and keeps that choice across saves. The starts replay reads back the
+saved pieces for 1,953 matching fossils on seeds 1 and 42.
+
 ## What the fake level leaves out
 
 - Vanilla joins fences, panes and the like to their neighbours when a chunk

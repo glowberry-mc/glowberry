@@ -8,7 +8,7 @@
 //! for kind, place, block and rotation. Identities and shulker yaw are random.
 //! Cities also check the banners, potions, elytra and sentry data. A ruin's
 //! drowned is also checked for what the level's random gave it: its hand,
-//! its age, what it holds and what it rides. Ticks are checked for where
+//! its age, follow range, what it holds and what it rides. Ticks are checked for where
 //! they are and what they are for. A swamp hut's
 //! fences are checked for where they are: vanilla joins them to their
 //! neighbours once the chunk is finished, after the probe has stopped, so
@@ -423,6 +423,20 @@ fn entity_summary(nbt: &Compound, kind: Kind) -> String {
 /// that spawns it decides.
 fn mob_summary(nbt: &Compound, persistence: bool) -> String {
     let flag = |key: &str| nbt.bool(key).unwrap_or(false);
+    let follow = nbt
+        .compound_list("attributes")
+        .into_iter()
+        .flatten()
+        .find(|entry| entry.str("id") == Some("minecraft:follow_range"))
+        .and_then(|entry| {
+            let modifier = entry.compound_list("modifiers")?.next()?;
+            Some((
+                entry.double("base")?,
+                modifier.str("id")?,
+                modifier.str("operation")?,
+                modifier.double("amount")?,
+            ))
+        });
     let held = |slot: &str| {
         let item = nbt.compound("equipment")?.compound(slot)?;
         item.str("id")
@@ -448,7 +462,7 @@ fn mob_summary(nbt: &Compound, persistence: bool) -> String {
         })
         .collect();
     format!(
-        "{} left={} baby={} jockey={} kept={} {:?} {:?} {:?} {:?} {cooldown:?} {riders:?}",
+        "{} left={} baby={} jockey={} kept={} {:?} {:?} {:?} {:?} {cooldown:?} {follow:?} {riders:?}",
         nbt.str("id").unwrap_or("?"),
         flag("LeftHanded"),
         flag("IsBaby"),
@@ -586,11 +600,14 @@ fn replay(name: &str, text: &str) -> Vec<String> {
                 let decoration = random.decoration_seed(seed, chunk.0 * 16, chunk.1 * 16);
                 random.feature_seed(decoration, index, step);
                 world.random = level_randoms.of_chunk(chunk);
-                start.as_mut().expect("a start before its chunks").place(
-                    &mut world,
-                    &mut random,
-                    &Bounds::of_chunk(chunk),
-                );
+                let start = start.as_mut().expect("a start before its chunks");
+                // These pieces remember placement decisions across chunk saves.
+                if matches!(kind, Kind::DesertPyramid | Kind::OceanRuin { .. }) {
+                    let saved = start.nbt();
+                    *start = Start::from_nbt(definition.id(), &saved).expect("saved start");
+                    assert_eq!(start.nbt(), saved);
+                }
+                start.place(&mut world, &mut random, &Bounds::of_chunk(chunk));
             }
             "nbt" if fields[1] == "after" => last_tag = Some(unhex(fields[2])),
             // A rider is saved by what it rides, and alone comes out empty.
