@@ -385,6 +385,9 @@ fn kept(game: &mut Game, kind: &str, at: [f64; 3], how: &str) -> Slot {
 #[test]
 fn neither_kind_leaves_on_peaceful() {
     let (_dir, mut game) = sea();
+    // A diagonal swim can take the undead one into sunlight.
+    game.world.set_day_time(18000);
+    game.world.settle_sky();
     let _packets = join_probe(&mut game, [9.5, 74., 8.5]);
     for kind in KINDS {
         for how in ["wild", "tame", "saddled"] {
