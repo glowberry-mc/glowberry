@@ -371,12 +371,16 @@ impl Default for Config {
     }
 }
 
-/// Limit each dimension's bursts to half the available parallelism,
-/// rounded down and clamped to two to four workers. Idle workers retire.
 #[cfg(not(target_arch = "wasm32"))]
 fn default_worldgen_threads() -> usize {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    (cores / 2).clamp(2, 4)
+    worldgen_workers(cores)
+}
+
+/// Keep two workers available for bursts when the host has room for both.
+#[cfg(not(target_arch = "wasm32"))]
+fn worldgen_workers(cores: usize) -> usize {
+    (cores / 2).clamp(2, 4).min(cores)
 }
 
 impl Config {
@@ -1040,6 +1044,14 @@ mod tests {
     }
 
     #[test]
+    fn worldgen_defaults_respect_available_cores() {
+        assert_eq!(
+            [1, 2, 3, 5, 6, 7, 8, 32].map(worldgen_workers),
+            [1, 2, 2, 2, 3, 3, 4, 4]
+        );
+    }
+
+    #[test]
     fn border_limits_match_vanilla() {
         let Some(dir) = std::env::var_os("GLOWBERRY_BORDER_TRACE") else {
             return;
@@ -1319,7 +1331,7 @@ mod tests {
         assert_eq!(saved.seed, Some(42));
         assert!(!saved.hardcore && !saved.force_game_mode.get());
         assert_eq!(saved.connection_burst, 40);
-        assert!((2..=4).contains(&saved.worldgen_threads));
+        assert_eq!(saved.worldgen_threads, default_worldgen_threads());
         assert!(saved.online_mode);
         assert!(saved.whitelist_enabled);
         assert!(fs::read_to_string(&path).unwrap().starts_with(original));

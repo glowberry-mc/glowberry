@@ -250,10 +250,21 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             "WASI uses flat chunk arrays and omits promotion, shape updates, population, scheduled ticks and structure entities."
         );
 
+        // WASI linear memory cannot shrink after baking. Start each sample in a fresh instance.
+        let wasm = || wasm_command(wasm_runtime, &wasm_bin, &content, &data);
+        if !wasm().arg("--bake").status()?.success() {
+            return Err("baking WASI content images failed".into());
+        }
         let mut wasm_samples = Vec::with_capacity(runs);
         let mut wasm_hash: Option<String> = None;
         for _ in 0..runs {
-            let json = run_wasm(wasm_runtime, &wasm_bin, &content, &data, seed, radius)?;
+            let json = run_json(wasm().args([
+                "--seed",
+                &seed.to_string(),
+                "--radius",
+                &radius.to_string(),
+                "--hash",
+            ]))?;
             let sample = parse_wasm_sample(&json);
             let actual = sample
                 .hash
@@ -290,15 +301,13 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     Ok(())
 }
 
-fn run_wasm(
+fn wasm_command(
     runtime: WasmRuntime,
     wasm_bin: &Path,
     cache_dir: &Path,
     data_dir: &Path,
-    seed: i64,
-    radius: i32,
-) -> Result<Value> {
-    let mut cmd = match runtime {
+) -> Command {
+    match runtime {
         WasmRuntime::Node => {
             let script = r#"
 import { readFileSync } from 'node:fs';
@@ -331,15 +340,7 @@ process.exitCode = wasi.start(instance);
                 .arg(wasm_bin);
             cmd
         }
-    };
-    cmd.args([
-        "--seed",
-        &seed.to_string(),
-        "--radius",
-        &radius.to_string(),
-        "--hash",
-    ]);
-    run_json(&mut cmd)
+    }
 }
 
 fn run_json(cmd: &mut Command) -> Result<Value> {
