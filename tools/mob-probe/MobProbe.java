@@ -2138,7 +2138,10 @@ public final class MobProbe {
                     case "damage" -> damage(server.overworld());
                     case "falls", "falls-pack" -> falls(server.overworld());
                     case "bee-spawns" -> nestSpawns(server.overworld());
-                    case "wither-fight" -> WitherProbe.record(server.overworld());
+                    case "wither-fight" -> {
+                        if (args.length > 1 && args[1].equals("outcomes")) WitherProbe.outcomes(server.overworld());
+                        else WitherProbe.record(server.overworld());
+                    }
                     case "wither" -> wither(server.overworld());
                     case "copper" -> copper(server.overworld());
                     case "copper-reach" -> copperReach(server.overworld());

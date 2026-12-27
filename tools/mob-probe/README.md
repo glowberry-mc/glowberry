@@ -2210,6 +2210,20 @@ skulls forward by three checks, about 44 ticks. The chase plots let
 the boss move, change its target's position and lower it through half
 health. With the skulls removed there was no dash or contact damage.
 
+Record `wither-fight outcomes` with the mob probe, or use the
+`wither-outcomes` replay. It checks what the boss drops when breaking
+containers, a lectern and diamond ore, and where a player can plant a
+rose. The death plots fire a real skull and count roses with mob griefing
+off. Tick zero is the hit, negative one means the victim survived. A
+player or pig dying to the effect on tick 21 leaves one rose. On tick
+101 the boss has lost credit. The Peaceful plots change difficulty
+after launch and tick the skull before the boss can despawn.
+
+The last plots make the target invulnerable after the first side shots,
+then introduce a target after 224 idle ticks across 256 seeds. A side
+head can fire a random blue skull on the same tick it acquires a target
+or fires its first aimed shot.
+
 Use `tools/azbot/run-e2e.sh wither <server> <bot>` for survival placement,
 bossbar progress, surviving the spawn explosion and hurting the boss.
 The second visit checks the same UUID, a depleted bar and a fresh shot

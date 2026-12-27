@@ -21,6 +21,18 @@ fn arrow_hit(game: &mut Game, slot: Slot) -> bool {
     game.damage_mob_from(slot, 8., "minecraft:arrow", attack, 0, false)
 }
 
+fn launch_skull(game: &mut Game, boss: Slot) -> Slot {
+    let owner = game.entities.mob(boss);
+    let shot = game.launch_fireball(
+        (owner.id, owner.uuid.as_u128()),
+        [11.5, 100.4, 8.5],
+        [1., 0., 0.],
+        Some(crate::entity::fireball::Blast::Skull { blue: false }),
+    );
+    game.entities.fireball_mut(shot).velocity[0] = 1.;
+    shot
+}
+
 #[test]
 fn skulls_at_the_world_floor_can_complete_a_wither() {
     let (_dir, mut game) = setup();
@@ -337,13 +349,7 @@ fn rose(plot: &str) -> (bool, i32, f32) {
         .unwrap();
     let owner = game.entities.mob(boss);
     if plot == "skull" {
-        let shot = game.launch_fireball(
-            (owner.id, owner.uuid.as_u128()),
-            [11.5, 100.4, 8.5],
-            [1., 0., 0.],
-            Some(crate::entity::fireball::Blast::Skull { blue: false }),
-        );
-        game.entities.fireball_mut(shot).velocity[0] = 1.;
+        let shot = launch_skull(&mut game, boss);
         game.tick_fireball(shot);
     } else {
         assert!(game.damage_mob(
@@ -451,6 +457,7 @@ fn arrows_bounce_at_half_health_until_the_next_heal() {
 struct Volley {
     targets: Vec<(u32, u16)>,
     shots: [Vec<u32>; 3],
+    blue: Vec<u32>,
     velocity: [[f64; 3]; 3],
 }
 
@@ -493,8 +500,14 @@ fn volley(game: &mut Game, plot: &str, seed: u64) -> Volley {
     let mut target = 0;
     let mut second = 0;
     let mut result = Volley::default();
-    for t in 1..=140 {
-        if t == if plot == "late" { 25 } else { 1 } {
+    let arrival = match plot {
+        "late" => 25,
+        "arrival" => 225,
+        _ => 1,
+    };
+    let ticks = if plot == "arrival" { 275 } else { 140 };
+    for t in 1..=ticks {
+        if t == arrival {
             let pig = game.summon(kind, pos, Compound::new()).unwrap();
             target = game.entities.mob(pig).id;
         }
@@ -502,6 +515,10 @@ fn volley(game: &mut Game, plot: &str, seed: u64) -> Volley {
             let z = if plot == "pair" { 0.5 } else { 5.5 };
             let pig = game.summon(kind, [8.5, 100., z], Compound::new()).unwrap();
             second = game.entities.mob(pig).id;
+        }
+        if t == 25 && plot == "invulnerable" {
+            let s = game.entities.by_id(target).unwrap();
+            game.entities.mob_mut(s).flags.set_invulnerable();
         }
         if t == 50 && plot == "lost" {
             game.entities
@@ -542,6 +559,12 @@ fn volley(game: &mut Game, plot: &str, seed: u64) -> Volley {
             let s = game.entities.at(i);
             if s.pool() == LARGE_FIREBALLS {
                 let shot = game.entities.fireball(s);
+                if matches!(
+                    shot.blast(),
+                    Some(crate::entity::fireball::Blast::Skull { blue: true })
+                ) {
+                    result.blue.push(t);
+                }
                 result.shot(t, shot.pos[0] - START[0], shot.velocity);
             }
         }
@@ -800,4 +823,314 @@ fn wither_idle_matches_vanilla() {
             "{ours} vs {vanilla} over {count} shots"
         );
     }
+}
+
+// Loose diamonds, packed diamonds, loose books, the block itself and experience.
+fn broken_contents(game: &mut Game, name: &str, seed: u64) -> [i32; 5] {
+    game.entities.remove_where(|_, _| true);
+    game.rng = crate::rng::Rng::seeded(seed * 7919 + 17);
+    let data = match name {
+        "diamond_ore" => "",
+        "lectern" => "[has_book=true]{Book:{id:writable_book,count:1}}",
+        _ => "{Items:[{Slot:0b,id:diamond,count:7}]}",
+    };
+    crate::game::commands::console(game, &format!("setblock 9 100 8 {name}{data}"));
+    let at = AT.offset([1, 0, 0]);
+    assert_ne!(game.world.block(at), block::AIR);
+    let boss = game.summon(wither::NAME, START, Compound::new()).unwrap();
+    assert!(game.damage_mob(boss, 2., "minecraft:generic", None, 0, false));
+    for _ in 0..20 {
+        let mob = game.entities.mob_mut(boss);
+        mob.pos = START;
+        mob.vel = [0.; 3];
+        game.tick_entities();
+    }
+    assert_eq!(game.world.block(at), block::AIR);
+    assert!(game.world.block_entity(at).is_none());
+    let mut packed = 0;
+    for s in game.entities.all_slots().filter(|s| s.pool() == ITEMS) {
+        let stack = &game.entities.item(s).stack;
+        if stack.item().name() == "minecraft:shulker_box" {
+            let nbt = stack.to_nbt(|_| panic!()).unwrap();
+            let contents = nbt
+                .compound("components")
+                .unwrap()
+                .list("minecraft:container")
+                .unwrap();
+            assert_eq!(contents.len(), 1);
+            let item = contents[0].as_compound().unwrap().compound("item").unwrap();
+            assert_eq!(item.str("id"), Some("minecraft:diamond"));
+            packed += item.int("count").unwrap();
+        }
+    }
+    let xp = game
+        .entities
+        .orb_slots()
+        .map(|s| {
+            let orb = game.entities.orb(s);
+            orb.points * orb.count
+        })
+        .sum();
+    [
+        items(game, "minecraft:diamond"),
+        packed,
+        items(game, "minecraft:writable_book"),
+        items(game, &format!("minecraft:{name}")),
+        xp,
+    ]
+}
+
+#[test]
+fn breaking_free_empties_chests_and_packs_shulkers() {
+    let (_dir, mut game) = setup();
+    assert_eq!(broken_contents(&mut game, "chest", 1), [7, 0, 0, 1, 0]);
+    assert_eq!(
+        broken_contents(&mut game, "shulker_box", 1),
+        [0, 7, 0, 1, 0]
+    );
+}
+
+fn fatal_hit(plot: &str) -> (String, i32, i32) {
+    let (_dir, mut game) = setup();
+    game.world.set_difficulty(Difficulty::Normal);
+    rule(&mut game, "mob_griefing", false);
+    let pos = [12.5, 100., 8.5];
+    let spawn = plot == "spawn";
+    let boss = game
+        .summon(
+            wither::NAME,
+            START,
+            if spawn {
+                Compound::new().with("Invul", 1)
+            } else {
+                Compound::new().with("NoAI", 1_i8).with("NoGravity", 1_i8)
+            },
+        )
+        .unwrap();
+    let _client;
+    let victim = if spawn || plot.contains("player") {
+        _client = join_probe(&mut game, pos);
+        let player = &mut game.players[0];
+        player.game_mode = GameMode::Survival;
+        player.spawn_protection = 0;
+        player.vitals.health = match plot {
+            "player-effect" => 11.,
+            "player-late" => 15.,
+            "spawn" => 20.,
+            _ => 1.,
+        };
+        Living::Player(0)
+    } else {
+        let (name, hp) = match plot {
+            "sheep" => ("minecraft:sheep", 8.),
+            "cow" => ("minecraft:cow", 14.),
+            "late" => ("minecraft:pig", 17.),
+            "peaceful" => ("minecraft:pig", 1.),
+            "pig" => ("minecraft:pig", 10.),
+            _ => panic!("{plot}"),
+        };
+        let mut nbt = Compound::new()
+            .with("Health", hp as f32)
+            .with("NoAI", 1_i8)
+            .with("NoGravity", 1_i8);
+        if hp > 10. {
+            let attr = Compound::new()
+                .with("id", "minecraft:max_health")
+                .with("base", hp);
+            nbt = nbt.with(
+                "attributes",
+                vec![glowberry_nbt::Tag::Compound(Box::new(attr))],
+            );
+        }
+        let s = game.summon(name, pos, nbt).unwrap();
+        if plot != "peaceful" {
+            assert_eq!(game.entities.mob(s).max_health(), hp as f32);
+        }
+        Living::Mob(s)
+    };
+    if !spawn {
+        launch_skull(&mut game, boss);
+    }
+    if plot.starts_with("peaceful") {
+        game.world.set_difficulty(Difficulty::Peaceful);
+    }
+    game.tick_entities();
+    let hp = format!("{:.1}", victim.health(&game));
+    let mut ticks = 0;
+    while victim.health(&game) > 0. && ticks < 201 {
+        if let Living::Mob(s) = victim {
+            let mob = game.entities.mob_mut(s);
+            mob.pos = pos;
+            mob.vel = [0.; 3];
+        }
+        game.tick_entities();
+        if let Living::Player(i) = victim {
+            game.tick_combat(i);
+            game.tick_player_suffocation(i);
+            game.tick_player_effects(i);
+        }
+        ticks += 1;
+    }
+    (
+        hp,
+        if victim.health(&game) > 0. { -1 } else { ticks },
+        items(&game, "minecraft:wither_rose"),
+    )
+}
+
+#[test]
+fn a_player_leaves_one_rose_for_a_skull_or_the_spawn_blast() {
+    for plot in ["player", "spawn"] {
+        assert_eq!(fatal_hit(plot), ("0.0".into(), 0, 1), "{plot}");
+    }
+}
+
+#[test]
+fn the_effect_leaves_one_rose_only_while_the_boss_has_credit() {
+    for (plot, ticks, roses) in [
+        ("pig", 21, 1),
+        ("player-effect", 21, 1),
+        ("cow", 101, 0),
+        ("player-late", 101, 0),
+    ] {
+        let (_, death, count) = fatal_hit(plot);
+        assert_eq!((death, count), (ticks, roses), "{plot}");
+    }
+}
+
+fn check_release(v: &Volley) {
+    assert_eq!(v.targets[0], (1, 111));
+    assert_eq!(v.targets[1], (25, 11));
+    assert_eq!(v.targets.last().unwrap().1, 0);
+    assert!(v.shots[0].is_empty());
+    for (head, digit) in [(1, 10), (2, 1)] {
+        let [first] = v.shots[head][..] else {
+            panic!("expected one shot")
+        };
+        let release = v
+            .targets
+            .iter()
+            .find(|(_, code)| code / digit % 10 == 0)
+            .unwrap()
+            .0;
+        assert!((40..60).contains(&(release - first)));
+    }
+}
+
+#[test]
+fn invulnerability_releases_each_head_on_its_next_check() {
+    let (_dir, mut game) = setup();
+    check_release(&volley(&mut game, "invulnerable", 0));
+}
+
+#[derive(Default)]
+struct Arrival {
+    blue: u32,
+    ticks: u32,
+    on_lock: u32,
+    with_aimed: u32,
+}
+
+impl Arrival {
+    fn add(&mut self, v: &Volley) {
+        for &tick in &v.blue {
+            self.blue += 1;
+            self.ticks += tick;
+            self.on_lock += u32::from(v.targets.iter().any(|&(t, _)| t == tick));
+            let shots = v.shots.iter().flatten().filter(|&&t| t == tick).count();
+            self.with_aimed += u32::from(shots > v.blue.iter().filter(|&&t| t == tick).count());
+        }
+    }
+}
+
+#[test]
+fn side_heads_can_fire_blue_as_they_lock_on_or_shoot() {
+    let (_dir, mut game) = setup();
+    let mut sample = Arrival::default();
+    for seed in 0..16 {
+        sample.add(&volley(&mut game, "arrival", seed));
+    }
+    assert!(sample.on_lock > 0 && sample.with_aimed > 0);
+}
+
+#[test]
+fn wither_outcomes_match_vanilla() {
+    let Ok(file) = std::env::var("GLOWBERRY_WITHER_OUTCOMES") else {
+        return;
+    };
+    let (_dir, mut game) = setup();
+    game.world.set_difficulty(Difficulty::Normal);
+    let mut ore = 0;
+    let mut experience = [0; 2];
+    let mut arrivals = std::collections::BTreeMap::<u64, Volley>::new();
+    let mut locked = Volley::default();
+    for line in std::fs::read_to_string(file).unwrap().lines() {
+        let row: Vec<_> = line.split_whitespace().collect();
+        match row.as_slice() {
+            ["contents", name, "true", loose, packed, books, shells, xp] => {
+                let actual = broken_contents(&mut game, name, ore);
+                let expected =
+                    [loose, packed, books, shells, xp].map(|x| x.parse::<i32>().unwrap());
+                if *name == "diamond_ore" {
+                    assert_eq!(actual[..4], expected[..4]);
+                    for (sum, value) in experience.iter_mut().zip([actual[4], expected[4]]) {
+                        assert!((3..=7).contains(&value));
+                        *sum += value;
+                    }
+                    ore += 1;
+                } else {
+                    assert_eq!(actual, expected, "{line}");
+                }
+            }
+            ["death", plot, hp, tick, roses] => assert_eq!(
+                fatal_hit(plot),
+                (
+                    hp.to_string(),
+                    tick.parse().unwrap(),
+                    roses.parse().unwrap()
+                ),
+                "{line}"
+            ),
+            ["soil", ..] => (),
+            ["blue", seed, tick] => arrivals
+                .entry(seed.parse().unwrap())
+                .or_default()
+                .blue
+                .push(tick.parse().unwrap()),
+            [kind, plot, seed, tick, fields @ ..] => {
+                let v = match *plot {
+                    "invulnerable" => &mut locked,
+                    "arrival" => arrivals.entry(seed.parse().unwrap()).or_default(),
+                    _ => panic!("{line}"),
+                };
+                let tick = tick.parse().unwrap();
+                match (*kind, fields) {
+                    ("heads", [ids]) => v.targets.push((tick, ids.parse().unwrap())),
+                    ("shot", [x, ..]) => v.shot(tick, x.parse().unwrap(), [0.; 3]),
+                    _ => panic!("{line}"),
+                }
+            }
+            _ => panic!("{line}"),
+        }
+    }
+    assert_eq!(ore, 128);
+    assert!(experience[0].abs_diff(experience[1]) < 64, "{experience:?}");
+    check_release(&locked);
+    check_release(&volley(&mut game, "invulnerable", 0));
+    let mut ours = Arrival::default();
+    let mut vanilla = Arrival::default();
+    assert_eq!(arrivals.len(), 256);
+    for (seed, v) in arrivals {
+        vanilla.add(&v);
+        ours.add(&volley(&mut game, "arrival", seed));
+    }
+    for (a, b) in [
+        (ours.blue, vanilla.blue),
+        (ours.on_lock, vanilla.on_lock),
+        (ours.with_aimed, vanilla.with_aimed),
+    ] {
+        // Compare rates across 512 independent side heads.
+        assert!(a.abs_diff(b) < 52, "{a} vs {b}");
+    }
+    assert!((ours.ticks / ours.blue).abs_diff(vanilla.ticks / vanilla.blue) <= 4);
 }

@@ -63,7 +63,9 @@ static WITHER_ROSE: Behaviour = Behaviour {
             action: crate::block::InsideAction::Wither,
         })
     }),
-    ..VEGETATION
+    family: Family::WitherRose,
+    use_item: plants::feed_plant,
+    ..Behaviour::WITHER_ROSE
 };
 fn id(name: &str) -> BlockId {
     BlockId::from_name(name).unwrap()

@@ -78,21 +78,19 @@ impl Game {
         {
             return;
         }
-        self.edit_blocks(|level| {
-            for z in -1..=1 {
-                for y in 0..4 {
-                    for x in -1..=1 {
-                        let pos = at.offset([x, y, z]);
-                        let state = level.block(pos);
-                        if !state.data().is_air()
-                            && !tags::block::WITHER_IMMUNE.contains(state.block().0)
-                        {
-                            level.break_unsupported(pos);
-                        }
+        for z in -1..=1 {
+            for y in 0..4 {
+                for x in -1..=1 {
+                    let pos = at.offset([x, y, z]);
+                    let state = self.world.block(pos);
+                    if !state.data().is_air()
+                        && !tags::block::WITHER_IMMUNE.contains(state.block().0)
+                    {
+                        self.demolish(pos);
                     }
                 }
             }
-        });
+        }
     }
 
     // The middle head follows the closest target. Each side draws independently,
@@ -160,6 +158,20 @@ impl Game {
             if side && *delay > 0 {
                 continue;
             }
+            // An idle shot can coincide with acquiring a target or firing at it.
+            if side && idle_shots {
+                let idle = &mut heads.idle[head - 1];
+                *idle += 1;
+                if *idle == 17 {
+                    *idle = 0;
+                    let aim = [
+                        x + self.rng.between_f64(-10., 10.),
+                        y + self.rng.between_f64(-5., 5.),
+                        z + self.rng.between_f64(-10., 10.),
+                    ];
+                    self.fire_skull(slot, head, aim, true);
+                }
+            }
             let id = &mut heads.targets[head];
             let boss = self.entities.mob(slot);
             let victim = (*id != 0)
@@ -168,7 +180,10 @@ impl Game {
                 .filter(|victim| {
                     let valid = match *victim {
                         Living::Player(i) => hostile::attackable(&self.players[i]),
-                        Living::Mob(other) => self.entities.mob(other).health > 0.,
+                        Living::Mob(other) => {
+                            let mob = self.entities.mob(other);
+                            mob.health > 0. && !mob.flags.invulnerable()
+                        }
                         Living::Stand(_) => false,
                     };
                     valid
@@ -187,19 +202,6 @@ impl Game {
                 } else {
                     40
                 };
-                if side && idle_shots {
-                    let idle = &mut heads.idle[head - 1];
-                    *idle += 1;
-                    if *idle == 17 {
-                        *idle = 0;
-                        let aim = [
-                            x + self.rng.between_f64(-10., 10.),
-                            y + self.rng.between_f64(-5., 5.),
-                            z + self.rng.between_f64(-10., 10.),
-                        ];
-                        self.fire_skull(slot, head, aim, true);
-                    }
-                }
                 continue;
             };
             let (target, eyes, _) = self.melee_target(victim);
