@@ -197,7 +197,7 @@ impl Stand {
         if dressed {
             for slot in 0..6 {
                 if !crate::inventory::same_stack(self.worn(slot), new.worn(slot)) {
-                    self.gear_changed(slot);
+                    self.effects.edit_gear(slot);
                 }
             }
             self.worn = new.worn;
@@ -207,8 +207,6 @@ impl Stand {
             pos,
             vel,
             fall,
-            gravity,
-            scale,
             pose,
             health,
             disabled,
@@ -229,6 +227,7 @@ impl Stand {
             self.effects.edit_saved(new.effects);
         }
         super::edit::merge(&mut self.extra, &old.extra, &new.extra);
+        self.read_attributes();
         self.set(Flags::URGENT, true);
         self.wake();
     }

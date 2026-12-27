@@ -648,6 +648,10 @@ impl Game {
         if stand.removed() || !self.world.has_entity_chunk(ChunkPos::containing(x, z)) {
             return;
         }
+        if stand.effects.has_removed_gear() {
+            self.finish_gear_edit(Living::Stand(slot));
+        }
+        let stand = self.entities.stand_mut(slot);
         let first = stand.ticks == 0;
         stand.ticks = stand.ticks.wrapping_add(1).max(1);
         if stand.undisturbed(&self.world) {

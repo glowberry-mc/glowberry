@@ -504,7 +504,7 @@ fn adopt_mob(live: &mut Mob, mut old: Mob, mut new: Mob, attributes: bool, now: 
     if live.effects.has_removed_gear() {
         for (slot, name, stack) in old.equipped() {
             if !crate::inventory::same_stack(&stack, &new.equipment(name)) {
-                live.gear_changed(usize::from(slot));
+                live.effects.edit_gear(usize::from(slot));
             }
         }
     }

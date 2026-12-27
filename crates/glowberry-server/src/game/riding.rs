@@ -281,6 +281,7 @@ impl Game {
                     slots.remove(slot_name);
                 }
             }
+            mob.gear_changed(usize::from(wire));
             self.damage_held_item(index, hand == Hand::Off, 1);
             self.mob_drop(pos, stack);
             self.mob_event(slot, game_event::UNEQUIP, pos);
