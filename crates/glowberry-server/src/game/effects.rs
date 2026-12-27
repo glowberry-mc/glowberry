@@ -292,6 +292,15 @@ impl Game {
         }
         .filter(|_| target.effects(self).level(effect.id.name()) == 0);
         let entity_id = target.id(self);
+        // Icon-only water breathing still fires the advancement criterion
+        // on each refresh. Only replacing visible swirls affects viewers.
+        let private_breath = matches!(target, Living::Player(_))
+            && effect.id.name() == "minecraft:water_breathing"
+            && !effect.visible()
+            && !target
+                .effects(self)
+                .iter()
+                .any(|old| old.id == effect.id && old.visible());
         let Some(packet) = target.effects(self).add(entity_id, effect) else {
             return false;
         };
@@ -300,7 +309,7 @@ impl Game {
             let at = self.players[index].position;
             self.entity_sound_from(sound, at, 1., 1., SoundSource::Players as i32);
         }
-        self.effect_metadata_changed(target, source_id);
+        self.effect_metadata_changed(target, source_id, !private_breath);
         true
     }
 
@@ -315,7 +324,7 @@ impl Game {
         }
         if !removed.is_empty() {
             self.fit_vitals(target);
-            self.effect_metadata_changed(target, None);
+            self.effect_metadata_changed(target, None, true);
         }
         !removed.is_empty()
     }
@@ -356,10 +365,12 @@ impl Game {
         }
     }
 
-    fn effect_metadata_changed(&mut self, target: Living, source_id: Option<i32>) {
+    fn effect_metadata_changed(&mut self, target: Living, source_id: Option<i32>, sync: bool) {
         match target {
             Living::Player(index) => {
-                self.sync_player_effect_data(index);
+                if sync {
+                    self.sync_player_effect_data(index);
+                }
                 self.trigger(
                     index,
                     "minecraft:effects_changed",
@@ -467,7 +478,7 @@ impl Game {
         }
         if changed {
             self.fit_vitals(target);
-            self.effect_metadata_changed(target, None);
+            self.effect_metadata_changed(target, None, true);
         }
     }
 
