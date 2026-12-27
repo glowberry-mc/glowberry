@@ -924,6 +924,7 @@ impl Game {
                 effect,
                 block::Effect::DropItem { .. }
                     | block::Effect::CarvedDrop { .. }
+                    | block::Effect::FaceDrop { .. }
                     | block::Effect::Drops { .. }
                     | block::Effect::EntityDrops { .. }
             ) && let Some(out) = deferred_drops.as_deref_mut()
@@ -949,6 +950,9 @@ impl Game {
                     let mut push = |dir: f64| dir * 0.05 + self.rng.next_f64() * 0.02;
                     let velocity = [push(dx), 0.05, push(dz)];
                     self.spawn_item(at, velocity, stack, 0, None);
+                }
+                block::Effect::FaceDrop { pos, facing, stack } => {
+                    self.spawn_face_drop(pos, facing, stack);
                 }
                 block::Effect::LiftEntities { area } => {
                     for frame in self.entities.lift_above(&area) {
@@ -2212,6 +2216,23 @@ impl Game {
         {
             self.hurt(index, DamageKind::Starve, damage);
         }
+    }
+
+    fn spawn_face_drop(&mut self, pos: BlockPos, facing: Direction, stack: ItemStack) {
+        let mut at = block_centre(pos);
+        let mut velocity = [0.; 3];
+        for (axis, step) in facing.step().into_iter().enumerate() {
+            if step != 0 {
+                // Clear the face by half the item width.
+                at[axis] += f64::from(step) * 0.625;
+                velocity[axis] = f64::from(step) * 0.1 + if axis == 1 { 0.1 } else { 0. };
+            } else {
+                at[axis] += self.rng.between_f64(-0.25, 0.25);
+                velocity[axis] = self.rng.between_f64(if axis == 1 { 0. } else { -0.1 }, 0.1);
+            }
+        }
+        at[1] -= 0.125;
+        self.spawn_item(at, velocity, stack, BLOCK_DROP_DELAY, None);
     }
 
     /// Spawns a block's drop at a random spot inside the block.

@@ -37,7 +37,7 @@ fn pick_vine(
     if state.get(BERRIES) != Some(true) {
         return false;
     }
-    harvest(level, pos, tool, "minecraft:harvest/cave_vine", pos);
+    harvest(level, pos, tool, "minecraft:harvest/cave_vine");
     level.play_sound(
         None,
         pos,
@@ -63,7 +63,7 @@ pub(in crate::block) static BUSH: Behaviour = Behaviour {
         if age < 2 || (age == 2 && item.item().name() == "minecraft:bone_meal") {
             return false;
         }
-        harvest(level, pos, item, BUSH_TABLE, pos);
+        harvest(level, pos, item, BUSH_TABLE);
         level.play_sound(
             None,
             pos,
