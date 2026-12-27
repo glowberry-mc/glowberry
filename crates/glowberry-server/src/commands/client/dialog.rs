@@ -14,13 +14,17 @@ impl Clientbound for Inline<'_> {
     }
 }
 
-type Checked<T> = Result<T, &'static str>;
+type Checked<T> = Result<T, String>;
 
 fn text(fields: &Compound, key: &str) -> Checked<Tag> {
     let mut value = fields.get(key).ok_or("Missing text component")?.clone();
-    writing::command_text(&mut value).map_err(|_| "Invalid text component")?;
-    check_clicks(&mut value)?;
+    validate_text(&mut value)?;
     Ok(value)
+}
+
+fn validate_text(value: &mut Tag) -> Checked<()> {
+    writing::command_text(value)?;
+    check_clicks(value)
 }
 
 // Text components may carry actions in a child, a separator or hover text.
@@ -38,9 +42,20 @@ fn check_clicks(value: &mut Tag) -> Checked<()> {
                     _ => {}
                 }
             }
+            if let Some(hover) = fields.compound_mut("hover_event") {
+                if hover.str("action") == Some("show_item") {
+                    if let Some(patch) = hover.get_mut("components") {
+                        *patch = components(patch)?.into();
+                    }
+                } else {
+                    hover
+                        .iter_mut()
+                        .try_for_each(|(_, part)| check_clicks(part))?;
+                }
+            }
             fields
                 .iter_mut()
-                .filter(|(key, _)| *key != "click_event")
+                .filter(|(key, _)| !matches!(*key, "click_event" | "hover_event"))
                 .try_for_each(|(_, child)| check_clicks(child))
         }
         _ => Ok(()),
@@ -49,7 +64,7 @@ fn check_clicks(value: &mut Tag) -> Checked<()> {
 
 fn web_link(url: &str) -> Checked<()> {
     let Some((scheme, rest)) = url.split_once("://") else {
-        return Err("Invalid URL");
+        return Err("Invalid URL".into());
     };
     if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
         || rest.contains(|c: char| c.is_whitespace() || c.is_control() || "\"<>\\^`{|}".contains(c))
@@ -60,7 +75,7 @@ fn web_link(url: &str) -> Checked<()> {
                 .is_some_and(|hex| hex.bytes().all(|c| c.is_ascii_hexdigit()))
         })
     {
-        return Err("Invalid URL");
+        return Err("Invalid URL".into());
     }
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..end];
@@ -70,7 +85,7 @@ fn web_link(url: &str) -> Checked<()> {
         .unwrap()
         .contains(['[', ']'])
     {
-        return Err("Invalid URL path");
+        return Err("Invalid URL path".into());
     }
     let port = if let Some(literal) = authority.strip_prefix('[') {
         let (host, suffix) = literal.split_once(']').ok_or("Invalid IPv6 address")?;
@@ -80,7 +95,7 @@ fn web_link(url: &str) -> Checked<()> {
     } else {
         let host = authority.split(':').next().unwrap();
         if host.is_empty() || host.contains(['[', ']', '@']) {
-            return Err("Invalid host");
+            return Err("Invalid host".into());
         }
         &authority[host.len()..]
     };
@@ -89,13 +104,16 @@ fn web_link(url: &str) -> Checked<()> {
             .strip_prefix(':')
             .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()) && n.parse::<u16>().is_ok())
     {
-        return Err("Invalid port");
+        return Err("Invalid port".into());
     }
     Ok(())
 }
 
 fn kind(fields: &Compound) -> Checked<Cow<'_, str>> {
-    fields.str("type").map(normalise_id).ok_or("Missing type")
+    fields
+        .str("type")
+        .map(normalise_id)
+        .ok_or_else(|| "Missing type".into())
 }
 
 fn width(fields: &Compound, out: &mut Compound, key: &str, default: i32) -> Checked<()> {
@@ -141,7 +159,7 @@ fn click(action: &Compound) -> Checked<Compound> {
             let mut reader = Cursor::new(raw, 0);
             if arguments::parse_resource_location(&mut reader).is_err() || !reader.rest().is_empty()
             {
-                return Err("Invalid action id");
+                return Err("Invalid action id".into());
             }
             if id == "minecraft:custom" {
                 if let Some(payload) = action.get("payload") {
@@ -167,7 +185,7 @@ fn click(action: &Compound) -> Checked<Compound> {
         "minecraft:run_command" | "minecraft:suggest_command" => {
             let value = action.str("command").ok_or("Missing command")?;
             if value.chars().any(|ch| ch.is_control() || ch == '§') {
-                return Err("Invalid command");
+                return Err("Invalid command".into());
             }
             return Ok(out.with("type", id.as_ref()).with("command", value));
         }
@@ -179,7 +197,7 @@ fn click(action: &Compound) -> Checked<Compound> {
             web_link(url)?;
             return Ok(out.with("type", id.as_ref()).with("url", url));
         }
-        _ => return Err("Unsupported dialog action"),
+        _ => return Err("Unsupported dialog action".into()),
     }
     Ok(out.with("type", id.as_ref()))
 }
@@ -230,21 +248,21 @@ fn input(value: &Tag) -> Checked<Tag> {
             let start = number("start")?;
             let end = number("end")?;
             if start >= end {
-                return Err("Invalid range");
+                return Err("Invalid range".into());
             }
             out.insert("start", start);
             out.insert("end", end);
             if fields.contains("step") {
                 let step = number("step")?;
                 if step <= 0.0 {
-                    return Err("Invalid step");
+                    return Err("Invalid step".into());
                 }
                 out.insert("step", step);
             }
             if fields.contains("initial") {
                 let initial = number("initial")?;
                 if !(start..=end).contains(&initial) {
-                    return Err("Invalid initial value");
+                    return Err("Invalid initial value".into());
                 }
                 out.insert("initial", initial);
             }
@@ -261,7 +279,7 @@ fn input(value: &Tag) -> Checked<Tag> {
                 let mut item = Compound::new();
                 if fields.bool("initial") == Some(true) {
                     if selected {
-                        return Err("Multiple initial options");
+                        return Err("Multiple initial options".into());
                     }
                     selected = true;
                     item.insert("initial", true);
@@ -274,7 +292,7 @@ fn input(value: &Tag) -> Checked<Tag> {
             }
             out.insert("options", Tag::list(choices));
         }
-        _ => return Err("Unknown input type"),
+        _ => return Err("Unknown input type".into()),
     }
     if id != "minecraft:boolean" {
         width(fields, &mut out, "width", 200)?;
@@ -295,7 +313,7 @@ fn input(value: &Tag) -> Checked<Tag> {
             .str("initial")
             .is_some_and(|s| s.encode_utf16().count() > limit as usize)
         {
-            return Err("Default text length exceeds allowed size");
+            return Err("Default text length exceeds allowed size".into());
         }
         if limit != 32 {
             out.insert("max_length", limit);
@@ -305,34 +323,41 @@ fn input(value: &Tag) -> Checked<Tag> {
 }
 
 fn components(value: &Tag) -> Checked<Compound> {
+    patch(value).map_err(|reason| {
+        // The same bad input can appear in the error at several nesting levels.
+        if reason.len() > 32_000 {
+            return "Invalid item component".into();
+        }
+        let budget = 32_000_usize.saturating_sub(reason.len() + 15);
+        match snbt::write(value, budget) {
+            Some(input) => format!("{reason} missed input: {input}"),
+            None => reason,
+        }
+    })
+}
+
+fn patch(value: &Tag) -> Checked<Compound> {
     let fields = value.as_compound().ok_or("Invalid components")?;
     let mut checked = Compound::new();
     for (key, tag) in fields.iter() {
         let name = key.strip_prefix('!').unwrap_or(key);
-        let ty = ComponentType::from_name(&normalise_id(name)).ok_or("Unknown component")?;
+        let ty = ComponentType::from_name(&normalise_id(name)).ok_or_else(|| {
+            let reason = format!("No component with type: '{name}'");
+            format!("{reason}; {reason}")
+        })?;
         let name = ty.name();
         let removed = format!("!{name}");
         if checked.contains(name) || checked.contains(&removed) {
-            return Err("Duplicate component");
+            return Err("Duplicate component".into());
         }
         if key.starts_with('!') {
             if !tag.as_compound().is_some_and(Compound::is_empty) {
-                return Err("Invalid component removal");
+                return Err("Invalid component removal".into());
             }
             checked.insert(removed, Compound::new());
             continue;
         }
-        let mut tag = ty.canonical_nbt(tag).ok_or("Invalid component")?;
-        let validate = |part: &mut Tag| {
-            writing::command_text(part).map_err(|_| "Invalid item text")?;
-            check_clicks(part)
-        };
-        match (name, &mut tag) {
-            ("minecraft:custom_name" | "minecraft:item_name", part) => validate(part)?,
-            ("minecraft:lore", Tag::List(lines)) => lines.iter_mut().try_for_each(validate)?,
-            _ => {}
-        }
-        checked.insert(name, tag);
+        checked.insert(name, component(ty, tag)?);
     }
     let mut entries: Vec<_> = checked.iter().collect();
     writing::hash_order(&mut entries);
@@ -343,41 +368,187 @@ fn components(value: &Tag) -> Checked<Compound> {
     Ok(out)
 }
 
+fn stack(value: &Tag) -> Checked<Tag> {
+    let item = value.as_compound().ok_or("Invalid item")?;
+    let id = normalise_id(item.str("id").ok_or("Missing item id")?);
+    if glowberry_data::ItemId::from_name(&id).is_none() || id == "minecraft:air" {
+        return Err("Invalid or unsupported item".into());
+    }
+    let mut stack = Compound::new();
+    if let Some(patch) = item.get("components") {
+        let patch = components(patch)?;
+        if !patch.is_empty() {
+            stack.insert("components", patch);
+        }
+    }
+    if item.contains("count") {
+        let count = item
+            .int("count")
+            .filter(|n| (1..=99).contains(n))
+            .ok_or("Invalid count")?;
+        if count != 1 {
+            stack.insert("count", count);
+        }
+    }
+    Ok(stack.with("id", id.as_ref()).into())
+}
+
+fn list(value: &mut Tag, check: impl FnMut(&mut Tag) -> Checked<()>) -> Checked<()> {
+    let Tag::List(items) = value else {
+        return Err("Expected list".into());
+    };
+    items.iter_mut().try_for_each(check)
+}
+
+fn predicate(value: &mut Tag) -> Checked<()> {
+    let fields = value.as_compound_mut().ok_or("Invalid block predicate")?;
+    if let Some(exact) = fields.get_mut("components") {
+        *exact = components(exact)?.into();
+    }
+    // The saved codec carries partial predicates as opaque NBT. Only
+    // forward those we can parse and re-encode in their entirety.
+    if let Some(partial) = fields.get_mut("predicates") {
+        let predicates = partial.as_compound_mut().ok_or("Invalid predicates")?;
+        for (name, value) in predicates.iter_mut() {
+            if normalise_id(name) != "minecraft:custom_data" {
+                return Err("Unsupported component predicate".into());
+            }
+            if let Some(raw) = value.as_str() {
+                let mut reader = Cursor::new(raw, 0);
+                snbt::parse_compound(&mut reader).map_err(|_| "Invalid custom data")?;
+                reader.skip_whitespace();
+                if !reader.rest().is_empty() {
+                    return Err("Trailing custom data".into());
+                }
+            } else if value.as_compound().is_some() {
+                *value = snbt::write(value, 32_000)
+                    .ok_or("Custom data too large")?
+                    .into();
+            } else {
+                return Err("Invalid custom data".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+// Saved stacks preserve fields they cannot decode. Validate each embedded
+// stack before using that codec, including those in exact block predicates.
+fn component(ty: ComponentType, input: &Tag) -> Checked<Tag> {
+    // Templates use a different field order on disk. Still check the
+    // component limits, but send the validated dialog representation.
+    let template = |value: Tag| {
+        ty.canonical_nbt(&value).ok_or("Invalid component")?;
+        Ok(value)
+    };
+    let mut tag = input.clone();
+    match ty.name() {
+        "minecraft:custom_name" | "minecraft:item_name" => validate_text(&mut tag)?,
+        "minecraft:lore" => list(&mut tag, validate_text)?,
+        "minecraft:written_book_content" => {
+            if let Some(pages) = tag.as_compound_mut().and_then(|v| v.get_mut("pages")) {
+                list(pages, |page| {
+                    if let Some(pair) = page.as_compound_mut().filter(|v| v.contains("raw")) {
+                        validate_text(pair.get_mut("raw").unwrap())?;
+                        if let Some(filtered) = pair.get_mut("filtered") {
+                            validate_text(filtered)?;
+                        }
+                        Ok(())
+                    } else {
+                        validate_text(page).map_err(|reason| {
+                            let shown = snbt::write(page, 32_000).unwrap_or_else(|| "<...>".into());
+                            format!("Failed to parse either. First: No key raw in MapLike[{shown}]; Second: {reason}")
+                        })
+                    }
+                })?;
+            }
+        }
+        "minecraft:sign_text_front" | "minecraft:sign_text_back" => {
+            let face = tag.as_compound_mut().ok_or("Invalid sign")?;
+            for key in ["messages", "filtered_messages"] {
+                if let Some(lines) = face.get_mut(key) {
+                    let Tag::List(lines) = lines else {
+                        return Err("Invalid sign lines".into());
+                    };
+                    let valid = lines
+                        .iter_mut()
+                        .filter_map(|line| validate_text(line).ok())
+                        .count();
+                    if valid != 4 || lines.len() != 4 {
+                        let size = if valid > 4 { "long" } else { "short" };
+                        return Err(format!("List is too {size}: {valid}, expected range [4-4]"));
+                    }
+                }
+            }
+        }
+        "minecraft:attribute_modifiers" => list(&mut tag, |entry| {
+            if let Some(display) = entry
+                .as_compound_mut()
+                .and_then(|v| v.compound_mut("display"))
+                && display.str("type") == Some("override")
+            {
+                validate_text(display.get_mut("value").ok_or("Missing display text")?)?;
+            }
+            Ok(())
+        })?,
+        "minecraft:can_break" | "minecraft:can_place_on" => match &mut tag {
+            Tag::List(_) => list(&mut tag, predicate)?,
+            _ => predicate(&mut tag)?,
+        },
+        "minecraft:container" => {
+            let mut slots = std::collections::BTreeMap::new();
+            for entry in input.as_list().ok_or("Invalid container")? {
+                let entry = entry.as_compound().ok_or("Invalid slot")?;
+                let slot = entry
+                    .int("slot")
+                    .filter(|n| (0..256).contains(n))
+                    .ok_or("Invalid slot")?;
+                let item = stack(entry.get("item").ok_or("Missing item")?)?;
+                slots.insert(
+                    slot,
+                    Tag::compound(Compound::new().with("item", item).with("slot", slot)),
+                );
+            }
+            return template(Tag::list(slots.into_values().collect::<Vec<_>>()));
+        }
+        "minecraft:bundle_contents" | "minecraft:charged_projectiles" => {
+            list(&mut tag, |item| {
+                *item = stack(item)?;
+                Ok(())
+            })?;
+            return template(tag);
+        }
+        "minecraft:use_remainder" => return template(stack(input)?),
+        // This is a single stack too, but has no saved component codec.
+        "minecraft:sulfur_cube_content" => return stack(input),
+        "minecraft:pot_decorations" => {
+            let pot = input.as_compound().ok_or("Invalid pot decorations")?;
+            let mut sides = Compound::new();
+            for key in ["back", "left", "right", "front"] {
+                if let Some(item) = pot.get(key) {
+                    sides.insert(key, stack(item)?);
+                }
+            }
+            return template(sides.into());
+        }
+        _ => {}
+    }
+    ty.canonical_nbt(&tag)
+        .ok_or_else(|| "Invalid component".into())
+}
+
 fn message(value: &Tag) -> Checked<Tag> {
     let fields = value.as_compound().ok_or("Invalid dialog body")?;
     if kind(fields)? == "minecraft:item" {
-        let item = fields
-            .get("item")
-            .and_then(Tag::as_compound)
-            .ok_or("Missing item")?;
-        let id = normalise_id(item.str("id").ok_or("Missing item id")?);
-        if glowberry_data::ItemId::from_name(&id).is_none() || id == "minecraft:air" {
-            return Err("Invalid or unsupported item");
-        }
-        let mut stack = Compound::new();
-        if let Some(patch) = item.get("components") {
-            let patch = components(patch)?;
-            if !patch.is_empty() {
-                stack.insert("components", patch);
-            }
-        }
-        if item.contains("count") {
-            let count = item
-                .int("count")
-                .filter(|n| (1..=99).contains(n))
-                .ok_or("Invalid count")?;
-            if count != 1 {
-                stack.insert("count", count);
-            }
-        }
+        let item = stack(fields.get("item").ok_or("Missing item")?)?;
         return Ok(Tag::compound(
             Compound::new()
-                .with("item", stack.with("id", id.as_ref()))
+                .with("item", item)
                 .with("type", "minecraft:item"),
         ));
     }
     if kind(fields)? != "minecraft:plain_message" {
-        return Err("Unsupported dialog body");
+        return Err("Unsupported dialog body".into());
     }
     let mut out = Compound::new().with("contents", text(fields, "contents")?);
     width(fields, &mut out, "width", 200)?;
@@ -426,7 +597,7 @@ fn dialog(fields: &Compound) -> Checked<Tag> {
         Some(Some(action @ ("none" | "wait_for_response"))) if !pause => {
             out.insert("after_action", action);
         }
-        _ => return Err("Invalid after_action"),
+        _ => return Err("Invalid after_action".into()),
     }
     if fields.contains("inputs") {
         let inputs = fields.list("inputs").ok_or("Invalid inputs")?;
@@ -435,7 +606,7 @@ fn dialog(fields: &Compound) -> Checked<Tag> {
             let mut checked = Vec::new();
             for field in inputs {
                 if !keys.insert(field.as_compound().and_then(|v| v.str("key"))) {
-                    return Err("Duplicate input key");
+                    return Err("Duplicate input key".into());
                 }
                 checked.push(input(field)?);
             }
@@ -473,7 +644,7 @@ fn dialog(fields: &Compound) -> Checked<Tag> {
                 out.insert("exit_action", button(exit)?);
             }
         }
-        _ => return Err("Unknown dialog type"),
+        _ => return Err("Unknown dialog type".into()),
     }
     out.insert("title", text(fields, "title")?);
     if let Some(body) = fields.get("body")
@@ -514,7 +685,7 @@ pub(super) fn inline(fields: &Compound) -> Checked<Box<[u8]>> {
             }
     }
     if !fields.iter().all(|(_, tag)| fits(tag, 64)) {
-        return Err("Dialog too deep");
+        return Err("Dialog too deep".into());
     }
     let bytes =
         glowberry_nbt::to_network_bytes(&dialog(fields)?).map_err(|_| "Invalid dialog NBT")?;
@@ -523,7 +694,7 @@ pub(super) fn inline(fields: &Compound) -> Checked<Box<[u8]>> {
     if bytes.len() as u64 > limits.max_bytes
         || glowberry_nbt::read_network_slice(&mut bytes.as_slice(), limits).is_err()
     {
-        return Err("Dialog too large");
+        return Err("Dialog too large".into());
     }
     Ok(bytes.into_boxed_slice())
 }

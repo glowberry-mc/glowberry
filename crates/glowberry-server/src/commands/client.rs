@@ -430,6 +430,28 @@ mod tests {
     }
 
     #[test]
+    fn dialog_items_validate_nested_components_and_text() {
+        for patch in [
+            r#"container:[{slot:0,item:{id:"stone",components:{"bogus:bad":1}}}]"#,
+            r#"bundle_contents:[{id:"stone",components:{custom_name:{score:1}}}]"#,
+            r#"use_remainder:{id:"stone",components:{lore:[{score:1}]}}"#,
+            r#"pot_decorations:{back:{id:"brick",components:{item_name:{score:1}}}}"#,
+            r#"written_book_content:{title:"Test",author:"Bob",pages:[{raw:"OK",filtered:{score:1}}]}"#,
+            r#"sign_text_front:{messages:["a","b","c",{score:1}]}"#,
+            r#"can_break:{components:{"minecraft:custom_name":{score:1}}}"#,
+            r#"attribute_modifiers:[{type:"attack_damage",id:"demo:a",amount:1,operation:"add_value",display:{type:"override",value:{score:1}}}]"#,
+        ] {
+            let input = format!(
+                r#"{{type:"notice",title:"Hi",body:{{type:"item",item:{{id:"shulker_box",components:{{{patch}}}}}}}}}"#
+            );
+            assert!(
+                parse_dialog(&mut Cursor::new(&input, 0)).is_err(),
+                "{patch}"
+            );
+        }
+    }
+
+    #[test]
     fn inline_dialogs_validate_buttons_and_use_the_direct_holder() {
         let parse = |input| parse_dialog(&mut Cursor::new(input, 0));
         let Ok(Argument::InlineDialog(tag)) = parse(r#"{type:"notice",title:{text:"Hi"}}"#) else {
