@@ -295,6 +295,12 @@ pub enum Effect<D> {
         pos: BlockPos,
         stack: ItemStack,
     },
+    /// Loose items launched from a carved face can be collected immediately.
+    CarvedDrop {
+        pos: BlockPos,
+        facing: Direction,
+        stack: ItemStack,
+    },
     /// A rising surface pushes entities out of the space it filled.
     LiftEntities {
         area: Aabb,
