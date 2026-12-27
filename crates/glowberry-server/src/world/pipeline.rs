@@ -109,19 +109,8 @@ pub struct Pipeline {
     handed_off: HashMap<ChunkPos, Handoff>,
     /// Handed off chunks whose pre-light job has not yet returned its borders.
     prelighting: HashSet<ChunkPos>,
-    /// Isolated outer-face sky-light/occlusion snapshots for recently finished
-    /// chunks, dropped once nothing within two chunks is still wanted.
-    ///
-    /// Snapshotted before promotion, so subsequent game-thread edits on the
-    /// finished chunk (such as `finish_generated_shapes` fluid flow or player
-    /// building near the ungenerated frontier) can leave a snapshot stale until
-    /// nothing within two chunks is wanted. Because `prelight_region` restores
-    /// all nine chunks including the centre to isolated pre-light and retains
-    /// only `PopulationLight`, a stale snapshot never affects final `ChunkLight`;
-    /// it can only alter the one-off chunk animal population light check
-    /// (`max(sky, block) > 8`) on surface columns within Manhattan distance 6 of
-    /// that diagonal corner (at most 5 blocks inside the centre chunk, after
-    /// crossing two chunk faces from sky level 15 down to 9).
+    /// Diagonal light during population. The game refreshes a snapshot
+    /// on the next load beside an edited chunk. A full save supersedes it.
     borders: HashMap<ChunkPos, Arc<BorderFaces>>,
     wanted: HashSet<ChunkPos>,
     views: Vec<View>,
@@ -354,6 +343,18 @@ impl Pipeline {
         self.handed_off.insert(pos, Handoff::Saved);
     }
 
+    pub fn remember_border(&mut self, pos: ChunkPos, border: Arc<BorderFaces>) {
+        if self.needed(pos, 2) {
+            self.borders.insert(pos, border);
+        }
+    }
+
+    /// A full save includes the game thread's light edits since promotion.
+    /// Future loans can read it from the queue and then from disk.
+    pub fn saving_full(&mut self, pos: ChunkPos) {
+        self.borders.remove(&pos);
+    }
+
     pub fn full_saved(&mut self, pos: ChunkPos) {
         if let Some(state) = self.handed_off.get_mut(&pos) {
             *state = Handoff::Saved;
@@ -442,10 +443,8 @@ impl Pipeline {
         border: Option<Arc<BorderFaces>>,
     ) -> Box<Chunk> {
         self.prelighting.remove(&centre);
-        if let Some(border) = border
-            && self.needed(centre, 2)
-        {
-            self.borders.insert(centre, border);
+        if let Some(border) = border {
+            self.remember_border(centre, border);
         }
         let mut finished = None;
         for (pos, chunk) in around(centre, 1).zip(region) {

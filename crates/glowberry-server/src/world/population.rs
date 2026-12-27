@@ -1,9 +1,11 @@
 //! One-off creature population, after the chunk's features and light.
 
+use std::sync::Arc;
+
 use glowberry_data::spawns::Spot;
 use glowberry_data::{Aabb, EntityTypeId, TagKey, spawns, tags};
 use glowberry_features::random::{CarverRandom, FeatureRandom};
-use glowberry_light::{Channel, LitChunk};
+use glowberry_light::{BorderFaces, Channel, LitChunk};
 use glowberry_protocol::packets::block::BlockPos;
 #[cfg(test)]
 use uuid::Uuid;
@@ -49,6 +51,32 @@ fn perimeter_bit(x: usize, z: usize) -> Option<usize> {
     }
 }
 
+impl super::World {
+    /// A diagonal can shine through either unfinished side. Send unsaved
+    /// edits with the load request, before IO lends out that side.
+    pub(super) fn live_diagonals(&self, pos: ChunkPos) -> Vec<(ChunkPos, Arc<BorderFaces>)> {
+        if self.staged.is_none() || !self.height.sky {
+            return Vec::new();
+        }
+        let loaded = |x, z| self.chunks.contains_key(&ChunkPos { x, z });
+        [(-1, -1), (1, -1), (-1, 1), (1, 1)]
+            .into_iter()
+            .filter_map(|(dx, dz)| {
+                let (x, z) = (pos.x + dx, pos.z + dz);
+                let corner = ChunkPos { x, z };
+                let chunk = self.chunks.get(&corner)?;
+                if !(chunk.dirty || chunk.light.is_unsaved())
+                    || (loaded(x, pos.z) && loaded(pos.x, z))
+                {
+                    return None;
+                }
+                let faces = BorderFaces::saved(chunk, self.height, i32::MIN..=i32::MAX);
+                Some((corner, Arc::new(faces)))
+            })
+            .collect()
+    }
+}
+
 impl PopulationLight {
     /// A saved neighbour can only change a spawn check within six steps
     /// of its edge and below the open sky. Include the inset for wide mobs.
@@ -62,16 +90,16 @@ impl PopulationLight {
             _ => 0,
         };
         let shaded = |x, y, z| {
-            let top = chunk.height(0, x, z);
-            if y >= top {
-                return false;
-            }
             let light = if chunk.light.is_prelit() {
                 chunk
                     .light
                     .level(Channel::Sky, x, y, z)
                     .max(chunk.light.level(Channel::Block, x, y, z))
             } else {
+                let top = chunk.height(0, x, z);
+                if y >= top {
+                    return false;
+                }
                 glowberry_light::direct_sky((y..top).rev().map(|h| chunk.block(x, h, z)))
             };
             light < crate::game::ANIMAL_MIN_LIGHT
@@ -82,11 +110,15 @@ impl PopulationLight {
                 if distance(dx, x) + distance(dz, z) > reach {
                     continue;
                 }
-                // The surface without leaves is the lower of the two checks.
-                let y = chunk.height(3, x, z);
-                if shaded(x, y, z)
-                    || (perimeter_bit(x, z).is_some() && shaded(x.clamp(1, 14), y, z.clamp(1, 14)))
-                {
+                // The inset can be under an overhang at either height.
+                let low = chunk.height(3, x, z);
+                let high = chunk.height(2, x, z);
+                let dark = |y| {
+                    shaded(x, y, z)
+                        || (perimeter_bit(x, z).is_some()
+                            && shaded(x.clamp(1, 14), y, z.clamp(1, 14)))
+                };
+                if dark(low) || (low != high && dark(high)) {
                     return true;
                 }
             }
@@ -992,6 +1024,15 @@ mod tests {
         chunk.set_block(2, 73, 8, block::OAK_LEAVES);
         assert!(PopulationLight::needs_border(&chunk, -1, 0));
         assert!(!PopulationLight::needs_border(&chunk, 1, 0));
+    }
+
+    #[test]
+    fn open_surface_leaves_neighbours_unlit() {
+        let mut region = std::array::from_fn(|_| Some(Box::new(Chunk::empty())));
+        crate::world::generation::prelight_region(&mut region, &Default::default(), &mut None);
+        for (slot, chunk) in region.iter().enumerate() {
+            assert_eq!(chunk.as_ref().unwrap().light.has_levels(), slot == 4);
+        }
     }
 
     #[test]

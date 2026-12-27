@@ -2042,6 +2042,21 @@ impl World {
         self.loading.contains(&pos)
     }
 
+    /// A worker can already have skipped a live neighbour's saved light and
+    /// support. Keep that neighbour until the game takes the reply.
+    pub(crate) fn needed_for_promotion(&self, pos: ChunkPos) -> bool {
+        self.staged.is_some()
+            && !self.loading.is_empty()
+            && [(0, -1), (0, 1), (-1, 0), (1, 0)]
+                .into_iter()
+                .any(|(dx, dz)| {
+                    self.is_loading(ChunkPos {
+                        x: pos.x + dx,
+                        z: pos.z + dz,
+                    })
+                })
+    }
+
     pub fn has_entity_chunk(&self, pos: ChunkPos) -> bool {
         self.chunks.contains_key(&pos) && !self.chunks.is_failed(&pos)
     }
@@ -3017,7 +3032,7 @@ impl World {
     pub fn chunk(&mut self, pos: ChunkPos) -> Option<&Chunk> {
         let chunk = self.chunks.get(&pos);
         if chunk.is_none() && self.loading.insert(pos) {
-            self.io.send(Request::Load(pos));
+            self.io.send(Request::Load(pos, self.live_diagonals(pos)));
         }
         chunk
     }
@@ -3070,7 +3085,11 @@ impl World {
     /// Unloads every chunk `keep` says no one needs, saving those that
     /// changed.
     pub fn unload_unless(&mut self, mut keep: impl FnMut(ChunkPos) -> bool) {
-        let unload: Vec<_> = self.chunks.keys().filter(|&p| !keep(p)).collect();
+        let unload: Vec<_> = self
+            .chunks
+            .keys()
+            .filter(|&p| !keep(p) && !self.needed_for_promotion(p))
+            .collect();
         for &pos in &unload {
             self.ticking.remove(&pos);
             self.step_triggers.unload(pos);
