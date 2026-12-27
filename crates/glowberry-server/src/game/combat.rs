@@ -43,6 +43,8 @@ pub(super) struct Combat {
     pub last_attacker: i32,
     pub attacker_type: u16,
     pub credit: u8,
+    /// One plus the tick of the last visible swing. A rejected swing still resets attack charge.
+    last_whack: Option<std::num::NonZeroU64>,
     pub spin: Option<(u8, ItemStack)>,
 }
 
@@ -267,15 +269,36 @@ impl Game {
         }
     }
 
-    pub(super) fn swing(&self, index: usize, hand: Hand) {
-        let player = &self.players[index];
+    pub(super) fn swing(&mut self, index: usize, hand: Hand) {
+        let player = &mut self.players[index];
         let mut swing = play::HandSwing::whack(player.entity_id, hand);
         if let Some(spear) = player.inventory.main_hand().item().spear() {
             swing.animation = play::HandSwing::STAB;
             swing.duration = spear.duration;
+            player.combat.last_whack = None;
+        } else {
+            let now = self.ticks + 1;
+            if let Some(last) = player.combat.last_whack {
+                let age = now - last.get();
+                // Same-tick punches all show. Later punches wait past the halfway point.
+                let haste = player.effects.level("minecraft:haste");
+                let duration = if haste > 0 {
+                    6_u16.saturating_sub(haste)
+                } else {
+                    6 + 2 * player.effects.level("minecraft:mining_fatigue")
+                };
+                if age != 0 && age <= u64::from(duration / 2) {
+                    return;
+                }
+            }
+            player.combat.last_whack = std::num::NonZeroU64::new(now);
         }
         let body = encode(&swing);
-        for other in self.players.iter().filter(|p| p.conn != player.conn) {
+        for other in self
+            .players
+            .iter()
+            .filter(|p| p.peers.contains(&swing.entity_id))
+        {
             other.send_bytes(body.clone());
         }
     }
