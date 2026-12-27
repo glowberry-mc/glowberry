@@ -60,7 +60,11 @@ def walk(connect, sync):
     rows = []
     heights = [.42, .7532, 1.0013, 1.166, 1.249, 1.252, 1.177, 1.024, .796, .495, .12, 0.]
     for i in range(80):
-        height = heights[i - 40] if 40 <= i < 52 else 0.
+        height = 0.
+        # Two equal launches, since repeats can be left out.
+        for start in (40, 60):
+            if start <= i < start + 12:
+                height = heights[i - start]
         pos = [.5 + .21585 * (40 - abs(39 - i)), -60 + height, .5]
         rot = [11 * (i - 19), 2 * (i - 19)] if 12 <= i < 28 else [0, 0]
         body = struct.pack(">dddff?", *pos, *rot, not height)
