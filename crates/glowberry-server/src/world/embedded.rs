@@ -402,15 +402,10 @@ impl World {
                 }
                 let seed = config.seed.expect("embedded seed");
                 let (generators, settings) = new_generators(config, seed)?;
+                let level = generators.new_level("world", config, &settings);
                 files.write_data(SETTINGS, settings.data);
-                let spawn = generators.spawn();
-                let mut level = LevelData::new("world", VERSION_NAME, WORLD_VERSION, spawn);
-                level.set_game_type(config.game_mode as i32);
-                level.set_hardcore(config.hardcore);
-                level.set_difficulty(config.difficulty);
                 let mut clocks = WorldClocks::new(WORLD_VERSION);
                 if generators.is_debug() {
-                    level.set_difficulty_locked(true);
                     debug::stand_still(&mut game_rules, &mut clocks);
                 }
                 (
