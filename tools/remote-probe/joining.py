@@ -118,8 +118,12 @@ class Joining:
     def play(self, name="player_position"):
         """Reads on in play to the next packet of this name."""
         seen = []
+        # Keep alives go on resetting the socket's own timeout.
+        deadline = time.monotonic() + 120
         while True:
             packet, body = self.next()
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"no {name}")
             if packet == "keep_alive":
                 self.send(packet, body)
             if packet in ("transfer", "show_dialog", "clear_dialog", *FINAL):
@@ -408,8 +412,23 @@ def client_commands(Server, work, binary):
         rcon.run("save-all flush")
         clients["Alice"] = Traveller(server.port, "Alice").join()
         trace["reconnect"] = [rcon.run("posteffect list Alice"), collect(["Alice"])]
-        rcon.run("kill Alice")
-        clients["Alice"].play("player_combat_kill")
+        # A stock server spares a player until it has handled their loaded packet.
+        deadline = time.monotonic() + 10
+        dead = False
+        while not dead:
+            if time.monotonic() > deadline:
+                raise TimeoutError("Alice survived")
+            rcon.run("kill Alice")
+            rcon.run("say still here")
+            while True:
+                kind, body = clients["Alice"].next()
+                if kind in FINAL:
+                    raise AssertionError(kind)
+                if kind == "keep_alive":
+                    clients["Alice"].send(kind, body)
+                dead |= kind == "player_combat_kill"
+                if kind == "disguised_chat" and b"still here" in body:
+                    break
         trace["death"] = [rcon.run("posteffect list Alice"), collect()]
         clients["Alice"].send("client_command", var(0))
         trace["respawn"] = [collect(["Alice"]), rcon.run("posteffect list Alice")]
