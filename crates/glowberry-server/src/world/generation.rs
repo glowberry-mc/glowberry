@@ -1458,6 +1458,18 @@ struct JobQueue {
 }
 
 impl JobQueue {
+    fn new() -> Self {
+        Self {
+            pending: Mutex::new(QueueState::new()),
+            #[cfg(not(target_arch = "wasm32"))]
+            ready: Condvar::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            drained: Condvar::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            metrics: PoolMetrics::default(),
+        }
+    }
+
     /// The outer option closes the scheduler. An empty inner option lets
     /// native workers sleep and an event loop return to the host.
     fn claim(&self) -> Option<Option<Job>> {
@@ -1735,15 +1747,7 @@ pub struct Pool {
 
 impl Pool {
     pub fn start(generator: Arc<dyn Staged>, threads: usize, done: Sender<Request>) -> Self {
-        let jobs = Arc::new(JobQueue {
-            pending: Mutex::new(QueueState::new()),
-            #[cfg(not(target_arch = "wasm32"))]
-            ready: Condvar::new(),
-            #[cfg(not(target_arch = "wasm32"))]
-            drained: Condvar::new(),
-            #[cfg(not(target_arch = "wasm32"))]
-            metrics: PoolMetrics::default(),
-        });
+        let jobs = Arc::new(JobQueue::new());
         #[cfg(target_arch = "wasm32")]
         {
             assert_eq!(threads, 0, "Wasm worldgen runs inline");
@@ -2667,6 +2671,18 @@ mod tests {
         let plan = Plan::structure("minecraft:ruined_portal_nether", (1, 1)).unwrap();
         let pieces = Quick::Flat(flat).lay_out(&plan, 42).unwrap();
         assert_eq!(pieces[0].bounds.min[1], 19);
+    }
+
+    #[test]
+    fn failed_spawn_returns_the_worker_slot() {
+        let queue = Arc::new(JobQueue::new());
+        let guard = queue.dispatch(|state| WorkerGuard::reserve(&queue, state));
+        assert_eq!(queue.dispatch(|state| state.workers.live_workers), 1);
+
+        // A failed spawn drops the closure without ever entering the worker loop.
+        let unstarted = move || drop(guard);
+        drop(unstarted);
+        assert_eq!(queue.dispatch(|state| state.workers.live_workers), 0);
     }
 
     #[test]
