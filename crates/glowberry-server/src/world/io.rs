@@ -133,6 +133,7 @@ fn disk_compression(storage: &RegionStorage) -> Option<Compression> {
 
 pub enum Request {
     Load(ChunkPos),
+    Unloaded(Vec<ChunkPos>),
     #[cfg(not(target_arch = "wasm32"))]
     OrderedBatch(Vec<ChunkPos>),
     /// The benchmark owns this world until the next flush.
@@ -1254,6 +1255,13 @@ impl Worker {
                     let _ = self.loaded.send(loaded);
                 }
             }
+            Request::Unloaded(positions) => {
+                if let Generation::Staged(pipeline) = &mut self.generation {
+                    for pos in positions {
+                        pipeline.released(pos);
+                    }
+                }
+            }
             Request::Views(views) => {
                 if let Generation::Staged(pipeline) = &mut self.generation {
                     pipeline.set_views(views, |pos| {
@@ -1553,7 +1561,7 @@ impl Worker {
                     }
                     let centre = region[4].as_mut().unwrap();
                     let queued = pending.get(&wall).filter(|entry| entry.stage.is_none());
-                    if queued.is_none() && pipeline.handed_off(wall) {
+                    if pipeline.handed_off(wall) {
                         continue;
                     }
                     let dx = wall.x - pos.x;
@@ -1570,6 +1578,7 @@ impl Worker {
                             borders[index] = Some(Arc::new(glowberry_light::BorderFaces::saved(
                                 &*entry.chunk,
                                 height,
+                                super::population::PopulationLight::border_sections(centre),
                             )));
                         }
                     } else if cardinal || light {
@@ -1748,7 +1757,10 @@ impl Worker {
                 Ok(None) if pipeline.handed_off(pos) => return Some(Loaded::Failed(pos)),
                 Ok(None) => Stored::Absent,
                 Ok(Some(chunk)) => match storage::status(&chunk) {
-                    Status::Full => return Some(self.with_entities(pos, chunk, Arrival::Saved)),
+                    Status::Full => {
+                        pipeline.loaded(pos);
+                        return Some(self.with_entities(pos, chunk, Arrival::Saved));
+                    }
                     _ if pipeline.handed_off(pos) => return Some(Loaded::Failed(pos)),
                     status => for_generation(chunk, status),
                 },
@@ -1819,7 +1831,7 @@ impl Worker {
             }
             write_compressed_region(&mut self.storage, done.pos, &bytes).map_err(|e| e.to_string())
         });
-        self.after_write(done.pos, &entry.chunk, entry.stage, result);
+        self.after_write(done.pos, entry.stage, result);
     }
 
     fn write_next(&mut self) {
@@ -1888,16 +1900,10 @@ impl Worker {
                     .map_err(|e| e.to_string())
             }
         };
-        self.after_write(pos, &entry.chunk, entry.stage, result);
+        self.after_write(pos, entry.stage, result);
     }
 
-    fn after_write(
-        &mut self,
-        pos: ChunkPos,
-        chunk: &Chunk,
-        stage: Option<Stage>,
-        result: Result<(), String>,
-    ) {
+    fn after_write(&mut self, pos: ChunkPos, stage: Option<Stage>, result: Result<(), String>) {
         match result {
             Ok(()) => {
                 if stage != Some(Stage::Terrain) {
@@ -1914,12 +1920,6 @@ impl Worker {
                             error!(x = root.x, z = root.z, "saving structure progress: {e}");
                         }
                     }
-                }
-                if stage.is_none()
-                    && matches!(storage::status(chunk), Status::Full)
-                    && let Generation::Staged(pipeline) = &mut self.generation
-                {
-                    pipeline.full_saved(pos);
                 }
             }
             Err(e) => {
@@ -2206,9 +2206,7 @@ fn remember_saved_wall(
         // Keep only the sections within light range of a spawn check, plus
         // any that support growth. An omitted sky layer can inherit from
         // any higher one, so keep those nibbles until extraction too.
-        let (min, max) = super::population::PopulationLight::surface_y_range(centre);
-        let reach = i32::from(15 - crate::game::ANIMAL_MIN_LIGHT);
-        let range = ((min - reach) >> 4)..=((max + reach) >> 4);
+        let range = super::population::PopulationLight::border_sections(centre);
         let mut chunk = Chunk::empty_in(height);
         let mut sky = vec![None; height.light_sections()];
         let mut block = vec![None; height.light_sections()];
@@ -2233,7 +2231,9 @@ fn remember_saved_wall(
         if !requests.is_empty() {
             centre.remember_support(at, |other| (other == wall).then_some(&chunk));
         }
-        return Ok(Some(glowberry_light::BorderFaces::saved(&chunk, height)));
+        return Ok(Some(glowberry_light::BorderFaces::saved(
+            &chunk, height, range,
+        )));
     }
     if requests.is_empty() {
         return Ok(None);

@@ -3021,7 +3021,7 @@ impl World {
     /// changed.
     pub fn unload_unless(&mut self, mut keep: impl FnMut(ChunkPos) -> bool) {
         let unload: Vec<_> = self.chunks.keys().filter(|&p| !keep(p)).collect();
-        for pos in unload {
+        for &pos in &unload {
             self.ticking.remove(&pos);
             self.step_triggers.unload(pos);
             self.listeners.unload(pos);
@@ -3031,6 +3031,9 @@ impl World {
             let change = crate::entity::physics::TerrainChange::Chunk(pos);
             self.path_changes.push(change, self.time);
             self.surface_changes.push(change, self.time);
+        }
+        if !unload.is_empty() && self.staged.is_some() {
+            self.io.send(Request::Unloaded(unload));
         }
         self.inventory_tickers
             .retain(|t| self.chunks.contains_key(&ChunkPos::of_block(t.pos())));

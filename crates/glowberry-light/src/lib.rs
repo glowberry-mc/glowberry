@@ -19,7 +19,7 @@ mod occlusion;
 
 pub use border::BorderFaces;
 pub use chunk::{ChunkLight, PacketLight};
-pub use engine::{LightWorld, LitChunk, Relighter};
+pub use engine::{LightWorld, LitChunk, Relighter, direct_sky};
 pub use layer::SectionLight;
 pub use occlusion::lights_alike;
 

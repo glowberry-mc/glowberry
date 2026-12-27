@@ -425,7 +425,7 @@ fn run_multi(
                 for (pos, region, _) in ready {
                     let chunk = pipeline.return_prelight(pos, *region, None);
                     finished_set.insert(pos);
-                    pipeline.full_saved(pos);
+                    pipeline.released(pos);
                     sent += 1;
                     let _ = ready_tx.send((pos, chunk));
                 }
@@ -480,7 +480,7 @@ fn run_multi(
                     for (pos, region, _) in ready {
                         let chunk = pipeline.return_prelight(pos, *region, None);
                         finished_set.insert(pos);
-                        pipeline.full_saved(pos);
+                        pipeline.released(pos);
                         sent += 1;
                         let _ = ready_tx.send((pos, chunk));
                     }

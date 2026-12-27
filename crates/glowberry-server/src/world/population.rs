@@ -61,6 +61,21 @@ impl PopulationLight {
             1 => 16 - local,
             _ => 0,
         };
+        let shaded = |x, y, z| {
+            let top = chunk.height(0, x, z);
+            if y >= top {
+                return false;
+            }
+            let light = if chunk.light.is_prelit() {
+                chunk
+                    .light
+                    .level(Channel::Sky, x, y, z)
+                    .max(chunk.light.level(Channel::Block, x, y, z))
+            } else {
+                glowberry_light::direct_sky((y..top).rev().map(|h| chunk.block(x, h, z)))
+            };
+            light < crate::game::ANIMAL_MIN_LIGHT
+        };
         let reach = usize::from(15 - crate::game::ANIMAL_MIN_LIGHT);
         for z in 0usize..16 {
             for x in 0usize..16 {
@@ -69,15 +84,20 @@ impl PopulationLight {
                 }
                 // The surface without leaves is the lower of the two checks.
                 let y = chunk.height(3, x, z);
-                if y < chunk.height(0, x, z)
-                    || (perimeter_bit(x, z).is_some()
-                        && y < chunk.height(0, x.clamp(1, 14), z.clamp(1, 14)))
+                if shaded(x, y, z)
+                    || (perimeter_bit(x, z).is_some() && shaded(x.clamp(1, 14), y, z.clamp(1, 14)))
                 {
                     return true;
                 }
             }
         }
         false
+    }
+
+    pub(super) fn border_sections(chunk: &Chunk) -> std::ops::RangeInclusive<i32> {
+        let (min, max) = Self::surface_y_range(chunk);
+        let reach = i32::from(15 - crate::game::ANIMAL_MIN_LIGHT);
+        ((min - reach) >> 4)..=((max + reach) >> 4)
     }
 
     pub(super) fn surface_y_range(chunk: &Chunk) -> (i32, i32) {
@@ -948,6 +968,30 @@ mod tests {
         assert!(cases > 0);
         assert!(striped_cases > 0);
         assert!(half_lit_cases > 0);
+    }
+
+    #[test]
+    fn grass_and_flowers_do_not_need_saved_light() {
+        let mut chunk = Chunk::empty();
+        for x in 0..16 {
+            for z in 0..16 {
+                chunk.set_block(x, 63, z, block::GRASS_BLOCK);
+                chunk.set_block(
+                    x,
+                    64,
+                    z,
+                    if x % 2 == 0 {
+                        block::SHORT_GRASS
+                    } else {
+                        block::POPPY
+                    },
+                );
+            }
+        }
+        assert!(!PopulationLight::needs_border(&chunk, -1, 0));
+        chunk.set_block(2, 73, 8, block::OAK_LEAVES);
+        assert!(PopulationLight::needs_border(&chunk, -1, 0));
+        assert!(!PopulationLight::needs_border(&chunk, 1, 0));
     }
 
     #[test]
