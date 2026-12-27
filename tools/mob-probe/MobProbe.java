@@ -2709,6 +2709,17 @@ public final class MobProbe {
                 dump.println("tempt " + range + " " + (range + offset) + " " + tempt.stream().anyMatch(g -> g.canUse()));
             }
         }
+        // Use a target goal with a guaranteed check to isolate the follow
+        // distance from random search delays and the pig's food goals.
+        for (double range : new double[]{3, 12, 20}) {
+            pig.getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(range);
+            var follow = new net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal<>(
+                pig, net.minecraft.world.entity.player.Player.class, 1, false, false, null);
+            for (double offset : new double[]{-0.25, 0, 0.25}) {
+                player.setPos(8.5 + range + offset, 100, 8.5);
+                dump.println("follow " + range + " " + (range + offset) + " " + follow.canUse());
+            }
+        }
         world.getServer().getPlayerList().remove(player);
         selector.removeAllGoals(g -> true);
         for (double scale : new double[]{0.25, 1.5, 2, 1}) {

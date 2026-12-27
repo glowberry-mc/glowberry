@@ -34,6 +34,14 @@ fn mob_tuning_matches_vanilla() {
         let mut pig = Mob::new(ty, 1, [0.5, 100., 0.5]);
         pig.on_ground = true;
         match row.as_slice() {
+            ["follow", range, distance, selected] => {
+                pig.set_attribute("minecraft:follow_range", number(range));
+                assert_eq!(
+                    number(distance) <= pig.follow_range(),
+                    *selected == "true",
+                    "{line}"
+                );
+            }
             ["tempt", range, distance, attracted] => {
                 pig.set_attribute("minecraft:tempt_range", number(range));
                 game.players[0].position[0] = pig.pos[0] + number(distance);

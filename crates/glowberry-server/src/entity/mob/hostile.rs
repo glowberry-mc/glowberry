@@ -125,7 +125,7 @@ impl Mob {
             0.0
         };
         let base = self.ty.follow_range * (1.0 + bonus);
-        if self.ty.hostile.is_some() {
+        if self.extra.is_some() || self.ty.hooks.ballast.is_some() {
             self.attribute("minecraft:follow_range", base)
                 .clamp(0.0, 2048.0)
         } else {
