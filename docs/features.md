@@ -10,6 +10,8 @@ Glowberry targets Minecraft Java Edition 26.4 and is early. This page summarises
 - **Vitals and experience.** Health, hunger and suffocation work, including sand or gravel that lands on a player's or mob's eyes. Smelting, mining ores and killing mobs award experience.
 - **Status effects.** Players and supported mobs save status effects in vanilla's format, including weaker effects queued beneath a stronger one. Operators can run `/effect give` and `/effect clear`. Golden apples, pufferfish, spider eyes, rotten flesh and suspicious stew apply their effects when eaten.
 - **Enchanting, anvils and grindstones.** Enchanting tables count nearby bookshelves and roll offers from the player's saved enchantment seed. Anvils repair and combine gear and books, and rename items. Grindstones remove non-curse enchantments and return experience. Combat, mining and equipment use the effect components in the vanilla enchantment registry.
+- **Spectators.** Click a player or mob to see through their eyes, sneak to leave, or use `/spectate` and the client's teleport menu. The view follows its target into other dimensions. Containers and workstations open read-only. One with unrolled loot stays shut.
+- **Held items.** Goat horns carry about 200 blocks, spyglasses count towards their statistic, knowledge books unlock recipes and debug sticks change block states for operators in creative.
 
 ## World generation
 
