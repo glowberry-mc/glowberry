@@ -82,27 +82,14 @@ fn expected(outcome: &str) -> String {
 }
 
 /// Events that still come out differently, and where. Everything else has to match.
-const UNCHECKED: [(&str, &str); 9] = [
-    ("block_activate", "an empty dispenser or dropper sends none"),
-    (
-        "block_destroy",
-        "commands, grazing and plants that lose their support send none",
-    ),
-    (
-        "block_place",
-        "a frost walker, a turtle and a falling snow golem send none",
-    ),
-    ("container_close", "a shulker sends none"),
-    ("container_open", "a shulker and a cart's chest send none"),
+const UNCHECKED: [(&str, &str); 2] = [
     (
         "entity_damage",
-        "hunger, fire and drops lose health on other ticks",
+        "hunger and sunlight take health on different ticks",
     ),
-    ("entity_die", "goes with the health lost"),
-    ("fluid_pickup", "a dispenser's bottle sends none"),
     (
-        "fluid_place",
-        "a dispenser's bucket and a bottle in a cauldron send none",
+        "entity_die",
+        "a bee can drown and an egg can hatch in lava on different runs",
     ),
 ];
 
@@ -127,27 +114,7 @@ const FISH: &str = "pufferfish_bucket salmon_bucket cod_bucket tropical_fish_buc
                     tropical_fish pufferfish cooked_cod cooked_salmon";
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 45] = [
-    (
-        "8.5 80 8.5 {Tame:1b,NoAI:0b} ; cmd ride Alice mount @e[type=camel",
-        "",
-        "a camel never sits down under a rider without a saddle",
-    ),
-    (
-        "put bat 8.5 85 8.5",
-        "",
-        "a bat never brushes the floor, where vanilla's does once in a while",
-    ),
-    (
-        "ghast 8.5 85 8.5",
-        "",
-        "both ghasts brush the floor now and then, where vanilla keeps them clear of it",
-    ),
-    (
-        "put dolphin 8.5 83 8.5",
-        "",
-        "a dolphin hardly ever touches the bottom, where vanilla's steps now and then",
-    ),
+const GAPS: [(&str, &str, &str); 40] = [
     (
         "slot_1_occupied=true",
         "",
@@ -175,11 +142,6 @@ const GAPS: [(&str, &str, &str); 45] = [
     ),
     ("S minecraft:end_portal", "", "is closed unless asked for"),
     ("S minecraft:end_gateway", "", "takes nobody anywhere yet"),
-    (
-        "U minecraft:light",
-        "chicken_spawn_egg armor_stand",
-        "gives way to an entity set down in it",
-    ),
     (
         "vertical_direction=up",
         "side:wind_charge side:wind_charge!",
@@ -655,17 +617,6 @@ fn matrix(text: &str, faults: &mut Faults) -> usize {
             seen.retain(|said| {
                 !(chance && said.is_empty()) && !wanted.iter().any(|row| alike(row, said))
             });
-            // Ours starts a meal with the click on the block, vanilla with the
-            // one on the air that follows it.
-            let meal = |said: &String| {
-                listed(said)
-                    .iter()
-                    .all(|row| row.starts_with("item_interact_start"))
-                    && crate::game::food::meal(&probe_stack(with)).is_some()
-            };
-            if kind == "U" && wanted == nothing && seen.iter().all(meal) {
-                continue;
-            }
             if !seen.is_empty() {
                 let ours: Vec<_> = seen.into_iter().collect();
                 let known = |said: &String| wanted.iter().any(|row| listed(row) == listed(said));
@@ -1044,6 +995,55 @@ fn plots(
 fn events_keep_their_order_and_their_cause() {
     let mut replay = Replay::new();
     for (tried, expected) in [
+        (
+            "Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; put iron_golem{NoAI:1b} 8.5 80 9.5 ; \
+             tick 2 ; put arrow{NoGravity:1b,Motion:[0.0d,0.0d,0.9d]} 8.5 81 6.5 ; tick 4",
+            "projectile_shoot -, entity_damage iron_golem, projectile_land arrow",
+        ),
+        (
+            "Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; put iron_golem{NoAI:1b} 8.5 80 9.5 ; \
+             tick 2 ; put shulker_bullet{NoGravity:1b,Motion:[0.0d,0.0d,0.9d]} 8.5 81 6.5 ; tick 4",
+            "projectile_shoot -, entity_damage iron_golem, projectile_land shulker_bullet, \
+             entity_damage shulker_bullet",
+        ),
+        (
+            "Alice at 0.5 80 0.5 ; Bob at 0.5 80 0.5 ; \
+             cmd summon item 8.5 80 8.5 {Item:{id:stone,count:1},PickupDelay:100} ; \
+             cmd summon experience_orb 9.5 80 8.5 {Value:1} ; \
+             cmd summon tnt 8.5 80 9.5 {fuse:2} ; tick 4",
+            "explode tnt, entity_damage -",
+        ),
+        (
+            "cmd setblock 8 80 8 dropper ; cmd setblock 8 81 8 redstone_block ; tick 4",
+            "block_activate -",
+        ),
+        (
+            "cmd setblock 8 80 8 cauldron ; \
+             cmd item replace entity Alice hotbar.0 with potion[potion_contents=water] ; \
+             Alice use 8 80 8 north 0.5 0.4 0",
+            "fluid_place -",
+        ),
+        (
+            "cmd setblock 8 80 8 water_cauldron[level=3] ; \
+             cmd item replace entity Alice hotbar.0 with potion[potion_contents=water] ; \
+             Alice use 8 80 8 north 0.5 0.4 0",
+            "",
+        ),
+        (
+            "cmd setblock 8 80 8 water_cauldron[level=1] ; \
+             cmd item replace entity Alice hotbar.0 with glass_bottle ; \
+             Alice use 8 80 8 north 0.5 0.4 0",
+            "block_change -, fluid_pickup -",
+        ),
+        (
+            "cmd setblock 8 80 8 dirt ; cmd setblock 8 81 8 short_grass ; \
+             cmd setblock 8 80 8 air destroy",
+            "block_destroy -, block_destroy -",
+        ),
+        (
+            "Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; put snow_golem{NoAI:0b} 8.5 81.2 8.5 ; tick 12",
+            "block_place snow_golem, hit_ground snow_golem",
+        ),
         (
             // The button feels the arrow before the arrow hits anything.
             "cmd setblock 8 80 8 oak_button[face=floor] ; \

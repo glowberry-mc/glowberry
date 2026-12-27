@@ -54,12 +54,14 @@ pub fn pull_lever<W: Host>(
     let pulled = set(state, POWERED, !powered);
     level.set_block(pos, pulled, flags::DEFAULT);
     redstone::notify_switch(level, pos, pulled);
-    if powered {
-        // Vanilla blames nobody for the way back.
-        level.emit_machine_event(pos, BLOCK_DEACTIVATE);
-    } else {
-        level.emit_game_event(pos, BLOCK_ACTIVATE, state);
-    }
+    level.emit_machine_event(
+        pos,
+        if powered {
+            BLOCK_DEACTIVATE
+        } else {
+            BLOCK_ACTIVATE
+        },
+    );
     let pitch = if powered { 0.5 } else { 0.6 };
     level.play_sound(None, pos, "minecraft:block.lever.click", 0.3, pitch);
     true

@@ -106,6 +106,8 @@ pub use super::redstone::{press_button, pull_lever};
 pub fn register(rules: &mut Rules, block: BlockId, name: &str) {
     let ends = |suffix: &str| name.ends_with(suffix);
     let interact: super::super::Interact = match name {
+        // A normal click on an invisible light consumes the interaction.
+        "light" => |_, _, _, _| true,
         "crafting_table" | "chest" | "trapped_chest" | "barrel" | "furnace" | "blast_furnace"
         | "smoker" | "enchanting_table" | "anvil" | "chipped_anvil" | "damaged_anvil"
         | "grindstone" | "stonecutter" | "loom" | "cartography_table" | "smithing_table"

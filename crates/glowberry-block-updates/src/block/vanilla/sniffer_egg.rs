@@ -41,12 +41,14 @@ impl<W: Host> Behaviour<W> {
                 let sound = "minecraft:block.sniffer_egg.crack";
                 level.play_sound(None, pos, sound, 0.7, pitch);
                 level.set_block(pos, cracked, flags::DEFAULT);
+                level.emit_game_event(pos, glowberry_data::game_event::BLOCK_PLACE, cracked);
                 return;
             }
             let sound = "minecraft:block.sniffer_egg.hatch";
             level.play_sound(None, pos, sound, 0.7, pitch);
             level.level_event(None, LevelEvent::DESTROY_BLOCK, pos, state.0.into());
             level.set_block(pos, block::AIR, flags::DEFAULT);
+            level.emit_game_event(pos, glowberry_data::game_event::BLOCK_DESTROY, state);
             level.emit(Effect::Hatch {
                 pos,
                 young: "minecraft:sniffer",

@@ -594,6 +594,11 @@ pub(crate) fn pour_at(
             level.play_sound_at(None, feet, sound, NEUTRAL, 1., pitch);
         }
     }
+    level.emit_game_event(
+        pos,
+        glowberry_data::game_event::FLUID_PLACE,
+        level.block(pos),
+    );
     Some(pos)
 }
 

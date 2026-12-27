@@ -1822,6 +1822,10 @@ pub(super) fn parse_item_stack(reader: &mut Cursor<'_>) -> Result<ItemStack, Com
                 reader.skip_whitespace();
                 let val_start = reader.pos;
                 let mut tag = snbt::parse(reader)?;
+                // A bare potion id is shorthand for the component's base potion.
+                if full_comp == "minecraft:potion_contents" && tag.as_str().is_some() {
+                    tag = Compound::new().with("potion", tag).into();
+                }
                 // Commands accept whole seconds. The lossless saved stack codec
                 // expects the float that vanilla writes to disk.
                 if full_comp == "minecraft:use_cooldown"

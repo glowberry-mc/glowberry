@@ -492,6 +492,7 @@ impl Game {
                     && level.block(BlockPos::new(x, centre.y, z)).data().is_air()
                     && level.set_block(pos, block::FROSTED_ICE, flags::DEFAULT)
                 {
+                    level.emit_game_event(pos, game_event::BLOCK_PLACE, block::FROSTED_ICE);
                     level.schedule_tick(pos, self.rng.between(60, 120) as u32);
                 }
             }

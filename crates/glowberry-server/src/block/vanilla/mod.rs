@@ -264,7 +264,14 @@ pub(crate) fn wind_burst(level: &mut BlockWorld<'_>, pos: BlockPos) {
     let state = level.block(pos);
     let rules = level.rules;
     if rules.behaviour(state).press_ticks > 0 {
+        // Neither the charge nor its shooter counts as the presser.
+        let before = level
+            .world_mut()
+            .map(|world| world.blame(Default::default()));
         usable::press_button(level, pos, state, None);
+        if let (Some(world), Some(before)) = (level.world_mut(), before) {
+            world.blame(before);
+        }
     } else if rules.behaviour(state).family == Family::Lever {
         usable::pull_lever(level, pos, state);
     } else if rules.behaviour(state).family == Family::Bell {

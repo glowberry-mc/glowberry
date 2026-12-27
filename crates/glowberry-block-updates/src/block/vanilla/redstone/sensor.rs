@@ -115,7 +115,7 @@ impl<W: Host> BlockWorld<'_, W> {
     pub fn emit_game_event(&mut self, pos: BlockPos, event: u16, state: BlockState) {
         let rules = self.rules;
         if let Some(world) = self.world_mut() {
-            world.block_event_source(rules, pos, event, Some(state));
+            world.block_event_source(rules, pos, event, Some(state), true);
         }
     }
 
@@ -123,7 +123,15 @@ impl<W: Host> BlockWorld<'_, W> {
     pub fn emit_machine_event(&mut self, pos: BlockPos, event: u16) {
         let rules = self.rules;
         if let Some(world) = self.world_mut() {
-            world.block_event_source(rules, pos, event, None);
+            world.block_event_source(rules, pos, event, None, false);
+        }
+    }
+
+    /// Support loss and commands have no culprit. Wool still damps its own break.
+    pub fn emit_break(&mut self, pos: BlockPos, state: BlockState) {
+        let rules = self.rules;
+        if let Some(world) = self.world_mut() {
+            world.block_event_source(rules, pos, event::BLOCK_DESTROY, Some(state), false);
         }
     }
 

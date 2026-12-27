@@ -1079,7 +1079,11 @@ impl<'a, W: Host> BlockWorld<'a, W> {
         self.level_event(None, LevelEvent::DESTROY_BLOCK, pos, i32::from(state.id()));
         self.effects.push(Effect::Drops { pos, state });
         let remains = self.fluid_left_behind(state);
-        self.write(pos, remains, flags::DEFAULT, budget)
+        let broken = self.write(pos, remains, flags::DEFAULT, budget);
+        if broken {
+            self.emit_break(pos, state);
+        }
+        broken
     }
 
     /// Takes a block away, leaving whatever fluid it held.

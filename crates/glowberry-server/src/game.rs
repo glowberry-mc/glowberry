@@ -3024,9 +3024,8 @@ impl Game {
                 );
             } else if item == "minecraft:brush" {
                 self.start_brush(index, packet.hand, slot);
-            } else {
-                self.start_eating(index, packet.hand, slot);
             }
+            // Eating starts on the separate use packet after a block passes.
         }
     }
 

@@ -247,7 +247,10 @@ impl Game {
         let clutch = block::TURTLE_EGG.with(property::EGGS, 1 + self.rng.below(4) as u8);
         let pitch = 0.9 + self.rng.next_f32() * 0.2;
         let mut level = blocks!(self);
-        level.set_block(nest, clutch.expect("a clutch of eggs"), flags::DEFAULT);
+        let eggs = clutch.expect("a clutch of eggs");
+        if level.set_block(nest, eggs, flags::DEFAULT) {
+            level.emit_game_event(nest, glowberry_data::game_event::BLOCK_PLACE, eggs);
+        }
         level.play_sound(None, nest, "minecraft:entity.turtle.lay_egg", 0.3, pitch);
         let effects = level.effects;
         self.apply_effects(effects);

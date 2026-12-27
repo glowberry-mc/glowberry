@@ -91,14 +91,15 @@ pub trait Host:
     fn tip_age() -> u8;
     /// A direct notification or shape update reached this block.
     fn debug_neighbour(&mut self, _pos: BlockPos) {}
-    /// Broadcast a block-centred game event to nearby listeners. Whoever is
-    /// acting answers for one with a state. One without has nobody behind it.
+    /// Attribute the event to whoever is acting only for direct interactions.
+    /// A block losing support can still dampen its own vibration.
     fn block_event_source(
         &mut self,
         _rules: &Self::Rules,
         _pos: BlockPos,
         _event: u16,
         _state: Option<BlockState>,
+        _attributed: bool,
     ) {
     }
     /// Draw an integer in 0..n from the borrowed dimension stream. The bound is positive.

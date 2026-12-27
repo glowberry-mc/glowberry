@@ -384,6 +384,7 @@ impl Game {
                     && crate::block::snow_rests_on(level.block(BlockPos::new(p.x, p.y - 1, p.z)))
                 {
                     level.set_block(p, block::SNOW, flags::DEFAULT);
+                    level.emit_game_event(p, glowberry_data::game_event::BLOCK_PLACE, block::SNOW);
                 }
             }
         }

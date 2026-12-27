@@ -290,12 +290,7 @@ impl Game {
             }
             match slot.pool() {
                 ITEMS => {
-                    let item = self.entities.item_mut(slot);
-                    if !super::cauldrons::item_resists(&item.stack, NAME)
-                        && item.saved.hurt(5.0) == Some(true)
-                    {
-                        item.removed = true;
-                    }
+                    self.hurt_item(slot, NAME, 5.0);
                 }
                 ORBS => {
                     let orb = self.entities.orb_mut(slot);

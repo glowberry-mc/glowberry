@@ -561,13 +561,14 @@ impl Game {
             .filter(|data| {
                 !matches!(data, BlockEntityData::Storage(held) if held.kind == StorageKind::ShulkerBox)
             });
-        level.break_unsupported(pos);
-        level.emit_game_event(pos, glowberry_data::game_event::BLOCK_DESTROY, state);
-        let mut effects = level.effects;
-        effects
-            .retain(|effect| !matches!(effect, block::Effect::Drops { pos: at, .. } if *at == pos));
+        level.level_event(None, LevelEvent::DESTROY_BLOCK, pos, i32::from(state.id()));
+        let broken = level.clear_block(pos);
+        let effects = level.effects;
         if let Some(contents) = contents {
             self.drop_removed_block_entity(pos, state, contents);
+        }
+        if broken {
+            blocks!(self).emit_break(pos, state);
         }
         self.apply_effects(effects);
         let drops = self.world.game_rules();

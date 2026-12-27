@@ -105,6 +105,7 @@ fn crack(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState) -> bool {
     } else {
         level.level_event(None, LevelEvent::DESTROY_BLOCK, pos, i32::from(state.id()));
         level.clear_block(pos);
+        level.emit_machine_event(pos, glowberry_data::game_event::BLOCK_DESTROY);
         true
     }
 }

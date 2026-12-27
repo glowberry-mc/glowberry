@@ -82,6 +82,8 @@ fn interact_item(
     };
     if shear {
         level.emit_game_event(pos, glowberry_data::game_event::SHEAR, state);
+    } else {
+        level.emit_game_event(pos, glowberry_data::game_event::FLUID_PICKUP, state);
     }
     harvest(level, pos, next, Some((actor.entity_id, hand)), shear);
     true
