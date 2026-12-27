@@ -1,4 +1,4 @@
-use glowberry_data::{StaticRegistry, block, enchantments::Action};
+use glowberry_data::{StaticRegistry, block, enchantments::Action, game_event};
 use glowberry_protocol::{
     encode,
     item::ItemStack,
@@ -539,6 +539,12 @@ impl Game {
         let next = if melts { advance(state) } else { state };
         if next != state {
             level.set_block(pos, next, flags::DEFAULT);
+            let event = if next == melted {
+                game_event::BLOCK_DESTROY
+            } else {
+                game_event::BLOCK_CHANGE
+            };
+            level.emit_machine_event(pos, event);
         }
         if next == melted {
             for neighbour in adjacent {

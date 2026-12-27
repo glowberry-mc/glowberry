@@ -1426,6 +1426,11 @@ impl Game {
         let protected = hurt.killed && self.protect_death(super::effects::Living::Mob(slot), kind);
         hurt.killed &= !protected;
         if hurt.killed {
+            let hostile = self.entities.mob(slot).ty.hostile.as_ref();
+            if hostile.is_some_and(|hostile| hostile.ranged.is_some()) {
+                self.lower_weapon(slot);
+                self.entities.mob_mut(slot).set_aggressive(false);
+            }
             self.mob_event(slot, glowberry_data::game_event::ENTITY_DIE, pos);
         }
         let fed = hurt.killed && self.feed_with_mob(slot, pos);
@@ -1477,15 +1482,6 @@ impl Game {
                 || tags::entity_type::AXOLOTL_ALWAYS_HOSTILES.contains(mob.type_id.0)
             {
                 mob.goal_target = attack.cause.map_or(0, |(id, _)| id);
-            }
-            if mob
-                .ty
-                .hostile
-                .as_ref()
-                .is_some_and(|hostile| hostile.ranged.is_some())
-            {
-                ranged::clear(mob);
-                mob.set_aggressive(false);
             }
             self.broadcast_entity(
                 id,
