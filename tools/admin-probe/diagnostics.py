@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import sys
 
-from gamerules import Client, connect_when_ready, error_head, free_port, start_server, stop_server, string, sync_all
+from gamerules import Client, connect_when_ready, error_head, free_port, start_server, stop_server, string, sync_all, var
 
 
 def record(work):
@@ -22,6 +22,15 @@ def record(work):
                     client.send("chat_command", string(line))
                     client.barrier()
                     print(level, line, json.dumps(error_head(client.chats)), sep="\t", file=out)
+        for client in clients:
+            client.clear()
+            client.send("debug_subscription_request", var(1) + var(0))
+        for _ in range(5):
+            for client in clients:
+                client.barrier()
+        with (work / "charts.tsv").open("w") as out:
+            for level, client in enumerate(clients):
+                print(level, sum(row[0] == "debug_sample" for row in client.reactive), sep="\t", file=out)
     finally:
         for client in clients:
             client.close()

@@ -45,9 +45,14 @@ fn output(game: &Game, prefix: &str) -> io::Result<(String, File)> {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let name = format!("{prefix}-{stamp}.txt");
-    let file = File::create_new(dir.join(&name))?;
-    Ok((name, file))
+    for offset in 0..16 {
+        let name = format!("{prefix}-{}.txt", stamp + offset);
+        match File::create_new(dir.join(&name)) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            file => return Ok((name, file?)),
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
 }
 
 #[derive(Default)]
@@ -305,6 +310,54 @@ mod tests {
     }
 
     #[test]
+    fn chart_levels_match_vanilla() {
+        use glowberry_data::packets::play::clientbound;
+        use glowberry_protocol::Reader;
+
+        let Some(root) = std::env::var_os("GLOWBERRY_TICK_TRACE") else {
+            return;
+        };
+        let rows =
+            fs::read_to_string(std::path::Path::new(&root).join("perms/charts.tsv")).unwrap();
+        let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+        replay.join("Alice");
+        replay.arrive();
+        for row in rows.lines() {
+            let (level, count) = row.split_once('\t').unwrap();
+            let level = level.parse().unwrap();
+            let uuid = replay.game.players[0].uuid;
+            {
+                let mut admin = replay.game.shared.admin.write().unwrap();
+                admin.deop(uuid);
+                if level != 0 {
+                    admin.grant(uuid, "Alice".into(), level);
+                }
+            }
+            replay.game.handle_packet(
+                0,
+                play::Serverbound::DebugSubscriptions { tick_chart: true },
+            );
+            replay.seen = Some(Vec::new());
+            replay.tick();
+            replay
+                .game
+                .record_tick(Duration::from_millis(2), Duration::ZERO);
+            replay.receive();
+            let sent =
+                replay.seen.take().unwrap().into_iter().any(|(_, body)| {
+                    Reader::new(&body).varint().unwrap() == clientbound::DEBUG_SAMPLE
+                });
+            assert_eq!(sent, count != "0", "{row}");
+            replay.game.handle_packet(
+                0,
+                play::Serverbound::DebugSubscriptions { tick_chart: false },
+            );
+        }
+        assert_eq!(rows.lines().count(), 5);
+        replay.game.shutdown();
+    }
+
+    #[test]
     fn tick_chart_matches_vanilla() {
         use bytes::BytesMut;
         use glowberry_data::packets::play::{clientbound, serverbound};
@@ -383,12 +436,24 @@ mod tests {
         let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
         replay.join("Alice");
         replay.arrive();
+        replay.frozen = true;
         for manual in [true, false] {
             let (_, result) = replay.value("perf start");
             assert_eq!(result, ["1", "0"]);
             if manual {
-                assert!(replay.run("perf stop").is_empty());
+                for _ in 0..2 {
+                    let (chat, outcome) = replay.value("perf stop");
+                    assert!(chat.is_empty());
+                    assert_eq!(outcome, ["1", "0"]);
+                }
             } else {
+                replay
+                    .game
+                    .shared
+                    .admin
+                    .write()
+                    .unwrap()
+                    .deop(Uuid::from_u128(1));
                 let p = replay.game.diagnostics.perf.as_mut().unwrap();
                 p.began = p.began - Duration::from_secs(10);
             }
@@ -414,11 +479,20 @@ mod tests {
 
     #[test]
     fn diagnostics_match_vanilla() {
+        replay_diagnostics("diagnostics", 13);
+    }
+
+    #[test]
+    fn diagnostic_limits_match_vanilla() {
+        replay_diagnostics("diagnostic_limits", 10);
+    }
+
+    fn replay_diagnostics(mode: &str, count: usize) {
         let Some(root) = std::env::var_os("GLOWBERRY_TICK_TRACE") else {
             return;
         };
-        let root = std::path::Path::new(&root).join("diagnostics");
-        let text = fs::read_to_string(root.join("diagnostics.tsv")).unwrap();
+        let root = std::path::Path::new(&root).join(mode);
+        let text = fs::read_to_string(root.join(format!("{mode}.tsv"))).unwrap();
         let dir = tempfile::tempdir().unwrap();
         copy(&root.join("packs/server"), &dir.path().join("datapacks"));
         let mut replay = Replay::open(
@@ -433,6 +507,9 @@ mod tests {
             .peekable();
         let mut checked = 0;
         while let Some(row) = rows.next() {
+            if row[0] == "do" {
+                replay.run(row[1]);
+            }
             if row[0] != "value" || row[1] == "version" {
                 continue;
             }
@@ -459,12 +536,34 @@ mod tests {
                     let name = got.strip_prefix(description).unwrap();
                     let trace =
                         fs::read_to_string(replay.dir.path().join("debug").join(name)).unwrap();
-                    assert!(trace.contains("say one") && trace.contains("say two"));
+                    match line {
+                        "debug function t:macro" => assert!(trace.is_empty()),
+                        "debug function t:wait" => {
+                            assert!(
+                                trace.contains("Failed ") && trace.contains("Result 1"),
+                                "{trace}"
+                            );
+                        }
+                        "debug function t:plain" | "debug function t:skip" => {
+                            assert!(!trace.is_empty())
+                        }
+                        _ => assert!(trace.contains("say one") && trace.contains("say two")),
+                    }
                 } else if wanted.starts_with("Stopped tick profiling") {
                     assert!(got.starts_with("Stopped tick profiling"), "{got}");
                 } else {
                     assert_eq!(got, wanted, "{line}");
                 }
+            }
+            if line == "debug function t:loop" {
+                let traces = fs::read_dir(replay.dir.path().join("debug")).unwrap();
+                assert!(traces.filter_map(Result::ok).any(|entry| {
+                    fs::read_to_string(entry.path())
+                        .unwrap()
+                        .matches("function t:loop")
+                        .count()
+                        > 1
+                }));
             }
             replay.tick();
             replay
@@ -472,7 +571,7 @@ mod tests {
                 .record_tick(Duration::from_millis(2), Duration::ZERO);
             checked += 1;
         }
-        assert_eq!(checked, 13);
+        assert_eq!(checked, count);
         replay.game.shutdown();
     }
 }

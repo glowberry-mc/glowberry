@@ -353,13 +353,8 @@ pub(super) fn fill(
         return Ok(None);
     }
     let name = || TranslationArg::from(library.name(function).to_owned());
-    let fail = |key, args: Vec<TranslationArg>| {
-        Refusal::Error(CommandError::with_args(
-            "commands.function.instantiationFailure",
-            [name(), Text::translate(key, args).into()],
-            None,
-        ))
-    };
+    let fail =
+        |key, args: Vec<TranslationArg>| Refusal::Error(CommandError::with_args(key, args, None));
     let arguments =
         arguments.ok_or_else(|| fail("commands.function.error.missing_arguments", vec![name()]))?;
     let level = game.shared.config.function_permission_level;
