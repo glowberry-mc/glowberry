@@ -48,16 +48,7 @@ pub(in crate::game) fn edit(game: &mut Game, index: usize, edit: InstanceEdit) {
         }
         return;
     }
-    // Vanilla saves templates wider than the runner accepts. Bound the
-    // capture by its volume and keep individual axes within a byte.
-    let saving = matches!(edit.action, Save | Export);
-    let valid = if saving {
-        edit.size.iter().all(|&side| (0..=255).contains(&side))
-            && edit.size.into_iter().product::<i32>() <= LONGEST.pow(3)
-    } else {
-        fits_size(edit.size)
-    };
-    if !valid
+    if !fits_size(edit.size)
         || edit
             .error
             .as_ref()
@@ -90,7 +81,7 @@ pub(in crate::game) fn edit(game: &mut Game, index: usize, edit: InstanceEdit) {
                 return error(game, sender, pos, SAVE_FAILED);
             };
             let name: Box<str> = name.into();
-            let area = capture_area(pos, block.size);
+            let area = area(pos, block.size);
             let chunks = area.map(|area| (game.dimension(), area));
             let export = edit.action == Export;
             let step = when_loaded(game, chunks.as_slice(), move |game, source| {
@@ -152,18 +143,14 @@ fn current(game: &Game, source: Sender, pos: BlockPos, expected: &Instance) -> b
 }
 
 fn fits_size(size: [i32; 3]) -> bool {
-    size.iter().all(|n| (0..=LONGEST).contains(n))
+    // A long thin test can exceed 48 blocks on one axis. Bound the volume
+    // separately and keep individual axes within a byte.
+    size.iter().all(|n| (0..=255).contains(n))
+        && size.into_iter().product::<i32>() <= LONGEST.pow(3)
 }
 
 fn area(pos: BlockPos, size: [i32; 3]) -> Option<Area> {
-    if !fits_size(size) {
-        return None;
-    }
-    capture_area(pos, size)
-}
-
-fn capture_area(pos: BlockPos, size: [i32; 3]) -> Option<Area> {
-    if size.contains(&0) {
+    if !fits_size(size) || size.contains(&0) {
         return None;
     }
     let start = pos.offset([0, 1, 1]);

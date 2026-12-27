@@ -344,7 +344,7 @@ fn bake_tests(source: &dyn Source, out: &mut Writer) -> Result<Span<TestEntry>, 
                 .as_str()
                 .ok_or_else(|| Error::new(format!("{} has no {key}", file.id)))
         };
-        let full = |name: &str| -> Result<String, Error> {
+        let resolve = |name: &str, origin: &str| -> Result<String, Error> {
             let (ns, path) = name.split_once(':').unwrap_or(("minecraft", name));
             let valid = |s: &str| {
                 !matches!(s, "" | "." | "..")
@@ -353,14 +353,15 @@ fn bake_tests(source: &dyn Source, out: &mut Writer) -> Result<Span<TestEntry>, 
                     })
             };
             if name.len() > 512 || !valid(ns) || !path.split('/').all(valid) {
-                return Err(Error::new(format!("{}: invalid id {name}", file.path)));
+                return Err(Error::new(format!("{origin}: invalid id {name}")));
             }
             Ok(format!("{ns}:{path}"))
         };
+        let full = |name: &str| resolve(name, &file.path);
         let environment = full(field("environment")?)?;
         let path = resource_path("test_environment", &environment);
         let settings = source.json(&path)?;
-        if full(settings["type"].as_str().unwrap_or_default())? != "minecraft:all_of"
+        if resolve(settings["type"].as_str().unwrap_or_default(), &path)? != "minecraft:all_of"
             || !settings["definitions"]
                 .as_array()
                 .is_some_and(Vec::is_empty)

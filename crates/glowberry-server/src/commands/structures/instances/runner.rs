@@ -751,7 +751,7 @@ mod tests {
         console(&mut game, "setblock 2 -60 2 test_instance_block");
         let mut test = glowberry_data::test_info("minecraft:always_pass").unwrap();
         test.structure = "probe:absent";
-        for size in [None, Some([49, 1, 1]), Some([1, 1, 1])] {
+        for size in [None, Some([49, 48, 48]), Some([1, 1, 1])] {
             if let Some(size) = size {
                 let mut capture = Capture::new(size);
                 capture.block([48, 0, 0], block::GOLD_BLOCK, true, None);
