@@ -1738,6 +1738,9 @@ impl Worker {
                 chunk,
                 saved_rooms(&mut self.storage, &mut self.failed),
             );
+            if let Some(saved) = &mut chunk.retained {
+                chunk.dirty |= self.finish_saved_ruins(pos, &mut saved.extra);
+            }
         }
         if let Generation::Staged(pipeline) = &mut self.generation {
             let stored = match result {
@@ -1970,11 +1973,14 @@ impl Worker {
     fn finish_saved_structures(&mut self, root: ChunkPos, data: &mut ChunkData) -> bool {
         let rooms =
             storage::finish_saved_rooms(data, saved_rooms(&mut self.storage, &mut self.failed));
+        self.finish_saved_ruins(root, &mut data.extra) || rooms
+    }
+
+    fn finish_saved_ruins(&mut self, root: ChunkPos, extra: &mut glowberry_nbt::Compound) -> bool {
         let mut chunks = SavedRoomChunks::new(&mut self.storage, &mut self.failed);
-        let ruins = storage::finish_ruins(root, &mut data.extra, |at, index| {
+        storage::finish_ruins(root, extra, |at, index| {
             storage::ruin_height(&chunks.get(at)?.extra, root, index)
-        });
-        rooms || ruins
+        })
     }
 
     fn refresh_rooms(&mut self, root: ChunkPos) -> Result<(), String> {
@@ -2447,6 +2453,7 @@ mod tests {
         worker.queue_write(root, start, 0, None, None);
         worker.write_next();
 
+        let before = worker.storage.read(root.x, root.z).unwrap().unwrap();
         // A saved full neighbour is absent from the decoration loan.
         let mut positions = crate::world::pipeline::around(at, 1);
         let mut region = std::array::from_fn(|_| {
@@ -2476,6 +2483,17 @@ mod tests {
         for layer in &start.list("Children").unwrap()[21..24] {
             assert_eq!(layer.as_compound().unwrap().int("TPY"), Some(47));
         }
+
+        // A crash between saving the piece and updating the start leaves
+        // the original start on disk. Loading it must schedule a repair.
+        write_region(&mut worker.storage, root, &before).unwrap();
+        let Some(Loaded::Chunk { chunk, .. }) = worker.load(root) else {
+            panic!("expected the saved start");
+        };
+        assert!(chunk.dirty);
+        let record = storage::structure_start(&chunk, "minecraft:ocean_ruin_cold").unwrap();
+        let layer = record.list("Children").unwrap()[21].as_compound().unwrap();
+        assert_eq!(layer.int("TPY"), Some(47));
     }
 
     #[test]
