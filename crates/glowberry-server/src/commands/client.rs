@@ -97,7 +97,7 @@ pub(super) fn parse_dialog<'a>(reader: &mut Cursor<'a>) -> Result<Argument<'a>, 
     if reader.peek() == Some('{') {
         let fields = snbt::parse_compound(reader)?;
         return dialog::inline(&fields)
-            .map(Argument::NbtTag)
+            .map(Argument::InlineDialog)
             .map_err(|reason| {
                 CommandError::with_args(
                     "argument.resource_or_id.failed_to_parse",
@@ -169,7 +169,7 @@ fn transfer(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Co
 fn show_dialog(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
     let (who, single) = match ctx.get("dialog") {
         Some(&Argument::Int(dialog)) => send(game, source, ctx, &play::ShowDialog(dialog as u32))?,
-        Some(Argument::NbtTag(tag)) => send(game, source, ctx, &dialog::Inline(tag))?,
+        Some(Argument::InlineDialog(tag)) => send(game, source, ctx, &dialog::Inline(tag))?,
         _ => unreachable!("the parser requires a dialog"),
     };
     let key = if single {
@@ -379,7 +379,7 @@ mod tests {
     #[test]
     fn inline_dialogs_validate_buttons_and_use_the_direct_holder() {
         let parse = |input| parse_dialog(&mut Cursor::new(input, 0));
-        let Ok(Argument::NbtTag(tag)) = parse(r#"{type:"notice",title:{text:"Hi"}}"#) else {
+        let Ok(Argument::InlineDialog(tag)) = parse(r#"{type:"notice",title:{text:"Hi"}}"#) else {
             panic!("missing dialog");
         };
         let mut body = bytes::BytesMut::new();
@@ -388,7 +388,30 @@ mod tests {
             body.as_ref(),
             b"\0\x0a\x08\0\x05title\0\x02Hi\x08\0\x04type\0\x10minecraft:notice\0"
         );
+        for component in [
+            r#"{text:"x",hover_event:{action:"show_text",value:1}}"#,
+            r#"{text:"x",extra:[]}"#,
+            r#"{text:"x",extra:1}"#,
+            r#"{score:1}"#,
+            r#"{text:"x",extra:[{text:"link",click_event:{action:"show_dialog",dialog:{type:"notice",title:{score:1}}}}]}"#,
+        ] {
+            let input = format!(r#"{{type:"notice",title:{component}}}"#);
+            assert!(
+                parse_dialog(&mut Cursor::new(&input, 0)).is_err(),
+                "{input}"
+            );
+        }
+        let long = format!(r#"{{type:"notice",title:"{}"}}"#, "界".repeat(22000));
+        assert!(parse_dialog(&mut Cursor::new(&long, 0)).is_err());
         for malformed in [
+            r#"{type:"notice",title:"Hi",action:{label:"Go",action:{type:"dynamic/run_command",template:"$(bad name)"}}}"#,
+            r#"{type:"notice",title:"Hi",action:{label:"Go",action:{type:"dynamic/run_command",template:"$(x"}}}"#,
+            r#"{type:"notice",title:"Hi",action:{label:"Go",action:{type:"dynamic/run_command",template:"hello"}}}"#,
+            r#"{type:"notice",title:"Hi",inputs:[{type:"text",label:"X",key:"x",initial:"123456789012345678901234567890123"}]}"#,
+            r#"{type:"notice",title:"Hi",inputs:[{type:"text",label:"X",key:"x",initial:"🍎",max_length:1}]}"#,
+            r#"{type:"notice",title:"Hi",action:{label:"Go",action:{type:"open_url",url:"https://example.org:65536"}}}"#,
+            r#"{type:"notice",title:"Hi",action:{label:"Go",action:{type:"open_url",url:"https://example.org:bad"}}}"#,
+            r#"{type:"notice",title:"Hi",action:{label:"Go",action:{type:"open_url",url:"https://example.org/<bad>"}}}"#,
             r#"{type:"notice"}"#,
             r#"{type:"confirmation",title:"Hi"}"#,
             r#"{type:"multi_action",title:"Hi",actions:[]}"#,

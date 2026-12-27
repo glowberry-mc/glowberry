@@ -31,7 +31,7 @@ fn parts(line: &str) -> impl Iterator<Item = Result<(&str, Option<&str>), ()>> {
 }
 
 /// Whether a line, without its `$`, has a variable and closes them all.
-pub(super) fn valid(line: &str) -> bool {
+pub(in crate::game::commands) fn valid(line: &str) -> bool {
     let mut variables = 0;
     parts(line).all(|part| {
         part.map(|(_, name)| variables += usize::from(name.is_some()))

@@ -9,6 +9,7 @@ use glowberry_nbt::{Compound, Tag};
 mod library;
 mod macros;
 pub(super) use library::{Called, Library};
+pub(super) use macros::valid as valid_template;
 
 /// The longest command a line can hold, in UTF-16 units.
 const MAX_COMMAND: usize = 2_000_000;
