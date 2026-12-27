@@ -82,6 +82,33 @@ public final class WorldDiffProbe {
       before.forEach((pos, row) -> rows.add(row + " " + Block.getId(chunk.getBlockState(pos))));
    }
 
+   // The old sweep seed no longer grows a vine here. Give a marked lava
+   // source just one way out, through the tip of a hanging vine.
+   private static void caveVines(net.minecraft.server.level.ServerLevel level, LevelChunk chunk) throws IOException {
+      var rows = new ArrayList<String>();
+      for (int z : new int[]{4, 10}) {
+         var source = new BlockPos(6, 200, z);
+         for (var wall : new BlockPos[]{source.below(), source.west(), source.north(), source.south(), source.east().above(2)}) {
+            level.setBlock(wall, Blocks.STONE.defaultBlockState(), 18);
+         }
+         var body = Blocks.CAVE_VINES_PLANT.defaultBlockState()
+            .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.BERRIES, z == 10);
+         level.setBlock(source.east().above(), body, 18);
+         level.setBlock(source.east(), Blocks.CAVE_VINES.defaultBlockState(), 18);
+         level.setBlock(source, Blocks.LAVA.defaultBlockState(), 18);
+         var marks = chunk.getPostProcessing();
+         int section = chunk.getSectionIndex(200);
+         if (marks[section] == null) marks[section] = new it.unimi.dsi.fastutil.shorts.ShortArrayList();
+         marks[section].add((short)(6 | (200 & 15) << 4 | z << 8));
+      }
+      chunk.postProcessGeneration(level);
+      for (int z : new int[]{4, 10}) {
+         var tip = new BlockPos(7, 200, z);
+         rows.add(z + " " + Block.getId(chunk.getBlockState(tip)) + " " + Block.getId(chunk.getBlockState(tip.above())));
+      }
+      Files.write(Path.of("vines.txt"), rows);
+   }
+
    private static void run(int minX, int minZ, int maxX, int maxZ, String dimension) throws Exception {
       SharedConstants.tryDetectVersion();
       Bootstrap.bootStrap();
@@ -116,7 +143,9 @@ public final class WorldDiffProbe {
             for (int z = minZ + 1; z < maxZ; z++) {
                for (int x = minX + 1; x < maxX; x++) {
                   var chunk = (LevelChunk) chunks.getChunk(x, z, ChunkStatus.FULL, true);
-                  if (growth == null) {
+                  if (x == 0 && z == 0 && System.getenv("PROBE_CAVE_VINES") != null) {
+                     caveVines(level, chunk);
+                  } else if (growth == null) {
                      chunk.postProcessGeneration(level);
                   } else {
                      recordGrowth(level, chunk, growth);

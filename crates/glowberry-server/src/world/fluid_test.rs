@@ -14,6 +14,66 @@ use super::tests::scratch_world;
 const LAYOUTS: &str = include_str!("../../../../tools/fluid-probe/layouts.txt");
 
 #[test]
+fn marked_lava_exposes_a_cave_vine_tip() {
+    use glowberry_data::property::{AGE, BERRIES};
+
+    scratch_world("vine-tip", |world| {
+        let at = ChunkPos { x: 0, z: 0 };
+        let chunk = world.chunks.or_empty(at);
+        chunk.freeze_worldgen_heightmaps();
+        for z in [4, 10] {
+            for (x, y, z) in [
+                (6, 199, z),
+                (5, 200, z),
+                (6, 200, z - 1),
+                (6, 200, z + 1),
+                (7, 202, z),
+            ] {
+                chunk.set_block(x, y, z, block::STONE);
+            }
+            let stem = block::CAVE_VINES_PLANT.with(BERRIES, z == 10).unwrap();
+            chunk.set_block(7, 201, z, stem);
+            chunk.set_block(7, 200, z, block::CAVE_VINES);
+            chunk.set_block(6, 200, z, block::LAVA);
+            let source = BlockPos::new(6, 200, z as i32);
+            chunk
+                .generation
+                .as_mut()
+                .unwrap()
+                .post_processing
+                .push(crate::block_entity::LocalPos::from_block(source).unwrap());
+        }
+        world.finish_generated_shapes(at);
+        let trace =
+            std::env::var_os("GLOWBERRY_VINE_TRACE").map(|path| fs::read_to_string(path).unwrap());
+        for z in [4, 10] {
+            let fluid = world.block(BlockPos::new(7, 200, z));
+            let tip = world.block(BlockPos::new(7, 201, z));
+            assert_eq!(fluid, block::LAVA.with(LEVEL, 2).unwrap());
+            assert_eq!(tip.block(), block::CAVE_VINES.block());
+            assert_eq!(tip.get(BERRIES), Some(z == 10));
+            assert!(tip.get(AGE).unwrap() < 25);
+            if let Some(trace) = &trace {
+                let row = trace
+                    .lines()
+                    .find(|line| line.starts_with(&format!("{z} ")))
+                    .unwrap();
+                let mut ids = row
+                    .split_whitespace()
+                    .skip(1)
+                    .map(|s| BlockState(s.parse().unwrap()));
+                assert_eq!(ids.next(), Some(fluid));
+                let recorded = ids.next().unwrap();
+                // The two independent vanilla runs give different ages.
+                let age = recorded.get(AGE).unwrap();
+                assert!(age < 25);
+                assert_eq!(tip.with(AGE, age), Some(recorded));
+            }
+        }
+    });
+}
+
+#[test]
 fn marked_water_flows_once_before_saving() {
     scratch_world("generation-fluid", |world| {
         let at = super::ChunkPos { x: 3, z: -112 };
