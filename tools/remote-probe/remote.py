@@ -682,6 +682,7 @@ def management(work, binary):
 
 
 PARTS = {
+    "client-commands": lambda work, binary: joining.client_commands(Server, work, binary),
     "rcon": rcon, "query": query, "management": management,
     "joining": lambda work, binary: joining.record(Server, together, work, binary),
 }

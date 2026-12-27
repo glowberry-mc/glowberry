@@ -1059,6 +1059,7 @@ enum Hints {
     /// From the server, if the node has any.
     Ask,
     Summonable,
+    PostEffects,
     Sounds,
     /// From the registry, which it has. The server still answers others.
     Registry,
@@ -1244,6 +1245,7 @@ impl Dispatcher {
                 restricted: node.level > 0,
                 suggestions: match node.hints {
                     Hints::Sounds => Some(SuggestionProvider::AvailableSounds),
+                    Hints::PostEffects => Some(SuggestionProvider::PostEffects),
                     Hints::Summonable => Some(SuggestionProvider::SummonableEntities),
                     Hints::Fixed(words) => Some(SuggestionProvider::Literal(words)),
                     Hints::Templates => Some(SuggestionProvider::AskServer),
