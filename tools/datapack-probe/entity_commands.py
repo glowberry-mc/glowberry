@@ -1046,14 +1046,22 @@ def environment(p):
 
     for dimension in ("overworld", "the_nether", "the_end"):
         for name, values in {
-            "gameplay/bed_rule": ['{can_set_spawn:always,can_sleep:when_dark,error_message:{translate:"block.minecraft.bed.no_sleep"}}',
+            "gameplay/bed_rule": ['{can_set_spawn:never,can_sleep:never,destroy_on_use:true,destroy_on_leave:false}',
+                                  '{can_set_spawn:always,can_sleep:when_dark,error_message:{translate:"block.minecraft.bed.no_sleep"}}',
                                   '{can_set_spawn:never,can_sleep:never,destroy_on_use:true}'],
             "gameplay/straw_bed_rule": ['{can_set_spawn:never,can_sleep:when_dark,destroy_on_leave:true,error_message:{translate:"block.minecraft.bed.no_sleep"}}',
                                         '{can_set_spawn:never,can_sleep:never,destroy_on_use:true}'],
             "visual/default_dripstone_particle": ['{type:dripping_dripstone_water}', '{type:dripping_dripstone_lava}'],
-            "visual/ambient_particles": ["[]"],
+            "visual/ambient_particles": ["[]", *[
+                f"[{{particle:{{type:{kind}}},probability:{chance}f}}]"
+                for kind, chance in [("ash", 0.00625), ("warped_spore", 0.01428),
+                                     ("white_ash", 0.118093334), ("crimson_spore", 0.025)]
+            ]],
             "audio/ambient_sounds": ["{}"],
-            "audio/background_music": ["{}"],
+            "audio/background_music": ["{}", *[
+                f'{{default:{{sound:"music.nether.{biome}",min_delay:12000,max_delay:24000,replace_current_music:false}}}}'
+                for biome in ("basalt_deltas", "crimson_forest", "warped_forest", "soul_sand_valley")
+            ]],
         }.items():
             for value in values:
                 test = f'{{type:environment_attribute_check,attribute:"{name}",value:{value}}}'
