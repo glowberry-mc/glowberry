@@ -20,3 +20,7 @@ What was recorded by hand, because Glowberry differs on purpose:
 - Vanilla starts a new world with any experiment named in `initial-enabled-packs`. Glowberry only has `minecart_improvements` and refuses the others.
 - An icon too large for a status breaks vanilla's server list entry. Glowberry leaves it out and logs it.
 - Both watchdogs log the long tick, write to `crash-reports/` and exit with code 1. The report itself is Glowberry's own, with the state of each thread in place of Java's stack traces.
+
+Run `python3 tools/settings-probe/connections.py` for a separate stock server observation. With a non-empty `allowed-connection-ids` the tested status, login and transfer handshakes closed even with matching host and port. These examples do not establish which clients should be admitted. The first status request can also close during startup with default settings, so compare the subsequent requests too.
+
+The online cases stop at the first key packet, without submitting credentials or completing login. Three immediate logins advertised one distinct public key with the default period (60 seconds) and with a one second period, and three with zero. The probe only reports counts.
