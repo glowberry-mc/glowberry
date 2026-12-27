@@ -2311,7 +2311,25 @@ impl Game {
             play::Serverbound::ContainerClick(_) if player.game_mode == GameMode::Spectator => {
                 let mut send = Player::sink(&player.out);
                 if let Some(container) = &mut player.open_container {
-                    container.send_all(&player.inventory, &self.world, &mut send);
+                    if let Some(id) = container.vehicle_id() {
+                        if let Some(slot) = self.entities.by_id(id) {
+                            if slot.is_mob() {
+                                container.send_all(
+                                    &player.inventory,
+                                    &MountMenu::read(self.entities.mob(slot)),
+                                    &mut send,
+                                );
+                            } else {
+                                container.send_all(
+                                    &player.inventory,
+                                    self.entities.cargo(slot),
+                                    &mut send,
+                                );
+                            }
+                        }
+                    } else {
+                        container.send_all(&player.inventory, &self.world, &mut send);
+                    }
                 } else {
                     player.inventory.send_all(&mut send);
                 }
@@ -3372,10 +3390,11 @@ impl Game {
                 .iter()
                 .filter(|draw| draw.dimension == self.dimension())
                 .filter_map(|draw| draw.load_view());
+            let spectators = self.spectators_generate_chunks();
             let views = self
                 .players
                 .iter()
-                .filter(|player| player.loads_chunks(&self.world))
+                .filter(|player| player.loads_chunks(spectators))
                 .map(|player| player.view)
                 .chain(pearls)
                 .chain(self.entities.exit_views())
@@ -3532,14 +3551,15 @@ impl Game {
     /// still loading wait for a later tick; the nearest ready ones go first.
     fn send_chunks(&mut self, index: usize, shared: &mut Vec<(ChunkPos, Bytes)>) {
         let more_players = index + 1 < self.players.len();
-        let player = &mut self.players[index];
+        let player = &self.players[index];
         if player.chunks.pending.is_empty()
             || player.chunks.batches_in_flight >= MAX_BATCHES_IN_FLIGHT
             || !player.out.can_send_bulk()
         {
             return;
         }
-        let load = player.loads_chunks(&self.world);
+        let load = player.game_mode != GameMode::Spectator || self.spectators_generate_chunks();
+        let player = &mut self.players[index];
         let Player { chunks, out, .. } = player;
         let count = (chunks.chunks_per_tick.floor() as i32).max(1);
         let mut batch_size = 0;

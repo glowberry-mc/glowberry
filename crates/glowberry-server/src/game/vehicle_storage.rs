@@ -151,6 +151,7 @@ impl Game {
             .map(str::to_owned)
         {
             if spectator {
+                self.players[index].refuse_loot();
                 return;
             }
             self.trigger(

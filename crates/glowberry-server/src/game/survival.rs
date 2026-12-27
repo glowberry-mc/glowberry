@@ -1869,6 +1869,7 @@ impl Game {
     /// Send the death screen and the announcement before dropping the inventory.
     /// `shot` is whether there is something that hit them to name.
     fn die(&mut self, index: usize, attacker: Option<i32>, weapon: Option<&ItemStack>, shot: bool) {
+        self.release_camera(index);
         self.world.caused_event(
             &self.rules,
             glowberry_data::game_event::ENTITY_DIE,
@@ -2072,6 +2073,7 @@ impl Game {
         spawn: [f64; 3],
         rotation: [f32; 2],
     ) {
+        self.players[index].camera = None;
         // A fast respawn can remove the old body before its twentieth tick.
         let hardcore_death = self.world.hardcore() && self.players[index].vitals.is_dead();
         if self.players[index].vitals.is_dead() {

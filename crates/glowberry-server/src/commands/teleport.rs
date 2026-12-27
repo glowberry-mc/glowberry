@@ -102,13 +102,22 @@ fn spectate(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<()
     game.enter(dim);
     let result = if let Some(id) = target {
         let name = name_of(game, id);
-        let index = match Body::find(game, id) {
-            Some(body) if body.dim != dim => {
-                game.change_dimension(index, body.dim, body.pos, body.rot, false)
-            }
-            _ => index,
+        let attached = if game.players[index].vitals.is_dead() {
+            false
+        } else if let Some(body) = Body::find(game, id)
+            && body.dim != dim
+        {
+            game.enter(body.dim);
+            let pose = game.camera_pose(id);
+            game.enter(dim);
+            pose.is_some_and(|(pos, rot)| {
+                let viewer = game.change_dimension(index, body.dim, pos, rot, false);
+                game.attach_camera(viewer, id)
+            })
+        } else {
+            game.attach_camera(index, id)
         };
-        if game.attach_camera(index, id) {
+        if attached {
             Ok(Text::translate(
                 "commands.spectate.success.started",
                 [name.into()],

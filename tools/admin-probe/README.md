@@ -33,7 +33,7 @@ CI records both worlds and replays them against the integration test binary.
 
 Run `tools/replays.sh record "$ref" spectator held-items` in a fresh directory outside the checkout, then `tools/replays.sh run "$ref" spectator held-items`. Both use temporary offline servers on loopback. The clients acknowledge teleports and send the play packets directly.
 
-The spectator plot records menu access, camera switches between a pig and a player, death, sneaking, mode changes, a dimension change, logout and chunk generation with the rule off. An ordinary attack and the dedicated spectator action are separate packets. When the target crosses dimensions the observer arrives there on their own camera.
+The spectator plot records menu access, camera switches between a pig and a player, death, sneaking, mode changes, a dimension change, logout and chunk generation with the rule off. An ordinary attack and the dedicated spectator action are separate packets. When the target crosses dimensions the observer arrives there on their own camera. The plot also checks marker refusal, picking a block, the crafting grid after a mode change and the refusal message on a cart with unopened loot.
 
 The held item plot checks knowledge books in both hands, debug stick selection and reverse cycling, horn listeners inside and at the range limit, spyglass use, configured spawn eggs and trial spawners. A survival book is spent even if a recipe is missing. No part of that list is granted. The egg plot checks whether the resulting pig has the supplied UUID and whether a chicken passenger appears.
 

@@ -195,6 +195,7 @@ impl Serverbound {
                 | Self::SetCarriedItem(_)
                 | Self::SignUpdate { .. }
                 | Self::SignedCommand(_)
+                | Self::SpectatorAction(_)
                 | Self::UseItem(_)
         )
     }
