@@ -130,7 +130,7 @@ impl Tree {
             );
         }
         for decorator in &self.decorators {
-            decorator.place(&mut growth, random, origin);
+            decorator.place(&mut growth, random);
         }
         growth.set_distances();
         true
@@ -1465,12 +1465,7 @@ impl Decorator {
         }
     }
 
-    fn place<L: FeatureWorld>(
-        &self,
-        growth: &mut Growth<'_, L>,
-        random: &mut FeatureRandom,
-        [x, y, z]: [i32; 3],
-    ) {
+    fn place<L: FeatureWorld>(&self, growth: &mut Growth<'_, L>, random: &mut FeatureRandom) {
         match self {
             Self::Beehive(chance) => {
                 if random.next_f32() >= *chance {
@@ -1609,7 +1604,7 @@ impl Decorator {
                     }
                 }
             }
-            Self::Extra(extra) => extra.place(growth, random, [x, y, z]),
+            Self::Extra(extra) => extra.place(growth, random),
             Self::Unsupported => {}
         }
     }
@@ -1679,7 +1674,7 @@ impl Fallen {
         growth.fallen = true;
         growth.record_trunk(origin);
         for decorator in &self.stump {
-            decorator.place(&mut growth, random, origin);
+            decorator.place(&mut growth, random);
         }
         let direction = Direction::HORIZONTAL[random.below(4) as usize];
         let length = self.length.sample(random);
@@ -1727,7 +1722,7 @@ impl Fallen {
             }
         }
         for decorator in &self.log {
-            decorator.place(&mut growth, random, origin);
+            decorator.place(&mut growth, random);
         }
         true
     }

@@ -1017,12 +1017,6 @@ impl Memo {
         }
     }
 
-    /// Forgets everything, so the memo can serve another pass.
-    pub fn clear(&self) {
-        self.slots.iter().for_each(|s| s.set(Self::EMPTY));
-        self.points.iter().for_each(|s| s.set(Self::NO_POINT));
-    }
-
     /// Forgets only the 3D point cache, keeping mode-independent 2D slots warm.
     pub(crate) fn clear_points(&self) {
         self.points.iter().for_each(|s| s.set(Self::NO_POINT));

@@ -2806,10 +2806,10 @@ mod tests {
         let mut close_sb = BytesMut::new();
         close_sb.put_varint(serverbound::CONTAINER_CLOSE);
         close_sb.extend_from_slice(&hex("03"));
-        assert_eq!(
-            ContainerClose::decode_serverbound(&close_sb).unwrap(),
-            ContainerClose(3)
-        );
+        assert!(matches!(
+            Serverbound::decode(&close_sb),
+            Ok(Serverbound::ContainerClose(3))
+        ));
     }
 
     #[test]

@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytes::BufMut;
 use flate2::Compression;
-use flate2::read::{GzDecoder, ZlibDecoder};
-use flate2::write::{GzEncoder, ZlibEncoder};
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
 
 use crate::limits::cost;
 use crate::{Accounter, Compound, Error, Limits, Tag, TagKind, mutf8};
@@ -49,93 +49,21 @@ pub fn read_disk_with_accounter(
     reader: impl Read,
     accounter: &mut Accounter,
 ) -> Result<(String, Tag), Error> {
-    read_disk_optional_with_accounter(reader, accounter)?.ok_or(Error::UnexpectedEndTag)
-}
-
-/// Reads a named disk root tag from a byte slice, advancing `input` past the
-/// consumed bytes.
-pub fn read_disk_slice(input: &mut &[u8], limits: Limits) -> Result<(String, Tag), Error> {
-    let mut accounter = Accounter::new(limits);
-    read_disk_slice_with_accounter(input, &mut accounter)
-}
-
-/// Reads a named disk root tag from a byte slice using an existing [`Accounter`].
-pub fn read_disk_slice_with_accounter(
-    input: &mut &[u8],
-    accounter: &mut Accounter,
-) -> Result<(String, Tag), Error> {
-    read_disk_optional_slice_with_accounter(input, accounter)?.ok_or(Error::UnexpectedEndTag)
-}
-
-/// Reads an optional named disk root tag. A standalone `TAG_End` yields `Ok(None)`.
-pub fn read_disk_optional(
-    reader: impl Read,
-    limits: Limits,
-) -> Result<Option<(String, Tag)>, Error> {
-    let mut accounter = Accounter::new(limits);
-    read_disk_optional_with_accounter(reader, &mut accounter)
-}
-
-/// Reads an optional named disk root tag using an existing [`Accounter`].
-pub fn read_disk_optional_with_accounter(
-    reader: impl Read,
-    accounter: &mut Accounter,
-) -> Result<Option<(String, Tag)>, Error> {
-    let mut input = ReadInput(reader);
-    read_disk_inner(&mut input, accounter)
-}
-
-/// Reads an optional named disk root tag from a byte slice, advancing `input`.
-pub fn read_disk_optional_slice(
-    input: &mut &[u8],
-    limits: Limits,
-) -> Result<Option<(String, Tag)>, Error> {
-    let mut accounter = Accounter::new(limits);
-    read_disk_optional_slice_with_accounter(input, &mut accounter)
-}
-
-/// Reads an optional named disk root tag from a byte slice using an existing
-/// [`Accounter`].
-pub fn read_disk_optional_slice_with_accounter(
-    input: &mut &[u8],
-    accounter: &mut Accounter,
-) -> Result<Option<(String, Tag)>, Error> {
-    let mut cursor = SliceInput(input);
-    read_disk_inner(&mut cursor, accounter)
+    read_disk_inner(&mut ReadInput(reader), accounter)?.ok_or(Error::UnexpectedEndTag)
 }
 
 /// Reads a disk root compound, skipping the ignored root name bytes without
 /// decoding or allocating them.
 pub fn read_disk_compound(reader: impl Read, limits: Limits) -> Result<Compound, Error> {
     let mut accounter = Accounter::new(limits);
-    read_disk_compound_with_accounter(reader, &mut accounter)
-}
-
-/// Reads a disk root compound using an existing [`Accounter`], skipping the
-/// ignored root name bytes.
-pub fn read_disk_compound_with_accounter(
-    reader: impl Read,
-    accounter: &mut Accounter,
-) -> Result<Compound, Error> {
-    let mut input = ReadInput(reader);
-    read_disk_compound_inner(&mut input, accounter)
+    read_disk_compound_inner(&mut ReadInput(reader), &mut accounter)
 }
 
 /// Reads a disk root compound from a byte slice, skipping the ignored root name
 /// bytes and advancing `input`.
 pub fn read_disk_compound_slice(input: &mut &[u8], limits: Limits) -> Result<Compound, Error> {
     let mut accounter = Accounter::new(limits);
-    read_disk_compound_slice_with_accounter(input, &mut accounter)
-}
-
-/// Reads a disk root compound from a byte slice using an existing [`Accounter`],
-/// skipping the ignored root name bytes and advancing `input`.
-pub fn read_disk_compound_slice_with_accounter(
-    input: &mut &[u8],
-    accounter: &mut Accounter,
-) -> Result<Compound, Error> {
-    let mut cursor = SliceInput(input);
-    read_disk_compound_inner(&mut cursor, accounter)
+    read_disk_compound_inner(&mut SliceInput(input), &mut accounter)
 }
 
 /// Reads a nameless network root tag (`type`, `payload`, as since 1.20.2).
@@ -207,28 +135,10 @@ pub fn read_disk_gzip(reader: impl Read, limits: Limits) -> Result<(String, Tag)
     read_disk(decoder, limits)
 }
 
-/// Reads a zlib-compressed disk NBT stream (the default for Anvil region chunks).
-pub fn read_disk_zlib(reader: impl Read, limits: Limits) -> Result<(String, Tag), Error> {
-    let decoder = BufReader::new(ZlibDecoder::new(reader));
-    read_disk(decoder, limits)
-}
-
-/// Reads an uncompressed disk NBT file.
-pub fn read_file(path: impl AsRef<Path>, limits: Limits) -> Result<(String, Tag), Error> {
-    let file = BufReader::new(File::open(path)?);
-    read_disk(file, limits)
-}
-
 /// Reads a gzip-compressed disk NBT file (such as `level.dat`).
 pub fn read_gzip_file(path: impl AsRef<Path>, limits: Limits) -> Result<(String, Tag), Error> {
     let file = BufReader::new(File::open(path)?);
     read_disk_gzip(file, limits)
-}
-
-/// Reads a zlib-compressed disk NBT file.
-pub fn read_zlib_file(path: impl AsRef<Path>, limits: Limits) -> Result<(String, Tag), Error> {
-    let file = BufReader::new(File::open(path)?);
-    read_disk_zlib(file, limits)
 }
 
 // ---------------------------------------------------------------------------
@@ -256,34 +166,10 @@ pub fn to_disk_bytes(name: &str, tag: &Tag) -> Result<Vec<u8>, Error> {
     Ok(buf)
 }
 
-/// Writes a nameless network root tag (`type`, `payload`) to `writer`.
-pub fn write_network(writer: impl Write, tag: &Tag) -> Result<(), Error> {
-    let mut out = WriteOutput(writer);
-    write_network_inner(&mut out, tag, WriteMode::Strict)
-}
-
-/// Writes an optional nameless network root tag (`0` when `None`) to `writer`.
-pub fn write_network_optional(writer: impl Write, tag: Option<&Tag>) -> Result<(), Error> {
-    let mut out = WriteOutput(writer);
-    match tag {
-        Some(tag) => write_network_inner(&mut out, tag, WriteMode::Strict),
-        None => out.write_u8(TAG_END),
-    }
-}
-
 /// Writes a nameless network root tag into a [`BufMut`].
 pub fn write_network_buf(out: &mut impl BufMut, tag: &Tag) -> Result<(), Error> {
     let mut sink = BufMutOutput(out);
     write_network_inner(&mut sink, tag, WriteMode::Strict)
-}
-
-/// Writes an optional nameless network root tag (`0` when `None`) into a [`BufMut`].
-pub fn write_network_optional_buf(out: &mut impl BufMut, tag: Option<&Tag>) -> Result<(), Error> {
-    let mut sink = BufMutOutput(out);
-    match tag {
-        Some(tag) => write_network_inner(&mut sink, tag, WriteMode::Strict),
-        None => sink.write_u8(TAG_END),
-    }
 }
 
 /// Infallible network encoder backing [`Tag::write_network`].
@@ -308,31 +194,13 @@ pub fn write_disk_gzip(writer: impl Write, name: &str, tag: &Tag) -> Result<(), 
     Ok(())
 }
 
-/// Writes a zlib-compressed disk NBT stream (the default for Anvil region chunks).
-pub fn write_disk_zlib(writer: impl Write, name: &str, tag: &Tag) -> Result<(), Error> {
-    let mut encoder = ZlibEncoder::new(writer, Compression::default());
-    write_disk(&mut encoder, name, tag)?;
-    encoder.finish()?;
-    Ok(())
-}
-
-/// Atomically writes an uncompressed disk NBT file.
+/// Atomically writes a gzip-compressed disk NBT file (such as `level.dat`).
 ///
 /// Encodes into memory first, then writes a temporary file in the same
 /// directory, fsyncs it and renames it over `path` so a failure never
 /// truncates or corrupts an existing file.
-pub fn write_file(path: impl AsRef<Path>, name: &str, tag: &Tag) -> Result<(), Error> {
-    write_file_atomic(path.as_ref(), |buf| write_disk(buf, name, tag))
-}
-
-/// Atomically writes a gzip-compressed disk NBT file (such as `level.dat`).
 pub fn write_gzip_file(path: impl AsRef<Path>, name: &str, tag: &Tag) -> Result<(), Error> {
     write_file_atomic(path.as_ref(), |buf| write_disk_gzip(buf, name, tag))
-}
-
-/// Atomically writes a zlib-compressed disk NBT file.
-pub fn write_zlib_file(path: impl AsRef<Path>, name: &str, tag: &Tag) -> Result<(), Error> {
-    write_file_atomic(path.as_ref(), |buf| write_disk_zlib(buf, name, tag))
 }
 
 fn write_file_atomic(

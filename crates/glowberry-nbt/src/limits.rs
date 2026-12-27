@@ -42,12 +42,6 @@ impl Limits {
     }
 }
 
-impl Default for Limits {
-    fn default() -> Self {
-        Self::network()
-    }
-}
-
 /// Vanilla's per-tag byte charges in 26.3.
 pub(crate) mod cost {
     pub const BYTE: u64 = 9;
@@ -83,10 +77,6 @@ impl Accounter {
             used: 0,
             depth: 0,
         }
-    }
-
-    pub const fn limits(&self) -> Limits {
-        self.limits
     }
 
     /// Total accounted bytes charged so far.

@@ -249,38 +249,9 @@ impl Gradient {
 
     /// The noise with its y axis smeared: the gradients see y snapped down
     /// to a multiple of `y_step` (after capping it at `y_cap` when that is
-    /// non-negative), while the fade still follows the true y.
-    #[inline]
-    pub fn sample_smeared(&self, x: f64, y: f64, z: f64, y_step: f64, y_cap: f64) -> f32 {
-        let (x, y, z) = (x + self.offset[0], y + self.offset[1], z + self.offset[2]);
-        let ((ix, tx), (iy, ty), (iz, tz)) = (
-            split_coordinate(x),
-            split_coordinate(y),
-            split_coordinate(z),
-        );
-        let snap = if y_step == 0.0 || y_step >= 1.000_001 {
-            0.0
-        } else {
-            let capped = if y_cap >= 0.0 && y_cap < ty {
-                y_cap
-            } else {
-                ty
-            };
-            floor(capped / y_step + 1.0e-7) * y_step
-        };
-        self.sample_cell(
-            ix,
-            iy,
-            iz,
-            tx as f32,
-            (ty - snap) as f32,
-            tz as f32,
-            ty as f32,
-        )
-    }
-
-    /// As [`Self::sample_smeared`] for coordinates already wrapped into `[-2^24, 2^24]`
-    /// and a positive `y_step < 1.000_001`.
+    /// non-negative), while the fade still follows the true y. Coordinates
+    /// come already wrapped into `[-2^24, 2^24]` and `y_step` is positive and
+    /// below 1.000_001.
     #[inline]
     pub(crate) fn sample_smeared_wrapped(
         &self,

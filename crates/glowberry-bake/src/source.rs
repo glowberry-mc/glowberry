@@ -354,10 +354,6 @@ impl DirSource {
             id,
         })
     }
-
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
 }
 
 impl Source for DirSource {

@@ -157,8 +157,9 @@ fn layout_matches_vanilla() {
     assert_ne!(file[SECTOR + (1 + 2 * 32) * 4..][..4], [0; 4]);
 
     let region = RegionFile::open(&path, false).unwrap().unwrap();
-    assert!(region.has_chunk(-31, 2));
-    assert!(!region.has_chunk(-32, 2));
+    // The bytes aren't really deflated, so a listed chunk reads as an error.
+    assert!(region.read(-31, 2).is_err());
+    assert!(region.read(-32, 2).unwrap().is_none());
 }
 
 #[test]

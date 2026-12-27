@@ -1735,24 +1735,9 @@ impl Generator {
         let preliminary =
             self.graph
                 .sample_with(self.router.chunk_surface, [x, 0, z], Mode::Point, memo);
-        self.column_info_with(x, z, steep, preliminary, true)
-    }
-
-    fn column_info_with(
-        &self,
-        x: i32,
-        z: i32,
-        steep: bool,
-        preliminary: f32,
-        needs_secondary: bool,
-    ) -> Column {
         let noise = |id: u32| &self.graph.noises[id as usize];
         let surface_sample = noise(self.surface_noise).sample(f64::from(x), 0.0, f64::from(z));
-        let secondary_sample = if needs_secondary {
-            noise(self.secondary_noise).sample(f64::from(x), 0.0, f64::from(z))
-        } else {
-            0.0
-        };
+        let secondary_sample = noise(self.secondary_noise).sample(f64::from(x), 0.0, f64::from(z));
         self.column_info_from_samples(x, z, steep, preliminary, surface_sample, secondary_sample)
     }
 

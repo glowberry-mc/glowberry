@@ -368,7 +368,6 @@ pub fn zoom_section(
     // The lowest cell the zoom can reach, measured as the zoom measures:
     // from two blocks below and behind.
     let low = origin.map(|v| (v - 2) >> 2);
-    let at = |[x, y, z]: [i32; 3]| (((y - low[1]) * 6 + (z - low[2])) * 6 + (x - low[0])) as usize;
     let mut biomes = [0u16; 216];
     for (i, biome) in biomes.iter_mut().enumerate() {
         let (x, z, y) = (i % 6, i / 6 % 6, i / 36);
@@ -412,42 +411,17 @@ pub fn zoom_section(
     // Iterate by 5x5x5 zoom cell (at most 4x4x4 blocks each). Because `origin` is a
     // multiple of 16, `(origin[axis] - 2) & 3 == 2`, so cell 0 spans local coords
     // 0..2, cells 1..4 span 4 coords each, and cell 4 spans 14..16.
-    let aligned = origin.iter().all(|&v| (v & 3) == 0);
-    if aligned {
-        #[cfg(target_arch = "x86_64")]
-        if std::arch::is_x86_feature_detected!("avx2") {
-            // SAFETY: `is_x86_feature_detected!("avx2")` was checked above.
-            #[allow(unsafe_code)]
-            unsafe {
-                zoom_section_aligned_avx2(&biomes, &shared_cell, &jitters, &mut out);
-            }
-            return crate::BlockBiomes::Mixed(out);
+    debug_assert!(origin.iter().all(|&v| v & 3 == 0), "{origin:?}");
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: `is_x86_feature_detected!("avx2")` was checked above.
+        #[allow(unsafe_code)]
+        unsafe {
+            zoom_section_aligned_avx2(&biomes, &shared_cell, &jitters, &mut out);
         }
-        zoom_section_aligned_scalar(&biomes, &shared_cell, &jitters, &mut out);
         return crate::BlockBiomes::Mixed(out);
     }
-    for (i, biome) in out.iter_mut().enumerate() {
-        let (x, z, y) = (i & 15, i >> 4 & 15, i >> 8);
-        let p = [
-            origin[0] + x as i32 - 2,
-            origin[1] + y as i32 - 2,
-            origin[2] + z as i32 - 2,
-        ];
-        let base = p.map(|v| v >> 2);
-        let cx = (base[0] - low[0]) as usize;
-        let cy = (base[1] - low[1]) as usize;
-        let cz = (base[2] - low[2]) as usize;
-        let corner = (cy * 6 + cz) * 6 + cx;
-        *biome = if shared_cell[(cy * 5 + cz) * 5 + cx] {
-            biomes[corner]
-        } else {
-            biomes[at(nearest(base, p.map(|v| v & 3), |bits| {
-                let idx =
-                    corner + (bits[1] as usize) * 36 + (bits[2] as usize) * 6 + (bits[0] as usize);
-                jitters[idx]
-            }))]
-        };
-    }
+    zoom_section_aligned_scalar(&biomes, &shared_cell, &jitters, &mut out);
     crate::BlockBiomes::Mixed(out)
 }
 

@@ -39,30 +39,8 @@ impl LitChunk for TestChunk {
     }
 }
 
-/// Chunk positions hash with one multiply, as the server's map does.
 #[derive(Default)]
-pub struct PosHasher(u64);
-
-impl std::hash::Hasher for PosHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        bytes.iter().for_each(|&b| self.write_u8(b));
-    }
-    fn write_u8(&mut self, b: u8) {
-        self.write_u64(u64::from(b));
-    }
-    fn write_i32(&mut self, v: i32) {
-        self.write_u64(v as u32 as u64);
-    }
-    fn write_u64(&mut self, v: u64) {
-        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
-    }
-}
-
-#[derive(Default)]
-pub struct Chunks(pub HashMap<(i32, i32), TestChunk, std::hash::BuildHasherDefault<PosHasher>>);
+pub struct Chunks(pub HashMap<(i32, i32), TestChunk>);
 
 impl LightWorld for Chunks {
     type Chunk = TestChunk;

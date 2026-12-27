@@ -504,10 +504,6 @@ mod tests {
     fn check_reach(line: &str) {
         let (input, output) = line.split_once(" : ").unwrap();
         let fields: Vec<&str> = input.split(' ').collect();
-        if fields.len() < 8 {
-            // An older dump that left out the step, length and thickness.
-            return;
-        }
         let n = |i: usize| fields[i].parse::<f64>().unwrap();
         let target = Target {
             chunk: (n(1) as i32, n(2) as i32),

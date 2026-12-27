@@ -522,7 +522,6 @@ impl Game {
                 .max(player.effects.level("minecraft:conduit_power"))
                 .min(255) as u8,
             mining_fatigue: player.effects.level("minecraft:mining_fatigue").min(255) as u8,
-            ..MiningModifiers::default()
         };
         let efficiency = player.tuned("minecraft:mining_efficiency", || {
             enchanting::attribute_value(tool, enchanting::MAIN, "minecraft:mining_efficiency", 0.0)
