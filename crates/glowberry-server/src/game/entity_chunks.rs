@@ -350,7 +350,6 @@ impl Game {
             !world.is_loading(pos)
                 && !unreadable.contains(&pos)
                 && !holds.contain(players, entities, pos)
-                && !world.needed_for_promotion(pos)
         });
         let (players, entities) = (&self.players, &self.entities);
         self.world

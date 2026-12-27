@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use glowberry_data::spawns::Spot;
 use glowberry_data::{Aabb, EntityTypeId, TagKey, spawns, tags};
+use glowberry_features::block::{Direction, supports_on};
 use glowberry_features::random::{CarverRandom, FeatureRandom};
 use glowberry_light::{BorderFaces, Channel, LitChunk};
 use glowberry_protocol::packets::block::BlockPos;
@@ -48,6 +49,112 @@ fn perimeter_bit(x: usize, z: usize) -> Option<usize> {
         Some(46 + (z - 1))
     } else {
         None
+    }
+}
+
+/// One bit per boundary block for growth, plus the light of the departing
+/// neighbour. Only outstanding loads can own these, never the live world.
+pub(super) struct DepartedFace {
+    wall: ChunkPos,
+    support: Box<[u16]>,
+    light: Arc<BorderFaces>,
+}
+
+impl super::World {
+    pub(super) fn keep_departing_faces(&mut self, wall: ChunkPos) {
+        if self.staged.is_none() || self.loading.is_empty() || self.chunks.is_failed(&wall) {
+            return;
+        }
+        let chunk = &self.chunks[&wall];
+        let mut light = None;
+        for face in Direction::HORIZONTAL {
+            let [dx, _, dz] = face.offset();
+            let target = ChunkPos {
+                x: wall.x + dx,
+                z: wall.z + dz,
+            };
+            if !self.is_loading(target) {
+                continue;
+            }
+            let support = (chunk.min_y()..chunk.max_y())
+                .map(|y| {
+                    let mut row = 0;
+                    for along in 0..16 {
+                        let edge = |d| match d {
+                            -1 => 0,
+                            1 => 15,
+                            _ => along,
+                        };
+                        if supports_on(chunk.block(edge(dx), y, edge(dz)), face) {
+                            row |= 1 << along;
+                        }
+                    }
+                    row
+                })
+                .collect();
+            let light = light.get_or_insert_with(|| {
+                Arc::new(BorderFaces::saved(chunk, self.height, i32::MIN..=i32::MAX))
+            });
+            let edges = self.departing.entry(target).or_default();
+            edges.retain(|edge| edge.wall != wall);
+            edges.push(DepartedFace {
+                wall,
+                support,
+                light: Arc::clone(light),
+            });
+        }
+    }
+}
+
+impl Chunk {
+    pub(super) fn apply_departed_faces(&mut self, at: ChunkPos, faces: &[DepartedFace]) {
+        let mut answers = Vec::new();
+        self.unresolved_faces(at, |pos, _| {
+            let wall = ChunkPos::of_block(pos);
+            if let Some(face) = faces.iter().find(|f| f.wall == wall) {
+                let along = if wall.x == at.x { pos.x } else { pos.z };
+                let row = face.support[(pos.y - self.min_y()) as usize];
+                answers.push((pos, row & (1 << (along & 15)) != 0));
+            }
+        });
+        if let Some(proto) = self.generation.as_mut() {
+            proto.edge_support.extend(answers);
+        }
+        let mut borders = [None; 9];
+        for face in faces {
+            let (dx, dz) = (face.wall.x - at.x, face.wall.z - at.z);
+            if PopulationLight::needs_border(self, dx, dz) {
+                borders[(4 + dx + 3 * dz) as usize] = Some(face.light.as_ref());
+            }
+        }
+        if borders.iter().all(Option::is_none) {
+            return;
+        }
+        // The worker may already have sampled other, still partial neighbours.
+        // Add only the light that arrived too late for that pass.
+        let isolated = PopulationLight::sample(self);
+        let range = PopulationLight::surface_y_range(self);
+        let mut engine = glowberry_light::Relighter::new(self.light.height());
+        let mut region: [Option<&mut Chunk>; 9] = Default::default();
+        region[4] = Some(self);
+        let (_, settled) = engine.prelight_region(
+            &mut region,
+            &borders,
+            crate::game::ANIMAL_MIN_LIGHT,
+            Some(range),
+            PopulationLight::sample,
+        );
+        if let Some(extra) = settled.without(isolated)
+            && let Some(proto) = self.generation.as_mut()
+        {
+            let bits = proto.population_light.get_or_insert_default();
+            for i in 0..2 {
+                bits.inset[i] |= extra.inset[i];
+                for j in 0..4 {
+                    bits.surface[i][j] |= extra.surface[i][j];
+                }
+            }
+        }
     }
 }
 
@@ -1069,6 +1176,44 @@ mod tests {
             .map(|i| (i & 15, i >> 4))
             .collect();
         assert!(changed.is_empty(), "changed surface light at {changed:?}");
+    }
+
+    #[test]
+    fn population_keeps_light_when_the_wall_leaves_before_installation() {
+        use crate::world::{tests::load_all, wait::Wait};
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            world: dir.path().to_owned(),
+            level_type: LevelType::Normal,
+            generate_structures: false,
+            seed: Some(42),
+            inline_io: true,
+            ..Config::default()
+        };
+        let west = ChunkPos { x: 3, z: -1 };
+        let target = ChunkPos { x: 4, z: -1 };
+        let mut world = World::open(&config).unwrap();
+        load_all(&mut world, &[west]);
+        world.set_views(Vec::new());
+        world.io.flush().try_recv().unwrap();
+        assert!(world.chunk(target).is_none());
+        let mut wait = Wait::new("the shaded chunk");
+        let mut reply = world.io.next_loaded();
+        while reply.is_none() {
+            wait.on_world(&world);
+            world.io.drive();
+            reply = world.io.next_loaded();
+        }
+        world.unload_unless(|_| false);
+        assert!(!world.chunks.contains_key(&west));
+        world.install_chunks(|_| reply.take());
+        assert!(world.departing.is_empty());
+        let before = *world.population_surface_lit(target).unwrap();
+        let neighbours = crate::world::pipeline::around(target, 1).collect::<Vec<_>>();
+        load_all(&mut world, &neighbours);
+        assert_eq!(before, surface_animal_light(&world.chunks[&target]));
+        world.shutdown();
     }
 
     #[test]
