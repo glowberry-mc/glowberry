@@ -312,7 +312,7 @@ impl Entities {
                     take!(live, old, new; owner);
                 }
                 take!(live, old, new; portal_cooldown, pos, velocity, rotation,
-                    left_owner, has_been_shot, no_gravity, on_ground);
+                    left_owner, has_been_shot, no_gravity, on_ground, fall);
                 // The viewer's movement base and the next send are not saved fields.
                 if let (Payload::Guided(current), Payload::Guided(before), Payload::Guided(after)) =
                     (&mut live.payload, &old.payload, &new.payload)

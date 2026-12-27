@@ -494,14 +494,6 @@ impl Game {
         if let Some(before) = before
             && !self.entities.removed(slot)
         {
-            if matches!(slot.pool(), ICE_BALLS..=crate::entity::LINGERING_POTIONS) {
-                let shot = self.entities.fireball(slot);
-                let dy = shot.pos[1] - before[1];
-                let wet = projectile::touches_water(&self.world, shot.hitbox());
-                self.entities.update_saved_fall(slot, |fall| {
-                    *fall = physics::fall_after(*fall, dy, wet);
-                });
-            }
             let crossing = self.tick_moving_portal(slot, before);
             if !crossing && self.entities.is_guided(slot) {
                 self.turn_guided(slot);

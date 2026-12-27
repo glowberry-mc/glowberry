@@ -87,6 +87,7 @@ pub struct Fireball {
     pub player_pearl: bool,
     pub no_gravity: bool,
     pub flight_ticks: u8,
+    pub fall: f64,
     pub extra: Option<Arc<Compound>>,
 }
 
@@ -161,6 +162,7 @@ impl Fireball {
             player_pearl: false,
             no_gravity: false,
             flight_ticks: 0,
+            fall: 0.,
             extra: None,
         };
         fireball.aim(direction);

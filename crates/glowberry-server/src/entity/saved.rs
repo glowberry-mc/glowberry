@@ -1852,8 +1852,10 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     } else {
         fireball::Payload::Ball { blast, power }
     };
+    entity.fall = fall_distance(nbt);
     let fields: &[&str] = if entity.guided() {
         &[
+            "fall_distance",
             "Owner",
             "LeftOwner",
             "HasBeenShot",
@@ -1869,6 +1871,7 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
             "Owner",
             "LeftOwner",
             "HasBeenShot",
+            "fall_distance",
             "ender_pearl_dimension",
             "acceleration_power",
             "ExplosionPower",
@@ -1906,6 +1909,7 @@ pub(crate) fn write_fireball(mut entity: Fireball) -> Compound {
         },
     );
     nbt.remove("Health");
+    nbt.insert("fall_distance", entity.fall);
     if let fireball::Payload::Guided(guide) = &entity.payload {
         if guide.target != 0 {
             nbt.insert("Target", uuid_words(guide.target));
