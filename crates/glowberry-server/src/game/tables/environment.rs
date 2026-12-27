@@ -1,4 +1,4 @@
-//! The scalar environment attributes used by number providers and predicates.
+//! The environment attributes used by number providers and predicates.
 //! Resolve the key once when reading a definition. Sample at the roll's origin.
 use glowberry_data::{
     BiomeClimate, StaticRegistry, spawns,
@@ -154,6 +154,7 @@ pub(super) fn number(key: &str) -> Decoded<Sample<f32>> {
 }
 
 pub(super) enum Check {
+    Composite(spawns::EnvironmentMatches),
     Phase(&'static str),
     Activity {
         baby: bool,
@@ -167,6 +168,11 @@ pub(super) enum Check {
 impl Check {
     pub(super) fn matches(&self, scene: &Scene<'_>) -> bool {
         match self {
+            Self::Composite(matches) => matches.at(scene.world.dimension() as usize, || {
+                scene
+                    .world
+                    .environment_biome(scene.origin.map(|v| v.floor() as i32))
+            }),
             Self::Phase(expected) => {
                 let phase = if overworld(scene) {
                     spawns::moon_phase(scene.world.day_time())
@@ -264,7 +270,33 @@ pub(super) fn check(map: Map<'_>) -> Decoded<Check> {
                     });
                 }
                 "visual/ambient_particles" => {
-                    list(value)?;
+                    let empty = list(value)?.is_empty();
+                    return Ok(Check::Composite(spawns::EnvironmentMatches::new(
+                        key,
+                        empty,
+                        |v| v == value,
+                    )));
+                }
+                "visual/default_dripstone_particle" => {
+                    let particle = Map::of(value)?.kind()?;
+                    super::decode::entry("minecraft:particle_type", Map::of(value)?.need("type")?)?;
+                    return Ok(Check::Composite(spawns::EnvironmentMatches::new(
+                        key,
+                        particle == "minecraft:dripping_dripstone_water",
+                        |v| v.as_compound().and_then(|map| map.str("type")) == Some(&particle),
+                    )));
+                }
+                "gameplay/bed_rule"
+                | "gameplay/straw_bed_rule"
+                | "audio/ambient_sounds"
+                | "audio/background_music"
+                | "gameplay/natural_mob_spawns" => {
+                    let fields = Map::of(value)?;
+                    return Ok(Check::Composite(spawns::EnvironmentMatches::new(
+                        key,
+                        fields.fields.is_empty(),
+                        |v| v == value,
+                    )));
                 }
                 _ => {
                     Map::of(value)?;
