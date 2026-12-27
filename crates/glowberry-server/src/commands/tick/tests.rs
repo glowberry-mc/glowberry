@@ -351,7 +351,7 @@ fn trees_match_vanilla() {
         assert_eq!(tree[1..], hex(expected), "{name} at {level}");
         compared += 1;
     }
-    assert_eq!(compared, 23);
+    assert_eq!(compared, 33);
 }
 
 /// What a recording's sampler stores.

@@ -123,6 +123,7 @@ impl Game {
             || self.game_tests.is_some()
             || self.reloads.is_some()
             || self.profiles.is_busy()
+            || self.diagnostics.running_perf()
             || self.saving && self.notices.are_heard()
             || self.is_saving()
             || views_changed

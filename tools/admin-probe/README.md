@@ -231,10 +231,10 @@ Run `python3 tools/admin-probe/tick.py "$ref/<mode>" <mode>` in the repository r
 | `pace` | Ticks, time packets and keep-alives at different rates and in a sprint. Run it alone |
 | `autosave_<rate>`, `autosave_sprint`, `autosave_frozen` | When the world saves itself. These take ten minutes |
 
-Record the command trees with `tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/trees" ticks`. Then replay the lot:
+Record the command trees with `tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/trees" ticks`. Run `python3 tools/admin-probe/diagnostics.py "$ref/perms"` to check the commands on a dedicated server with five clients, one per permission level. Level 3 gets `/debug` and level 4 gets `/perf`. The diagnostics replay checks feedback and stored results, allowing for elapsed times and generated filenames.
 
 ```sh
-GLOWBERRY_TICK_TRACE="$ref" cargo test -p glowberry-server --lib commands::tick
+GLOWBERRY_TICK_TRACE="$ref" cargo test -p glowberry-server --lib -- commands::tick commands::diagnostics
 ```
 
 Every sample in `frozen` and `living` says how many ticks the player has had since the scene began, so the replay asks at the same moment without a clock. Measured times are left out of the comparison. Give `pace`, `floating` or an autosave mode a server binary after its name to drive that instead of vanilla.

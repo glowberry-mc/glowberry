@@ -89,7 +89,6 @@ mod local {
         });
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn embedded() -> bool {
         ACTIVE.with_borrow(Option::is_some)
     }

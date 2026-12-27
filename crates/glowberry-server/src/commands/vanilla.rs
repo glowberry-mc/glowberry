@@ -69,6 +69,7 @@ pub(super) fn register(commands: &mut Dispatcher, has_feature: &dyn Fn(&str) -> 
     world::register(commands, has_feature);
     border::register(commands);
     tick::register(commands);
+    diagnostics::register(commands);
     stopwatch::register(commands);
     random::register(commands);
     version::register(commands);
