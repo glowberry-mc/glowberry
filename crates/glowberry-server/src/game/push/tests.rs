@@ -1212,8 +1212,8 @@ fn replay_vanilla_push() {
                         "{line}"
                     );
                     // A rear can put the rider in the pit wall. The seat replay
-                    // checks this random motion separately over 128 seeds.
-                    let _ = parse_f32(&f, "riderEnd");
+                    // checks this random motion separately over 128 seeds, so
+                    // `riderEnd` isn't compared.
                     assert_eq!(game.entities.mob(p1).health < 10.0, exp_p1_hurt, "{line}");
                     assert_eq!(game.entities.mob(p2).health < 10.0, exp_p2_hurt, "{line}");
                 }
@@ -2245,8 +2245,8 @@ fn replay_vanilla_push() {
                         parse_f32(&f, "mountHp") < parse_f32(&f, "mountStart"),
                         "{line}"
                     );
-                    // The rider's health depends on whether the horse reared.
-                    let _ = parse_f32(&f, "riderHp");
+                    // The rider's health depends on whether the horse reared, so
+                    // `riderHp` isn't compared.
                     assert_eq!(
                         game.entities.mob(p1).health < 10.0,
                         parse_f32(&f, "p1Hp") < 10.0,

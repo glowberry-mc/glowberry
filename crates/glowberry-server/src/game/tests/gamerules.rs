@@ -1627,7 +1627,7 @@ fn sitting_tamed_wolf_stands_up_and_alerts_pack_on_stranger_hit() {
     assert_ne!(mate.state[0] & SIT, 0);
 
     // Verify the wolf stands up on tick 0 (at the hit itself, before any tick).
-    let (m1_id, m2_id) = {
+    let m1_id = {
         let game = arena.game();
         game.entities.remove_where(|_, _| true);
         game.players[0].position = [1.5, -60.0, 2.5];
@@ -1642,16 +1642,15 @@ fn sitting_tamed_wolf_stands_up_and_alerts_pack_on_stranger_hit() {
                     .with("Sitting", true),
             )
             .unwrap();
-        let m2 = game
-            .summon(
-                "minecraft:wolf",
-                [3.5, -60.0, 5.5],
-                Compound::new()
-                    .with("PersistenceRequired", true)
-                    .with("Owner", owner_tag()),
-            )
-            .unwrap();
-        (game.entities.mob(m1).id, game.entities.mob(m2).id)
+        game.summon(
+            "minecraft:wolf",
+            [3.5, -60.0, 5.5],
+            Compound::new()
+                .with("PersistenceRequired", true)
+                .with("Owner", owner_tag()),
+        )
+        .unwrap();
+        game.entities.mob(m1).id
     };
     arena.tick();
     {
@@ -1705,7 +1704,6 @@ fn sitting_tamed_wolf_stands_up_and_alerts_pack_on_stranger_hit() {
             assert_eq!(mob.goal_target, 0);
         }
     }
-    let _ = m2_id;
     arena.shutdown();
 }
 
@@ -2398,8 +2396,7 @@ fn pack_alert_replays_vanilla_recording() {
     let mut expected_lags: std::collections::BTreeMap<(String, bool), Vec<(isize, isize)>> =
         Default::default();
     let mut love_lags: std::collections::BTreeMap<String, Vec<(isize, isize)>> = Default::default();
-    let mut ua_mate_first: std::collections::BTreeMap<String, (usize, usize, usize)> =
-        Default::default();
+    let mut ua_mate_first: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
     for path in std::env::split_paths(&paths) {
         let raw = std::fs::read_to_string(&path).unwrap();
         let rows: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
@@ -2427,13 +2424,10 @@ fn pack_alert_replays_vanilla_recording() {
                         first_bind = Some(t);
                     }
                 }
-                let entry = ua_mate_first.entry(mob).or_insert((0, 0, 0));
+                let entry = ua_mate_first.entry(mob).or_insert((0, 0));
                 entry.0 += 1;
-                if first_bind.is_some_and(|t| t <= 3) {
-                    entry.1 += 1;
-                }
                 if first_bind.is_some_and(|t| t <= 6) {
-                    entry.2 += 1;
+                    entry.1 += 1;
                 }
                 continue;
             }
@@ -2528,12 +2522,11 @@ fn pack_alert_replays_vanilla_recording() {
         let mut total_t6 = 0usize;
         let mut total_reps = 0usize;
         let mut earliest = None;
-        for (mob, (reps, v_t3, v_t6)) in ua_mate_first {
+        for (mob, (reps, v_t6)) in ua_mate_first {
             assert!(
                 v_t6 > 0,
                 "vanilla ua=true mate-first {mob} had 0/{reps} binds by t6"
             );
-            let _ = v_t3;
             let stats = arena.mate_first_universal_anger(&mob, reps.max(6));
             assert_eq!(
                 stats.target_without_anger,

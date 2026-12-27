@@ -440,18 +440,10 @@ impl Replay {
                 let stack = match rest.strip_prefix("with ") {
                     None => inventory.slot(HOTBAR.start + 1).clone(),
                     Some("air") => ItemStack::EMPTY,
-                    Some(text) => {
-                        let mut text = text.to_owned();
-                        for name in ["fire_aspect", "sharpness"] {
-                            let full = format!("\"minecraft:{name}\":");
-                            text = text.replace(&format!("{name}:"), &full);
-                        }
-                        probe_stack(&text)
-                    }
+                    Some(text) => probe_stack(text),
                 };
                 let slot = match slot {
                     "weapon.mainhand" => HOTBAR.start,
-                    "weapon.offhand" => 45,
                     other => panic!("{other}"),
                 };
                 self.game.players[0].inventory.set_slot(slot, stack);

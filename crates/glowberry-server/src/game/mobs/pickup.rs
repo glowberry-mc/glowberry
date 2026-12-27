@@ -407,7 +407,6 @@ mod tests {
             "dirt" => item_nbt("minecraft:dirt", 1),
             "dirt5" => item_nbt("minecraft:dirt", 5),
             "stone" => item_nbt("minecraft:stone", 1),
-            "stick" => item_nbt("minecraft:stick", 1),
             "wood_sword" => item_nbt("minecraft:wooden_sword", 1),
             "stone_sword" => item_nbt("minecraft:stone_sword", 1),
             "iron_sword" => item_nbt("minecraft:iron_sword", 1),
@@ -415,8 +414,6 @@ mod tests {
             "diamond_sword" => item_nbt("minecraft:diamond_sword", 1),
             "netherite_sword" => item_nbt("minecraft:netherite_sword", 1),
             "iron_axe" => item_nbt("minecraft:iron_axe", 1),
-            "diamond_axe" => item_nbt("minecraft:diamond_axe", 1),
-            "iron_shovel" => item_nbt("minecraft:iron_shovel", 1),
             "iron_spear" => item_nbt("minecraft:iron_spear", 1),
             "gold_spear" => item_nbt("minecraft:golden_spear", 1),
             "gold_ingot" | "gold_nugget" | "gold_block" => {
@@ -443,7 +440,6 @@ mod tests {
             "netherite_helm" => item_nbt("minecraft:netherite_helmet", 1),
             "turtle_helm" => item_nbt("minecraft:turtle_helmet", 1),
             "leather_chest" => item_nbt("minecraft:leather_chestplate", 1),
-            "iron_chest" => item_nbt("minecraft:iron_chestplate", 1),
             "diamond_chest" => item_nbt("minecraft:diamond_chestplate", 1),
             "netherite_chest" => item_nbt("minecraft:netherite_chestplate", 1),
             "elytra" => item_nbt("minecraft:elytra", 1),
@@ -496,7 +492,6 @@ mod tests {
                 1,
             ),
             "iron_helm_dmg50" => with_damage(item_nbt("minecraft:iron_helmet", 1), 50),
-            "diamond_helm_dmg50" => with_damage(item_nbt("minecraft:diamond_helmet", 1), 50),
             "diamond_helm_dmg50_unb1" => with_enchant(
                 with_damage(item_nbt("minecraft:diamond_helmet", 1), 50),
                 "minecraft:unbreaking",

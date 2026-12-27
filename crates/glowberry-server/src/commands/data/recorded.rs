@@ -210,11 +210,10 @@ impl Trace {
     }
 }
 
-const ABSENT: [&str; 4] = [
+const ABSENT: [&str; 3] = [
     "minecraft:dragon_fireball",
     "minecraft:ender_dragon",
     "minecraft:leash_knot",
-    "minecraft:mannequin",
 ];
 
 /// Where the two are known to differ.

@@ -419,18 +419,6 @@ fn in_step(mode: &str, unsettled: &[(&str, &str)]) {
                 replay.say(0, forced, 4);
                 replay.wait(0.0);
             }
-            // Nor is there an `/item`.
-            "do" if row[1].starts_with("item replace") => {
-                replay.say(0, "give Alice cooked_beef 5", 4);
-                replay.act(play::Serverbound::SetCarriedItem(1));
-            }
-            // There is no `/ride` yet.
-            "do" if row[1].starts_with("ride Alice ") => {
-                let vehicle = row[1]
-                    .split_once("tag=")
-                    .map(|(_, tag)| tag.split(',').next());
-                replay.ride(vehicle.flatten());
-            }
             "do" => {
                 if row[1] == "tick freeze" && !frozen {
                     frozen = true;

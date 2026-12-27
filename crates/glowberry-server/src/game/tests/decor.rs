@@ -273,7 +273,6 @@ struct Replay {
     /// Items that came into view. Some are gone again by the end of a step.
     dropped: Vec<(i32, String)>,
     results: Option<Vec<Option<i32>>>,
-    odd: Compound,
     found: Option<Option<Compound>>,
     faults: Vec<String>,
     leaving: Vec<usize>,
@@ -318,7 +317,6 @@ impl Replay {
             seen: Seen::default(),
             dropped: Vec::new(),
             results: None,
-            odd: Compound::new(),
             found: None,
             faults: Vec::new(),
             leaving: Vec::new(),
@@ -610,14 +608,9 @@ impl Replay {
                     self.bury();
                 }
             }
-            "store" => self.odd = probe_tag(&line[6..]),
             "load" => {
                 let nbt = probe_tag(line.splitn(3, ' ').nth(2).unwrap());
                 self.found = Some(self.load(words[1], nbt));
-            }
-            "peek" => {
-                let slot = self.game.entities.by_id(self.entity(words[1])).unwrap();
-                self.found = Some(Some(self.saved(slot)));
             }
             "tick" | "trace" => {
                 for left in (0..number(1) as usize).rev() {
