@@ -59,6 +59,10 @@ fn armour_resists_knockback_from_the_first_turn() {
         if after_tick {
             game.tick_entities();
         }
+        let resistance = crate::game::effects::Living::Mob(slot)
+            .attribute(&game, "minecraft:knockback_resistance")
+            .unwrap();
+        assert!((resistance - if after_tick { 0.1 } else { 0. }).abs() < 1e-7);
         let attacker = (game.players[0].entity_id, [x - 1., 100., 8.]);
         assert!(game.damage_mob(slot, 3., "minecraft:mob_attack", Some(attacker), 0, false));
         assert!((game.entities.mob(slot).vel[0] - expected).abs() < 1e-7);
