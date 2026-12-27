@@ -71,8 +71,11 @@ impl Effect {
         Self::omen("minecraft:bad_omen", 120_000, level)
     }
 
-    /// Omens show an icon but no particles.
     pub fn omen(name: &str, duration: i32, level: u8) -> Self {
+        Self::icon_only(name, duration, level)
+    }
+
+    pub fn icon_only(name: &str, duration: i32, level: u8) -> Self {
         Self {
             flags: ICON,
             ..Self::new(EffectId::named(name).unwrap(), duration, level, false)

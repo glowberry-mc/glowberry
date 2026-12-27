@@ -675,6 +675,7 @@ fn placement(item: ItemId, wall_for: impl FnOnce(BlockId) -> Option<BlockId>) ->
         "minecraft:debug_stick" => return ItemPlacement::Action(ItemAction::DebugStick),
         "minecraft:goat_horn" => return ItemPlacement::Action(ItemAction::Horn),
         "minecraft:spyglass" => return ItemPlacement::Action(ItemAction::Spyglass),
+        "minecraft:turtle_helmet" => return ItemPlacement::Action(ItemAction::StoreBreath),
         "minecraft:name_tag" => return ItemPlacement::Action(ItemAction::NameTag),
         "minecraft:item_frame" | "minecraft:glow_item_frame" | "minecraft:painting" => {
             return ItemPlacement::Action(ItemAction::Hang);

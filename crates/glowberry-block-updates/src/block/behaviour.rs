@@ -239,6 +239,8 @@ pub enum ItemAction {
     /// Applies the stack’s custom name to a mob.
     NameTag,
     ToggleGrowth,
+    /// Refreshes water breathing while the wearer’s eyes are in air.
+    StoreBreath,
     /// Hangs the entity with the item’s name on the clicked face.
     Hang,
     /// Lays a cushion where the click landed.

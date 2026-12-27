@@ -361,7 +361,7 @@ fn told(kind: i32, body: &[u8]) -> Option<String> {
             let effect = effects.entries[reader.varint().unwrap() as usize];
             let [amplifier, duration] = [(); 2].map(|()| reader.varint().unwrap());
             let flags = reader.u8().unwrap();
-            (effect == "minecraft:nausea")
+            matches!(effect, "minecraft:nausea" | "minecraft:water_breathing")
                 .then(|| format!("effect {effect} {amplifier} {duration} {flags}"))
         }
         _ => None,
@@ -381,12 +381,13 @@ fn wanted(line: &str) -> Option<String> {
         Some("sound") if line.contains("potent_sulfur") => {
             Some(format!("{} sound {}", start(), words[3]))
         }
-        Some("effect") if words[4] == "nausea" => {
+        Some("effect") if matches!(words[4], "nausea" | "water_breathing") => {
             let flags = (words[7..11].iter().enumerate())
                 .fold(0, |bits, (bit, &on)| bits | u8::from(on == "true") << bit);
             Some(format!(
-                "{} effect minecraft:nausea {} {} {flags}",
+                "{} effect minecraft:{} {} {} {flags}",
                 start(),
+                words[4],
                 words[5],
                 words[6]
             ))
@@ -574,6 +575,25 @@ fn a_spring_lifts_an_eye_and_softens_its_saved_fall() {
             .values()
             .any(|value| value == "0.1000 1.0000")
     );
+}
+
+#[test]
+fn a_turtle_helmet_recharges_only_above_water() {
+    let mut replay = Replay::new();
+    replay.step("plot helmet");
+    replay.step("Alice at 8.5 80 8.5");
+    replay.step("cmd item replace entity Alice armor.head with turtle_helmet");
+    for (block, ticks, duration) in [("air", 5, 200), ("water", 5, 195), ("air", 1, 200)] {
+        replay.step(&format!("cmd fill 7 80 7 9 83 9 {block}"));
+        replay.ticks(ticks);
+        let breath = replay.game.players[0]
+            .effects
+            .iter()
+            .find(|e| e.id.name() == "minecraft:water_breathing")
+            .unwrap();
+        assert_eq!(breath.duration, duration);
+        assert!(!breath.visible());
+    }
 }
 
 #[test]
