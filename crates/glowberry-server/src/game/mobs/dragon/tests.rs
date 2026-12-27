@@ -801,10 +801,8 @@ fn blows_match_vanilla() {
             for i in 0..3 {
                 let gap = (arrow.pos[i] - landing[i]).abs();
                 assert!(gap < 1e-3, "{line}: {:?}", arrow.pos);
-                // Any trident of ours comes back up slower than vanilla's.
                 let gap = (arrow.velocity[i] - number(at + 5 + i)).abs();
-                let known = way == "trident" && i == 1;
-                assert!(gap < 1e-6 || known, "{line}: {:?}", arrow.velocity);
+                assert!(gap < 1e-6, "{line}: {:?}", arrow.velocity);
             }
             assert_eq!((arrow.fire > 0).to_string(), row[at + 9], "{line}");
             discard(&mut game, &[shot]);
