@@ -2851,6 +2851,197 @@ fn ridden_horse(game: &mut Game, still: bool, hurt: bool) -> (Slot, Slot) {
     (horse, pig)
 }
 
+fn horse_flags(game: &Game, horse: Slot) -> u8 {
+    use crate::entity::mob::{Metadata, vanilla::mounts};
+    use glowberry_protocol::packets::play::EntityData;
+    let mut values = Metadata::new();
+    mounts::metadata(game.entities.mob(horse), &mut values);
+    let (18, EntityData::Byte(flags)) = values[0] else {
+        panic!("missing horse flags")
+    };
+    flags
+}
+
+#[test]
+fn saved_hurt_time_does_not_start_a_rear() {
+    let (_dir, mut game) = fresh_game();
+    game.rng = crate::rng::Rng::seeded(42);
+    for _ in 0..32 {
+        clear_entities(&mut game);
+        let nbt = Compound::new()
+            .with("HurtTime", 10_i16)
+            .with("NoAI", true)
+            .with("OnGround", true);
+        let horse = game
+            .summon("minecraft:horse", [8.5, 100., 8.5], nbt)
+            .unwrap();
+        game.entities.mob_mut(horse).on_ground = true;
+        assert_eq!(game.entities.mob(horse).hurt_ticks, 10);
+        game.tick_entities();
+        assert_eq!(horse_flags(&game, horse), 0);
+    }
+    game.world.shutdown();
+}
+
+#[test]
+fn rider_physics_matches_vanilla_when_the_pit_alone_hurts_the_horse() {
+    let trace = std::env::var_os("GLOWBERRY_RIDER_PHYSICS")
+        .map(|path| std::fs::read_to_string(path).unwrap());
+    let (_dir, mut game) = fresh_game();
+    build_floor(&mut game, true);
+    game.rng = crate::rng::Rng::seeded(42);
+    let mut rising = 0;
+    for _ in 0..128 {
+        let (horse, pig) = ridden_horse(&mut game, false, false);
+        game.tick_entities();
+        if game.entities.parent(pig).is_none() || horse_flags(&game, horse) != 32 {
+            continue;
+        }
+        rising += 1;
+        if rising != 1 {
+            continue;
+        }
+        for tick in 1..=6 {
+            if tick > 1 {
+                game.tick_entities();
+            }
+            let mount = game.entities.mob(horse);
+            let rider = game.entities.mob(pig);
+            assert_eq!(mount.health, 52.);
+            assert_eq!(rider.health, if tick < 3 { 10. } else { 9. });
+            if let Some(rows) = &trace {
+                let prefix = format!("seat true wild 2 {tick} true ");
+                let row = rows.lines().find_map(|l| l.strip_prefix(&prefix)).unwrap();
+                let expected = parse_vec(row.split_whitespace().next().unwrap());
+                let offset = std::array::from_fn(|i| rider.pos[i] - mount.pos[i]);
+                assert_vec_close(offset, expected, 1e-6, row);
+            }
+        }
+    }
+    assert!(rising > 0);
+    game.world.shutdown();
+}
+
+#[test]
+fn horse_turns_match_vanilla_during_damage_and_settling() {
+    let Some(path) = std::env::var_os("GLOWBERRY_HORSE_TURNS") else {
+        return;
+    };
+    let rows = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game) = fresh_game();
+    game.rng = crate::rng::Rng::seeded(42);
+    // These are the recorded rides where each blow started a rear.
+    for (mode, seed) in [
+        ("death", 2),
+        ("fall", 2),
+        ("again", 16),
+        ("again", 17),
+        ("again", 34),
+        ("again", 35),
+        ("driver", 2),
+    ] {
+        let prefix = format!("{mode} {seed} ");
+        let trace: Vec<_> = rows.lines().filter(|l| l.starts_with(&prefix)).collect();
+        assert!(!trace.is_empty());
+        let driver = mode == "driver";
+        let _ears = driver.then(|| join_probe(&mut game, [8.5, 100., 8.5]));
+        let mut matched = false;
+        'rides: for _ in 0..128 {
+            let (horse, pig) = ridden_horse(&mut game, !driver && mode != "fall", false);
+            if driver || mode == "fall" {
+                let mob = game.entities.mob_mut(horse);
+                std::sync::Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
+                    .insert("Tame", true);
+                if driver {
+                    mob.set_equipment("saddle", &crate::loot::farm_stack("saddle", 1), None);
+                    let id = mob.id;
+                    game.entities.remove_where(|_, slot| slot == pig);
+                    game.board_player(0, id);
+                    assert!(crate::game::riding::controls(
+                        &game.players[0],
+                        game.entities.mob(horse)
+                    ));
+                } else {
+                    mob.on_ground = false;
+                    mob.fall = 10.;
+                    mob.vel[1] = -0.1;
+                }
+            }
+            for line in &trace {
+                let f: Vec<_> = line.split_whitespace().collect();
+                let tick = f[2].parse::<usize>().unwrap();
+                if tick == 1 && mode != "fall" || mode == "again" && tick == 21 + seed % 4 {
+                    assert!(game.damage_mob(horse, 1., "minecraft:generic", None, 0, false));
+                    if horse_flags(&game, horse) & 32 == 0 {
+                        continue 'rides;
+                    }
+                }
+                if tick == 8 && mode == "death" {
+                    assert!(game.damage_mob(horse, 100., "minecraft:generic", None, 0, false));
+                }
+                assert_eq!(
+                    horse_flags(&game, horse),
+                    f[9].parse::<u8>().unwrap(),
+                    "{line}"
+                );
+                game.tick_entities();
+                game.sweep_entities();
+                if f[3] == "false" {
+                    assert!(game.entities.parent(pig).is_none());
+                    break;
+                }
+                let flags = horse_flags(&game, horse);
+                if mode == "fall" && tick == 1 && flags & 32 == 0 {
+                    continue 'rides;
+                }
+                assert_eq!(flags, f[5].parse::<u8>().unwrap(), "{line}");
+                let pos = if driver {
+                    game.players[0].position
+                } else {
+                    game.entities.mob(pig).pos
+                };
+                // The probe faces south. An alert horse can turn on landing.
+                let mount = game.entities.mob(horse);
+                let (sin, cos) = f64::from(mount.yaw).to_radians().sin_cos();
+                let [x, y, z] = std::array::from_fn(|i| pos[i] - mount.pos[i]);
+                let local = [x * cos + z * sin, y, z * cos - x * sin];
+                assert_vec_close(local, parse_vec(f[6]), 1e-6, line);
+            }
+            matched = true;
+            break;
+        }
+        assert!(matched, "no rear for {prefix}");
+    }
+    game.world.shutdown();
+}
+
+#[test]
+fn horse_turns_match_vanilla_when_a_player_is_thrown() {
+    let (_dir, mut game) = fresh_game();
+    let pos = [8.5, 100., 8.5];
+    let _ears = join_probe(&mut game, pos);
+    game.rng = crate::rng::Rng::seeded(42);
+    let mut thrown = 0;
+    for _ in 0..64 {
+        clear_entities(&mut game);
+        let horse = spawn_mob(&mut game, "horse", pos, false, false, false, false);
+        game.entities
+            .mob_mut(horse)
+            .set_attribute("minecraft:movement_speed", 0.);
+        game.board_player(0, game.entities.mob(horse).id);
+        for _ in 0..30 {
+            game.tick_entities();
+            if game.players[0].controls.vehicle == 0 {
+                thrown += 1;
+                assert_eq!(horse_flags(&game, horse), 32);
+                break;
+            }
+        }
+    }
+    assert!(thrown > 0);
+    game.world.shutdown();
+}
+
 #[test]
 fn rider_physics_matches_vanilla_when_a_horse_rears() {
     let (_dir, mut game) = fresh_game();

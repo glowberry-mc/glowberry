@@ -76,7 +76,7 @@ pub(super) static WITHER: MobType = MobType {
                 || kind.has(tags::damage_type::WITHER_IMMUNE_TO)
                 || shot && mob.health <= mob.max_health() / 2.
         }),
-        on_hurt: Some(|mob| {
+        on_hurt: Some(|mob, _| {
             let heads = mob.data_mut::<Heads>().unwrap();
             // Each hit brings both idle shots three checks closer.
             for idle in &mut heads.idle {

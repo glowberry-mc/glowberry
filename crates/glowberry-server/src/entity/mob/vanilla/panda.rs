@@ -299,7 +299,7 @@ pub(super) static PANDA: MobType = MobType {
             _ => mob.ty.sounds.get(sound),
         }),
         struck: Some(crate::game::Game::feud_struck),
-        on_hurt: Some(stand),
+        on_hurt: Some(|mob, _| stand(mob)),
         goal: Some(crate::game::Game::panda_goal),
         after_move: Some(crate::game::Game::panda_moved),
         metadata: Some(|mob, values| {
