@@ -1481,7 +1481,16 @@ impl Path {
             && usize::from(self.cursor) + 1 == self.nodes.len()
             && mob.nav_state.pending_goal().is_some()
             && manhattan(node, self.target) > 1
-            && (point[0] - mob.pos[0]).hypot(point[2] - mob.pos[2]) > mob.speed() * speed;
+            && (point[0] - mob.pos[0]).hypot(point[2] - mob.pos[2]) > mob.speed() * speed
+            && terrain
+                .block(shift(
+                    node,
+                    (self.target.x - node.x).signum(),
+                    -1,
+                    (self.target.z - node.z).signum(),
+                ))
+                .data()
+                .is_air();
         let advanced = (reached && !approaching) || ahead || clear || starting || overran;
         if advanced {
             self.cursor += 1;

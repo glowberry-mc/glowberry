@@ -13,7 +13,7 @@ use crate::{
     entity::{
         intersects,
         mob::{
-            anger, approach_angle, block_at, heading,
+            TravelFluid, anger, approach_angle, block_at, heading,
             vanilla::bee::{self, Flight},
         },
     },
@@ -242,15 +242,15 @@ impl Game {
 
     pub(super) fn fly_bee(&mut self, slot: Slot, target: Option<Target>) -> bool {
         let mob = self.entities.mob_mut(slot);
-        // Bees have no appearance variant. Count consecutive wet ticks in
-        // that byte independently of their air supply and flower visits.
-        mob.variant =
-            if mob.travel_fluid(&self.world) == Some(crate::entity::mob::TravelFluid::Water) {
-                mob.variant.saturating_add(1)
-            } else {
-                0
-            };
-        if mob.variant > 20 && mob.health > 0. {
+        // A bee has no sound variant. Its spare byte counts consecutive
+        // wet ticks independently of air supply and is never inherited.
+        let wet_ticks = if mob.travel_fluid(&self.world) == Some(TravelFluid::Water) {
+            mob.voice.saturating_add(1)
+        } else {
+            0
+        };
+        mob.voice = wet_ticks;
+        if wet_ticks > 20 && mob.health > 0. {
             self.damage_mob(slot, 1., "minecraft:drown", None, 0, false);
         }
         let mob = self.entities.mob(slot);
