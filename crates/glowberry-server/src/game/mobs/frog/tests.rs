@@ -381,6 +381,9 @@ fn a_frog_paddles_more_gently_on_a_swim_than_in_pursuit() {
     let (_dir, mut game) = arena();
     fill_pool(&mut game);
     let slot = fresh(&mut game, [8.5, 77.2, 8.5]);
+    game.entities.mob_mut(slot).pitch = -40.;
+    game.tick_entities();
+    assert_eq!(game.entities.mob(slot).pitch, 0.);
     for _ in 0..100 {
         game.tick_entities();
         let mob = game.entities.mob(slot);

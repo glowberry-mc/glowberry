@@ -398,12 +398,16 @@ impl Game {
             return step;
         }
         if act(mob) != Act::Crouch {
-            let mut step = step?;
+            if step.is_none() && mob.pitch == 0. {
+                return None;
+            }
             if mob.travel_fluid(&self.world).is_none() {
+                let step = step?;
                 wander::face(mob, &step);
                 return Some(step);
             }
             mob.pitch = 0.;
+            let mut step = step?;
             if act(mob) == Act::Stroll
                 && let Some(at) = mob.path_target()
             {
