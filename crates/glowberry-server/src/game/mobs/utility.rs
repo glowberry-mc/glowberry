@@ -254,7 +254,7 @@ impl Game {
         let named = data.contains("CustomName");
         let yaw = self.rng.next_f32() * 360. - 180.;
         let slot = if data.is_empty() {
-            self.spawn_from_id(ty, at, yaw)
+            self.spawn_single(ty, at, yaw, crate::game::spawning::Origin::Egg)
         } else {
             data.remove("UUID");
             data.remove("Passengers");

@@ -17,8 +17,7 @@ pub(super) struct Group {
     spider_effect: Option<crate::effects::EffectId>,
     school: aquatic::Group,
     pub(super) solitary: bool,
-    /// Placed by a spawner, whose mobs never bring a mounted group.
-    pub(super) from_spawner: bool,
+    pub(super) origin: super::Origin,
 }
 
 fn pickup(mob: &mut Mob, rng: &mut CarverRandom, factor: f32) {
@@ -198,7 +197,7 @@ impl Group {
             }
             mob.roll_spawn_traits(rng);
         }
-        if !self.from_spawner
+        if self.origin == super::Origin::Natural
             && let Some(Jockey::Group(group)) = kind
             && group
                 .requires
@@ -287,8 +286,9 @@ impl Group {
             }
         };
         if matches!(kind, Some(Jockey::ZombieHorse | Jockey::Strider)) {
-            // A spawner's horse comes without its zombie.
-            let alone = self.from_spawner && matches!(kind, Some(Jockey::ZombieHorse));
+            // A zombie horse from an egg or spawner comes without its rider.
+            let alone =
+                self.origin != super::Origin::Natural && matches!(kind, Some(Jockey::ZombieHorse));
             return (!alone).then(|| jockeys::roll(kind, false, rng)).flatten();
         }
         if let Some(waits) = mob.ty.hooks.first_waits {
@@ -357,7 +357,7 @@ impl Group {
             _ if let Some(litter) = mob.ty.hooks.natural_litter => {
                 litter(mob, biome, &mut self.coat, rng);
                 // A spawner's mob is read from data, which says it picks up nothing.
-                if self.from_spawner {
+                if self.origin == super::Origin::Spawner {
                     mob.flags.set_pickup(false);
                 }
             }

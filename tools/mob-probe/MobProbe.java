@@ -1811,6 +1811,25 @@ public final class MobProbe {
                 dump.println();
             }
         }
+        // Count companions before either the new mob or its passengers can tick.
+        world.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+        p.setPos(8.5, 81, 6);
+        for (var egg : List.of(Items.ZOMBIE_HORSE_SPAWN_EGG, Items.HUSK_SPAWN_EGG,
+                Items.DROWNED_SPAWN_EGG, Items.SPIDER_SPAWN_EGG, Items.STRIDER_SPAWN_EGG)) {
+            int groups = 0;
+            int trials = 1024;
+            for (int i = 0; i < trials; i++) {
+                var held = new ItemStack(egg);
+                p.setItemInHand(hand, held);
+                p.gameMode.useItemOn(p, world, held, hand, hit);
+                var spawned = world.getEntities(p, area, e -> e instanceof Mob);
+                if (spawned.isEmpty()) throw new AssertionError(egg);
+                // A baby can find a chicken independently of a mounted group.
+                if (spawned.stream().filter(e -> e.getType() != EntityTypes.CHICKEN).count() > 1) groups++;
+                spawned.forEach(e -> e.discard());
+            }
+            dump.printf("group %s %d %d%n", BuiltInRegistries.ITEM.getKey(egg).getPath(), trials, groups);
+        }
         for (int x = 3; x <= 13; x++) for (int z = 3; z <= 13; z++)
             world.setBlockAndUpdate(new BlockPos(x, 80, z), Blocks.STONE.defaultBlockState());
         p.setPos(8.5, 81, 6);

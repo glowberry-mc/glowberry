@@ -15,8 +15,12 @@ to a powder snow bucket from a second player. Replay with
 
 `egg-use` records the remaining count from two eggs of every kind on
 Peaceful and Normal, in order on stone, water, a matching adult and in
-a dispenser. It also feeds two wild wolves and checks the pack after
-150 ticks. Replay with `GLOWBERRY_EGG_USE` pointing at `mobs.txt`.
+a dispenser. On Normal it also uses 1,024 eggs each for zombie horses,
+husks, drowned, spiders and striders on stone. It counts how often an egg
+brings another mob along before either gets a turn, leaving out chickens
+from the separate baby jockey roll. Finally it feeds two
+wild wolves and checks the pack after 150 ticks. Replay with
+`GLOWBERRY_EGG_USE` pointing at `mobs.txt`.
 
 `frostbite` measures melee and Freezing, ice ball flight and impact,
 weapon preference, drops, conversion in water and powder snow, and path
@@ -1905,6 +1909,11 @@ The mob plots check offspring, trading with matching and mismatched eggs,
 and naming a leashed cow, saddled pig, horse, tame wolf and villager. Named
 and unnamed zombies and tagged creepers face 650 despawn checks beyond the
 despawn radius.
+
+Run `tools/mob-probe/run.sh "$ref" egg-use` in a fresh directory and set
+`GLOWBERRY_EGG_USE` to its `mobs.txt` for `egg_use_matches_vanilla`.
+Ground clicks produce lone zombie horses. Husks and drowned skip their
+mounted groups, while spiders and striders can still take riders.
 
 The [spawner plot](../spawn-probe/README.md#spawn-eggs) records the block
 entity separately. Run `tools/azbot/run-e2e.sh utility <server> <bot>` for
