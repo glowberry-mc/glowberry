@@ -226,7 +226,7 @@ pub(super) fn store_data(
     data.insert("z", pos.z);
     let mut entity = BlockEntityData::from_nbt(data);
     writing::resolve_block(game, pos, &mut entity);
-    let after = edit::written(&game.world, pos, &entity);
+    let after = entity.save_nbt(pos, game.world.game_time());
     if edit::contents(&game.world, pos) == Some(after) {
         return false;
     }

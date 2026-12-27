@@ -9,7 +9,7 @@ use std::task::Poll;
 
 use glowberry_block_updates::scheduled::TickStorage;
 use glowberry_data::{BlockId, BlockState, FluidId, property::WATERLOGGED};
-use glowberry_nbt::{Compound, Tag};
+use glowberry_nbt::Compound;
 use glowberry_protocol::packets::block::BlockPos;
 
 use super::{
@@ -390,22 +390,12 @@ impl Pick {
 pub(super) fn contents(world: &World, pos: BlockPos) -> Option<Compound> {
     let kind = world.block(pos).block().data().block_entity_type()?;
     Some(match world.block_entity(pos) {
-        Some(entity) => written(world, pos, &entity.data),
+        Some(entity) => entity.data.save_nbt(pos, world.game_time()),
         None => {
             let blank = Box::new(Compound::new().with("id", kind.name()));
-            written(world, pos, &BlockEntityData::from_nbt(blank))
+            BlockEntityData::from_nbt(blank).save_nbt(pos, world.game_time())
         }
     })
-}
-
-/// What `entity` holds, as commands read it. A container with nothing in it
-/// still has its list, which saves leave out.
-pub(super) fn written(world: &World, pos: BlockPos, entity: &BlockEntityData) -> Compound {
-    let mut data = entity.save_nbt(pos, world.game_time());
-    if entity.lists_items() && !data.contains("Items") && !data.contains("LootTable") {
-        data.insert("Items", Tag::list(Vec::new()));
-    }
-    data
 }
 
 /// Edits blocks and delivers what that set off. Items a block at `emptied`

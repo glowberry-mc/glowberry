@@ -591,11 +591,6 @@ impl BlockEntityData {
         }
     }
 
-    /// Whether vanilla writes `Items` even when there are none.
-    pub fn lists_items(&self) -> bool {
-        matches!(self, Self::Storage(storage) if storage.kind != StorageKind::ShulkerBox)
-    }
-
     /// Only the fields sent in chunk and block entity update packets.
     pub fn power_update(&self) -> Option<(&'static str, Tag)> {
         let (id, tag) = match self {
@@ -966,9 +961,6 @@ impl BlockEntityData {
                 } = &*storage.items
                 {
                     nbt.insert("components", Compound::new());
-                    if !nbt.contains("Items") {
-                        nbt.insert("Items", Tag::list(Vec::new()));
-                    }
                     nbt.insert("triggered", i32::from(*triggered));
                     nbt.insert("crafting_ticks_remaining", *remaining);
                     nbt.insert(
@@ -981,9 +973,6 @@ impl BlockEntityData {
                     );
                 }
                 if let StorageItems::Stand { progress, .. } = &*storage.items {
-                    if !nbt.contains("Items") {
-                        nbt.insert("Items", Tag::list(Vec::new()));
-                    }
                     progress.save(&mut nbt);
                 }
                 if storage.kind == StorageKind::Hopper {
@@ -993,6 +982,12 @@ impl BlockEntityData {
                     for (key, value) in kept.iter() {
                         nbt.insert(key, value.clone());
                     }
+                }
+                if storage.kind != StorageKind::ShulkerBox
+                    && !nbt.contains("Items")
+                    && !nbt.contains("LootTable")
+                {
+                    nbt.insert("Items", Tag::list(Vec::new()));
                 }
                 nbt
             }
@@ -1008,9 +1003,9 @@ impl BlockEntityData {
             Self::Catalyst(catalyst) => catalyst.save(base(catalysts::ID)),
             Self::Spring(spring) => spring.save(base(springs::ID), time),
             Self::Gateway(gateway) => gateway.save(base(gateways::ID)),
-            Self::Comparator(output) => {
-                base(COMPARATOR_ID).with("OutputSignal", i32::from(*output))
-            }
+            Self::Comparator(output) => base(COMPARATOR_ID)
+                .with("components", Compound::new())
+                .with("OutputSignal", i32::from(*output)),
             Self::Moving(moving) => {
                 let mut nbt = base(MOVING_ID);
                 moving.write_nbt(&mut nbt);
@@ -1219,6 +1214,26 @@ mod tests {
     use glowberry_data::ItemId;
 
     use super::*;
+
+    #[test]
+    fn structure_chests_list_empty_slots_only_after_the_loot_roll() {
+        let at = BlockPos::new(-3385, 107, -2508);
+        let mut chest = BlockEntityData::from_nbt(Box::new(
+            Compound::new()
+                .with("id", "minecraft:chest")
+                .with("components", Compound::new())
+                .with("LootTable", "minecraft:chests/woodland_mansion"),
+        ));
+        assert!(!chest.save_nbt(at, 0).contains("Items"));
+        chest
+            .as_storage_mut()
+            .unwrap()
+            .store_rolled_loot(Default::default());
+        let saved = chest.save_nbt(at, 0);
+        assert_eq!(saved.list("Items"), Some([].as_slice()));
+        let loaded = BlockEntityData::from_nbt(Box::new(saved.clone()));
+        assert_eq!(loaded.save_nbt(at, 1), saved);
+    }
 
     #[test]
     fn moving_pistons_read_both_direction_widths_and_write_a_byte() {
