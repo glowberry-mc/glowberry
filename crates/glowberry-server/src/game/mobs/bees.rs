@@ -13,7 +13,7 @@ use crate::{
     entity::{
         intersects,
         mob::{
-            TravelFluid, anger, approach_angle, block_at, heading,
+            FlightGoal, TravelFluid, anger, approach_angle, block_at, heading,
             vanilla::bee::{self, Flight},
         },
     },
@@ -58,6 +58,10 @@ enum Aim {
 /// Face the target before accelerating. Turning changes the direction of
 /// thrust, leaving the worker's momentum to carry it past a narrow gap.
 fn approach(mob: &mut Mob, to: [f64; 3], aim: Aim) {
+    if mob.ty.hooks.flight == Some(FlightGoal::Pollinate) && !mob.flags.no_gravity() {
+        mob.flags.set_no_gravity();
+        mob.sync.dirty = true;
+    }
     let [x, y, z] = mob.pos;
     let [dx, dy, dz] = [to[0] - x, to[1] - y, to[2] - z];
     let horizontal = dx.hypot(dz);
@@ -108,6 +112,13 @@ fn attack_check(mob: &Mob) -> bool {
 }
 
 impl Game {
+    pub(crate) fn bee_hurt_by(&mut self, slot: Slot, index: usize) {
+        // A hit before the first turn hurts, but never starts retaliation.
+        if self.entities.mob(slot).ticks != 0 {
+            self.queue_neutral_anger(slot, index);
+        }
+    }
+
     pub(crate) fn alert_bees(&mut self, slot: Slot, index: usize) {
         let pos = self.entities.mob(slot).pos;
         for mate in self.nearby_bees(Some(slot), pos, 16.0) {

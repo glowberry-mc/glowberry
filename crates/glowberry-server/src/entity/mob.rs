@@ -3009,7 +3009,10 @@ impl Mob {
         let glides = fluid.is_none() && self.ty.hooks.glides.is_some_and(|glides| glides(self));
         let falling = self.vel[1] <= 0.;
         // How far gravity pulls a body down in a tick, before any fluid's share.
-        let weight = if self.flags.no_gravity() || airborne {
+        // A pollinator has flight drag from birth, but gravity until
+        // its first steering input. Hive exits can already have NoGravity.
+        let floats = airborne && self.ty.hooks.flight != Some(FlightGoal::Pollinate);
+        let weight = if self.flags.no_gravity() || floats {
             0.
         } else if has_slow_falling && falling {
             gravity.min(0.01)
@@ -3060,6 +3063,9 @@ impl Mob {
             }
             self.vel[1] *= if wet {
                 f64::from(0.8_f32)
+            } else if airborne && weight != 0. {
+                // Before take-off, touching the floor only slows horizontal motion.
+                f64::from(0.91_f32)
             } else if airborne {
                 friction
             } else {

@@ -28,6 +28,8 @@ fn plot() -> (TestWorld, Game) {
     let mut game = open_game(&dir.0);
     load(&mut game, ORIGIN);
     game.world.finish_inventory_ticks();
+    game.world
+        .set_game_rule(find_rule("spawn_mobs").unwrap(), RuleValue::Bool(false));
     game.world.set_day_time(6000);
     game.rng = Rng::seeded(42);
     game.world.rng = Rng::seeded(43);
@@ -1691,4 +1693,138 @@ fn matches_vanilla_sting_delays() {
         // a 10 tick replan cycle reads 3.47.
         compare_samples(&name, group.vanilla, group.observed, 3.4);
     }
+}
+
+fn hit_worker(game: &mut Game, awake: bool, seed: u64) -> (f32, i32, i32) {
+    game.discard_entities_for_trace();
+    let player = &mut game.players[0];
+    player.vitals.health = 20.;
+    player.vitals.invulnerable_ticks = 0;
+    player.last_attack = None;
+    player.awaiting_teleport = None;
+    game.rng = Rng::seeded(seed);
+    let slot = game
+        .summon(bee::NAME, [10.5, 80., 8.5], Compound::new())
+        .unwrap();
+    if awake {
+        tick(game);
+    }
+    let id = game.entities.mob(slot).id;
+    game.players[0].tracking.insert(id);
+    game.attack(0, id);
+    let hp = game.entities.mob(slot).health;
+    let mut target = -1;
+    for t in 1..=250 {
+        tick(game);
+        let mob = game.entities.mob(slot);
+        if target < 0 && mob.goal_target == game.players[0].entity_id {
+            target = t;
+        }
+        if bee::has(mob, bee::STUNG) {
+            return (hp, target, t);
+        }
+    }
+    (hp, target, -1)
+}
+
+#[test]
+fn a_new_bee_falls_and_takes_damage_before_it_can_retaliate() {
+    let (_dir, mut game, _packets, slot) = sting_plot();
+    tick(&mut game);
+    assert!((game.entities.mob(slot).vel[1] + 0.072800002098).abs() < 1e-10);
+    tick(&mut game);
+    assert!(game.entities.mob(slot).pos[1] < 81.5);
+    assert_eq!(hit_worker(&mut game, false, 0), (9., -1, -1));
+    let (hp, target, sting) = hit_worker(&mut game, true, 0);
+    assert_eq!(hp, 9.);
+    assert!((1..=2).contains(&target) && sting > target);
+    game.world.shutdown();
+}
+
+#[test]
+fn first_bees_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_FIRST_BEES") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game, _packets, _) = sting_plot();
+    let mut fall = [None; 12];
+    let mut fresh = 0;
+    let (mut observed, mut recorded) = (Vec::new(), Vec::new());
+    let mut idle = 0;
+    for line in trace.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        match fields[..] {
+            ["idle", _, _, "true", ..] => idle += 1,
+            ["fall", _, t, y, vy] => {
+                let index = t.parse::<usize>().unwrap() - 1;
+                let sample = [y, vy].map(|v| v.parse::<f64>().unwrap());
+                if let Some(last) = fall[index].replace(sample) {
+                    assert_eq!(last, sample);
+                }
+            }
+            [plot @ ("fresh" | "awake"), seed, hp, target, sting] => {
+                let awake = plot == "awake";
+                let (health, t, s) = hit_worker(&mut game, awake, seed.parse().unwrap());
+                assert_eq!(health, hp.parse::<f32>().unwrap(), "{line}");
+                if awake {
+                    assert!((1..=2).contains(&t) && s > t, "{line}: {t} {s}");
+                    observed.push([f64::from(t), f64::from(s)]);
+                    recorded.push([target, sting].map(|n| n.parse().unwrap()));
+                } else {
+                    assert_eq!((target, sting), ("-1", "-1"));
+                    assert_eq!((t, s), (-1, -1), "{line}");
+                    fresh += 1;
+                }
+            }
+            _ => panic!("{line}"),
+        }
+    }
+    assert_eq!((fresh, recorded.len()), (64, 64));
+    let mut wrong = Vec::new();
+    super::super::replay::compare(
+        "awake",
+        ["target", "sting"],
+        [observed, recorded],
+        &mut wrong,
+    );
+    assert!(wrong.is_empty(), "{wrong:?}");
+    assert!(idle > 0);
+    let mut longest = 0;
+    let mut coasted = false;
+    for seed in 0..64 {
+        game.discard_entities_for_trace();
+        game.rng = Rng::seeded(seed);
+        let slot = game
+            .summon(bee::NAME, [10.5, 83., 8.5], Compound::new())
+            .unwrap();
+        let mut flew = false;
+        for t in 0..200 {
+            tick(&mut game);
+            let mob = game.entities.mob(slot);
+            if mob.has_path() {
+                flew = true;
+            } else if flew {
+                assert!(mob.flags.no_gravity());
+                coasted = true;
+                break;
+            } else if let Some(sample) = fall.get(t) {
+                let [y, vy] = sample.unwrap();
+                assert!(
+                    (mob.pos[1] - y).abs() < 1e-10 && (mob.vel[1] - vy).abs() < 1e-10,
+                    "tick {}: {:?} {:?}",
+                    t + 1,
+                    mob.pos,
+                    mob.vel
+                );
+                longest = longest.max(t + 1);
+            }
+        }
+        if longest == 12 && coasted {
+            break;
+        }
+    }
+    assert_eq!(longest, 12);
+    assert!(coasted);
+    game.world.shutdown();
 }

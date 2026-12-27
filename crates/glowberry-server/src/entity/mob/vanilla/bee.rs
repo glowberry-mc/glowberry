@@ -67,6 +67,7 @@ pub(super) static BEE: MobType = MobType {
                 set(mob, ROLLING, false);
                 set_attack(mob, 0);
             }),
+            on_hit: Some(crate::game::Game::bee_hurt_by),
             on_activate: Some(crate::game::Game::bee_anger_activated),
             alert_pack: Some(crate::game::Game::alert_bees),
             sync_metadata: true,
