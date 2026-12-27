@@ -682,6 +682,9 @@ impl Game {
             player.air = (player.air + 4).min(300);
         }
         if player.air != old_air {
+            if let Some(stream) = &mut player.stream {
+                stream.metadata_changed();
+            }
             player.statistics.scores_changed = true;
             player.send(&play::SetEntityData {
                 entity_id: player.entity_id,

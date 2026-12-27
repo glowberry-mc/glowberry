@@ -323,6 +323,7 @@ add test-blocks 'python3 tools/admin-probe/test_blocks.py $D' 'GLOWBERRY_TEST_BL
 add structure-blocks "$(modes 'python3 tools/admin-probe/structure_blocks.py' 'actions limits loose detect detect-names power saving creatures names loading odd-0 odd-1 files jigsaws restart players-0 players-1 players-2 players-3 players-4 generate-0 generate-1 generate-2')" \
     'GLOWBERRY_STRUCTURE_BLOCK_TRACE=$D' 'drive tools/admin-probe/structure_blocks.py'
 add peers 'python3 tools/admin-probe/peers.py $D' 'GLOWBERRY_PEER_TRACE=$D' 'drive tools/admin-probe/peers.py'
+add player-motion 'python3 tools/admin-probe/player_motion.py $D' 'GLOWBERRY_PLAYER_MOTION_TRACE=$D/motion.json' player_motion_matches_vanilla
 add joins 'python3 tools/admin-probe/joins.py $D' 'GLOWBERRY_JOIN_TRACE=$D' 'drive tools/admin-probe/joins.py'
 add tick-end 'python3 tools/admin-probe/tick_end.py $D' 'GLOWBERRY_TICK_END_TRACE=$D' 'drive tools/admin-probe/tick_end.py'
 add input-order 'python3 tools/admin-probe/input_order.py $D' 'GLOWBERRY_INPUT_ORDER_TRACE=$D' 'drive tools/admin-probe/input_order.py'

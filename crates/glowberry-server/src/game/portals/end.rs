@@ -32,7 +32,7 @@ impl Game {
                 player.seen_credits = true;
                 player.credits_pending = true;
                 player.moved = false;
-                player.idle_report = false;
+                player.stream = None;
                 if let Some(data) = &mut player.data {
                     data.set_seen_credits();
                 }

@@ -189,12 +189,6 @@ impl Terrain for Nearby<'_> {
     }
 }
 
-pub(super) struct IdleSync {
-    position: [u64; 3],
-    rotation: [u8; 2],
-    tick: u64,
-}
-
 #[derive(Default)]
 pub(super) struct Motion {
     velocity: [f32; 3],
@@ -345,46 +339,13 @@ impl Player {
     }
 
     pub(super) fn turn(&mut self, yaw: f32, pitch: f32) {
-        self.turn_from
-            .get_or_insert_with(|| [self.yaw, self.pitch].map(play::pack_angle));
         self.yaw = yaw;
         self.pitch = pitch.clamp(-90., 90.);
     }
 
-    /// Only coalesce consecutive grounded heartbeats. Compare at broadcast time
-    /// since interactions can change the view without a rotation packet.
-    pub(super) fn needs_position_sync(&mut self, tick: u64) -> bool {
-        let idle = std::mem::take(&mut self.idle_report);
-        if std::mem::take(&mut self.moved) {
-            self.last_idle = None;
-            return true;
-        }
-        if !idle {
-            return false;
-        }
-        if !self.on_ground || self.controls.vehicle != 0 || self.awaiting_teleport.is_some() {
-            self.last_idle = None;
-            return true;
-        }
-        let position = self.position.map(f64::to_bits);
-        let rotation = [self.yaw, self.pitch].map(play::pack_angle);
-        // Refresh the absolute position on the first report after 400 ticks.
-        if self.last_idle.as_ref().is_some_and(|last| {
-            tick - last.tick < 400 && last.position == position && last.rotation == rotation
-        }) {
-            return false;
-        }
-        self.last_idle = Some(IdleSync {
-            position,
-            rotation,
-            tick,
-        });
-        true
-    }
-
     pub(super) fn set_motion(&mut self, velocity: [f64; 3]) {
-        self.last_idle = None;
         self.motion.velocity = velocity.map(|v| v as f32);
+        self.peer_impulse(false);
         self.send(&play::SetEntityMotion {
             entity_id: self.entity_id,
             velocity,
@@ -399,8 +360,8 @@ impl Player {
     }
 
     pub(super) fn add_motion(&mut self, impulse: [f64; 3]) {
-        self.last_idle = None;
         self.nudge(impulse);
+        self.peer_impulse(false);
         self.send(&play::AddEntityMotion {
             entity_id: self.entity_id,
             impulse,
@@ -683,18 +644,7 @@ impl Game {
             player.turn(yaw, pitch);
         }
         player.on_ground = movement.on_ground;
-        if movement.position == Some(from)
-            && movement.rotation.is_none()
-            && was_on_ground
-            && player.on_ground
-        {
-            player.idle_report = true;
-        } else if movement.position.is_some()
-            || movement.rotation.is_none()
-            || was_on_ground != player.on_ground
-        {
-            player.moved = true;
-        }
+        player.moved |= position != from;
         if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
             let dy = position[1] - from[1];
             if was_on_ground && !player.on_ground && dy > 0. {
@@ -702,6 +652,7 @@ impl Game {
                 let boost = f64::from(player.effects.level("minecraft:jump_boost"));
                 let jump = dy.min(0.42 + 0.1 * boost);
                 player.motion.velocity[1] = player.motion.velocity[1].max(jump as f32);
+                player.peer_impulse(true);
             }
             self.moved(index, from, was_on_ground);
         }
@@ -734,6 +685,10 @@ impl Game {
 
     pub(super) fn tick_movement(&mut self, index: usize) {
         let p = &mut self.players[index];
+        // Prediction can land a tick before the client reports touching down.
+        if let Some(stream) = &mut p.stream {
+            stream.reported_ground = Some(p.on_ground);
+        }
         p.motion.packets = 0;
         let before = (p.pose(), p.shared_flags());
         let terrain = Nearby::new(&self.world, p);
