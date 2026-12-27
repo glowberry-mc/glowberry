@@ -59,6 +59,7 @@ pub(super) const ZOMBIE: MobType = MobType {
     hooks: MobHooks {
         raids_eggs: true,
         breaks_doors: true,
+        melee_check_interval: 20,
         generated: Some(|mob, _, difficulty, rng| {
             use std::sync::{Arc, OnceLock};
             static SWORD: OnceLock<Arc<Compound>> = OnceLock::new();

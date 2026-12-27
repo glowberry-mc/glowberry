@@ -36,7 +36,7 @@ impl Game {
     /// mob after the door is removed.
     pub(super) fn door_break_target(&self, mob: &Mob) -> Option<Target> {
         let entry = self.entities.door_breaks.get(&mob.id)?;
-        if !is_closed_breakable_door(self.world.block(entry.pos)) {
+        if entry.ticks >= BREAK_TICKS || !is_closed_breakable_door(self.world.block(entry.pos)) {
             return None;
         }
         let centre = door_centre(entry.pos);
@@ -72,7 +72,8 @@ impl Game {
         let hard = self.world.difficulty() == Difficulty::Hard;
         let mut entry = if let Some(&active) = self.entities.door_breaks.get(&id) {
             if update
-                && (!hard
+                && (active.ticks > BREAK_TICKS
+                    || !hard
                     || self.world.block(active.pos).get(property::OPEN) == Some(true)
                     || distance_squared(pos, door_centre(active.pos)) > MAX_DISTANCE_SQ)
             {
@@ -102,6 +103,13 @@ impl Game {
             }
         };
 
+        // The first goal update after the break still sees exactly 240
+        // ticks. The following update clears the cracks.
+        entry.ticks += 1;
+        if entry.ticks > BREAK_TICKS {
+            self.entities.door_breaks.insert(id, entry);
+            return;
+        }
         if self.rng.below(20) == 0 {
             let mut level = blocks!(self);
             level.level_event(None, KNOCK_EVENT, entry.pos, 0);
@@ -109,15 +117,14 @@ impl Game {
             self.apply_effects(effects);
         }
 
-        entry.ticks = entry.ticks.saturating_add(1);
         let progress = (i32::from(entry.ticks) * 10 / i32::from(BREAK_TICKS)) as i8;
         if progress != entry.last_progress {
             entry.last_progress = progress;
             self.send_mob_cracks(id, entry.pos, progress);
         }
 
-        if entry.ticks >= BREAK_TICKS {
-            self.entities.door_breaks.remove(&id);
+        self.entities.door_breaks.insert(id, entry);
+        if entry.ticks == BREAK_TICKS {
             let mut level = blocks!(self);
             level.set_block(entry.pos, block::AIR, flags::DEFAULT);
             let after = level.block(entry.pos);
@@ -125,8 +132,6 @@ impl Game {
             level.level_event(None, DESTROY_PARTICLES_EVENT, entry.pos, i32::from(after.0));
             let effects = level.effects;
             self.apply_effects(effects);
-        } else {
-            self.entities.door_breaks.insert(id, entry);
         }
     }
 
@@ -186,6 +191,8 @@ mod tests {
         let dir =
             TestWorld(std::env::temp_dir().join(format!("glowberry-doors-{}", Uuid::new_v4())));
         let mut game = open_game(&dir.0);
+        game.world
+            .set_game_rule(find_rule("spawn_mobs").unwrap(), RuleValue::Bool(false));
         game.world.set_difficulty(Difficulty::Hard);
         game.world.set_day_time(18_000);
         game.world.step_time_and_weather();
@@ -339,6 +346,17 @@ mod tests {
             stages[0].0
         );
         assert_eq!(broke - stages[0].0, 239);
+        let clear = encode(&BlockDestruction {
+            breaker_id: zombie_id,
+            pos: upper,
+            progress: u8::MAX,
+        });
+        for after in 1..=3 {
+            game.world.tick();
+            game.tick_entities();
+            let cleared = std::iter::from_fn(|| packets.try_recv().ok()).any(|p| p == clear);
+            assert_eq!(cleared, after == 3);
+        }
         assert!(knocks > 0, "expected periodic knock level events (1019)");
         break_events.sort_by_key(|(idx, _)| *idx);
         let ordered: Vec<_> = break_events.into_iter().map(|(_, name)| name).collect();
@@ -431,6 +449,7 @@ mod tests {
                     let lower = BlockPos::new(10, 80, 8);
                     let mut first_crack = None;
                     let mut last_crack = -99i32;
+                    let mut cleared_at = -1;
                     let mut cracked_after_remove = false;
                     let mut broke_at = None;
                     for tick in 1..=320 {
@@ -503,12 +522,17 @@ mod tests {
                                         cracked_after_remove = true;
                                     }
                                     last_crack = signed;
+                                    if signed == -1 {
+                                        cleared_at = tick;
+                                    }
                                 }
                             }
                         }
                         if game.world.block(lower).data().is_air() && name != "remove_mid" {
-                            broke_at = Some(tick);
-                            break;
+                            broke_at.get_or_insert(tick);
+                            if cleared_at == tick {
+                                break;
+                            }
                         }
                     }
                     let want_first: i32 = kv("firstCrack").parse().unwrap();
@@ -525,6 +549,11 @@ mod tests {
                     );
                     if want_break >= 0 {
                         assert_eq!(got_break - got_first, 239, "{line}");
+                        assert_eq!(
+                            cleared_at,
+                            kv("clearTick").parse::<i32>().unwrap(),
+                            "{line}"
+                        );
                     }
                     if matches!(name, "open_mid" | "remove_mid" | "lower_diff_mid") {
                         assert_eq!(last_crack, -1, "{line}");

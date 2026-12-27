@@ -201,6 +201,63 @@ public final class MobProbe {
         }
     }
 
+    static void chase(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        world.getGameRules().set(GameRules.ADVANCE_TIME, false, server);
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "time set midnight");
+        forceArea(world, 1);
+        pushFloor(world, false);
+        var player = anchor(world, 0, 12.5, 100, 8.5, true);
+        for (int t = 0; t < 30; t++) world.tick(() -> true);
+        for (String plot : List.of("wolf", "iron_golem", "zombie", "recovery", "shove", "player")) {
+            boolean search = plot.equals("player");
+            player.setGameMode(search ? GameType.SURVIVAL : GameType.SPECTATOR);
+            for (int seed = 0; seed < (search ? 512 : 64); seed++) {
+                clearArenaEntities(world, player);
+                // Alternate the goal update phase even for plots with two mobs.
+                if (!search) EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND);
+                var kind = switch (plot) {
+                    case "wolf" -> EntityTypes.WOLF;
+                    case "iron_golem" -> EntityTypes.IRON_GOLEM;
+                    default -> EntityTypes.ZOMBIE;
+                };
+                var prey = search ? null : pushSpawn(world, plot.equals("iron_golem") ? EntityTypes.ZOMBIE :
+                    EntityTypes.VILLAGER, 12.5, 100, 8.5, !plot.equals("shove"), true, false, false, seed, 7001);
+                var mob = pushSpawn(world, kind, 4.5, 100, 8.5, false, false, false, false, seed, 7002);
+                mob.setOnGround(false);
+                if (!search) {
+                    prey.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100);
+                    prey.setHealth(100);
+                    mob.setTarget(prey);
+                }
+                int found = -1, moved = -1, first = -1, second = -1;
+                for (int t = 1; t <= 160; t++) {
+                    float hp = search ? 0 : prey.getHealth();
+                    world.tick(() -> true);
+                    if (found < 0 && mob.getTarget() != null) found = t;
+                    if (moved < 0 && mob.getX() > 4.5001) moved = t;
+                    if (search && moved > 0 && found > 0) break;
+                    if (!search && prey.getHealth() < hp) {
+                        if (first > 0) {
+                            second = t;
+                            break;
+                        }
+                        first = t;
+                        if (plot.equals("recovery")) mob.knockback(0.6, 1, 0, world.damageSources().mobAttack(prey), 1);
+                    }
+                    if (seed < 2 && !search) dump.printf("step %s %d %d %.5f %.5f %.5f %.5f %b %b %.5f %.5f%n",
+                        plot, seed, t, mob.getX(), mob.getY(), mob.getZ(), mob.getDeltaMovement().x,
+                        mob.getNavigation().isDone(), mob.getTarget() != null, prey.getX(), prey.getY());
+                }
+                dump.printf("chase %s %d %d %d %d %d %d %.9f%n", plot, seed, mob.getId() & 1, found,
+                    moved, first, second, search ? player.getX() : prey.getX());
+                mob.discard();
+                if (!search) prey.discard();
+            }
+        }
+    }
+
     static void noAiPush(ServerLevel world) throws Exception {
         world.getGameRules().set(GameRules.SPAWN_MOBS, false, world.getServer());
         forceArea(world, 1);
@@ -2080,7 +2137,7 @@ public final class MobProbe {
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
             boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
-                "shulkers", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
+                "chase", "shulkers", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
             boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider", "falls", "falls-pack").contains(args[0]);
@@ -2103,6 +2160,7 @@ public final class MobProbe {
                     case "shulkers" -> ShellProbe.run(server.overworld());
                     case "script" -> StandProbe.run(server.overworld(), List.of(args).subList(1, args.length));
                     case "push" -> push(server.overworld());
+                    case "chase" -> chase(server.overworld());
                     case "noai-push" -> noAiPush(server.overworld());
                     case "paintings" -> paintings(server.overworld());
                     case "portal-blocks" -> portalBlocks(server.overworld());
@@ -12241,7 +12299,7 @@ public final class MobProbe {
             zombie.getRandom().setSeed(42);
             if (villager != null) zombie.setTarget(villager);
             witness.events.clear();
-            int firstCrack = -1, breakTick = -1, lastCrackProgress = -99;
+            int firstCrack = -1, breakTick = -1, lastCrackProgress = -99, clearTick = -1;
             String midEvents = "-";
             for (int tick = 1; tick <= 320; tick++) {
                 if (s.midAction.equals("moveto") && tick % 10 == 1) {
@@ -12267,18 +12325,19 @@ public final class MobProbe {
                         int prog = Integer.parseInt(ev.substring(ev.lastIndexOf(':') + 1));
                         if (firstCrack < 0 && prog >= 0) firstCrack = tick;
                         lastCrackProgress = prog;
+                        if (prog == -1) clearTick = tick;
                     }
                 }
                 if (s.midTick > 0 && tick >= s.midTick && tick <= s.midTick + 5 && !evs.isEmpty()) {
                     midEvents = (midEvents.equals("-") ? "" : midEvents + ";") + "t" + tick + "=" + String.join("/", evs);
                 }
                 if (world.getBlockState(new BlockPos(10, 80, 8)).isAir() && !s.midAction.equals("remove")) {
-                    breakTick = tick;
-                    break;
+                    if (breakTick < 0) breakTick = tick;
+                    if (clearTick >= breakTick) break;
                 }
             }
-            dump.printf("scenario %s id=%d firstCrack=%d breakTick=%d lastCrack=%d finalDoor=%s mid=%s%n",
-                s.name, zombie.getId(), firstCrack, breakTick, lastCrackProgress,
+            dump.printf("scenario %s id=%d firstCrack=%d breakTick=%d lastCrack=%d clearTick=%d finalDoor=%s mid=%s%n",
+                s.name, zombie.getId(), firstCrack, breakTick, lastCrackProgress, clearTick,
                 BuiltInRegistries.BLOCK.getKey(world.getBlockState(new BlockPos(10, 80, 8)).getBlock()).getPath(), midEvents);
         }
 

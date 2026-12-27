@@ -4,6 +4,8 @@ pub(crate) mod allay;
 mod aquatic;
 mod bat;
 mod breeding;
+#[cfg(test)]
+mod chase;
 mod companions;
 mod company;
 pub(crate) mod nether;

@@ -945,6 +945,8 @@ pub struct MobHooks {
     pub(crate) dispensed: Option<DispensedHook>,
     /// Whether this mob type supports `CanBreakDoors` and breaking doors on Hard.
     pub breaks_doors: bool,
+    /// Wait between attempts to start melee, including attempts without prey.
+    pub melee_check_interval: u8,
     /// When its paths go through closed wooden doors, which it opens.
     pub opens_doors: Option<fn(&Mob) -> bool>,
     /// Immune to everything in the `is_fire` damage tag, and never alight.
@@ -1292,6 +1294,7 @@ impl MobHooks {
         grown: None,
         holds_breath: None,
         breaks_doors: false,
+        melee_check_interval: 0,
         opens_doors: None,
         fire_immune: false,
         water_drag: 0.8,
