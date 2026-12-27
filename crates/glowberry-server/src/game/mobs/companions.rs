@@ -341,6 +341,16 @@ impl Game {
         let [width, height, _] = mob.dimensions();
         self.entities.mob_mut(slot).state[2] = u8::from(follow);
         if !follow {
+            let mob = self.entities.mob(slot);
+            if kind == Wolf
+                && mob.age >= 0
+                && !mob.panicking()
+                && let Some(prey) = self.nearby_companion(pos, mob.follow_range(), |prey| {
+                    skeleton_prey(prey) && hostile::sees(mob, hostile::mob_eyes(prey), &self.world)
+                })
+            {
+                return Some(self.companion_attack(slot, Living::Mob(prey), 4.));
+            }
             return target;
         }
         if d >= 144. {

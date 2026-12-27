@@ -11400,16 +11400,20 @@ public final class MobProbe {
         player.setGameMode(GameType.CREATIVE);
         player.teleportTo(30.5, 80, 25.5);
         for (String prey : List.of("skeleton", "stray", "bogged", "wither_skeleton", "parched")) {
-            clearMobs(world);
-            cmd(world, "summon wolf 4.5 80 4.5 {Tags:[\"a\"]}");
-            cmd(world, "summon " + prey + " 9.5 80 4.5 {Tags:[\"b\"],PersistenceRequired:1b,NoAI:1b}");
-            Mob a = only(world, EntityTypes.WOLF, "a");
-            String target = "none";
-            for (int i = 0; i < 600 && target.equals("none"); i++) {
-                world.tick(() -> true);
-                if (a.getTarget() != null) target = BuiltInRegistries.ENTITY_TYPE.getKey(a.getTarget().getType()).toString();
+            for (boolean owned : List.of(false, true)) {
+                clearMobs(world);
+                player.teleportTo(4.5, 80, 9.5);
+                String owner = owned ? ownerNbt(player) + "," : "";
+                cmd(world, "summon wolf 4.5 80 4.5 {" + owner + "Tags:[\"a\"]}");
+                cmd(world, "summon " + prey + " 9.5 80 4.5 {Tags:[\"b\"],PersistenceRequired:1b,NoAI:1b}");
+                Mob a = only(world, EntityTypes.WOLF, "a");
+                String target = "none";
+                for (int i = 0; i < 600 && target.equals("none"); i++) {
+                    world.tick(() -> true);
+                    if (a.getTarget() != null) target = BuiltInRegistries.ENTITY_TYPE.getKey(a.getTarget().getType()).toString();
+                }
+                dump.printf("hunt wolf owned %b prey %s target %s%n", owned, prey, target);
             }
-            dump.printf("family hunt %s target %s%n", prey, target);
             clearMobs(world);
             cmd(world, "summon wolf 4.5 80 4.5 {NoAI:1b,Tags:[\"a\"]}");
             cmd(world, "summon " + prey + " 7.5 80 4.5 {Tags:[\"b\"],PersistenceRequired:1b}");
@@ -11656,9 +11660,11 @@ public final class MobProbe {
         String[][] hunts = {{"wolf", "", "sheep"}, {"wolf", "", "skeleton"}, {"wolf", own, "skeleton"}, {"wolf", own, "sheep"}, {"ocelot", "", "chicken"}, {"cat", "", "chicken"}};
         for (var h : hunts) {
             clearMobs(world);
-            player.teleportTo(30.5, 80, 25.5);
+            // A distant owner can take the wolf out of the plot before it looks for prey.
+            if (h[1].isEmpty()) player.teleportTo(30.5, 80, 25.5);
+            else player.teleportTo(4.5, 80, 9.5);
             cmd(world, "summon " + h[0] + " 4.5 80 4.5 {" + h[1] + (h[1].isEmpty() ? "" : ",") + "Tags:[\"a\"]}");
-            cmd(world, "summon " + h[2] + " 9.5 80 4.5 {Tags:[\"b\"],PersistenceRequired:1b}");
+            cmd(world, "summon " + h[2] + " 9.5 80 4.5 {Tags:[\"b\"],PersistenceRequired:1b,NoAI:1b}");
             var type = (net.minecraft.world.entity.EntityType<Mob>) BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(h[0]));
             Mob a = only(world, type, "a");
             String target = "none";
