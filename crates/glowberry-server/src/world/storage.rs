@@ -304,9 +304,22 @@ pub(super) fn ruin_height(extra: &Compound, root: ChunkPos, index: usize) -> Opt
         .filter(|y| (-64..320).contains(y))
 }
 
+// The cluster offsets start at the rotated large ruin's lowest corner.
+// Even on the far side of that template, keep lookups local to the start.
+fn unsettled_ruin(root: ChunkPos, piece: &Compound) -> Option<ChunkPos> {
+    let y = glowberry_structures::pieces::LAYOUT_Y;
+    if piece.str("id") != Some("minecraft:orp") || piece.int("TPY") != Some(y) {
+        return None;
+    }
+    let at = spawner_chunk([piece.int("TPX")?, y, piece.int("TPZ")?]);
+    let distance = at.x.abs_diff(root.x).max(at.z.abs_diff(root.z));
+    (1..=3).contains(&distance).then_some(at)
+}
+
 pub(super) fn finish_ruins(
+    root: ChunkPos,
     extra: &mut Compound,
-    mut height: impl FnMut(ChunkPos, ChunkPos, usize) -> Option<i32>,
+    mut height: impl FnMut(ChunkPos, usize) -> Option<i32>,
 ) -> bool {
     let Some(starts) = extra
         .compound_mut("structures")
@@ -319,10 +332,9 @@ pub(super) fn finish_ruins(
         let Some(record) = starts.compound_mut(id) else {
             continue;
         };
-        let (Some(x), Some(z)) = (record.int("ChunkX"), record.int("ChunkZ")) else {
+        if record.int("ChunkX") != Some(root.x) || record.int("ChunkZ") != Some(root.z) {
             continue;
-        };
-        let root = ChunkPos { x, z };
+        }
         let Some(Tag::List(children)) = record.get_mut("Children") else {
             continue;
         };
@@ -331,18 +343,11 @@ pub(super) fn finish_ruins(
                 continue;
             };
             let layout = glowberry_structures::pieces::LAYOUT_Y;
-            if tag.str("id") != Some("minecraft:orp") || tag.int("TPY") != Some(layout) {
-                continue;
-            }
-            let (Some(px), Some(pz)) = (tag.int("TPX"), tag.int("TPZ")) else {
-                continue;
-            };
-            let at = spawner_chunk([px, layout, pz]);
-            if at.x.abs_diff(x).max(at.z.abs_diff(z)) > 1
+            if let Some(at) = unsettled_ruin(root, tag)
                 && let Some(bounds) = glowberry_structures::Bounds::from_nbt(tag)
                 && bounds.min[1] == layout
                 && (layout..320).contains(&bounds.max[1])
-                && let Some(y) = height(at, root, index)
+                && let Some(y) = height(at, index)
                 && y != layout
             {
                 tag.insert("TPY", y);
@@ -445,7 +450,7 @@ fn finish_rooms(extra: &mut Compound, mut completed: impl FnMut(Room, ChunkPos) 
     changed
 }
 
-pub fn has_room_start(chunk: &Chunk) -> bool {
+pub fn has_room_start(root: ChunkPos, chunk: &Chunk) -> bool {
     let Some(starts) = chunk
         .retained
         .as_ref()
@@ -466,11 +471,7 @@ pub fn has_room_start(chunk: &Chunk) -> bool {
             starts
                 .compound(id)
                 .and_then(|start| start.compound_list("Children"))
-                .is_some_and(|mut pieces| {
-                    pieces.any(|piece| {
-                        piece.int("TPY") == Some(glowberry_structures::pieces::LAYOUT_Y)
-                    })
-                })
+                .is_some_and(|mut pieces| pieces.any(|piece| unsettled_ruin(root, piece).is_some()))
         })
 }
 
@@ -2487,6 +2488,22 @@ mod tests {
         chunk::{MIN_Y, SECTIONS},
         flat::FlatGenerator,
     };
+
+    #[test]
+    fn corrupt_ruin_coordinates_cannot_request_distant_chunks() {
+        let root = ChunkPos { x: 31, z: -79 };
+        let mut piece = Compound::new()
+            .with("id", "minecraft:orp")
+            .with("TPX", 30 * 16)
+            .with("TPY", glowberry_structures::pieces::LAYOUT_Y)
+            .with("TPZ", -79 * 16);
+        assert_eq!(
+            unsettled_ruin(root, &piece),
+            Some(ChunkPos { x: 30, z: -79 })
+        );
+        piece.insert("TPX", i32::MIN);
+        assert_eq!(unsettled_ruin(root, &piece), None);
+    }
 
     #[test]
     fn block_entries_use_vanilla_forms() {

@@ -947,7 +947,7 @@ impl Worker {
             let has_rooms = self
                 .pending
                 .get(&pos)
-                .is_some_and(|entry| storage::has_room_start(&entry.chunk));
+                .is_some_and(|entry| storage::has_room_start(pos, &entry.chunk));
             if has_rooms {
                 // Structure starts with distant pieces check progress on disk.
                 self.write_next();
@@ -1831,13 +1831,13 @@ impl Worker {
             .expect("queued writes are pending");
         debug!(partial = entry.stage.is_some(), "chunk write");
         self.written += 1;
-        let result = if storage::has_room_start(&entry.chunk) {
+        let result = if storage::has_room_start(pos, &entry.chunk) {
             let mut data = timing::SERIALISE.measure(|| match entry.stage {
                 None => storage::save(pos, &entry.chunk, entry.time),
                 Some(stage) => storage::save_generating(pos, &entry.chunk, stage, entry.time),
             });
             // The game thread may have loaded the start before a distant room finished.
-            self.finish_saved_structures(&mut data);
+            self.finish_saved_structures(pos, &mut data);
             timing::SERIALISE
                 .measure(|| data.to_bytes())
                 .and_then(|bytes| {
@@ -1967,11 +1967,11 @@ impl Worker {
         Ok(maps::Reference::Available(id))
     }
 
-    fn finish_saved_structures(&mut self, data: &mut ChunkData) -> bool {
+    fn finish_saved_structures(&mut self, root: ChunkPos, data: &mut ChunkData) -> bool {
         let rooms =
             storage::finish_saved_rooms(data, saved_rooms(&mut self.storage, &mut self.failed));
         let mut chunks = SavedRoomChunks::new(&mut self.storage, &mut self.failed);
-        let ruins = storage::finish_ruins(&mut data.extra, |at, root, index| {
+        let ruins = storage::finish_ruins(root, &mut data.extra, |at, index| {
             storage::ruin_height(&chunks.get(at)?.extra, root, index)
         });
         rooms || ruins
@@ -1992,7 +1992,7 @@ impl Worker {
         else {
             return Ok(());
         };
-        if self.finish_saved_structures(&mut data) {
+        if self.finish_saved_structures(root, &mut data) {
             storage::normalise_starts(&mut data.extra);
             timing::SERIALISE
                 .measure(|| data.to_bytes())
@@ -2430,6 +2430,51 @@ mod tests {
                     &[501, 47, -1294, 507, 53, -1289]
                 );
             }
+        }
+    }
+
+    #[test]
+    fn an_unloaded_start_learns_the_height_of_the_ruin_next_door() {
+        let world = TestWorld::new();
+        let (mut worker, _, _) = world.worker();
+        let root = ChunkPos { x: 31, z: -79 };
+        let at = ChunkPos { x: 30, z: -79 };
+        let generator = Overworld::new(42, true);
+        let mut scratch = glowberry_terrain::Scratch::default();
+        let mut start = Box::new(generator.terrain(&mut scratch, root));
+        generator.begin_structures(root, &mut start);
+        storage::finish_generating(&mut start);
+        worker.queue_write(root, start, 0, None, None);
+        worker.write_next();
+
+        // A saved full neighbour is absent from the decoration loan.
+        let mut positions = crate::world::pipeline::around(at, 1);
+        let mut region = std::array::from_fn(|_| {
+            let pos = positions.next().unwrap();
+            (pos != root).then(|| Box::new(generator.terrain(&mut scratch, pos)))
+        });
+        let progress = generator.decorate(at, &mut region, &|_, _| false);
+        assert!(progress.room_starts.contains(&root));
+        worker.placed_rooms.insert(at, progress.room_starts);
+        worker.queue_write(
+            at,
+            region[4].take().unwrap(),
+            0,
+            Some(Stage::Decorated),
+            None,
+        );
+        worker.write_next();
+        let data = worker.read_map_chunk(root).unwrap().unwrap();
+        let start = data
+            .extra
+            .compound("structures")
+            .unwrap()
+            .compound("starts")
+            .unwrap()
+            .compound("minecraft:ocean_ruin_cold")
+            .unwrap();
+        for layer in &start.list("Children").unwrap()[21..24] {
+            assert_eq!(layer.as_compound().unwrap().int("TPY"), Some(47));
         }
     }
 
