@@ -122,7 +122,7 @@ final class StandProbe {
         for (var trigger : TRIGGERS) watch(client.player, trigger);
     }
 
-    static final List<String> TRIGGERS = List.of("player_interacted_with_entity", "player_hurt_entity", "player_killed_entity");
+    static final List<String> TRIGGERS = List.of("effects_changed", "player_interacted_with_entity", "player_hurt_entity", "player_killed_entity");
 
     /** Waits for a criterion that any entity meets. */
     static net.minecraft.advancements.AdvancementHolder watch(ServerPlayer player, String trigger) {

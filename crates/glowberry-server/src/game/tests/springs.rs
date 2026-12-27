@@ -596,6 +596,31 @@ fn a_turtle_helmet_recharges_only_above_water() {
     replay.step("plot helmet");
     replay.step("Alice at 8.5 80 8.5");
     replay.step("cmd item replace entity Alice armor.head with turtle_helmet");
+    replay.ticks(1);
+    replay.game.tick();
+    let wearer = replay.game.players[0].entity_id;
+    let mut refreshed = false;
+    for (name, packets) in &mut replay.clients {
+        while let Ok(packet) = packets.try_recv() {
+            let mut reader = Reader::new(&packet);
+            let kind = reader.varint().unwrap();
+            if *name == "Alice" && kind == clientbound::UPDATE_MOB_EFFECT {
+                refreshed = true;
+            }
+            if *name == "Bob"
+                && kind == clientbound::SET_ENTITY_DATA
+                && reader.varint().unwrap() == wearer
+            {
+                let fields = stands::metadata(reader.bytes(reader.remaining()).unwrap());
+                assert!(
+                    !fields
+                        .iter()
+                        .any(|(key, _)| *key == play::LIVING_EFFECT_PARTICLES)
+                );
+            }
+        }
+    }
+    assert!(refreshed);
     for (block, ticks, duration) in [("air", 5, 200), ("water", 5, 195), ("air", 1, 200)] {
         replay.step(&format!("cmd fill 7 80 7 9 83 9 {block}"));
         replay.ticks(ticks);
