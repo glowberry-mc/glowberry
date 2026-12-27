@@ -2333,6 +2333,7 @@ GLOWBERRY_WILDLIFE_TRACE="$ref/traces" cargo test -p glowberry-server --lib -- \
   as routes vary. Set `PROBE_FROG_STEPS=1` for every tick at the edge.
   Pool rows end with the target, speed, pitch, yaw and velocity. A frog paddles at 0.75 towards a submerged cell,
   swims at 1 across the surface and can use 1.5 to reach the bank.
+  It looks level again when it stops in water.
   `frog-hunt` times the tongue and the drops of a slime and all three
   colours of magma cube. `frog-breed` follows a carrier to the water and a
   clutch through to tadpoles.
