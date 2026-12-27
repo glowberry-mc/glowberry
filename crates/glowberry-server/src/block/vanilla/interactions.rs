@@ -233,7 +233,13 @@ pub(super) fn transform_block(
         action.state
     };
     if !action.loot.is_empty() {
-        harvest(level, pos, item, action.loot, relative(pos, hit.face));
+        for stack in harvested(level, pos, item, action.loot) {
+            level.effects.push(Effect::FaceDrop {
+                pos,
+                facing: hit.face,
+                stack,
+            });
+        }
     }
     level.set_block(pos, next, flags::DEFAULT);
     level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, next);
@@ -364,20 +370,13 @@ pub(super) fn tool(
 
 /// Roll the interaction table against the original block, before the
 /// harvested state replaces it. Keep the two berry pools separate.
-pub(super) fn harvest(
-    level: &mut BlockWorld<'_>,
-    pos: BlockPos,
-    tool: &ItemStack,
-    table: &str,
-    drop_at: BlockPos,
-) {
+pub(super) fn harvest(level: &mut BlockWorld<'_>, pos: BlockPos, tool: &ItemStack, table: &str) {
     let stacks = harvested(level, pos, tool, table);
-    level
-        .effects
-        .extend(stacks.into_iter().map(|stack| Effect::DropItem {
-            pos: drop_at,
-            stack,
-        }));
+    level.effects.extend(
+        stacks
+            .into_iter()
+            .map(|stack| Effect::DropItem { pos, stack }),
+    );
 }
 
 /// The same roll, for whoever has a use for it other than dropping it.

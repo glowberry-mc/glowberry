@@ -301,6 +301,12 @@ pub enum Effect<D> {
         facing: Direction,
         stack: ItemStack,
     },
+    /// A tool transformation pushes its loot out through the clicked face.
+    FaceDrop {
+        pos: BlockPos,
+        facing: Direction,
+        stack: ItemStack,
+    },
     /// A rising surface pushes entities out of the space it filled.
     LiftEntities {
         area: Aabb,
