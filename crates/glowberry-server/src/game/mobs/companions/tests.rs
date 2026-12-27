@@ -536,26 +536,40 @@ fn companion_behaviour_matches_vanilla() {
                 _,
             ]
             | ["wildpack", "tame", tame_target, "wild", wild_target] => {
-                let victim = summon(&mut game, "wolf", at);
-                let sibling = summon(&mut game, "wolf", [6.5, 80., 8.5]);
-                let wild = summon(&mut game, "wolf", [4.5, 80., 8.5]);
+                let victim = summon(&mut game, "wolf", [6.5, 80., 8.5]);
+                let sibling = summon(&mut game, "wolf", [4.5, 80., 8.5]);
+                let wild = summon(&mut game, "wolf", [2.5, 80., 8.5]);
                 if f[0] == "tamepack" {
                     tame(game.entities.mob_mut(victim), keeper);
                 }
                 tame(game.entities.mob_mut(sibling), keeper);
-                game.players[1].position = other;
-                let attacker = Some((game.players[1].entity_id, other));
+                game.players[0].position = [8.5, 80., 14.5];
+                game.players[1].position = [10.5, 80., 8.5];
+                game.players[1].vitals = Default::default();
+                for _ in 0..5 {
+                    game.world.tick();
+                    game.tick_entities();
+                }
+                let stranger = game.players[1].entity_id;
+                let attacker = Some((stranger, game.players[1].position));
                 assert!(game.damage_mob(victim, 1., "minecraft:player_attack", attacker, 0, false));
-                for _ in 0..2 {
-                    game.tick();
+                let mut targets = [0; 2];
+                for _ in 0..40 {
+                    game.world.tick();
+                    game.tick_entities();
+                    for (target, wolf) in targets.iter_mut().zip([sibling, wild]) {
+                        let id = game.entities.mob(wolf).goal_target;
+                        if id != 0 {
+                            *target = id;
+                        }
+                    }
                 }
-                for (wolf, expected) in [(sibling, tame_target), (wild, wild_target)] {
-                    assert_eq!(
-                        game.wolf_target(wolf).map(|t| t.feet),
-                        (expected == "Stranger").then_some(other),
-                        "{row}"
-                    );
-                }
+                let expected = [tame_target, wild_target].map(|name| match name {
+                    "Stranger" => stranger,
+                    "none" => 0,
+                    _ => panic!("{row}"),
+                });
+                assert_eq!(targets, expected, "{row}");
             }
             ["hutcoat", "day", day, ..] => {
                 use std::collections::BTreeSet;
