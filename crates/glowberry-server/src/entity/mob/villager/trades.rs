@@ -86,12 +86,24 @@ impl Villager {
     }
 
     pub fn wandering_offers(&mut self, world: &mut World, origin: BlockPos, mob: &Mob) {
+        let sets = [0, 1, 2].map(|level| {
+            pool(crate::entity::mob::vanilla::mounts::WANDERER, level)
+                .expect("baked wandering trades")
+        });
+        // The three sets are one menu. If a later one stops, the next click
+        // has to find the rolls where this one did.
+        let rng = world.rng.clone();
+        let sequences = sets
+            .each_ref()
+            .map(|set| set.sequence().map(|id| (id, world.sequence(id))));
         let mut offers = Vec::new();
-        for level in 0..3 {
-            let set = pool(crate::entity::mob::vanilla::mounts::WANDERER, level)
-                .expect("baked wandering trades");
+        for (done, set) in sets.into_iter().enumerate() {
             let mut draw = self.draw(world, origin, mob.id, 1, set);
             if !draw.advance(world, Some(mob)) || draw.stopped {
+                world.rng = rng;
+                for (id, rng) in sequences.into_iter().take(done).flatten() {
+                    world.store_sequence(id, rng);
+                }
                 return;
             }
             if offers.is_empty() {
@@ -136,6 +148,11 @@ impl Villager {
 impl Draw {
     pub fn blocks(&self, next: &Self) -> bool {
         self.set.sequence().is_some() && self.set.sequence() == next.set.sequence()
+    }
+
+    /// Whether a pack's trade ran out of steps, so there is nothing to offer.
+    pub fn stopped(&self) -> bool {
+        self.stopped
     }
 
     pub fn load_view(&self) -> Option<View> {

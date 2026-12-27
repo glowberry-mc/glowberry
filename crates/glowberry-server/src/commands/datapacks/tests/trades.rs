@@ -153,3 +153,144 @@ fn trade_rolls_retry_and_bad_tags_leave_the_whole_generation_alone() {
     assert_eq!(menu(&mut replay, "existing")[1..], first[1..]);
     replay.game.shutdown();
 }
+
+/// Loads, but the stacks together are past what an offer can hold, so
+/// drawing it always stops.
+fn too_big() -> String {
+    let text = "x".repeat(5_000);
+    let stack =
+        |id: &str| format!(r#"{{"id":"{id}","components":{{"custom_data":{{"text":"{text}"}}}}}}"#);
+    format!(
+        r#"{{"wants":{},"gives":{}}}"#,
+        stack("stick"),
+        stack("apple")
+    )
+}
+
+/// A set that draws `amount` of `trades` from the sequence `t:<sequence>`.
+fn set(amount: usize, trades: &str, sequence: &str) -> String {
+    format!(r#"{{"trades":[{trades}],"amount":{amount},"random_sequence":"t:{sequence}"}}"#)
+}
+
+fn world_with(files: &[(&str, String)], config: &str) -> Replay {
+    let dir = tempfile::tempdir().unwrap();
+    let mut files: Vec<_> = files
+        .iter()
+        .map(|(path, text)| (format!("data/{path}.json"), text.clone()))
+        .collect();
+    files.push(("data/t/villager_trade/big.json".into(), too_big()));
+    put(dir.path(), "p", &files);
+    let mut replay = Replay::open(dir, config);
+    join(&mut replay);
+    replay
+}
+
+#[test]
+fn a_wandering_trader_stopped_at_its_last_set_leaves_the_others_undrawn() {
+    if !alone() {
+        return;
+    }
+    let part = |name, trades| {
+        let path = format!("minecraft/trade_set/wandering_trader/{name}");
+        (path, set(1, trades, name))
+    };
+    let sets = [
+        part("buying", r#""farmer/1/wheat_emerald""#),
+        part("uncommon", r#""farmer/1/wheat_emerald""#),
+        part("common", r#""t:big""#),
+    ];
+    let files = sets
+        .each_ref()
+        .map(|(path, set)| (path.as_str(), set.clone()));
+    let mut replay = world_with(&files, CONFIG);
+    let state = |replay: &Replay| {
+        ["t:buying", "t:uncommon", "t:common"].map(|id| replay.game.world.sequence(id).state())
+    };
+    let before = state(&replay);
+    assert!(menu(&mut replay, "wandering").is_empty());
+    assert_eq!(state(&replay), before);
+    replay.game.shutdown();
+}
+
+#[test]
+fn a_level_that_stops_is_rewarded_once() {
+    if !alone() {
+        return;
+    }
+    let files = [(
+        "minecraft/trade_set/farmer/level_2",
+        set(1, r#""t:big""#, "level"),
+    )];
+    let mut replay = world_with(&files, CONFIG);
+    assert!(!menu(&mut replay, "farmer").is_empty());
+    let slot = replay.tagged("farmer");
+    replay
+        .game
+        .entities
+        .mob_mut(slot)
+        .villager_mut()
+        .unwrap()
+        .xp = 10;
+    let id = replay.game.entities.mob(slot).id;
+    replay.act(Serverbound::Interact {
+        entity_id: id,
+        hand: Hand::Main,
+        location: [0.; 3],
+        secondary: false,
+    });
+    for rewarded in [true, false] {
+        let menu = replay.game.players[0].open_container.as_mut().unwrap();
+        menu.merchant_mut().unwrap().traded = vec![0];
+        replay.game.finish_trades(0);
+        let mob = replay.game.entities.mob_mut(slot);
+        let villager = mob.villager().unwrap();
+        assert_eq!((villager.level, villager.pending_level), (1, true));
+        assert_eq!(!mob.effects.clear(None).is_empty(), rewarded);
+    }
+    replay.game.shutdown();
+}
+
+#[test]
+fn a_draw_that_stops_after_a_map_search_waits_for_another_click() {
+    if !alone() {
+        return;
+    }
+    let files = [
+        (
+            "minecraft/trade_set/cartographer/level_1",
+            r##"{"trades":"#t:maps","amount":9,"random_sequence":"t:maps"}"##.to_owned(),
+        ),
+        (
+            "t/tags/villager_trade/maps",
+            r##"{"values":["#cartographer/level_2","t:big"]}"##.to_owned(),
+        ),
+    ];
+    let mut replay = world_with(
+        &files,
+        r#"{"level-type": "minecraft:flat", "level-seed": "42"}"#,
+    );
+    run(
+        &mut replay,
+        r#"summon villager 1 -60 0.5 {NoAI:1b,Tags:[maps],VillagerData:{profession:"minecraft:cartographer",level:1,type:"minecraft:desert"}}"#,
+    );
+    let slot = replay.tagged("maps");
+    // A click that draws the bad trade first has no map to wait for.
+    for salt in 0.. {
+        run(&mut replay, &format!("random reset t:maps {salt}"));
+        assert!(replay.game.use_villager(0, slot, true));
+        if !replay.game.trade_draws.is_empty() {
+            break;
+        }
+    }
+    // Everything runs on this thread, so the searches always take as long.
+    let mut ticks = 0;
+    while !replay.game.trade_draws.is_empty() {
+        replay.tick();
+        ticks += 1;
+        assert!(ticks < 2_000, "the stopped draw started over");
+    }
+    let villager = replay.game.entities.mob(slot).villager().unwrap();
+    assert!(villager.offers.is_none());
+    assert!(replay.game.players[0].open_container.is_none());
+    replay.game.shutdown();
+}
