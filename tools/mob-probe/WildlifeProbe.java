@@ -604,7 +604,13 @@ final class WildlifeProbe {
             var frog = spawn(EntityTypes.FROG, 8.5, 77.2, 8.5, seed * 123L);
             for (int t = 1; t <= 600; t++) {
                 tick();
-                if (t % 10 == 0) dump.printf("pool %d %d %s %b %b%n", seed, t, MobProbe.vector(frog.position()), frog.isInWater(), frog.onGround());
+                if (t % 10 == 0) {
+                    var target = frog.getNavigation().getTargetPos();
+                    var moving = target != null && !frog.getNavigation().isDone();
+                    dump.printf("pool %d %d %s %b %b %s %.3f%n", seed, t, MobProbe.vector(frog.position()),
+                        frog.isInWater(), frog.onGround(), moving ? target.getX() + "," + target.getY() + "," + target.getZ() : "-",
+                        moving ? frog.getMoveControl().getSpeedModifier() : 0);
+                }
                 client.events.clear();
             }
         }
