@@ -104,20 +104,21 @@ impl Game {
         let consume = player.game_mode != GameMode::Creative;
         let used = held.item();
         self.players[index].statistics.used(used);
-        self.spawn_cart(cart);
+        self.spawn_cart(cart, crate::world::vibrations::centre(pos));
         if consume {
             self.players[index].inventory.consume(hand == Hand::Off, 1);
         }
         true
     }
 
-    pub(super) fn spawn_cart(&mut self, mut cart: Cart) {
+    /// Sets a cart down, which is heard from `at`.
+    pub(super) fn spawn_cart(&mut self, mut cart: Cart, at: [f64; 3]) {
         cart.id = self.next_entity_id;
         self.next_entity_id += 1;
         self.world.game_event(
             &self.rules,
             glowberry_data::game_event::ENTITY_PLACE,
-            cart.pos,
+            at,
             false,
             None,
         );

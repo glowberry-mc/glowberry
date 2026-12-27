@@ -453,7 +453,7 @@ pub(super) static NAUTILUS: MobType = MobType {
     }),
     riding: &Riding {
         follows_rider: true,
-        ..nautilus::riding(None)
+        ..nautilus::RIDING
     },
     navigation: &aquatic::OPEN_SEA,
     food: Some(tags::item::NAUTILUS_FOOD),

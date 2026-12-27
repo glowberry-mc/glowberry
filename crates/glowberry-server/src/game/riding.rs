@@ -290,8 +290,8 @@ impl Game {
             }
             mob.gear_changed(usize::from(wire));
             self.damage_held_item(index, hand == Hand::Off, 1);
-            self.mob_drop(pos, stack);
-            self.mob_event(slot, game_event::UNEQUIP, pos);
+            self.mob_drop(pos, stack.clone());
+            self.gear_event(slot, &stack, &ItemStack::EMPTY);
             self.world
                 .caused_event(&self.rules, game_event::SHEAR, pos, false, cause);
             self.broadcast_entity(
@@ -373,7 +373,7 @@ impl Game {
             if !creative {
                 self.players[index].inventory.consume(hand == Hand::Off, 1);
             }
-            self.mob_event(slot, game_event::EQUIP, pos);
+            self.gear_event(slot, &ItemStack::EMPTY, &saddle);
             (saddle, rules.sound)
         } else {
             if occupied

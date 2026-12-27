@@ -10,7 +10,7 @@ use glowberry_protocol::{
 use smallvec::SmallVec;
 use uuid::Uuid;
 
-use super::{Game, fixtures::Force, items::position_sync, ray::Ray};
+use super::{Game, Player, fixtures::Force, items::position_sync, ray::Ray};
 use crate::{
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{
@@ -92,24 +92,26 @@ pub(super) fn foot(bounds: &Aabb) -> [f64; 3] {
 }
 
 impl Game {
-    /// A projectile is heard from where its first tick took it, and whoever
-    /// fired it answers for that.
+    /// Most projectiles are heard from where their first tick took them.
+    /// Whoever fired one answers for it.
     pub(super) fn shot_event(&mut self, owner: u128, at: [f64; 3]) {
         if !self.world.listening() {
             return;
         }
         let shooter = self.players.iter().find(|p| p.uuid.as_u128() == owner);
         let sneaking = shooter.is_some_and(|p| p.sneaking);
-        let cause = if let Some(player) = shooter {
-            player.cause()
-        } else {
-            self.entities
-                .find_mob_by_uuid(owner)
-                .map_or_else(Default::default, |slot| self.entity_cause(slot))
-        };
+        let cause = self.shooter_cause(owner);
         let event = glowberry_data::game_event::PROJECTILE_SHOOT;
         self.world
             .caused_event(&self.rules, event, at, sneaking, cause);
+    }
+
+    pub(super) fn shooter_cause(&self, owner: u128) -> crate::world::vibrations::Cause {
+        let shooter = self.players.iter().find(|p| p.uuid.as_u128() == owner);
+        shooter.map(Player::cause).unwrap_or_else(|| {
+            let mob = self.entities.find_mob_by_uuid(owner);
+            mob.map_or_else(Default::default, |slot| self.entity_cause(slot))
+        })
     }
 
     pub(super) fn launch_projectile(&mut self, ty: &ProjectileType, shot: Shot) {

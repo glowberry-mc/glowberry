@@ -333,9 +333,7 @@ static PARROT_TYPE: MobType = MobType {
         loot_table: Some("minecraft:entities/parrot"),
         flight: Some(FlightGoal::Perch),
         alights: true,
-        wingbeat: Some(|mob, distance| {
-            bird_flap(mob, distance, Some("minecraft:entity.parrot.fly"))
-        }),
+        wingbeat: Some(Wingbeat::Strides(Some("minecraft:entity.parrot.fly"))),
         generated: Some(|mob, _, _, random| {
             mob.age = 0;
             mob.variant = random.below(5) as u8;

@@ -257,16 +257,18 @@ fn click(
                 });
                 return true;
             }
-            sound = Some(match (held.is_empty(), old.is_empty()) {
+            let empty = (held.is_empty(), old.is_empty());
+            let change =
+                (!actor.creative || !old.is_empty()).then(|| HeldItemChange::Replace(old.clone()));
+            // Heard whether or not anything changes hands, and nobody answers for it.
+            level.emit_machine_event(pos, glowberry_data::game_event::ITEM_INTERACT_FINISH);
+            sound = Some(match empty {
                 (true, true) => return false,
                 (true, false) => "minecraft:block.shelf.take_item",
                 (false, true) => "minecraft:block.shelf.place_item",
                 _ => "minecraft:block.shelf.single_swap",
             });
-            (
-                held.clone(),
-                (!actor.creative || !old.is_empty()).then(|| HeldItemChange::Replace(old.clone())),
-            )
+            (held.clone(), change)
         }
         Contents::Books { .. } => {
             let insert = old.is_empty();

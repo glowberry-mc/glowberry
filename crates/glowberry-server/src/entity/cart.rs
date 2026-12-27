@@ -116,7 +116,9 @@ impl Cart {
             command_delay: COMMAND_DELAY,
             flipped: false,
             first: true,
-            soaked: Soaked::default(),
+            // One set down in water makes no splash, but one that comes from a
+            // save or a command does.
+            soaked: Soaked::WET,
             stride: Stride::default(),
             age: 0,
             sync: MotionSync {

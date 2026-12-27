@@ -271,3 +271,51 @@ case switch_voices 240 14 -1 4
 6 1 0 5 7 0 5 air
 8 run data modify block ~1 ~1 ~4 note_block_sound set value "minecraft:entity.pig.ambient"
 9 1 0 5 1 0 5 redstone_block
+
+# Rockets from a crossbow through tripwires and a plate, into walls and
+# targets, and some whose fuse ends inside one.
+case switch_rockets 256 60 -1 4
+0 0 -1 0 15 -1 15 stone
+0 1 0 6 stone
+0 1 0 5 tripwire
+0 3 0 6 target
+0 3 0 5 tripwire
+0 5 0 6 target
+0 5 0 5 tripwire
+0 7 0 5 tripwire
+0 9 0 6 target
+0 9 0 5 oak_pressure_plate
+0 11 0 5 tripwire
+0 13 0 5 stone_pressure_plate
+0 1 0 11 tripwire
+0 4 0 11 tripwire
+0 4 0 12 stone
+2 summon firework_rocket 1.5 0.05 2.7 {ShotAtAngle:1b,LifeTime:40,Motion:[0.0d,0.0d,1.0d],FireworksItem:{id:"minecraft:firework_rocket",components:{"minecraft:fireworks":{explosions:[{shape:"small_ball"}]}}}}
+2 summon firework_rocket 3.5 0.05 2.7 {ShotAtAngle:1b,LifeTime:40,Motion:[0.0d,0.0d,1.0d],FireworksItem:{id:"minecraft:firework_rocket",components:{"minecraft:fireworks":{explosions:[{shape:"small_ball"}]}}}}
+2 summon firework_rocket 5.5 0.05 2.7 {ShotAtAngle:1b,LifeTime:20,Motion:[0.0d,0.0d,1.0d]}
+2 summon firework_rocket 7.5 0.05 2.7 {ShotAtAngle:1b,LifeTime:2,Motion:[0.0d,0.0d,0.95d]}
+2 summon firework_rocket 9.5 0.05 2.7 {ShotAtAngle:1b,LifeTime:40,Motion:[0.0d,0.0d,1.0d],FireworksItem:{id:"minecraft:firework_rocket",components:{"minecraft:fireworks":{explosions:[{shape:"small_ball"}]}}}}
+2 summon firework_rocket 11.5 0.05 2.7 {ShotAtAngle:1b,LifeTime:40,Motion:[0.0d,0.0d,1.0d]}
+2 summon firework_rocket 13.5 0.05 5.5 {LifeTime:6}
+2 summon firework_rocket 1.5 0.05 11.5 {ShotAtAngle:1b,LifeTime:1}
+2 summon firework_rocket 4.5 0.05 9.7 {ShotAtAngle:1b,LifeTime:1,Motion:[0.0d,0.0d,0.9d]}
+50 kill
+
+# What a breeze turns back over a plate or a wire. It would chatter otherwise.
+case switch_deflected 272 28 -1 4
+0 0 -1 0 15 -1 15 stone
+0 1 0 5 stone_pressure_plate
+0 4 0 5 tripwire
+0 7 0 5 light_weighted_pressure_plate
+0 10 0 5 oak_pressure_plate
+0 13 0 5 tripwire
+1 summon breeze 1.5 0.0 6.4 {NoAI:1b,Silent:1b}
+1 summon breeze 4.5 0.0 6.4 {NoAI:1b,Silent:1b}
+1 summon breeze 7.5 0.0 6.4 {NoAI:1b,Silent:1b}
+1 summon breeze 10.5 0.0 6.4 {NoAI:1b,Silent:1b}
+1 summon breeze 13.5 0.0 6.4 {NoAI:1b,Silent:1b}
+3 summon snowball 1.5 0.05 3.2 {NoGravity:1b,Motion:[0.0d,0.0d,1.4d]}
+3 summon snowball 4.5 0.05 3.2 {NoGravity:1b,Motion:[0.0d,0.0d,1.4d]}
+3 summon arrow 7.5 0.05 3.2 {NoGravity:1b,Motion:[0.0d,0.0d,1.4d]}
+3 summon small_fireball 10.5 0.05 3.2 {Motion:[0.0d,0.0d,1.4d]}
+3 summon egg 13.5 0.05 3.2 {NoGravity:1b,Motion:[0.0d,0.0d,1.4d]}

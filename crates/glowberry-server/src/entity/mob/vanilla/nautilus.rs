@@ -97,19 +97,17 @@ pub fn metadata(mob: &Mob, values: &mut Metadata<'_>) {
     ]);
 }
 
-pub const fn riding(leash: Option<crate::entity::riding::Leash>) -> Riding {
-    Riding {
-        height: |_| 1.1375,
-        leash,
-        saddle: Some(Saddle {
-            distance_stat: glowberry_data::custom_stat::NAUTILUS_ONE_CM,
-            sound: "minecraft:item.nautilus_saddle_equip",
-            steering: Steering::Swim,
-            exit: Exit::Around,
-        }),
-        ..Riding::DEFAULT
-    }
-}
+pub const RIDING: Riding = Riding {
+    height: |_| 1.1375,
+    leash: Riding::ANIMAL.leash,
+    saddle: Some(Saddle {
+        distance_stat: glowberry_data::custom_stat::NAUTILUS_ONE_CM,
+        sound: "minecraft:item.nautilus_saddle_equip",
+        steering: Steering::Swim,
+        exit: Exit::Around,
+    }),
+    ..Riding::DEFAULT
+};
 
 fn swim(mob: &mut Mob, step: Option<Step>, wet: bool, _: &mut Rng) -> bool {
     if !wet {
@@ -203,7 +201,7 @@ pub(super) static NAUTILUS: MobType = MobType {
     panic_speed: 0.,
     natural_spawn: Some(NaturalSpawn::Water(&SHELL)),
     navigation: &aquatic::OPEN_SEA,
-    riding: &riding(Riding::ANIMAL.leash),
+    riding: &RIDING,
     food: Some(tags::item::NAUTILUS_FOOD),
     breeding: Some(Breeding {
         baby_width: 0.4375,

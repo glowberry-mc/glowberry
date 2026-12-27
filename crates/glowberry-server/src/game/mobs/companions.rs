@@ -116,7 +116,7 @@ impl Game {
             && mob.equipment("body").is_empty()
         {
             let armour = stack.with_count(1);
-            self.mob_event(slot, glowberry_data::game_event::EQUIP, pos);
+            self.gear_event(slot, &ItemStack::EMPTY, &armour);
             self.set_wolf_armour(slot, armour);
         } else if kind == Wolf
             && mob.state[0] & SIT != 0
@@ -132,6 +132,9 @@ impl Game {
                 slot,
                 armour.with_component(key, Some(Component::Integer(remaining))),
             );
+        } else if kind == Ocelot || kind == Parrot && !mob.on_ground {
+            // One never sits, the other can't in the air.
+            return false;
         } else {
             let mob = self.entities.mob_mut(slot);
             mob.state[0] ^= SIT;

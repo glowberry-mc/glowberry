@@ -45,9 +45,9 @@ pub(super) static BAT: MobType = MobType {
             }
         }),
         flight: Some(FlightGoal::Roost),
-        wingbeat: Some(|mob, _| {
-            (!roosting(mob) && mob.ticks.is_multiple_of(10)).then_some(Tread::Flap(None))
-        }),
+        wingbeat: Some(Wingbeat::Timed(|mob| {
+            mob.ticks.is_multiple_of(10) && !roosting(mob)
+        })),
         pushable: false,
         pushes: false,
         voice_volume: 0.1,

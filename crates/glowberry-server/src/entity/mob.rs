@@ -895,9 +895,8 @@ pub struct MobHooks {
     /// How far it goes between steps, when they don't come at every whole
     /// stride of its travels.
     pub stride: Option<f32>,
-    /// A body that travels with air beneath it can also beat its wings. It is
-    /// given how far it went, which is nothing when it hangs still.
-    pub wingbeat: Option<fn(&mut Mob, f32) -> Option<Tread>>,
+    /// A body that travels with air beneath it can also beat its wings.
+    pub wingbeat: Option<Wingbeat>,
     /// Initialise a litter member on the chunk population stream, or one
     /// summoned without any data.
     pub generated_litter: Option<LitterHook<FeatureRandom>>,
@@ -1859,6 +1858,16 @@ struct Handling {
     bounce: f64,
 }
 
+/// When wings beat.
+pub enum Wingbeat {
+    /// By the clock, even for a body that hangs still.
+    Timed(fn(&Mob) -> bool),
+    /// After a full stride in any direction, then every half a stride, with
+    /// this sound. These birds have no hostile goal, so its bytes hold the
+    /// distance flown.
+    Strides(Option<&'static str>),
+}
+
 /// How a mob covered its last stride.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tread {
@@ -2563,6 +2572,14 @@ impl Mob {
         (enters && self.ticks > 1).then(|| stroke(self.vel))
     }
 
+    fn flown(&self) -> f32 {
+        f32::from_ne_bytes(*self.goals.0.first_chunk().unwrap())
+    }
+
+    fn set_flown(&mut self, flown: f32) {
+        self.goals.0[..4].copy_from_slice(&flown.to_ne_bytes());
+    }
+
     /// Counts a move towards the next step and says how it was taken. Strides
     /// add up in the air too, for a single step on landing.
     pub(crate) fn tread(
@@ -2575,13 +2592,28 @@ impl Mob {
         let climbs = y != 0. && physics::has_footholds(terrain, self.pos);
         let distance = if climbs { flat + y * y } else { flat }.sqrt();
         self.to_step -= distance as f32 * 0.6;
-        if let Some(beat) = self.ty.hooks.wingbeat
+        if let Some(wingbeat) = &self.ty.hooks.wingbeat
             && !self.on_ground
             && !climbs
             && (flat + y * y > 0. || !self.no_ai && self.vehicle == 0)
-            && terrain.block(block_at(self.pos)).data().is_air()
         {
-            return beat(self, (flat + y * y).sqrt() as f32);
+            let (due, sound) = match wingbeat {
+                Wingbeat::Timed(due) => (due(self), None),
+                Wingbeat::Strides(sound) => {
+                    let flown = self.flown() + (flat + y * y).sqrt() as f32 * 0.6;
+                    self.set_flown(flown);
+                    (flown > 1., *sound)
+                }
+            };
+            // Between beats the block only matters to a body in water.
+            if (due || around.water().is_some())
+                && terrain.block(block_at(self.pos)).data().is_air()
+            {
+                if due && matches!(wingbeat, Wingbeat::Strides(_)) {
+                    self.set_flown(0.5);
+                }
+                return due.then_some(Tread::Flap(sound));
+            }
         }
         if self.to_step >= 0. {
             return None;

@@ -24,7 +24,10 @@ pub(crate) mod placed;
 mod plants;
 #[cfg(test)]
 pub(crate) use plants::grow_test_tree;
-pub(crate) use plants::{bee_growth, berries::pick_berries};
+pub(crate) use plants::{
+    bee_growth,
+    berries::{bush_berries, strip_berries},
+};
 pub mod portal;
 pub(crate) use glowberry_block_updates::block::vanilla::rails;
 pub(in crate::block) mod redstone;
@@ -260,7 +263,7 @@ pub(crate) fn wind_burst(level: &mut BlockWorld<'_>, pos: BlockPos) {
     use glowberry_data::property::{LIT, POWERED, TallHalf};
     let state = level.block(pos);
     let rules = level.rules;
-    if rules.behaviour(state).family == Family::Button {
+    if rules.behaviour(state).press_ticks > 0 {
         usable::press_button(level, pos, state, None);
     } else if rules.behaviour(state).family == Family::Lever {
         usable::pull_lever(level, pos, state);
@@ -283,6 +286,7 @@ pub(crate) fn wind_burst(level: &mut BlockWorld<'_>, pos: BlockPos) {
             return;
         };
         level.set_block(pos, set(state, OPEN, !open), flags::SEND);
+        level.emit_machine_event(pos, redstone::swing_event(!open));
         level.play_sound(
             None,
             pos,

@@ -55,13 +55,21 @@ pub(in crate::game) fn change_event(stack: &ItemStack) -> u16 {
 }
 
 impl Game {
-    /// A mob has `stack` where it had `old`, in a hand or anywhere else. Wear
-    /// and a different count go unheard, and so does what it arrived with.
-    pub(in crate::game) fn gear_event(&mut self, slot: Slot, old: &ItemStack, stack: &ItemStack) {
+    /// A mob has `stack` where it had `old`, in a hand or anywhere else. A
+    /// different count goes unheard, and so does whatever it is given before
+    /// its first tick. Returns whether anything was sent.
+    pub(in crate::game) fn gear_event(
+        &mut self,
+        slot: Slot,
+        old: &ItemStack,
+        stack: &ItemStack,
+    ) -> bool {
         let mob = self.entities.mob(slot);
-        if mob.ticks > 0 && !same_kind(old, stack) {
+        let heard = mob.ticks > 0 && !same_kind(old, stack);
+        if heard {
             self.mob_event(slot, change_event(stack), mob.pos);
         }
+        heard
     }
 
     /// A player has changed clothes since they had `before` on.

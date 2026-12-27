@@ -1088,6 +1088,7 @@ fn read_cart(kind: Kind, nbt: &Compound, base: Base) -> Cart {
         .unwrap_or_default();
     cart.flipped = nbt.bool("FlippedRotation").unwrap_or(false);
     cart.first = nbt.bool("HasTicked").unwrap_or(true);
+    cart.soaked = Soaked::default();
     cart.cargo.saved = SavedFields::read(
         nbt,
         &[
@@ -1135,7 +1136,10 @@ pub fn furnished_cart(kind: Kind, nbt: &Compound, placed: Cart) -> Cart {
         rotation: placed.rotation,
         on_ground: placed.on_ground,
     };
-    read_cart(kind, nbt, base)
+    Cart {
+        soaked: placed.soaked,
+        ..read_cart(kind, nbt, base)
+    }
 }
 
 fn write_cart(cart: Cart) -> Compound {

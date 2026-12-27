@@ -551,12 +551,16 @@ impl Game {
     }
 
     fn stop_using(&mut self, index: usize) -> Option<Draw> {
-        let draw = self.players[index].take_draw()?;
-        self.use_event(
-            index,
-            &draw.stack,
-            glowberry_data::game_event::ITEM_INTERACT_FINISH,
-        );
+        let player = &mut self.players[index];
+        let draw = player.take_draw()?;
+        // Nobody hears of an item that is used up, thrown away or cleared.
+        if !player.inventory.slot(draw.slot).is_empty() {
+            self.use_event(
+                index,
+                &draw.stack,
+                glowberry_data::game_event::ITEM_INTERACT_FINISH,
+            );
+        }
         self.sync_player_use(index);
         Some(draw)
     }
@@ -826,6 +830,14 @@ impl Game {
             if left == 0 {
                 let draw = self.players[index].take_draw().unwrap();
                 self.finish_eating(index, draw.hand, draw.slot, &draw.stack);
+                let creative = self.players[index].game_mode == GameMode::Creative;
+                if creative || draw.stack.count() > 1 {
+                    self.use_event(
+                        index,
+                        &draw.stack,
+                        glowberry_data::game_event::ITEM_INTERACT_FINISH,
+                    );
+                }
                 self.sync_player_use(index);
             } else if left % 4 == 3 && elapsed > 1 + u64::from(ticks) * 7 / 32 {
                 self.food_sound(

@@ -2584,13 +2584,47 @@ sends nothing:
 
 The rest are plots. `bodies` moves every entity through air, water and landings,
 `gear` changes what mobs and stands wear, `habits` waits for what mobs do of
-their own accord, `players` uses items and `blocks` works the machines. `rare`
-repeats what only happens now and then. A plot marked `chance`
-only compares which events came at all. Matrix rows with several outcomes have to
-give no outcome vanilla didn't.
+their own accord, `players` uses items and `blocks` works the machines. `quiet`
+tries what is easily sent once too often, too early or out of turn. `rare`
+repeats what only happens now and then.
 
-`GAPS` in the test lists what Glowberry still does differently, with the reason.
-`GLOWBERRY_EVENT_FAULTS` names a file for every difference, known ones included.
+A plot marked `chance` only compares which events came at all, against
+everything any recording heard. The events in `DELIBERATE`, such as `teleport`
+and `equip`, have to come from the same plot. Matrix rows with several outcomes
+have to give no outcome vanilla didn't.
+
+Every event is compared but those in `UNCHECKED` in the test, each with the
+place it still differs. They are block breaking and placing, fluids poured and
+scooped, containers opening and closing, `block_activate`, damage and death.
+The probe only hears what happens within eight blocks of its ears, between
+y 80 and 96, so the replay leaves out the rest. `GAPS` lists tries that come out differently for a reason that
+has nothing to do with events, and leaves them out.
+`GLOWBERRY_EVENT_FAULTS` names a file for the differences that fail the test. It
+also gets those of the matrices that are only in unchecked events, marked
+`aside:`. It says nothing of the gaps.
+
+What `quiet` showed:
+
+- What a mob or stand wears makes no event and no sound before its first turn.
+  Shears still send `shear` then.
+- A change of count alone is no change of gear, nor is the same item with its
+  components written in another order. A little more wear is one.
+- Chorus fruit moves whoever ate it, then `eat` comes from the new place.
+  `/tp`, `/spreadplayers` and an ender pearl send no `teleport`.
+- An item in use sends `item_interact_finish` when it is let go of, swapped or
+  used up to its limit, unless none of it is left: thrown away, cleared or the
+  last one eaten.
+- A minecart put down by hand ignores the water it starts in. One from a command
+  or a save splashes, which no other vehicle, shot or mob does.
+- A dispenser's shears take a lead off, but never gear.
+- Spit, a shulker's bullet and a rocket are heard from where they start. Other
+  shots are heard from the end of their first move.
+- A fireball, skull or bullet that hits somebody sends `projectile_land` before
+  its blast, a wind charge after. A rocket sends it after its burst and, with no
+  star, again each tick it stays against the block.
+- Whoever fired a rocket answers for its `explode`.
+- Switching a lever on is the player's doing. Switching it off is nobody's, and
+  nor are a door blown by the wind, TNT lit by power or fire and a shelf.
 
 ## Entity pushing
 

@@ -266,10 +266,12 @@ impl Game {
             };
             slot
         };
+        // From the middle of the block, whatever stands in it.
+        let heard = self.entities.mob(slot).pos.map(|axis| axis.floor() + 0.5);
         self.world.game_event(
             &self.rules,
             glowberry_data::game_event::ENTITY_PLACE,
-            self.entities.mob(slot).pos,
+            heard,
             false,
             None,
         );

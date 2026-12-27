@@ -360,23 +360,14 @@ pub trait MenuSlots {
     fn on_slot_changed(&mut self, _slot: usize) {}
 }
 
-/// Same item, same count, same components. Patches are interned, so equal
-/// components share an allocation.
+/// Same item, same count, same components.
 pub fn same_stack(a: &ItemStack, b: &ItemStack) -> bool {
-    a.count() == b.count() && same_kind(a, b)
+    a == b
 }
 
 /// Same item and components, whatever the count. Empty stacks are all alike.
 pub fn same_kind(a: &ItemStack, b: &ItemStack) -> bool {
-    if a.is_empty() || b.is_empty() {
-        return a.is_empty() && b.is_empty();
-    }
-    a.item() == b.item()
-        && match (a.patch(), b.patch()) {
-            (None, None) => true,
-            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
-            _ => false,
-        }
+    a.same_kind(b)
 }
 
 pub fn with_count(stack: &ItemStack, count: i32) -> ItemStack {

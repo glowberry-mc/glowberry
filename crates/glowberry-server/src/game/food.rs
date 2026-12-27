@@ -86,18 +86,6 @@ impl Game {
         if let Some(food) = meal.food {
             player.vitals.eat(food.nutrition, food.saturation);
         }
-        let position = player.position;
-        self.world.game_event(
-            &self.rules,
-            if drink {
-                glowberry_data::game_event::DRINK
-            } else {
-                glowberry_data::game_event::EAT
-            },
-            position,
-            false,
-            None,
-        );
         if player.game_mode != GameMode::Creative {
             let remainder = remainder(stack);
             player.inventory.consume(hand == Hand::Off, 1);
@@ -115,6 +103,15 @@ impl Game {
             self.observer_sound(index, "minecraft:entity.player.burp", 0.5, pitch);
         }
         self.take_effect(Living::Player(index), stack);
+        // Chorus fruit has moved them by now.
+        let position = self.players[index].position;
+        let event = if drink {
+            glowberry_data::game_event::DRINK
+        } else {
+            glowberry_data::game_event::EAT
+        };
+        self.world
+            .game_event(&self.rules, event, position, false, None);
         let (group, ticks) = super::cooldowns::settings(stack);
         self.players[index].start_cooldown(group, ticks);
         self.throw_from_inventory(index);

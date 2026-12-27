@@ -118,10 +118,12 @@ tick 2
 each iron_sword iron_helmet stick | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon zombie 8.5 80 8.5 {CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
 each stick sweet_berries | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon fox 8.5 80 8.5 {CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
 each gold_ingot golden_sword gold_nugget | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon piglin 8.5 80 8.5 {CanPickUpLoot:1b,IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
-each bamboo cake | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon panda 8.5 80 8.5 {CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
+# A panda can toss its food away on a whim.
+each bamboo cake | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon panda 8.5 80 8.5 {CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
 each bread wheat | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon villager 8.5 80 8.5 {attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
 each stone | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon dolphin 8.5 80 8.5 {CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
-each trident | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon drowned 8.5 80 8.5 {CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
+# A drowned may throw it back at Alice.
+each trident | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon drowned 8.5 80 8.5 {CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
 each white_banner | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon pillager 8.5 80 8.5 {CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0}]} ; tick 3 ; cmd summon item 8.5 80 8.5 {Item:{id:$},PickupDelay:0} ; tick 15
 # Longer errands: a barter, a delivery and a sorting job.
 plot

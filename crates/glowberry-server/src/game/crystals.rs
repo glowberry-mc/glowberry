@@ -93,8 +93,9 @@ impl Game {
         if self.summon(crystal::NAME, at, plain).is_err() {
             return true;
         }
+        let heard = crate::world::vibrations::centre(cell);
         self.world
-            .game_event(&self.rules, game_event::ENTITY_PLACE, at, false, None);
+            .game_event(&self.rules, game_event::ENTITY_PLACE, heard, false, None);
         let player = &mut self.players[index];
         if !player.inventory.creative() {
             player.inventory.consume(hand == Hand::Off, 1);

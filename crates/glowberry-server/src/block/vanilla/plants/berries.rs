@@ -15,17 +15,19 @@ use smallvec::SmallVec;
 
 const BUSH_TABLE: &str = "minecraft:harvest/sweet_berry_bush";
 
-/// Strips a plant for an animal. It gets what grew on a bush, and has to pick
-/// what grew on a vine up off the ground.
-pub(crate) fn pick_berries(level: &mut BlockWorld<'_>, pos: BlockPos) -> SmallVec<[ItemStack; 2]> {
+/// What an animal gets from a bush it is about to strip.
+pub(crate) fn bush_berries(level: &mut BlockWorld<'_>, pos: BlockPos) -> SmallVec<[ItemStack; 2]> {
+    harvested(level, pos, &ItemStack::EMPTY, BUSH_TABLE)
+}
+
+/// Strips a plant for an animal. What grew on a vine falls to the ground.
+pub(crate) fn strip_berries(level: &mut BlockWorld<'_>, pos: BlockPos) {
     let state = level.block(pos);
-    if state.block() != block::SWEET_BERRY_BUSH.block() {
+    if state.block() == block::SWEET_BERRY_BUSH.block() {
+        strip(level, pos, set(state, AGE, 1));
+    } else {
         pick_vine(level, pos, state, &ItemStack::EMPTY);
-        return SmallVec::new();
     }
-    let picked = harvested(level, pos, &ItemStack::EMPTY, BUSH_TABLE);
-    strip(level, pos, set(state, AGE, 1));
-    picked
 }
 
 fn strip(level: &mut BlockWorld<'_>, pos: BlockPos, bare: BlockState) {

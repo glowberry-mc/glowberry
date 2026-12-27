@@ -780,13 +780,17 @@ impl Game {
     fn fox_picks(&mut self, slot: Slot, plant: BlockPos) {
         let bush = self.world.block(plant).block() == blocks::SWEET_BERRY_BUSH.block();
         let mob = self.entities.mob(slot);
-        let mut spare = mob.equipment("mainhand").is_empty() && bush;
-        if spare {
-            let berry = loot::farm_stack("sweet_berries", 1);
-            self.gear_event(slot, &ItemStack::EMPTY, &berry);
+        let mut spare = mob.equipment("mainhand").is_empty();
+        let picked = if bush {
+            crate::block::bush_berries(&mut blocks!(self), plant)
+        } else {
+            Default::default()
+        };
+        if spare && let Some(first) = picked.first() {
+            self.gear_event(slot, &ItemStack::EMPTY, first);
         }
         let mut level = blocks!(self);
-        let picked = crate::block::pick_berries(&mut level, plant);
+        crate::block::strip_berries(&mut level, plant);
         let effects = level.effects;
         self.apply_effects(effects);
         for stack in picked {

@@ -48,6 +48,8 @@ pub struct Immersion {
 pub struct Soaked(bool);
 
 impl Soaked {
+    pub const WET: Self = Self(true);
+
     /// Notes whether it is in water now. True as it goes in.
     pub fn enters(&mut self, wet: bool) -> bool {
         let before = std::mem::replace(&mut self.0, wet);

@@ -77,7 +77,7 @@ pub(super) static BEE: MobType = MobType {
             ..NeutralAnger::DEFAULT
         }),
         flight: Some(FlightGoal::Pollinate),
-        wingbeat: Some(|mob, _| mob.ticks.is_multiple_of(2).then_some(Tread::Flap(None))),
+        wingbeat: Some(Wingbeat::Timed(|mob| mob.ticks.is_multiple_of(2))),
         melee_kind: DamageKind::Sting,
         metadata: Some(|mob, values| {
             // It falls until its first flight, which its viewers have to hear of.

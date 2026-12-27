@@ -416,8 +416,9 @@ impl Game {
             return;
         }
         let (id, pos, silent) = (stand.id, stand.pos, stand.is(Flags::SILENT));
-        // One summoned in its gear, or dressed before its first tick, is quiet.
-        if stand.ticks > 0 {
+        // One summoned in its gear, or dressed before its first tick, is
+        // quiet. So is a different count of the same thing.
+        if stand.ticks > 0 && !same_kind(&before, &stack) {
             let fits = !stack.is_empty()
                 && to != stand::MAIN_HAND
                 && crate::inventory::equipment_slot(&stack).is_some()
@@ -430,9 +431,7 @@ impl Game {
             {
                 self.entity_sound_from(sound.name(), pos, 1.0, 1.0, NEUTRAL);
             }
-            if !same_kind(&before, &stack) {
-                self.mob_event(slot, change_event(&stack), pos);
-            }
+            self.mob_event(slot, change_event(&stack), pos);
         }
         self.send_gear(id, to, stack);
     }
