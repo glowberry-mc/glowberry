@@ -299,6 +299,7 @@ add teleports "$(modes 'python3 tools/admin-probe/teleport.py' 'forms mobs flyin
 add lists 'python3 tools/admin-probe/lists.py $D' 'GLOWBERRY_LIST_TRACE=$D' damaged_lists_match_vanilla
 add anger 'python3 tools/admin-probe/anger.py $D' 'GLOWBERRY_ANGER_TRACE=$D/universal-anger.json GLOWBERRY_PACK_ALERT_TRACE=$D/pack-alerts.json' replays_vanilla_recording
 add game-modes 'python3 tools/admin-probe/modes.py $D' 'GLOWBERRY_MODE_TRACE=$D' 'drive tools/admin-probe/modes.py'
+add held-items 'python3 tools/admin-probe/held.py $D' 'GLOWBERRY_HELD_TRACE=$D' 'drive tools/admin-probe/held.py'
 add spectator 'python3 tools/admin-probe/spectator.py $D' 'GLOWBERRY_SPECTATOR_TRACE=$D' 'drive tools/admin-probe/spectator.py'
 add game-rules 'python3 tools/admin-probe/gamerules.py $D' 'GLOWBERRY_GAMERULE_TRACE=$D' 'drive tools/admin-probe/gamerules.py'
 add game-tests 'python3 tools/admin-probe/game_tests.py $D' 'GLOWBERRY_GAME_TEST_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/game_tests.py'

@@ -13,6 +13,7 @@ use glowberry_protocol::{
 
 use super::{Game, Player, advancements::Event, projectiles::Shot};
 use crate::{
+    block::ItemAction,
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{
         arrow::{Pickup, plain_arrow},
@@ -354,9 +355,17 @@ impl Game {
             && player.awaiting_teleport.is_none()
             && packet.yaw.is_finite()
             && packet.pitch.is_finite();
+        let utility = self.rules.item_action(held);
+        if utility == Some(ItemAction::KnowledgeBook) {
+            if can_start {
+                self.read_recipes(index, packet.hand);
+            }
+            self.acknowledge(index, packet.sequence);
+            return;
+        }
         let action = if bundle::contents(bow).is_some() {
             UseAction::Bundle
-        } else if item == "minecraft:goat_horn" {
+        } else if utility == Some(ItemAction::Horn) {
             let Some(horn) = horn(bow).filter(|_| can_start) else {
                 self.acknowledge(index, packet.sequence);
                 return;
@@ -365,25 +374,53 @@ impl Game {
             let pos = player.position;
             player.statistics.used(held);
             player.start_cooldown(item, horn.duration);
-            self.entity_sound_from(
-                Noise {
-                    name: &horn.sound,
-                    range: horn.range,
-                },
-                pos,
-                horn.volume,
-                1.,
-                play::SoundSource::Records as i32,
-            );
-            self.world.game_event(
+            let entity_id = player.entity_id;
+            let cause = player.cause();
+            let sneaking = player.sneaking;
+            let source = play::SoundSource::Records as i32;
+            if let Some(sound) = glowberry_data::SoundEventId::from_name(&horn.sound)
+                .filter(|_| horn.range.is_none())
+            {
+                self.broadcast_entity_sound(
+                    pos,
+                    super::mobs::earshot(horn.volume),
+                    Some(index),
+                    |seed| {
+                        encode(&glowberry_protocol::packets::block::EntitySound {
+                            sound,
+                            source,
+                            entity_id,
+                            volume: horn.volume,
+                            pitch: 1.,
+                            seed,
+                        })
+                    },
+                );
+            } else {
+                self.body_sound(
+                    Noise {
+                        name: &horn.sound,
+                        range: horn.range,
+                    },
+                    pos,
+                    horn.volume,
+                    1.,
+                    source,
+                    Some(index),
+                );
+            }
+            self.world.caused_event(
                 &self.rules,
                 glowberry_data::game_event::INSTRUMENT_PLAY,
                 pos,
-                false,
-                None,
+                sneaking,
+                cause,
             );
             UseAction::Horn(horn.duration)
-        } else if item == "minecraft:spyglass" {
+        } else if utility == Some(ItemAction::Spyglass) {
+            if can_start {
+                self.players[index].statistics.used(held);
+            }
             UseAction::Spyglass
         } else if matches!(item, "minecraft:bow" | CROSSBOW | TRIDENT) {
             UseAction::Shoot

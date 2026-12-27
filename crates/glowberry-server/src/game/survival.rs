@@ -335,7 +335,9 @@ impl Game {
         }
         let mode = self.players[index].game_mode;
         if mode == GameMode::Creative {
-            if !self.destroy_block(index, pos) {
+            if self.debug_stick(index, pos, super::Hand::Main, true)
+                || !self.destroy_block(index, pos)
+            {
                 self.resend_block(index, pos);
             }
             return;
