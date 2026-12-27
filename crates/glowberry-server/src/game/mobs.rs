@@ -913,6 +913,9 @@ impl Game {
             self.entities.mob_mut(slot).settle(&self.world, started);
         }
         self.push_mob_entities(slot);
+        if result.rise_in_lava {
+            self.entities.mob_mut(slot).rise_in_lava();
+        }
         self.bubble_particles(result.bubble_surfaces);
         if result.growth_particle {
             self.send_growth_particle(slot);
