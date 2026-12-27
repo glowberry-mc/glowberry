@@ -1599,9 +1599,11 @@ impl World {
                         entities,
                         arrival,
                     } => {
-                        if let Some(faces) = self.departing.remove(&pos)
+                        if let Some(mut faces) = self.departing.remove(&pos)
                             && arrival == Arrival::Decorated
                         {
+                            // One that came back answers for itself.
+                            faces.retain(|face| !self.chunks.contains_key(&face.wall));
                             chunk.apply_departed_faces(pos, &faces);
                         }
                         if arrival != Arrival::Saved || !matches!(entities, Ok(None)) {

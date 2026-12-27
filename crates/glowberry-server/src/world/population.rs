@@ -55,7 +55,7 @@ fn perimeter_bit(x: usize, z: usize) -> Option<usize> {
 /// One bit per boundary block for growth, plus the light of the departing
 /// neighbour. Only outstanding loads can own these, never the live world.
 pub(super) struct DepartedFace {
-    wall: ChunkPos,
+    pub(super) wall: ChunkPos,
     support: Box<[u16]>,
     light: Arc<BorderFaces>,
 }
@@ -172,7 +172,8 @@ impl super::World {
                 let (x, z) = (pos.x + dx, pos.z + dz);
                 let corner = ChunkPos { x, z };
                 let chunk = self.chunks.get(&corner)?;
-                if !(chunk.dirty || chunk.light.is_unsaved())
+                if self.chunks.is_failed(&corner)
+                    || !(chunk.dirty || chunk.light.is_unsaved())
                     || (loaded(x, pos.z) && loaded(pos.x, z))
                 {
                     return None;
