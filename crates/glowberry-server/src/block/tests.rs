@@ -120,9 +120,8 @@ fn families_match_vanilla() {
         ("creeper_head", 0, Some(Family::Skull)),
         ("grindstone", 0, Some(Family::Grindstone)),
         ("lever", 0, Some(Family::Lever)),
-        ("oak_button", 0, Some(Family::Button)),
         ("stone_button", 0, Some(Family::StoneButton)),
-        ("polished_blackstone_button", 0, Some(Family::StoneButton)),
+        ("oak_button", 0, Some(Family::Button)),
         ("ladder", 0, Some(Family::Ladder)),
         ("lantern", 0, Some(Family::Lantern)),
         ("moss_carpet", 0, Some(Family::Carpet)),
@@ -175,7 +174,12 @@ fn families_match_vanilla() {
         let name = name.strip_prefix("minecraft:").unwrap();
         let expected = families
             .iter()
-            .find(|(kind, _)| ancestry[name].contains(kind))
+            .find(|(kind, family)| {
+                // Vanilla uses one class for both button timings.
+                ancestry[name].contains(kind)
+                    && (*family != Some(Family::StoneButton)
+                        || glowberry_data::tags::block::STONE_BUTTONS.contains(id as u16))
+            })
             .and_then(|&(_, family)| family);
         let ours = rules.behaviour(BlockId(id as u16).default_state());
         let claimed = families

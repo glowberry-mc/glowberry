@@ -14,7 +14,6 @@ the last output read as [time] and entity ids as names.
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
 import re
 import struct

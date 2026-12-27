@@ -58,7 +58,7 @@ public final class SurfaceProbe {
             initialise.invoke(server);
             world = server.overworld();
             world.getGameRules().set(GameRules.NATURAL_HEALTH_REGENERATION, false, server);
-            prepare(world);
+            FluidProbe.prepare(world);
             try (var file = new PrintWriter("surface.txt")) {
                 out = file;
                 record();
@@ -70,30 +70,6 @@ public final class SurfaceProbe {
             System.exit(1);
         }
         System.exit(0);
-    }
-
-    static void prepare(ServerLevel world) throws Exception {
-        var server = world.getServer();
-        world.setChunkForced(0, 0, true);
-        world.getChunk(0, 0);
-        var runTasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
-        runTasks.setAccessible(true);
-        // A forced chunk can accept fluid ticks before the server will run them.
-        // Finish loading its entities before stepping the level on its own.
-        var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
-        poll.setAccessible(true);
-        var ticks = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
-        ticks.setAccessible(true);
-        long deadline = System.nanoTime() + 60_000_000_000L;
-        while (!world.isPositionTickingWithEntitiesLoaded(0)) {
-            runTasks.invoke(server);
-            ticks.setInt(server, ticks.getInt(server) + 1);
-            for (int task = 0; task < 256 && (boolean) poll.invoke(server); task++) {}
-            for (int task = 0; task < 256 && world.getChunkSource().pollTask(); task++) {}
-            world.tick(() -> true);
-            if (System.nanoTime() >= deadline) throw new IllegalStateException("Forced chunk did not become ready");
-            Thread.sleep(1);
-        }
     }
 
     static BlockState state(String name) throws Exception {

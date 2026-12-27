@@ -155,7 +155,6 @@ pub fn generate(
     block_tags: &BTreeMap<String, Vec<u32>>,
 ) {
     println!("cargo:rerun-if-changed={}", path.display());
-    println!("cargo:rerun-if-changed={}", components_dir.display());
     let file = fs::File::open(path).unwrap_or_else(|error| {
         panic!(
             "{}: {error}. Run `cargo xtask datagen` to extract block and item data.",
@@ -644,9 +643,7 @@ fn item_defaults(
     block_tags: &BTreeMap<String, Vec<u32>>,
     tools: &mut ToolTables,
 ) -> ItemDefaults {
-    let path = dir.join(format!("{}.json", name.strip_prefix("minecraft:").unwrap()));
-    let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let report: Value = serde_json::from_str(&text).unwrap();
+    let report = super::item_report(dir, name);
     let components = &report["components"];
     let equipment_slot = match components["minecraft:equippable"]["slot"].as_str() {
         None => "None",

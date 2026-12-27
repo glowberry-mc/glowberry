@@ -295,8 +295,7 @@ struct TrialSpawner {
 }
 
 fn bake_trial_spawners(source: &dyn Source, out: &mut Writer) -> Result<Span<TrialSpawner>, Error> {
-    let mut files = source.resources("trial_spawner")?;
-    files.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+    let files = source.resources("trial_spawner")?;
     let mut entries = Vec::new();
     let mut nbt = Vec::new();
     for file in files {

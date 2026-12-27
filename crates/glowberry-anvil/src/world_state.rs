@@ -297,6 +297,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn settings_keep_the_versioned_gzip_layout() {
+        use crate::{GameRules, WorldGenSettings};
+        let dir = std::env::temp_dir().join(format!("glowberry-settings-{}", std::process::id()));
+        let data = Compound::new()
+            .with("mod:unknown", 42i64)
+            .with("enabled", true);
+        let data_version = 5023;
+        GameRules {
+            data: data.clone(),
+            data_version,
+        }
+        .write(&dir)
+        .unwrap();
+        WorldGenSettings {
+            data: data.clone(),
+            data_version,
+        }
+        .write(&dir)
+        .unwrap();
+
+        let root = Compound::new()
+            .with("data", data)
+            .with("DataVersion", data_version);
+        let mut expected = Vec::new();
+        glowberry_nbt::write_disk_gzip(&mut expected, "", &Tag::compound(root)).unwrap();
+        for name in ["game_rules.dat", "world_gen_settings.dat"] {
+            assert_eq!(
+                fs::read(dir.join("data/minecraft").join(name)).unwrap(),
+                expected
+            );
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn advancing_keeps_clock_order_and_unknown_data() {
         let mut clocks = WorldClocks {
             data: Compound::new()

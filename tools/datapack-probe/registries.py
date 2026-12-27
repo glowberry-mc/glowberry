@@ -21,12 +21,12 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from data_commands import Data, session  # noqa: E402
+from data_commands import session  # noqa: E402
 from entity_commands import STILL, watched  # noqa: E402
 from functions import MAJOR, Probe, pack  # noqa: E402
 from locations import FLAT, Server, text  # noqa: E402
 from loot import files, item, table  # noqa: E402
-from tick_end import Client, string, var, version  # noqa: E402
+from tick_end import Client, version  # noqa: E402
 
 WORD = {"translate": "t.word", "fallback": "Word"}
 

@@ -27,7 +27,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from command_blocks import Probe as Players, at, identifier, nbt, stack, where  # noqa: E402
-from locations import payload, root, saved, text  # noqa: E402
+from locations import payload, saved, text  # noqa: E402
 from tick_end import data, number, string, var  # noqa: E402
 
 UPDATE, SAVE, LOAD, SCAN = range(4)

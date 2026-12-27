@@ -1,7 +1,6 @@
 import com.mojang.authlib.GameProfile;
 import java.io.PrintWriter;
 import java.lang.reflect.Method;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;

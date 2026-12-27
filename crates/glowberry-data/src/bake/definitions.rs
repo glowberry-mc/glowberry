@@ -20,11 +20,10 @@ pub(super) fn bake(source: &dyn Source, out: &mut Writer) -> Result<Span<Stock>,
         .filter(|&kind| kind != Kind::LootTable)
     {
         // Vanilla ships no item modifiers, though a compiled mod can.
-        let mut files = match kind {
+        let files = match kind {
             Kind::ItemModifier => source.any_resources(kind.dir(), ".json")?,
             _ => source.resources(kind.dir())?,
         };
-        files.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         for file in files {
             entries.push(Stock {
                 kind: kind as u32,
