@@ -14,6 +14,7 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "remote-probe"))
 from clients import Management, Query, Rcon
+from connections import admission
 from players import Player, frame, legacy, status
 from remote import MANAGEMENT, Server, compare
 from modes import data, number, string, var
@@ -496,7 +497,7 @@ def ranges(work, binary):
 
 
 PARTS = {"lists": lists, "idle": idle, "pause": pause, "updates": updates, "files": files, "packs": packs,
-         "ranges": ranges}
+         "ranges": ranges, "ids": lambda work, binary: admission(Server, work, binary)}
 
 
 def main():

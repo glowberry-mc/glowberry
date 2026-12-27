@@ -54,7 +54,9 @@ getrandom = { version = "0.4", features = ["sys_rng"] }
 uuid = { workspace = true, features = ["v4"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "macros", "time", "signal"] }
 regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "nfa-pikevm"] }
+form_urlencoded = "1"
 ring = "=0.17.14"
+x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
 base64 = "0.23"
 rustix = { version = "1", features = ["fs", "process"] }
 # ring rather than ureq's default aws-lc-rs: much smaller.

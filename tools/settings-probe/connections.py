@@ -5,8 +5,7 @@ import socket
 import struct
 import tempfile
 
-from players import NAMES, frame, number, string, var, version
-from settings import QUIET, Server
+from players import NAMES, frame, legacy, number, string, var, version
 
 
 def first(port, host, advertised, intent):
@@ -36,14 +35,24 @@ def advertised_keys(server):
     return len(keys)
 
 
+def admission(Server, work, binary):
+    trace = {}
+    with Server(work / "ids", binary, enable_rcon="false", accepts_transfers="true",
+                allowed_connection_ids="demo, a b,abc:123") as server:
+        # The first status can arrive before vanilla has prepared a reply.
+        first(server.port, "host?_id=demo", 42, 2)
+        for suffix in ["", "?_id=demo", "?_id=Demo", "?_id=a+b", "?_id=abc%3A123",
+                       "?_id=bad&_id=demo", "?_id=demo&_id=bad", "?%5fid=demo",
+                       "?_id=demo&x=%", "?_id=", "?id=demo", "?_o=example.org&_id=demo"]:
+            trace[suffix] = [first(server.port, "host" + suffix, 42, intent)[0] for intent in (1, 2, 3)]
+        trace["legacy"] = legacy(server.port, b"\xfe\1")
+    return trace
+
+
 def observe(work):
-    for index, allowed in enumerate(("", "localhost", "localhost:25492,example.org:25493")):
-        with Server(work / f"ids{index}", None, **QUIET, accepts_transfers="true",
-                    allowed_connection_ids=allowed) as server:
-            for host, port in [("localhost", 25492), ("LOCALHOST", 25492), ("localhost", 25493),
-                               ("localhost.", 25492), ("example.org", 25493), ("127.0.0.1", server.port)]:
-                print(allowed, host, port, [first(server.port, host, port, intent)[0] for intent in (1, 2, 3)])
-    for period in [None, 0, 1]:
+    from settings import QUIET, Server
+
+    for period in [None, 0, 1, -1]:
         settings = {} if period is None else {"key_rotation_period_seconds": str(period)}
         with Server(work / f"rotation{period}", None, **QUIET, online_mode="true", **settings) as server:
             print(period, "distinct advertised keys in three logins", advertised_keys(server))

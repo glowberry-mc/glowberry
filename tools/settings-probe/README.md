@@ -4,6 +4,7 @@ Run `python3 tools/settings-probe/settings.py "$ref"` in the repository root wit
 
 | Part | What it records |
 | --- | --- |
+| `ids` | Status, login, transfer and legacy pings with a connection ID allowlist. Includes repeated keys, encoded keys and values, missing IDs and malformed escapes. |
 | `lists` | The status with listed, unlisted and hidden players, replies turned off and on by the management server, pings from old clients, icons that work and ones that don't, and whether `log-ips` keeps an address out of the log |
 | `idle` | One player for each thing a client can send, on foot or in a boat, repeated for a minute, and who is still there at the end. `/setidletimeout` and what it writes |
 | `pause` | How long an empty server runs on, what holds it awake or wakes it, changes to the setting, and what a kill during the pause leaves |
@@ -21,6 +22,6 @@ What was recorded by hand, because Glowberry differs on purpose:
 - An icon too large for a status breaks vanilla's server list entry. Glowberry leaves it out and logs it.
 - Both watchdogs log the long tick, write to `crash-reports/` and exit with code 1. The report itself is Glowberry's own, with the state of each thread in place of Java's stack traces.
 
-Run `python3 tools/settings-probe/connections.py` for a separate stock server observation. With a non-empty `allowed-connection-ids` the tested status, login and transfer handshakes closed even with matching host and port. These examples do not establish which clients should be admitted. The first status request can also close during startup with default settings, so compare the subsequent requests too.
+The `ids` recording uses the query string the stock server's public connection details codec produces. For example, `host?_id=a+b` matches the entry `a b`. Only the last `_id` counts. A bad escape in another field also closes the socket.
 
-The online cases stop at the first key packet, without submitting credentials or completing login. Three immediate logins advertised one distinct public key with the default period (60 seconds) and with a one second period, and three with zero. The probe only reports counts.
+Run `python3 tools/settings-probe/connections.py` for a separate stock server observation. The online cases stop at the first key packet, without submitting credentials or completing login. Three immediate logins advertised one distinct public key with the default period (60 seconds) and with a one second period, and three with zero or negative one. The probe only reports counts.
