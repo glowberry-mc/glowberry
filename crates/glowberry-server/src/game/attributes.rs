@@ -590,6 +590,12 @@ impl Game {
         }
     }
 
+    pub(super) fn finish_gear_edit(&mut self, target: Living) {
+        for removed in target.effects(self).take_gear(None) {
+            self.change_attribute(target, removed.attribute, Change::Remove(&removed.id));
+        }
+    }
+
     /// Changes an attribute the entity is known to have and tells whoever can
     /// see it.
     pub(super) fn change_attribute(&mut self, target: Living, name: &str, change: Change<'_>) {

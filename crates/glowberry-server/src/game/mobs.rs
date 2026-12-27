@@ -559,6 +559,10 @@ impl Game {
         if mob.death_ticks >= 20 || !self.world.has_entity_chunk(ChunkPos::containing(x, z)) {
             return;
         }
+        if mob.effects.has_removed_gear() {
+            self.finish_gear_edit(super::effects::Living::Mob(slot));
+        }
+        let mob = self.entities.mob(slot);
         if let Some(turn) = mob.ty.hooks.turn {
             return turn(self, slot);
         }

@@ -187,6 +187,7 @@ GLOWBERRY_ENTITY_COMMAND_TRACE="$ref" \
 
 | Mode | What it records |
 | --- | --- |
+| `gear_edit` | Armour after a single edit to equipment and attributes, immediately and after a tick |
 | `spawn_traits` | Follow bonuses and handedness after a summon with no tag. Cave spiders and mannequins lack the bonus. |
 | `attributes`, `attribute_ranges`, `attribute_bases*` | Every subcommand, the range of each attribute and the bases of every mob |
 | `literal` (data probe) | Failed writes on new and existing storage, explicit summon data and changed entity metadata |

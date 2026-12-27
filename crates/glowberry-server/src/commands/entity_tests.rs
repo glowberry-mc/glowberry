@@ -484,7 +484,20 @@ fn taking_off_armour_removes_a_replacement_with_the_same_id() {
             );
         }
         assert_eq!(result(&mut replay, &format!("{armour} get")), 3);
-        replay.run(&format!("{equip} air"));
+        replay.frozen = true;
+        let gear = "equipment:{chest:{id:'minecraft:air'}}";
+        let attributes =
+            "attributes:[{id:'minecraft:scale',base:1.5d},{id:'minecraft:gravity',base:0.2d}]";
+        assert!(succeeds(
+            &mut replay,
+            &format!("data merge entity {who} {{{gear},{attributes}}}")
+        ));
+        assert_eq!(result(&mut replay, &format!("{armour} get")), 3, "{kind}");
+        assert_eq!(
+            result(&mut replay, &format!("attribute {who} scale get 10")),
+            15
+        );
+        replay.frozen = false;
         replay.tick();
         assert_eq!(result(&mut replay, &format!("{armour} get")), 0, "{kind}");
     }

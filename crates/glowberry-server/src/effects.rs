@@ -349,7 +349,8 @@ struct Active {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Removed {
-    slot: usize,
+    // A /data edit leaves the replacement active until the next turn.
+    slot: Option<u8>,
     pub attribute: &'static str,
     pub id: Box<str>,
 }
@@ -670,7 +671,7 @@ impl Effects {
             .removed
             .get_or_insert_default()
             .push(Removed {
-                slot,
+                slot: Some(u8::try_from(slot).expect("equipment slot")),
                 attribute,
                 id: id.into(),
             });
@@ -692,6 +693,20 @@ impl Effects {
 
     /// Unequipping also takes off any command replacement with the same id.
     pub(crate) fn gear_changed(&mut self, slot: usize) -> SmallVec<[Removed; 1]> {
+        self.take_gear(Some(u8::try_from(slot).expect("equipment slot")))
+    }
+
+    pub(crate) fn edit_gear(&mut self, slot: usize) {
+        if let Some(list) = self.0.as_mut().and_then(|a| a.removed.as_mut()) {
+            for entry in list.iter_mut() {
+                if entry.slot.map(usize::from) == Some(slot) {
+                    entry.slot = None;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn take_gear(&mut self, slot: Option<u8>) -> SmallVec<[Removed; 1]> {
         let mut taken = SmallVec::new();
         let Some(active) = self.0.as_mut() else {
             return taken;
