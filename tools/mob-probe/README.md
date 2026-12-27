@@ -1182,7 +1182,10 @@ same Rust test command for each.
 * `tamePack` checks which wolves retaliate when a stranger hits a tame or wild wolf.
   Restore the stranger's health and position before each hit so one pack
   cannot kill the target of the next.
-* `skelFamily` checks hunting and flight for all five skeleton types.
+* `skelFamily` checks wild and tame wolves against all five skeleton types,
+  then tests each skeleton's flight from a wolf. As in `companionBehaviour`,
+  prey stays still and the owner stands five blocks from the wolf. A distant
+  owner can trigger a teleport before the wolf notices the skeleton.
 
 The gift replay checks the table separately from the wake-up chance. Exact
 sleep positioning, path choices and random timings are outside these plots.

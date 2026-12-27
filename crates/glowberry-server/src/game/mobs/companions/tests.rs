@@ -362,6 +362,40 @@ fn structure_cat_and_trusting_ocelot_stay_live_without_an_owner() {
 }
 
 #[test]
+fn a_tame_wolf_leaves_sheep_alone_and_hunts_a_skeleton_when_standing() {
+    let (_dir, mut game) = plot();
+    game.world.set_day_time(18000);
+    game.world
+        .set_difficulty(glowberry_anvil::Difficulty::Normal);
+    let _packets = join_probe(&mut game, [8.5, 80., 13.5]);
+    let wolf = game.summon(WOLF, [8.5, 80., 8.5], Compound::new()).unwrap();
+    tame(game.entities.mob_mut(wolf), game.players[0].uuid);
+    let still = || Compound::new().with("NoAI", true);
+    let sheep = game
+        .summon("minecraft:sheep", [10.5, 80., 8.5], still())
+        .unwrap();
+    let skeleton = game
+        .summon("minecraft:skeleton", [4.5, 80., 8.5], still())
+        .unwrap();
+    let hp = game.entities.mob(skeleton).health;
+    let sheep_health = game.entities.mob(sheep).health;
+    game.entities.mob_mut(wolf).state[0] |= SIT;
+    for _ in 0..40 {
+        game.world.tick();
+        game.tick_entities();
+    }
+    assert_eq!(game.entities.mob(skeleton).health, hp);
+    game.entities.mob_mut(wolf).state[0] &= !SIT;
+    assert!((0..80).any(|_| {
+        game.world.tick();
+        game.tick_entities();
+        game.entities.mob(skeleton).health < hp
+    }));
+    assert_eq!(game.entities.mob(sheep).health, sheep_health);
+    game.world.shutdown();
+}
+
+#[test]
 fn companion_behaviour_matches_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_COMPANION_BEHAVIOUR") else {
         return;
@@ -403,20 +437,23 @@ fn companion_behaviour_matches_vanilla() {
                 let s = summon(&mut game, hunter, at);
                 if owned == "true" {
                     tame(game.entities.mob_mut(s), keeper);
+                    game.players[0].position = [8.5, 80., 13.5];
                 }
                 let victim = summon(&mut game, prey, other);
-                let goal = game.companion_goal(s, None);
-                assert_eq!(
-                    goal.is_some_and(|t| t.feet == game.entities.mob(victim).pos),
-                    expected != "none",
-                    "{row}"
-                );
-            }
-            ["family", "hunt", prey, "target", expected] => {
-                let wolf = summon(&mut game, "wolf", at);
-                let victim = summon(&mut game, prey, other);
-                assert_eq!(game.companion_goal(wolf, None).unwrap().feet, other);
-                assert_eq!(game.entities.mob(victim).type_id.name(), expected);
+                game.entities.mob_mut(victim).no_ai = true;
+                game.world.set_day_time(18000);
+                let health = game.entities.mob(victim).health;
+                let hit = (0..100).any(|_| {
+                    game.world.tick();
+                    game.tick_entities();
+                    game.entities.mob(victim).health < health
+                });
+                let actual = if hit {
+                    game.entities.mob(victim).type_id.name()
+                } else {
+                    "none"
+                };
+                assert_eq!(actual, expected, "{row}");
             }
             [kind @ "skeleton", "flees", from, _, to]
             | ["family", "flee", kind, from, "->", to] => {

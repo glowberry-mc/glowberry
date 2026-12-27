@@ -228,16 +228,16 @@ static CAT_TYPE: MobType = MobType {
     },
     ..BASE
 };
-const WOLF_PREY: [&str; 8] = [
-    "minecraft:sheep",
-    rabbit::NAME,
-    fox::NAME,
-    "minecraft:skeleton",
-    "minecraft:stray",
-    "minecraft:bogged",
-    "minecraft:wither_skeleton",
-    "minecraft:parched",
-];
+pub(crate) fn skeleton_prey(prey: &Mob) -> bool {
+    matches!(
+        prey.type_id.name(),
+        "minecraft:skeleton"
+            | "minecraft:stray"
+            | "minecraft:bogged"
+            | "minecraft:wither_skeleton"
+            | "minecraft:parched"
+    )
+}
 
 static WOLF_TYPE: MobType = MobType {
     attributes: &[(Attribute::AttackDamage, 4.), TEMPT_RANGE],
@@ -281,8 +281,12 @@ static WOLF_TYPE: MobType = MobType {
         }),
         item_use: Some(ItemUse::Companion(Companion::Wolf)),
         prey: Some(|prey, world| {
-            let name = prey.type_id.name();
-            WOLF_PREY.contains(&name) || turtle::is_easy_prey(prey, world)
+            skeleton_prey(prey)
+                || matches!(
+                    prey.type_id.name(),
+                    "minecraft:sheep" | rabbit::NAME | fox::NAME
+                )
+                || turtle::is_easy_prey(prey, world)
         }),
         ..BASE.hooks
     },
