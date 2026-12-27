@@ -558,12 +558,10 @@ fn intact_pots_keep_their_sides_and_spill_their_contents() {
                 .map(|slot| &game.entities.item(slot).stack)
                 .collect();
             for wanted in [&expected, &item("diamond", 3)] {
-                assert!(
-                    drops
-                        .iter()
-                        .any(|s| crate::inventory::same_stack(s, wanted)),
-                    "{cause} {sides}: {drops:?}"
-                );
+                let found = drops
+                    .iter()
+                    .filter(|s| crate::inventory::same_stack(s, wanted));
+                assert_eq!(found.count(), 1, "{cause} {sides}: {drops:?}");
             }
             game.discard_entities_for_trace();
             console(&mut game, "fill -2 140 0 0 140 0 air strict");
