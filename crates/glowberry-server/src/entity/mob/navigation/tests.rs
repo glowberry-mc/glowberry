@@ -21,6 +21,7 @@ struct Layout {
     path_changes: ChangeLog,
     surface_changes: ChangeLog,
     time: i64,
+    night: bool,
 }
 
 impl Layout {
@@ -54,6 +55,10 @@ impl Layout {
 }
 
 impl Terrain for Layout {
+    fn bright_outside(&self) -> bool {
+        !self.night
+    }
+
     fn block(&self, pos: BlockPos) -> BlockState {
         self.grid.block(pos)
     }
@@ -340,6 +345,28 @@ fn swimming_routes_match_vanilla() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn a_drowned_on_a_lily_pad_can_leave_its_stroll_to_attack() {
+    let mut map = Layout::platform();
+    map.night = true;
+    map.set(2, Y - 1, 8, block::WATER);
+    map.set(2, Y, 8, block::LILY_PAD);
+    let mut mob = Mob::new(test_type("drowned"), 1, [2.5, f64::from(Y) + 0.09375, 8.5]);
+    mob.on_ground = true;
+    let mut rng = Rng::seeded(42);
+    let mut finder = SearchScratch::default();
+    let walk = BlockPos::new(8, Y, 8);
+    mob.path = finder.find(&map, &mob, Intent::Stroll, Some(walk), &mut rng);
+    assert_eq!(mob.path_target(), Some(walk));
+    let target = Target {
+        feet: [2.5, f64::from(Y), 4.5],
+        eyes: None,
+        pursuit: Some(Pursuit::Melee),
+    };
+    mob.navigate(&map, &mut finder, Some(&target), &mut rng);
+    assert_eq!(mob.path_target(), Some(block_at(target.feet)));
 }
 
 #[test]
