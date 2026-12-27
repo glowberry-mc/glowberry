@@ -136,6 +136,13 @@ pub(crate) struct Changed {
 }
 
 #[derive(Clone, Copy, PartialEq)]
+#[cfg_attr(
+    target_arch = "wasm32",
+    expect(
+        dead_code,
+        reason = "only the pack loader makes one, and wasm leaves it out"
+    )
+)]
 pub(crate) enum Index {
     Stock(u16),
     Pack(u16),
