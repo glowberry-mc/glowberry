@@ -433,7 +433,11 @@ impl Game {
             }
             self.mob_event(slot, change_event(&stack), pos);
         }
+        let changed = !crate::inventory::same_stack(&before, &stack);
         self.send_gear(id, to, stack);
+        if changed {
+            self.gear_replaced(Living::Stand(slot), to);
+        }
     }
 
     fn send_gear(&self, entity_id: i32, slot: usize, stack: ItemStack) {
@@ -866,6 +870,7 @@ impl Game {
             self.broadcast_entity(entity_id, encode(&play::EntityEvent { entity_id, event }));
         }
         self.send_gear(entity_id, piece, left);
+        self.gear_replaced(Living::Stand(slot), piece);
         broken
     }
 

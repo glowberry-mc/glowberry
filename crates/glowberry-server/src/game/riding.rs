@@ -288,7 +288,6 @@ impl Game {
                     slots.remove(slot_name);
                 }
             }
-            mob.gear_changed(usize::from(wire));
             self.damage_held_item(index, hand == Hand::Off, 1);
             self.mob_drop(pos, stack.clone());
             self.gear_event(slot, &stack, &ItemStack::EMPTY);
@@ -301,6 +300,7 @@ impl Game {
                     slots: &[(wire, ItemStack::EMPTY)],
                 }),
             );
+            self.gear_replaced(super::effects::Living::Mob(slot), usize::from(wire));
             if !silent {
                 self.entity_sound(sound.name(), pos, 1., 1.);
             }

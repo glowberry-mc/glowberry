@@ -298,10 +298,6 @@ impl Stand {
             self.set(Flags::BOOTS_CHANGED, true);
         }
         self.wake();
-        if self.effects.has_removed_gear() && !crate::inventory::same_stack(self.worn(slot), &stack)
-        {
-            self.gear_changed(slot);
-        }
         let worn = self.worn.get_or_insert_with(Default::default);
         let before = std::mem::replace(&mut worn[slot], stack);
         if worn.iter().all(ItemStack::is_empty) {
@@ -380,12 +376,6 @@ impl Stand {
             | "minecraft:waypoint_receive_range" => return None,
             _ => attributes::player_base(name)?,
         })
-    }
-
-    pub(crate) fn gear_changed(&mut self, slot: usize) {
-        for removed in self.effects.gear_changed(slot) {
-            self.change_attribute(removed.attribute, attributes::Change::Remove(&removed.id));
-        }
     }
 
     pub fn change_attribute(&mut self, name: &str, change: attributes::Change<'_>) {

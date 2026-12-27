@@ -590,6 +590,14 @@ impl Game {
         }
     }
 
+    /// Once viewers have seen the new stack, remove any command replacement
+    /// for a modifier belonging to the old one and send the resulting value.
+    pub(super) fn gear_replaced(&mut self, target: Living, slot: usize) {
+        for removed in target.effects(self).gear_changed(slot) {
+            self.change_attribute(target, removed.attribute, Change::Remove(&removed.id));
+        }
+    }
+
     pub(super) fn finish_gear_edit(&mut self, target: Living) {
         for removed in target.effects(self).take_gear(None) {
             self.change_attribute(target, removed.attribute, Change::Remove(&removed.id));
