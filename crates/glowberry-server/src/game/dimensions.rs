@@ -531,6 +531,7 @@ impl Game {
         self.cut_line(index);
         self.unpair_player(index);
         let player = self.players.remove(index);
+        self.unsubscribe_chart(player.conn);
         self.world
             .sign_editors
             .retain(|_, (id, _)| *id != player.entity_id);

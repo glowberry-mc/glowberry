@@ -949,7 +949,7 @@ fn new_operators(game: &Game, value: &Value, keep: bool) -> Vec<OpEntry> {
     items(value).iter().filter_map(entry).collect()
 }
 
-fn promote(game: &Game, wanted: Vec<OpEntry>) {
+fn promote(game: &mut Game, wanted: Vec<OpEntry>) {
     for entry in wanted {
         let id = entry.uuid;
         lists(game, |lists| lists.set_operator(entry));

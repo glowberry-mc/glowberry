@@ -37,8 +37,13 @@ def record(work):
             client.send("debug_subscription_request", var(2) + var(14) + var(15))
             client.barrier()
         with (work / "events.tsv").open("w") as out:
-            for line in ("setblock 1 -60 1 stone", "summon pig 2 -60 2 {NoAI:1b}",
-                         "setblock 3 -60 1 sculk_sensor", "summon pig 2 -60 2 {NoAI:1b}"):
+            hit = "damage @e[tag=target,limit=1] 1"
+            for line in ("tick freeze", "setblock 1 -60 1 stone",
+                         "summon pig 2 -60 2 {Tags:[target],NoAI:1b}", hit,
+                         "setblock 5 -60 2 sculk_sensor",
+                         "summon pig 3 -60 2 {Tags:[second],NoAI:1b}",
+                         "damage @e[tag=second,limit=1] 1", "setblock 1 -60 1 air destroy",
+                         "kill @e[tag=target]"):
                 sync_all(proc, clients, line)
                 for level, client in enumerate(clients):
                     client.barrier()

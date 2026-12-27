@@ -368,14 +368,14 @@ mod tests {
         };
         let rows =
             fs::read_to_string(std::path::Path::new(&root).join("perms/events.tsv")).unwrap();
-        let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
-        replay.join("Alice");
-        replay.arrive();
         let mut checked = 0;
-        for row in rows.lines().take(5) {
-            let mut fields = row.split('\t');
-            let level: u8 = fields.next().unwrap().parse().unwrap();
-            let line = fields.next().unwrap();
+        for level in 0..=4 {
+            let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+            replay.join("Alice");
+            replay.arrive();
+            replay.run("tp Alice 0 -60 0");
+            replay.run("gamerule spawn_mobs false");
+            replay.run("kill @e[type=!player]");
             let uuid = replay.game.players[0].uuid;
             {
                 let mut admin = replay.game.shared.admin.write().unwrap();
@@ -384,7 +384,6 @@ mod tests {
                     admin.grant(uuid, "Alice".into(), level);
                 }
             }
-            replay.run("setblock 1 -60 1 air");
             replay.game.handle_packet(
                 0,
                 play::Serverbound::DebugSubscriptions(play::DebugSubscriptions {
@@ -393,29 +392,86 @@ mod tests {
                     tick_chart: false,
                 }),
             );
-            replay.seen = Some(Vec::new());
-            replay.run(line);
-            replay.tick();
-            replay.receive();
-            let packets: Vec<_> = replay
-                .seen
-                .take()
-                .unwrap()
-                .into_iter()
-                .filter_map(|(_, body)| {
-                    let mut reader = Reader::new(&body);
-                    (reader.varint().unwrap() == clientbound::DEBUG_EVENT)
-                        .then(|| reader.bytes(reader.remaining()).unwrap().to_vec())
-                })
-                .collect();
-            assert_eq!(packets, fields.map(hex).collect::<Vec<_>>(), "{row}");
+            for row in rows.lines() {
+                let mut fields = row.split('\t');
+                if fields.next().unwrap().parse::<u8>().unwrap() != level {
+                    continue;
+                }
+                let line = fields.next().unwrap();
+                replay.seen = Some(Vec::new());
+                replay.run(line);
+                replay.tick();
+                replay.receive();
+                let packets: Vec<_> = replay
+                    .seen
+                    .take()
+                    .unwrap()
+                    .into_iter()
+                    .filter_map(|(_, body)| {
+                        let mut reader = Reader::new(&body);
+                        (reader.varint().unwrap() == clientbound::DEBUG_EVENT)
+                            .then(|| reader.bytes(reader.remaining()).unwrap().to_vec())
+                    })
+                    .collect();
+                assert_eq!(packets, fields.map(hex).collect::<Vec<_>>(), "{row}");
+                checked += 1;
+            }
             replay
                 .game
                 .handle_packet(0, play::Serverbound::DebugSubscriptions(Default::default()));
             assert!(replay.game.world.debug_events.is_none());
-            checked += 1;
+            replay.game.shutdown();
         }
-        assert_eq!(checked, 5);
+        assert_eq!(checked, 45);
+    }
+
+    #[test]
+    fn debug_subscriptions_end_with_permission_or_the_world_view() {
+        let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+        replay.join("Alice");
+        replay.join("Bob");
+        replay.arrive();
+        let request = play::DebugSubscriptions {
+            neighbours: true,
+            events: true,
+            tick_chart: true,
+        };
+        replay.run("op Alice");
+        replay.run("deop Bob");
+        replay.game.subscribe_chart(0, request);
+        replay
+            .game
+            .world
+            .debug_events
+            .as_mut()
+            .unwrap()
+            .push(play::DebugEvent::Game(0, [0.; 3]));
+        replay.game.subscribe_chart(1, request);
+        assert_eq!(
+            replay
+                .game
+                .world
+                .debug_events
+                .as_ref()
+                .unwrap()
+                .pending
+                .len(),
+            1
+        );
+        replay.run("deop Alice");
+        assert!(replay.game.world.debug_events.is_none());
+        assert!(replay.game.tick_chart.is_none());
+        replay.run("op Alice");
+        replay.game.subscribe_chart(0, request);
+        let player = replay.game.take_player(0, Dimension::Nether);
+        let index = replay.game.add_player(player);
+        assert!(replay.game.open_worlds().all(|w| w.debug_events.is_none()));
+        assert!(replay.game.tick_chart.is_none());
+        replay.game.subscribe_chart(index, request);
+        assert!(replay.game.world.debug_events.is_some());
+        replay.leave("Alice");
+        assert!(replay.game.open_worlds().all(|w| w.debug_events.is_none()));
+        assert!(replay.game.tick_chart.is_none());
         replay.game.shutdown();
     }
 

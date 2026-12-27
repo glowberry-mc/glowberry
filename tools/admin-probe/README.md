@@ -263,7 +263,7 @@ Record the command trees with `tools/run-java.sh tools/scoreboard-probe/Scoreboa
 GLOWBERRY_TICK_TRACE="$ref" cargo test -p glowberry-server --lib -- commands::tick commands::diagnostics
 ```
 
-Subscription 0 sends a `debug_sample` each tick at operator levels 1 to 4. The list replaces the previous one. One last packet can arrive after unsubscribing. The replay checks the shape of the four nanosecond counters and the sample type. World overlays use separate block, chunk, entity and event packets. The five clients in `diagnostics.py` subscribe to neighbour updates and game events. The replay compares the ordered neighbour packets around a stone block for each permission level.
+Subscription 0 sends a `debug_sample` each tick at operator levels 1 to 4. The list replaces the previous one. One last packet can arrive after unsubscribing. The replay checks the shape of the four nanosecond counters and the sample type. World overlays use separate block, chunk, entity and event packets. The five clients in `diagnostics.py` subscribe to neighbour updates and game events. The replay compares every neighbour and game event packet at each permission level. Damaging a pig produces no game event packet until a nearby sensor can hear it.
 
 Vanilla reports a missing macro argument and a trace of zero commands in zero functions, leaving an empty file. Hitting the command limit leaves a partial trace with no completion message. Both stops in one tick succeed and only one report arrives. The starter still receives the timing and report filename after losing operator status.
 
