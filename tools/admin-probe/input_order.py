@@ -45,6 +45,8 @@ def plot(connect, sync):
                     return seen
                 if b"observed" in body:
                     seen.append("command")
+            if name == "command_suggestions":
+                seen.append("suggestions")
             if name == "player_chat":
                 seen.append(chat(body))
 
@@ -100,6 +102,8 @@ def plot(connect, sync):
         while len(messages) < 3:
             messages.append(chat(c.until("player_chat")))
         trace["chat " + kind] = messages
+    sync(c)
+    trace["completion"] = observe(frame("command_suggestion", var(1) + string("/gamem")))
     c.close()
     return trace
 

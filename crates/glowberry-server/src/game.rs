@@ -1075,8 +1075,16 @@ impl Game {
                 packet: Packet::Chat(_) | Packet::ChatSession(_) | Packet::ChatAck(_),
                 ..
             } => self.pending_chat.push_back(event),
-            Event::Packet { .. } | Event::Leave { .. } => self.pending_input.push_back(event),
-            _ => self.handle(event),
+            Event::Packet {
+                packet: Packet::CommandSuggestion { .. },
+                ..
+            } => self.handle(event),
+            // A reconnect must see the inventory saved by the preceding leave.
+            Event::Packet { .. } | Event::Leave { .. } | Event::Join(_) => {
+                self.pending_input.push_back(event);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Event::Wake => {}
         }
         if self.pending_input.len() + self.pending_chat.len() == MAX_EVENTS_BEFORE_TICK {
             self.finish_input();
@@ -3940,6 +3948,88 @@ pub(crate) mod tests {
             Ok(None),
         );
         (dir, game, packets)
+    }
+
+    fn queued_join(conn: ConnId, uuid: Uuid, name: &str) -> (Event, OutboundReceiver) {
+        let (out, reader) = play_channel();
+        (
+            Event::Join(Joining {
+                conn,
+                ip: std::net::Ipv4Addr::LOCALHOST.into(),
+                uuid,
+                name: name.into(),
+                properties: vec![],
+                client: ClientInformation::default(),
+                out,
+            }),
+            reader,
+        )
+    }
+
+    fn finish_join(game: &mut Game, conn: ConnId) {
+        let mut wait = crate::world::wait::Wait::new("queued join");
+        while game.locate(conn).is_none() {
+            assert!(game.joining.iter().any(|j| j.conn == conn));
+            wait.on_world(&game.world);
+            game.world.tick();
+            game.finish_joins();
+        }
+    }
+
+    #[test]
+    fn leave_frees_a_full_server_slot_before_the_next_join() {
+        let (_dir, mut game, _alice) = joined_game();
+        game.shared.config.max_players.set(1);
+        let (join, _bob) = queued_join(2, Uuid::new_v4(), "bob");
+        game.receive(Event::Leave { conn: 1 });
+        game.receive(join);
+        game.finish_input();
+        finish_join(&mut game, 2);
+        assert_eq!(game.online(), 1);
+    }
+
+    #[test]
+    fn reconnect_sees_the_last_queued_inventory_swap() {
+        use glowberry_protocol::{
+            item::HashedStack,
+            packets::inventory::{ContainerClick, ContainerInput},
+        };
+        let (_dir, mut game, alice) = joined_game();
+        commands::console(&mut game, "item replace entity alice hotbar.1 with stone");
+        let (join, _next) = queued_join(2, game.players[0].uuid, "alice");
+        game.receive(Event::Packet {
+            conn: 1,
+            packet: play::Serverbound::ContainerClick(ContainerClick {
+                container_id: 0,
+                state_id: game.players[0].inventory.sync.state_id,
+                slot: 37,
+                button: 0,
+                input: ContainerInput::Swap,
+                changed_slots: Default::default(),
+                carried_item: HashedStack::from_stack(&ItemStack::EMPTY).unwrap(),
+            }),
+            permit: alice.try_admit(64).unwrap(),
+        });
+        game.receive(Event::Leave { conn: 1 });
+        game.receive(join);
+        game.finish_input();
+        finish_join(&mut game, 2);
+        assert!(!game.players[0].inventory.main_hand().is_empty());
+    }
+
+    #[test]
+    fn suggestions_answer_before_the_tick() {
+        let (_dir, mut game, mut reader) = joined_game();
+        while reader.try_recv().is_ok() {}
+        game.receive(Event::Packet {
+            conn: 1,
+            packet: play::Serverbound::CommandSuggestion {
+                id: 1,
+                command: "/li".into(),
+            },
+            permit: reader.try_admit(64).unwrap(),
+        });
+        assert!(reader.try_recv().unwrap().windows(4).any(|w| w == b"list"));
     }
 
     #[test]
