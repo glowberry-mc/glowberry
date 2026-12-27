@@ -819,7 +819,9 @@ one another, so pairing exits and entries in order can give very
 different times. The replay compares the 10th, 50th and 90th percentiles
 of the trip times. Each `farm` line records the plot, trial, honey
 delivered, returns and greatest distance from the hive. Honey resets
-after each delivery so a full hive cannot hide the next one.
+after each delivery so a full hive cannot hide the next one. A worker
+leaving the birch nest sometimes climbs above the canopy before it spots
+a flower. These flights can take it more than 24 blocks from the nest.
 
 The `first-bees` mode drops a new worker from three blocks up. Before
 its first route it falls, landing on tick 11. After flying it keeps
@@ -832,9 +834,9 @@ The `bee-routes` mode holds a hit worker until it starts attacking at each
 of five heights, two and six blocks east of the player. It records every
 cell and the first tick of motion on grass, white carpet and a bottom
 slab. The bee starts in the nearest vertical cell. Its route enters
-carpet but stops short of a slab. An
-attack aims for the player's own cell even from two blocks away, where
-sending a bee to the player directly can end a block short. From rest
+carpet but stops short of a slab. An attack aims for the player's own
+cell even from two blocks away, where sending a bee to the player
+directly can end a block short. From rest
 six blocks away on grass the first push is 0.1764 blocks up and as far
 forwards. A second plot has the player hit a worker after its first tick
 on 40 seeds per surface and records whether it stings within 250 ticks.
