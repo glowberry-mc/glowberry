@@ -1,6 +1,6 @@
 use crate::{
     Aabb, BlockState, EquipmentSlot, ItemId, MiningModifiers, ParseBlockStateError, block,
-    mining_time_ticks, property::*,
+    destroy_progress_with_attributes, property::*,
 };
 
 /// The data generator's files, for tests that bake some of them again.
@@ -400,6 +400,19 @@ fn tool_components_match_vanilla() {
 #[test]
 fn mining_time_matches_vanilla() {
     let item = |name| Some(ItemId::from_name(name).unwrap());
+    // Ticks to break a block, `None` if nothing can and 0 if it goes at once.
+    let ticks = |block, tool, modifiers, efficiency, submerged| {
+        let progress =
+            destroy_progress_with_attributes(block, tool, modifiers, efficiency, submerged);
+        if progress <= 0.0 {
+            None
+        } else if progress >= 1.0 {
+            Some(0)
+        } else {
+            Some((1.0 / progress).ceil() as u32)
+        }
+    };
+    let mining_time_ticks = |block, tool, modifiers| ticks(block, tool, modifiers, 0.0, 1.0);
     let plain = MiningModifiers::default();
     let stone = block::STONE.block();
     let obsidian = block::OBSIDIAN.block();
@@ -447,26 +460,22 @@ fn mining_time_matches_vanilla() {
 
     // Efficiency V + Haste II insta-mines stone; Efficiency V + Haste I takes 2 ticks.
     assert_eq!(
-        mining_time_ticks(
+        ticks(
             stone,
             item("diamond_pickaxe"),
-            MiningModifiers {
-                efficiency: 5,
-                haste: 2,
-                ..plain
-            }
+            MiningModifiers { haste: 2, ..plain },
+            26.0,
+            1.0
         ),
         Some(0)
     );
     assert_eq!(
-        mining_time_ticks(
+        ticks(
             stone,
             item("diamond_pickaxe"),
-            MiningModifiers {
-                efficiency: 5,
-                haste: 1,
-                ..plain
-            }
+            MiningModifiers { haste: 1, ..plain },
+            26.0,
+            1.0
         ),
         Some(2)
     );
@@ -509,14 +518,15 @@ fn mining_time_matches_vanilla() {
         Some(29)
     );
     assert_eq!(
-        mining_time_ticks(
+        ticks(
             stone,
             item("diamond_pickaxe"),
             MiningModifiers {
-                in_water: true,
                 on_ground: false,
                 ..plain
-            }
+            },
+            0.0,
+            0.2
         ),
         Some(141)
     );

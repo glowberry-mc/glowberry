@@ -42,21 +42,6 @@ impl Fingerprint {
         self
     }
 
-    /// Every file a build script generated into `dir` (its `OUT_DIR`), by
-    /// name. Call it once the script has written them all.
-    pub fn generated_dir(&mut self, dir: &Path) -> &mut Self {
-        let mut files: Vec<_> = fs::read_dir(dir)
-            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.is_file())
-            .collect();
-        files.sort();
-        for file in files {
-            self.generated(&file);
-        }
-        self
-    }
-
     fn add(&mut self, path: &Path) {
         if path.is_dir() {
             let mut entries: Vec<_> = fs::read_dir(path)

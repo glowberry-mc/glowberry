@@ -23,7 +23,7 @@ pub(super) fn generate(out_dir: &Path, reports: &Path, registries: &Value) {
             enchantability[id] = value as u8;
         }
         if let Some(value) = components.get("minecraft:repairable") {
-            writeln!(&mut out, "({id}, {}),", set(&value["items"], ITEM)).unwrap();
+            writeln!(&mut out, "({id}, {}),", set(&value["items"])).unwrap();
         }
     }
     out.push_str("];\n");
@@ -35,14 +35,12 @@ pub(super) fn generate(out_dir: &Path, reports: &Path, registries: &Value) {
     fs::write(out_dir.join("enchantments.rs"), out).unwrap();
 }
 
-const ITEM: &str = "minecraft:item";
-
-/// A set of one registry's entries: an id, a `#tag` or a list of ids.
-fn set(json: &Value, registry: &str) -> String {
+/// A set of items: an id, a `#tag` or a list of ids.
+fn set(json: &Value) -> String {
     if let Some(name) = json.as_str() {
         return name.strip_prefix('#').map_or_else(
             || format!("Set::One({name:?})"),
-            |tag| format!("Set::Tag({})", super::tag_key(registry, tag)),
+            |tag| format!("Set::Tag({})", super::tag_key("minecraft:item", tag)),
         );
     }
     if let Some(values) = json.as_array() {

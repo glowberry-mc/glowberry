@@ -130,10 +130,6 @@ impl RegionFile {
         Ok(Some(region))
     }
 
-    pub fn has_chunk(&self, x: i32, z: i32) -> bool {
-        self.locations[index(x, z)] != 0
-    }
-
     /// The chunk's decompressed NBT, or `None` if the region has no chunk
     /// there. A chunk that is listed but can't be read is an error, never
     /// `None`, so callers can't mistake damage for absence.

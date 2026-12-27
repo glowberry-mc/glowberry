@@ -1,15 +1,11 @@
 use std::collections::BTreeMap;
 
 use bytes::{BufMut, BytesMut};
-use glowberry_data::{
-    packets::play::{clientbound, serverbound},
-    recipe_book::BookDisplay,
-};
+use glowberry_data::{packets::play::clientbound, recipe_book::BookDisplay};
 
 use crate::{
     Clientbound, DecodeError, Reader, Text, WriteExt,
     item::{HashedStack, ItemStack, StackCodec, read_len},
-    packets::split_id,
 };
 
 #[derive(Debug)]
@@ -329,17 +325,6 @@ impl ContainerClose {
     /// Decodes the payload of a serverbound `container_close` packet.
     pub fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
         Ok(Self(r.varint()?))
-    }
-
-    /// Decodes a full serverbound `container_close` packet body (id and payload).
-    pub fn decode_serverbound(body: &[u8]) -> Result<Self, DecodeError> {
-        let (id, mut r) = split_id(body)?;
-        if id != serverbound::CONTAINER_CLOSE {
-            return Err(DecodeError::Invalid("not a container_close packet"));
-        }
-        let packet = Self::read(&mut r)?;
-        r.finish()?;
-        Ok(packet)
     }
 }
 

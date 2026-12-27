@@ -296,10 +296,6 @@ impl XoroshiroSeeder {
         let [lo, hi] = hash::md5(name.as_bytes());
         Xoroshiro::from_state(lo as i64 ^ self.lo, hi as i64 ^ self.hi)
     }
-
-    pub fn from_seed(&self, seed: i64) -> Xoroshiro {
-        Xoroshiro::from_state(seed ^ self.lo, seed ^ self.hi)
-    }
 }
 
 /// Java's `java.util.Random`, a 48-bit linear congruential generator.
@@ -387,10 +383,6 @@ impl LegacySeeder {
 
     pub fn from_name(&self, name: &str) -> Legacy {
         Legacy::new(i64::from(hash::java_string_hash(name)) ^ self.seed)
-    }
-
-    pub fn from_seed(&self, seed: i64) -> Legacy {
-        Legacy::new(seed)
     }
 }
 
@@ -526,10 +518,7 @@ mod tests {
             let (head, expected) = line.split_once(" : ").unwrap();
             let words: Vec<&str> = head.split(' ').collect();
             let ours = match words[..] {
-                ["xoroshiro", seed, "gaussian"] => {
-                    let _ = seed;
-                    continue;
-                }
+                ["xoroshiro", _, "gaussian"] => continue,
                 [kind @ ("xoroshiro" | "legacy"), seed, "mixed"] => {
                     let seed: i64 = seed.parse().unwrap();
                     if kind == "xoroshiro" {
@@ -577,14 +566,9 @@ mod tests {
                                 pair(Box::new(lp.at(p[0], p[1], p[2])))
                             }
                         }
-                        _ => {
-                            let s = rest[0].parse().unwrap();
-                            if xoro {
-                                pair(Box::new(xp.from_seed(s)))
-                            } else {
-                                pair(Box::new(lp.from_seed(s)))
-                            }
-                        }
+                        // Nothing in Glowberry seeds a generator this way.
+                        "seed" => continue,
+                        _ => panic!("unknown line {line}"),
                     }
                 }
                 ["obfuscate", seed] => hash::zoom_seed(seed.parse().unwrap()).to_string(),

@@ -8,17 +8,6 @@ use crate::{
     packets::{block::Hand, play::pack_angle},
 };
 
-/// Encodes a position delta in vanilla's 1/4096-block fixed-point units,
-/// returning `None` if any axis overflows `i16` (roughly 8 blocks).
-pub fn encode_position_delta(delta: [f64; 3]) -> Option<[i16; 3]> {
-    let mut out = [0i16; 3];
-    for (slot, value) in out.iter_mut().zip(delta) {
-        let scaled = (value * 4096.0).floor() as i64;
-        *slot = i16::try_from(scaled).ok()?;
-    }
-    Some(out)
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct PositionStep<T> {
     pub position: T,

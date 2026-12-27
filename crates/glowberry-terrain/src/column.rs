@@ -742,7 +742,6 @@ impl Column<'_> {
         outside: NodeId,
         buffers: &mut Buffers,
     ) {
-        let len = out.len();
         let mut in_mask = [false; LEN];
         let mut in_first = usize::MAX;
         let mut in_end = 0;
@@ -855,7 +854,6 @@ impl Column<'_> {
                 }
             }
         }
-        let _ = len;
         if let Some(buf) = values {
             buffers.give(buf);
         }

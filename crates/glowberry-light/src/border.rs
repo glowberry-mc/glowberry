@@ -44,7 +44,6 @@ pub(crate) enum FaceSection {
 /// The four outer faces of the light used for animal placement.
 #[derive(Clone, Debug)]
 pub struct BorderFaces {
-    height: Height,
     faces: [Box<[FaceSection]>; 4],
 }
 
@@ -145,7 +144,7 @@ impl BorderFaces {
                 .collect::<Vec<_>>()
                 .into_boxed_slice()
         });
-        Self { height, faces }
+        Self { faces }
     }
 
     pub(crate) fn face(&self, dir: Direction) -> &[FaceSection] {
@@ -157,10 +156,6 @@ impl BorderFaces {
             Direction::Down | Direction::Up => unreachable!("border faces are horizontal"),
         };
         &self.faces[index]
-    }
-
-    pub fn height(&self) -> Height {
-        self.height
     }
 
     /// Serialises these faces for external worldgen jobs.
@@ -234,7 +229,6 @@ impl BorderFaces {
             *face_slot = Some(list.into_boxed_slice());
         }
         Some(Self {
-            height,
             faces: faces.map(Option::unwrap),
         })
     }

@@ -129,7 +129,7 @@ impl Tag {
     /// Never panics: strings exceeding 65,535 modified UTF-8 bytes fall back to
     /// an empty string, and
     /// collections exceeding `i32::MAX` elements are clamped. Use
-    /// [`Self::try_write_network`] or [`crate::write_network`] for strict
+    /// [`Self::try_write_network`] or [`crate::write_network_buf`] for strict
     /// fallible encoding.
     pub fn write_network(&self, out: &mut impl BufMut) {
         write_network_buf_infallible(out, self);

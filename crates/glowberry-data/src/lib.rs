@@ -34,9 +34,7 @@ pub use block_data::{
 };
 use generation::{RegistryTags, Tag};
 pub use generation::{TagKey, swaps};
-pub use mining::{
-    MiningModifiers, destroy_progress_per_tick, destroy_progress_with_attributes, mining_time_ticks,
-};
+pub use mining::{MiningModifiers, destroy_progress_with_attributes};
 pub use properties::{ParseBlockStateError, Property, PropertyValue, property};
 pub use registries::SyncedRegistry;
 

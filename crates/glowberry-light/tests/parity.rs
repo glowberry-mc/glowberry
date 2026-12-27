@@ -22,8 +22,6 @@ struct Check {
     lines: Vec<String>,
     at: usize,
     step: usize,
-    /// Dumps from before the harness recorded light updates have none.
-    has_updates: bool,
     failures: Vec<String>,
 }
 
@@ -37,7 +35,6 @@ impl Check {
         };
         Some(Self {
             name,
-            has_updates: text.contains("\nLIGHT "),
             lines: text.lines().map(str::to_owned).collect(),
             at: 0,
             step: 0,
@@ -106,7 +103,7 @@ impl Check {
                 ours.insert(pos, changed);
             }
         }
-        if first || !self.has_updates {
+        if first {
             return;
         }
         for &pos in &world.order {

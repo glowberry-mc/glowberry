@@ -179,19 +179,11 @@ impl WorldClocks {
         self.ticks("minecraft:overworld")
     }
 
-    pub fn end_ticks(&self) -> i64 {
-        self.ticks("minecraft:the_end")
-    }
-
     fn ticks(&self, clock: &str) -> i64 {
         self.data
             .compound(clock)
             .and_then(|c| c.long("total_ticks"))
             .unwrap_or(0)
-    }
-
-    pub fn set_overworld_ticks(&mut self, ticks: i64) {
-        self.set_ticks("minecraft:overworld", ticks);
     }
 
     /// Both clocks run even when nobody is in their dimensions. The End's
@@ -202,13 +194,6 @@ impl WorldClocks {
             st.advance();
             self.set_state(clock, st);
         }
-    }
-
-    fn set_ticks(&mut self, id: &str, ticks: i64) {
-        let mut st = self.state(id);
-        st.total_ticks = ticks;
-        st.partial_tick = 0.0;
-        self.set_state(id, st);
     }
 }
 
@@ -332,7 +317,7 @@ mod tests {
         };
         clocks.advance();
         assert_eq!(clocks.overworld_ticks(), 25);
-        assert_eq!(clocks.end_ticks(), 73);
+        assert_eq!(clocks.ticks("minecraft:the_end"), 73);
         assert_eq!(clocks.ticks("mod:clock"), 123);
         let keys = |compound: &Compound| {
             compound
@@ -359,7 +344,13 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
 
         let mut clocks = WorldClocks::new(5023);
-        clocks.set_overworld_ticks(6000);
+        clocks.set_state(
+            "minecraft:overworld",
+            ClockState {
+                total_ticks: 6000,
+                ..ClockState::DEFAULT
+            },
+        );
         clocks.write(&dir).unwrap();
         let read_clocks = WorldClocks::read(&dir).unwrap().unwrap();
         assert_eq!(read_clocks.overworld_ticks(), 6000);

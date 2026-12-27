@@ -83,7 +83,6 @@ impl ExtraDecorator {
         &self,
         growth: &mut Growth<'_, impl FeatureWorld>,
         random: &mut FeatureRandom,
-        _origin: [i32; 3],
     ) {
         match self {
             Self::LeafVine(chance) => {

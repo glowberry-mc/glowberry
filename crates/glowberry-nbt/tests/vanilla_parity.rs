@@ -2,12 +2,10 @@ use std::mem::size_of;
 
 use glowberry_nbt::{
     Accounter, Compound, Error, Limits, Tag, TagKind, mutf8, read_disk, read_disk_compound,
-    read_disk_compound_slice, read_disk_gzip, read_disk_optional, read_disk_optional_slice,
-    read_disk_slice, read_disk_with_accounter, read_disk_zlib, read_file, read_gzip_file,
+    read_disk_compound_slice, read_disk_gzip, read_disk_with_accounter, read_gzip_file,
     read_network, read_network_optional, read_network_optional_slice, read_network_slice,
-    read_network_with_accounter, read_zlib_file, to_disk_bytes, to_network_bytes, write_disk,
-    write_disk_gzip, write_disk_zlib, write_file, write_gzip_file, write_network_optional,
-    write_zlib_file,
+    read_network_with_accounter, to_disk_bytes, to_network_bytes, write_disk, write_disk_gzip,
+    write_gzip_file, write_network_buf,
 };
 
 #[cfg(target_pointer_width = "64")]
@@ -565,7 +563,7 @@ fn huge_claimed_lengths_fail_without_allocating() {
 }
 
 #[test]
-fn round_trips_disk_network_gzip_zlib_and_files() {
+fn round_trips_disk_network_gzip_and_files() {
     let tag = Tag::compound(
         Compound::new()
             .with("DataVersion", 4784_i32)
@@ -582,14 +580,12 @@ fn round_trips_disk_network_gzip_zlib_and_files() {
             ),
     );
 
-    // Disk stream & slice.
+    // Disk stream.
     let mut disk_buf = Vec::new();
     write_disk(&mut disk_buf, "Level", &tag).unwrap();
-    let mut slice = disk_buf.as_slice();
-    let (name, parsed) = read_disk_slice(&mut slice, Limits::unlimited()).unwrap();
+    let (name, parsed) = read_disk(&disk_buf[..], Limits::unlimited()).unwrap();
     assert_eq!(name, "Level");
     assert_eq!(parsed, tag);
-    assert!(slice.is_empty());
 
     let compound = read_disk_compound(&disk_buf[..], Limits::unlimited()).unwrap();
     assert_eq!(Tag::compound(compound), tag);
@@ -602,9 +598,8 @@ fn round_trips_disk_network_gzip_zlib_and_files() {
     ));
 
     // Network optional (None and Some) back-to-back in a single slice.
-    let mut net_buf = Vec::new();
-    write_network_optional(&mut net_buf, None).unwrap();
-    write_network_optional(&mut net_buf, Some(&tag)).unwrap();
+    let mut net_buf = vec![0_u8];
+    write_network_buf(&mut net_buf, &tag).unwrap();
     net_buf.push(0xAA); // trailing sentinel byte
     let mut slice = net_buf.as_slice();
     assert_eq!(
@@ -634,36 +629,16 @@ fn round_trips_disk_network_gzip_zlib_and_files() {
         ("Data".to_owned(), tag.clone())
     );
 
-    // Zlib stream round-trip.
-    let mut zl = Vec::new();
-    write_disk_zlib(&mut zl, "", &tag).unwrap();
-    assert_eq!(
-        read_disk_zlib(&zl[..], Limits::unlimited()).unwrap(),
-        (String::new(), tag.clone())
-    );
-
-    // File helpers (plain, gzip, zlib).
+    // File helpers.
     let dir = std::env::temp_dir().join(format!("glowberry-nbt-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let raw_path = dir.join("raw.nbt");
     let gz_path = dir.join("level.dat");
-    let zl_path = dir.join("chunk.zlib");
 
-    write_file(&raw_path, "raw", &tag).unwrap();
     write_gzip_file(&gz_path, "", &tag).unwrap();
-    write_zlib_file(&zl_path, "chunk", &tag).unwrap();
 
-    assert_eq!(
-        read_file(&raw_path, Limits::unlimited()).unwrap(),
-        ("raw".to_owned(), tag.clone())
-    );
     assert_eq!(
         read_gzip_file(&gz_path, Limits::level_data()).unwrap(),
-        (String::new(), tag.clone())
-    );
-    assert_eq!(
-        read_zlib_file(&zl_path, Limits::unlimited()).unwrap(),
-        ("chunk".to_owned(), tag)
+        (String::new(), tag)
     );
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -774,7 +749,7 @@ fn infallible_network_write_never_panics_on_oversized_strings() {
 }
 
 #[test]
-fn disk_string_fallback_and_atomic_file_writers() {
+fn disk_string_fallback_and_atomic_file_writer() {
     // Exact disk bytes captured from vanilla 26.3
     // for a compound with an oversized key ("a" * 65536 -> 7i) and value ("v" -> "a" * 65536).
     let over = "a".repeat(65_536);
@@ -789,50 +764,33 @@ fn disk_string_fallback_and_atomic_file_writers() {
     ];
     assert_eq!(to_disk_bytes("", &big).unwrap(), expected_java);
 
-    // File writers overwrite atomically, leave no temp files behind, and
-    // succeed with oversized strings via the same disk fallback.
+    // The file writer overwrites atomically, leaves no temp files behind, and
+    // succeeds with oversized strings via the same disk fallback.
     let dir = std::env::temp_dir().join(format!("glowberry-nbt-atomic-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
-    let raw_path = dir.join("raw.nbt");
     let gz_path = dir.join("level.dat");
-    let zl_path = dir.join("chunk.zlib");
 
-    for path in [&raw_path, &gz_path, &zl_path] {
-        std::fs::write(path, b"previous-contents").unwrap();
-    }
-
-    write_file(&raw_path, "", &big).unwrap();
+    std::fs::write(&gz_path, b"previous-contents").unwrap();
     write_gzip_file(&gz_path, "", &big).unwrap();
-    write_zlib_file(&zl_path, "", &big).unwrap();
 
-    assert_eq!(std::fs::read(&raw_path).unwrap(), expected_java);
     let expected_loaded = Tag::compound(Compound::new().with("", 7_i32).with("v", ""));
     assert_eq!(
         read_gzip_file(&gz_path, Limits::level_data()).unwrap(),
-        (String::new(), expected_loaded.clone())
-    );
-    assert_eq!(
-        read_zlib_file(&zl_path, Limits::unlimited()).unwrap(),
         (String::new(), expected_loaded)
     );
-    // Only the three target files exist (no stray temporary files).
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+    // Only the target file exists (no stray temporary files).
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 
     // Writing to a directory fails cleanly without leaving temporary files.
     let subdir = dir.join("dir_target");
     std::fs::create_dir(&subdir).unwrap();
-    assert!(matches!(write_file(&subdir, "", &big), Err(Error::Io(_))));
     assert!(matches!(
         write_gzip_file(&subdir, "", &big),
         Err(Error::Io(_))
     ));
-    assert!(matches!(
-        write_zlib_file(&subdir, "", &big),
-        Err(Error::Io(_))
-    ));
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -913,17 +871,7 @@ fn disk_root_name_skipping_and_standalone_end_root() {
     );
     assert!(slice.is_empty());
 
-    // A standalone TAG_End is absent for an optional read. Required reads reject it.
-    assert_eq!(
-        read_disk_optional(&[0_u8][..], Limits::unlimited()).unwrap(),
-        None
-    );
-    let mut end_slice: &[u8] = &[0_u8, 0xBB];
-    assert_eq!(
-        read_disk_optional_slice(&mut end_slice, Limits::unlimited()).unwrap(),
-        None
-    );
-    assert_eq!(end_slice, &[0xBB]);
+    // A standalone TAG_End is no root.
     assert!(matches!(
         read_disk(&[0_u8][..], Limits::unlimited()),
         Err(Error::UnexpectedEndTag)
