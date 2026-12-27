@@ -47,6 +47,48 @@ fn arena() -> (TestWorld, Game, [OutboundReceiver; 2]) {
 }
 
 #[test]
+fn peers_see_punches_at_the_vanilla_cadence() {
+    use crate::effects::{Effect, EffectId};
+
+    let (_dir, mut game, [_, mut bob]) = arena();
+    let id = game.players[0].entity_id;
+    let animation = encode(&play::HandSwing::whack(id, Hand::Main));
+    let mut swings = || {
+        std::iter::from_fn(|| bob.try_recv().ok())
+            .filter(|packet| packet == &animation)
+            .count()
+    };
+    game.handle_packet(0, play::Serverbound::Punch);
+    assert_eq!(swings(), 0);
+    game.players[1].peers.insert(id);
+    for (effect, gap) in [
+        (None, 4),
+        (Some("minecraft:haste"), 3),
+        (Some("minecraft:mining_fatigue"), 6),
+    ] {
+        game.ticks += 20;
+        game.players[0].effects = Default::default();
+        if let Some(name) = effect {
+            game.add_effect(
+                Living::Player(0),
+                Effect::new(EffectId::named(name).unwrap(), 60, 1, true),
+            );
+        }
+        for tick in 0..12 {
+            game.handle_packet(0, play::Serverbound::Punch);
+            assert_eq!(
+                swings(),
+                usize::from(tick % gap == 0),
+                "{effect:?} tick {tick}"
+            );
+            assert_eq!(game.players[0].last_attack, Some(game.ticks));
+            game.ticks += 1;
+        }
+    }
+    game.shutdown();
+}
+
+#[test]
 fn armour_resists_knockback_from_the_first_turn() {
     let (_dir, mut game, _ears) = arena();
     game.world.set_day_time(18000);
