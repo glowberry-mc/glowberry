@@ -132,7 +132,7 @@ fn disk_compression(storage: &RegionStorage) -> Option<Compression> {
 }
 
 pub enum Request {
-    Load(ChunkPos),
+    Load(ChunkPos, Vec<(ChunkPos, Arc<glowberry_light::BorderFaces>)>),
     Unloaded(Vec<ChunkPos>),
     #[cfg(not(target_arch = "wasm32"))]
     OrderedBatch(Vec<ChunkPos>),
@@ -1203,7 +1203,7 @@ impl Worker {
                     pipeline.order = super::pipeline::Order::Ordered;
                 }
                 for pos in positions {
-                    self.handle(Request::Load(pos));
+                    self.handle(Request::Load(pos, Vec::new()));
                 }
             }
             Request::MapWork(work) => match (&self.generation, work) {
@@ -1289,7 +1289,7 @@ impl Worker {
                     .flatten()
                 });
             }
-            Request::Load(pos) => {
+            Request::Load(pos, diagonals) => {
                 if let Some(loaded) = self.load(pos) {
                     self.failed |= matches!(
                         loaded,
@@ -1301,6 +1301,10 @@ impl Worker {
                     );
                     // The game thread only goes away at shutdown.
                     let _ = self.loaded.send(loaded);
+                } else if let Generation::Staged(pipeline) = &mut self.generation {
+                    for (corner, faces) in diagonals {
+                        pipeline.remember_border(corner, faces);
+                    }
                 }
             }
             Request::Unloaded(positions) => {
@@ -1544,6 +1548,11 @@ impl Worker {
         stage: Option<Stage>,
         copy: Option<Reserved>,
     ) {
+        if stage.is_none()
+            && let Generation::Staged(pipeline) = &mut self.generation
+        {
+            pipeline.saving_full(pos);
+        }
         let is_copy = copy.is_some();
         #[cfg(not(target_arch = "wasm32"))]
         let generation = {
@@ -2691,7 +2700,11 @@ mod tests {
     }
 
     fn generate(worker: &mut Worker, requests: &Receiver<Request>, pos: ChunkPos) {
-        worker.handle(Request::Load(pos));
+        worker.handle(Request::Load(pos, Vec::new()));
+        finish_generation(worker, requests);
+    }
+
+    fn finish_generation(worker: &mut Worker, requests: &Receiver<Request>) {
         worker.advance();
         while worker.is_generating() {
             worker.handle(requests.recv_timeout(HANG).unwrap());
@@ -2808,7 +2821,7 @@ mod tests {
     fn last_decoration_hands_off_before_the_next_view_cancels() {
         let world = TestWorld::new();
         let (mut worker, requests, inbox) = world.worker();
-        worker.handle(Request::Load(ORIGIN));
+        worker.handle(Request::Load(ORIGIN, Vec::new()));
         worker.advance();
         // A single target needs nine decoration completions. Queue the last
         // and the disappearing view together, as the IO thread would see them.
@@ -2887,15 +2900,26 @@ mod tests {
 
     #[test]
     fn population_uses_loaded_diagonal_through_partial_neighbours() {
-        check_diagonal_light(false);
+        check_diagonal_light(Diagonal::Disk);
     }
 
     #[test]
-    fn population_prefers_queued_diagonal_to_disk() {
-        check_diagonal_light(true);
+    fn population_prefers_queued_diagonal_to_cache_and_disk() {
+        check_diagonal_light(Diagonal::Queued);
     }
 
-    fn check_diagonal_light(queued: bool) {
+    #[test]
+    fn population_prefers_live_diagonal_to_cache_and_disk() {
+        check_diagonal_light(Diagonal::Live);
+    }
+
+    enum Diagonal {
+        Disk,
+        Queued,
+        Live,
+    }
+
+    fn check_diagonal_light(source: Diagonal) {
         let world = TestWorld::new();
         let (mut worker, requests, inbox) = world.worker();
         let corner = ChunkPos { x: -1, z: -1 };
@@ -2912,7 +2936,7 @@ mod tests {
         for pos in crate::world::pipeline::around(ORIGIN, 1) {
             if pos == corner {
                 let mut open = storage::save(pos, &Chunk::empty(), 0);
-                open.light_on = !queued;
+                open.light_on = matches!(source, Diagonal::Disk);
                 write_chunk(&mut worker.storage, open);
             } else {
                 write_chunk(
@@ -2922,13 +2946,30 @@ mod tests {
             }
         }
         assert!(matches!(worker.load(corner), Some(Loaded::Chunk { .. })));
-        if queued {
+        let mut diagonals = Vec::new();
+        if !matches!(source, Diagonal::Disk) {
+            // The diagonal first left generation under the same canopy.
+            // The game then cleared it before the centre ran.
+            assert!(worker.load(ORIGIN).is_none());
+            let Generation::Staged(pipeline) = &mut worker.generation else {
+                unreachable!()
+            };
+            glowberry_light::Relighter::new(Height::OVERWORLD).prelight(&mut shade);
+            let dark = glowberry_light::BorderFaces::extract(&shade, Height::OVERWORLD);
+            pipeline.remember_border(corner, Arc::new(dark));
+
             let mut open = Chunk::empty();
             glowberry_light::Relighter::new(Height::OVERWORLD).prelight(&mut open);
-            let copy = worker.copies.reserve(open.heap_bytes());
-            worker.queue_write(corner, Box::new(open), 1, None, Some(copy));
+            if matches!(source, Diagonal::Queued) {
+                let copy = worker.copies.reserve(open.heap_bytes());
+                worker.queue_write(corner, Box::new(open), 1, None, Some(copy));
+            } else {
+                let faces = glowberry_light::BorderFaces::extract(&open, Height::OVERWORLD);
+                diagonals.push((corner, Arc::new(faces)));
+            }
         }
-        generate(&mut worker, &requests, ORIGIN);
+        worker.handle(Request::Load(ORIGIN, diagonals));
+        finish_generation(&mut worker, &requests);
         let Loaded::Chunk { chunk, .. } = inbox.try_recv().unwrap() else {
             panic!("expected the shaded centre");
         };
@@ -3049,7 +3090,7 @@ mod tests {
             }
         }
 
-        worker.handle(Request::Load(ORIGIN));
+        worker.handle(Request::Load(ORIGIN, Vec::new()));
         worker.advance();
         let job = requests.recv_timeout(HANG).unwrap();
         assert!(matches!(

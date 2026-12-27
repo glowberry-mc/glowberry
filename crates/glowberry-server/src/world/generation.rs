@@ -1989,29 +1989,53 @@ pub(super) fn prelight_region(
     borders: &[Option<Arc<glowberry_light::BorderFaces>>; 9],
     relighter: &mut Option<glowberry_light::Relighter>,
 ) -> glowberry_light::BorderFaces {
-    let centre = region[4].as_deref().expect("prelight centre chunk");
-    let height = centre.light.height();
-    let y_range = Some(super::population::PopulationLight::surface_y_range(centre));
+    use super::population::PopulationLight;
+
+    let height = region[4]
+        .as_deref()
+        .expect("prelight centre chunk")
+        .light
+        .height();
     let engine = match relighter {
         Some(engine) if engine.height() == height => engine,
         slot => slot.insert(glowberry_light::Relighter::new(height)),
     };
-    let mut refs: [Option<&mut Chunk>; 9] = region.each_mut().map(|slot| slot.as_deref_mut());
-    let border_refs: [Option<&glowberry_light::BorderFaces>; 9] =
-        borders.each_ref().map(|slot| slot.as_deref());
-    let (centre_borders, settled) = timing::LIGHT.measure(|| {
-        engine.prelight_region(
+    // Keep the same loans and promotion order, but only light neighbours that
+    // can turn a dark spawn check into a bright one. A path through a second
+    // neighbour must be within reach of both faces.
+    let (centre_borders, pop_light) = timing::LIGHT.measure(|| {
+        let centre = region[4].as_deref_mut().unwrap();
+        if !centre.light.has_levels() {
+            engine.prelight(centre);
+        }
+        let centre = region[4].as_deref().unwrap();
+        let needed: [bool; 9] = std::array::from_fn(|i| {
+            i != 4
+                && (region[i].is_some() || borders[i].is_some())
+                && PopulationLight::needs_border(centre, i as i32 % 3 - 1, i as i32 / 3 - 1)
+        });
+        if !needed.contains(&true) {
+            return (glowberry_light::BorderFaces::extract(centre, height), None);
+        }
+        let isolated = PopulationLight::sample(centre);
+        let y_range = PopulationLight::surface_y_range(centre);
+        let mut refs = region.each_mut().map(|slot| slot.as_deref_mut());
+        let mut faces = borders.each_ref().map(|slot| slot.as_deref());
+        for i in 0..9 {
+            if i != 4 && !needed[i] {
+                refs[i] = None;
+                faces[i] = None;
+            }
+        }
+        let (border, settled) = engine.prelight_region(
             &mut refs,
-            &border_refs,
+            &faces,
             crate::game::ANIMAL_MIN_LIGHT,
-            y_range,
-            super::population::PopulationLight::sample,
-        )
+            Some(y_range),
+            PopulationLight::sample,
+        );
+        (border, settled.without(isolated))
     });
-    let isolated = super::population::PopulationLight::sample(
-        region[4].as_deref().expect("prelight centre chunk"),
-    );
-    let pop_light = settled.without(isolated);
     region[4]
         .as_deref_mut()
         .expect("prelight centre chunk")

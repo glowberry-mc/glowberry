@@ -284,8 +284,8 @@ fn reloaded_lichen_outlives_its_unsaved_wall() {
     ));
     assert!(regions.read(east.x, east.z).unwrap().is_none());
 
-    // Let IO hand the west chunk back, then unload the wall before the
-    // game takes the reply. The pending save cannot change that reply.
+    // Ask to unload the wall after IO has skipped reading it but before
+    // the game takes the reply. Only promotion can release it now.
     assert!(world.chunk(west).is_none());
     let mut wait = Wait::new("the reloaded lichen chunk");
     let mut reply = world.io.next_loaded();
@@ -295,7 +295,9 @@ fn reloaded_lichen_outlives_its_unsaved_wall() {
         reply = world.io.next_loaded();
     }
     world.unload_unless(|_| false);
+    assert!(world.chunks.contains_key(&east));
     world.install_chunks(|_| reply.take());
+    world.unload_unless(|pos| pos == west);
     assert!(!world.chunks.contains_key(&east));
     let state = world.block(at);
     assert_eq!(state.block(), glowberry_data::block::GLOW_LICHEN.block());
