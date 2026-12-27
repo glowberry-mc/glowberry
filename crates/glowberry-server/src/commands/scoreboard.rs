@@ -80,18 +80,46 @@ fn list(game: &Game, i: Sender, key: &str, items: impl Iterator<Item = Text>) {
         )
     }
 }
+// Keep the original components, including bare strings, when writing
+// an automatic display. The normal text writer wraps plain siblings.
+pub(in crate::game) fn automatic_name(mut text: Text) -> Tag {
+    let children = std::mem::take(&mut text.extra);
+    if children.is_empty() {
+        return text.to_nbt();
+    }
+    let mut tag = text.to_nbt();
+    if let Some(fields) = tag.as_compound_mut() {
+        fields.insert(
+            "extra",
+            children.iter().map(Text::to_nbt).collect::<Vec<_>>(),
+        );
+    }
+    tag
+}
+
+fn score_player(board: &Board, player: &Player) -> Text {
+    let text = display_name(board, player).hover_text(Text::plain(player.name.clone()));
+    Text::from_nbt(automatic_name(text))
+}
+
+fn entity_holder<'a>(
+    game: &'a Game,
+    name: &str,
+) -> Option<(&'a crate::entity::Entities, crate::entity::Slot)> {
+    let uuid = Uuid::parse_str(name).ok()?;
+    game.entity_sets().find_map(|(_, _, pool)| {
+        pool.all_slots()
+            .find(|&slot| !pool.removed(slot) && pool.identity(slot).1 == uuid.as_u128())
+            .map(|slot| (pool, slot))
+    })
+}
+
 fn holder_display(game: &Game, name: &str) -> Text {
     let board = game.world.board();
     if let Some(player) = game.all_players().find(|p| p.name == name) {
-        return display_name(board, player);
+        return score_player(board, player);
     }
-    if let Ok(uuid) = Uuid::parse_str(name)
-        && let Some((pool, slot)) = game.entity_sets().find_map(|(_, _, pool)| {
-            pool.all_slots()
-                .find(|&slot| !pool.removed(slot) && pool.identity(slot).1 == uuid.as_u128())
-                .map(|slot| (pool, slot))
-        })
-    {
+    if let Some((pool, slot)) = entity_holder(game, name) {
         return team_name(board, name, names::entity_name(pool, slot).1)
             .hover_text(Text::plain(name.to_owned()))
             .insertion(name.to_owned());

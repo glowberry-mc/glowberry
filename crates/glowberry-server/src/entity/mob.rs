@@ -3425,7 +3425,7 @@ pub(crate) fn heading(x: f64, z: f64) -> f32 {
 /// a small periodic error relative to atan2. It follows the length error of a
 /// fast inverse square root on a 1/256 sine grid. Even a fraction of a degree
 /// can select a different 16-bit direction or turn right round the other way.
-pub(crate) fn bearing(dx: f64, dz: f64) -> f32 {
+pub(crate) fn polar_angle(dx: f64, dz: f64) -> f64 {
     use std::f64::consts::{FRAC_PI_2, PI};
     let square = dx * dx + dz * dz;
     if square == 0. {
@@ -3441,8 +3441,14 @@ pub(crate) fn bearing(dx: f64, dz: f64) -> f32 {
     let rest = quarter.min(FRAC_PI_2 - quarter) - pivot.asin();
     let bias = (square.sqrt() * scale - 1.) * rest;
     let sign = (dx.abs() < dz.abs()) ^ (dx * dz < 0.);
-    let angle = angle + if sign { -bias } else { bias };
-    (angle * f64::from(180_f32 / std::f32::consts::PI)) as f32 - 90.
+    angle + if sign { -bias } else { bias }
+}
+
+pub(crate) fn bearing(dx: f64, dz: f64) -> f32 {
+    if dx == 0. && dz == 0. {
+        return 0.;
+    }
+    (polar_angle(dx, dz) * f64::from(180_f32 / std::f32::consts::PI)) as f32 - 90.
 }
 
 pub(crate) fn approach_angle(from: f32, to: f32, limit: f32) -> f32 {

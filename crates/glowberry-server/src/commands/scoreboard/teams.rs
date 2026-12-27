@@ -123,7 +123,12 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
                     [
                         label.into(),
                         (members.len() as i32).into(),
-                        list_text(members.iter().map(|m| Text::plain(m.to_string()))).into(),
+                        list_text(
+                            members
+                                .iter()
+                                .map(|m| Text::plain(m.to_string()).color("green")),
+                        )
+                        .into(),
                     ],
                 )
             }
@@ -274,9 +279,7 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
                     "NameTagVisibility" | "DeathMessageVisibility" => {
                         values.push(Text::translate(format!("team.visibility.{v}"), []).into())
                     }
-                    "TeamColor" if v != "reset" => {
-                        values.push(Text::plain(v.to_owned()).color(v.to_owned()).into())
-                    }
+                    "TeamColor" if v != "reset" => values.push(v.to_owned().into()),
                     _ => (),
                 }
             }
@@ -285,6 +288,9 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
                 team.data.remove(field);
             } else {
                 team.data.insert(field, value);
+            }
+            if field == "TeamColor" {
+                values[0] = title(&team.data).into();
             }
             let body = team.packet(None);
             send(game, body);

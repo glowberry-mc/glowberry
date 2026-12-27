@@ -119,7 +119,12 @@ impl Game {
                 let display = self.world.board().objectives[id]
                     .bool("display_auto_update")
                     .unwrap_or(false)
-                    .then(|| commands::display_name(self.world.board(), player).to_nbt());
+                    .then(|| {
+                        commands::scoreboard::automatic_name(commands::display_name(
+                            self.world.board(),
+                            player,
+                        ))
+                    });
                 let score = self.world.board_mut().score_mut(&player.name, id);
                 score.value = value;
                 if let Some(display) = display {
@@ -462,24 +467,47 @@ impl Beacon {
             if !visible {
                 continue;
             }
-            // Fresh markers use the viewer's loaded chunks up to the
-            // direction cutoff measured by the scoreboard probe.
-            let point = if distance >= 333. * 333. {
-                Point::Azimuth((-dx).atan2(dz) as f32)
-            } else if viewer.view.contains(ChunkPos {
+            // Adjacent steps keep a marker's precision, even across a
+            // view boundary. A jump starts a fresh marker, even if the
+            // new precision happens to be the same.
+            let chunk = ChunkPos {
                 x: pos[0] >> 4,
                 z: pos[2] >> 4,
-            }) {
-                Point::Block(pos)
-            } else {
-                Point::Chunk(pos[0] >> 4, pos[2] >> 4)
             };
-            let previous = old.viewers.get(&viewer.conn);
-            if previous == Some(&point) {
+            let near = viewer.view.contains(chunk);
+            let distant = distance > 332. * 332.;
+            let previous = old.viewers.get(&viewer.conn).copied();
+            let update = match previous {
+                Some(Point::Block(last)) => {
+                    last.into_iter()
+                        .zip(pos)
+                        .map(|(a, b)| a.abs_diff(b))
+                        .sum::<u32>()
+                        <= 1
+                }
+                Some(Point::Chunk(x, z)) => x.abs_diff(chunk.x).max(z.abs_diff(chunk.z)) <= 1,
+                Some(Point::Azimuth(_)) => distant && !near,
+                None => false,
+            };
+            let point = match (update, previous) {
+                (true, Some(Point::Block(_))) => Point::Block(pos),
+                (true, Some(Point::Chunk(..))) => Point::Chunk(chunk.x, chunk.z),
+                _ if distant => {
+                    let angle = crate::entity::mob::polar_angle(dz, -dx) as f32;
+                    if update
+                        && let Some(Point::Azimuth(last)) = previous
+                        && (last - angle).abs() < 0.5_f32.to_radians()
+                    {
+                        continue;
+                    }
+                    Point::Azimuth(angle)
+                }
+                _ if near => Point::Block(pos),
+                _ => Point::Chunk(chunk.x, chunk.z),
+            };
+            if update && previous == Some(point) {
                 continue;
             }
-            let update = previous
-                .is_some_and(|last| std::mem::discriminant(last) == std::mem::discriminant(&point));
             old.viewers.insert(viewer.conn, point);
             let packet = || {
                 encode(&Waypoint {
