@@ -9,8 +9,9 @@ import tempfile
 
 from tick_end import Client, data, number, run, var
 
-attributes = json.loads((data / "reports/registries.json").read_text())["minecraft:attribute"]
-speed = attributes["entries"]["minecraft:movement_speed"]["protocol_id"]
+registries = json.loads((data / "reports/registries.json").read_text())
+speed = registries["minecraft:attribute"]["entries"]["minecraft:movement_speed"]["protocol_id"]
+equip = registries["minecraft:sound_event"]["entries"]["minecraft:item.armor.equip_generic"]["protocol_id"] + 1
 
 
 class Viewer(Client):
@@ -19,12 +20,19 @@ class Viewer(Client):
     def __init__(self, port, name):
         self.events = []
         self.hands = 0
+        self.health = None
         super().__init__(port, name)
 
     def _read_packet(self, auto_accept_tp=True):
         name, body = super()._read_packet(auto_accept_tp)
         if name == "login":
             self.entity = int.from_bytes(body[:4], "big")
+        elif name == "set_health":
+            self.health, = struct.unpack(">f", body[:4])
+        elif name == "sound":
+            buf = io.BytesIO(body)
+            if number(buf) == equip:
+                self.events.append(["equip", buf.read()[:-8].hex()])  # Omit the random seed.
         elif self.phase == "play" and name in ("add_entity", "set_entity_data", "entity_event",
                                                 "set_equipment", "update_attributes",
                                                 "rotate_head", "swing_animation"):
@@ -83,12 +91,18 @@ def visit(connect, sync):
     viewers = [alice, bob]
     trace = []
 
-    def step(label, *commands):
-        # Cross the tick that handles the input and the one that flushes it.
-        for lines in (commands, (), ()):
-            sync(alice, *lines)
-            for viewer in viewers[1:]:
-                viewer.until("disguised_chat", b"ready")
+    def marker(*commands):
+        sync(alice, *commands)
+        for viewer in viewers[1:]:
+            viewer.until("disguised_chat", b"ready")
+
+    def step(label, *commands, health=None):
+        marker(*commands)
+        # Console replies can precede the tick that publishes the new vitals.
+        if health is not None and alice.health != health:
+            alice.until("set_health")
+        marker()
+        marker()
         trace.append([label, *[v.events.copy() for v in viewers]])
         for viewer in viewers:
             viewer.events.clear()
@@ -102,7 +116,7 @@ def visit(connect, sync):
     alice.send("punch")
     alice.barrier()
     step("punch")
-    step("hurt", "damage Alice 6")
+    step("hurt", "damage Alice 6", health=14)
     step("speed", "effect give Alice speed 60 1 true")
     carol = connect("Carol")
     while "spawn" not in carol.events:
@@ -125,8 +139,8 @@ def visit(connect, sync):
     alice.send("player_action", bytes([6]) + bytes(10))
     alice.barrier()
     step("lower shield")
-    step("heal", "effect give Alice instant_health 1 1")
-    step("death", "kill Alice")
+    step("heal", "effect give Alice instant_health 1 1", health=20)
+    step("death", "kill Alice", health=0)
     for viewer in viewers:
         viewer.close()
     return trace

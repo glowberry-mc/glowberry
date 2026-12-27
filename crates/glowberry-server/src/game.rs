@@ -40,7 +40,7 @@ use crate::{
     entity::{Entities, mob::vanilla::mounts::Menu as MountMenu},
     experience::Experience,
     host::Instant,
-    inventory::Inventory,
+    inventory::{self, Inventory},
     net::{InboundPermit, Outbound},
     notices::{self, Notices},
     player_data,
@@ -2769,6 +2769,13 @@ impl Game {
             }
             PlayerActionKind::SwapItemWithOffhand if !spectator => {
                 player.inventory.swap_hands();
+                let stack = player.inventory.off_hand();
+                if inventory::equipment_slot(stack) == Some(glowberry_data::EquipmentSlot::Offhand)
+                    && let Some(sound) = inventory::equipment::sound(stack)
+                {
+                    let pos = player.position;
+                    self.entity_sound_from(sound.name(), pos, 1., 1., 7);
+                }
                 self.cancel_bow(index);
             }
             PlayerActionKind::Stab if !spectator => self.jab(index),
