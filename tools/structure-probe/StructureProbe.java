@@ -596,8 +596,16 @@ public final class StructureProbe {
       drawLog = new StringBuilder();
       var sampler = randomState.createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.EMPTY_UNCACHED);
       var resolver = source.getBiomeSource().createUncachedResolver(randomState);
+      // The ordinary draw trace forces placement. To check an exact tie,
+      // prime the same resolver and let the structure filter its biome.
+      String previous = System.getenv("PROBE_PREVIOUS_CELL");
+      if (previous != null) {
+         String[] cell = previous.split(",");
+         var prior = resolver.getNoiseBiome(Integer.parseInt(cell[0]), Integer.parseInt(cell[1]), Integer.parseInt(cell[2]));
+         System.out.println("previous " + prior.getRegisteredName());
+      }
       var context = new Structure.GenerationContext(access, source, source.getBiomeSource(), sampler,
-         resolver, randomState, templates, random, seed, origin, HEIGHT, biome -> true);
+         resolver, randomState, templates, random, seed, origin, HEIGHT, biome -> previous == null || structure.biomes().contains(biome));
       var stub = structure.findValidGenerationPoint(context);
       System.out.println("run " + name + " " + seed + " " + cx + " " + cz + " | " + terrain);
       if (stub.isEmpty()) {

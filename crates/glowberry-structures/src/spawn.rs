@@ -5,9 +5,8 @@
 //! seed. `tools/structure-probe`'s `spawn` command recorded those draws and
 //! what the mob saved for 8,000 drowned, and the order here fits them all.
 //!
-//! Two things are left out. The bonuses a mob's attributes get come partly
-//! from a random of its own that no seed reaches, so none of them is saved
-//! and vanilla loads the mob without. And a mob picks up loot or breaks
+//! The follow range bonus comes from the level. Other bonuses can use
+//! the mob's own unseeded random. A mob picks up loot or breaks
 //! doors more readily the longer its chunk has been lived in, which is
 //! never, for a chunk being made: only Hard difficulty can let it happen
 //! there, and Glowberry spawns the mob as Normal would.
@@ -37,15 +36,18 @@ const ARMED: f32 = 0.9;
 const SHELL: f32 = 0.03;
 const MOUNTED: f32 = 0.5;
 
-/// What every mob draws first: two for its follow range and one for the
-/// hand it favours.
-fn handedness(random: &mut Xoroshiro) -> bool {
-    random.next_double();
-    random.next_double();
-    random.next_float() < LEFT_HANDED
-}
-
-fn body(id: &str, [x, y, z]: [i32; 3], left_handed: bool) -> Compound {
+/// The level supplies two draws for the follow range, then the hand.
+/// Keep the exact scale observed in the saved double, including its last bit.
+fn body(random: &mut Xoroshiro, id: &str, [x, y, z]: [i32; 3], range: f64) -> Compound {
+    let bonus = (random.next_double() - random.next_double()) * 0.114_850_000_000_000_01;
+    let modifier = Compound::new()
+        .with("id", "minecraft:random_spawn_bonus")
+        .with("amount", bonus)
+        .with("operation", "add_multiplied_base");
+    let follow = Compound::new()
+        .with("id", "minecraft:follow_range")
+        .with("base", range)
+        .with("modifiers", vec![Tag::compound(modifier)]);
     let at = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
     Compound::new()
         .with("id", id)
@@ -54,14 +56,15 @@ fn body(id: &str, [x, y, z]: [i32; 3], left_handed: bool) -> Compound {
             "Rotation",
             Tag::list(vec![Tag::from(0.0f32), Tag::from(0.0f32)]),
         )
-        .with("LeftHanded", left_handed)
+        .with("LeftHanded", random.next_float() < LEFT_HANDED)
+        .with("attributes", vec![Tag::compound(follow)])
 }
 
 pub(crate) fn elder_guardian(world: &mut impl World, pos: [i32; 3]) {
     if !world.peaceful() {
-        let left_handed = handedness(world.random());
+        let guardian = body(world.random(), "minecraft:elder_guardian", pos, 16.0);
         world.add_entity(
-            body("minecraft:elder_guardian", pos, left_handed)
+            guardian
                 .with("Health", 80.0f32)
                 .with("PersistenceRequired", true),
         );
@@ -73,12 +76,12 @@ pub(crate) fn mansion_mob(world: &mut impl World, pos: [i32; 3], id: &'static st
     if !allay && world.peaceful() {
         return;
     }
-    let left_handed = handedness(world.random());
+    let mob = body(world.random(), id, pos, if allay { 16.0 } else { 12.0 });
     if id == "minecraft:vindicator" {
         // Whether it can pick up equipment, which fresh chunks have no chance of.
         world.random().next_float();
     }
-    let mob = body(id, pos, left_handed)
+    let mob = mob
         .with("Motion", vec![Tag::Double(0.0); 3])
         .with("Health", if allay { 20.0f32 } else { 24.0f32 })
         .with("PersistenceRequired", true);
@@ -102,7 +105,7 @@ pub fn drowned(world: &mut impl World, pos: [i32; 3]) -> Option<Compound> {
     }
     let biome = world.biome(pos[0], pos[1], pos[2]);
     let random = world.random();
-    let left_handed = handedness(random);
+    let drowned = body(random, "minecraft:drowned", pos, 35.0);
     // Whether it may pick up loot: never, in a chunk nobody has lived in.
     random.next_float();
     let baby = random.next_float() < BABY;
@@ -118,9 +121,8 @@ pub fn drowned(world: &mut impl World, pos: [i32; 3]) -> Option<Compound> {
         };
         random.next_int_below(1);
         let sound = ["minecraft:classic", "minecraft:picky"][random.next_int_below(2) as usize];
-        let left_handed = handedness(random);
         chicken = Some(
-            body("minecraft:chicken", pos, left_handed)
+            body(random, "minecraft:chicken", pos, 16.0)
                 .with("IsChickenJockey", true)
                 .with("variant", variant)
                 .with("sound_variant", sound),
@@ -144,7 +146,7 @@ pub fn drowned(world: &mut impl World, pos: [i32; 3]) -> Option<Compound> {
     if random.next_float() < SHELL {
         equipment.insert("offhand", item("minecraft:nautilus_shell"));
     }
-    let mut drowned = body("minecraft:drowned", pos, left_handed)
+    let mut drowned = drowned
         .with("PersistenceRequired", true)
         .with("IsBaby", baby);
     if !equipment.is_empty() {
@@ -166,13 +168,12 @@ pub fn drowned(world: &mut impl World, pos: [i32; 3]) -> Option<Compound> {
         };
         random.next_int_below(1);
         let cooldown = 2400 + random.next_int_below(1201);
-        let left_handed = handedness(random);
         let memories = Compound::new().with(
             "minecraft:attack_target_cooldown",
             Compound::new().with("value", cooldown),
         );
         return Some(
-            body("minecraft:zombie_nautilus", pos, left_handed)
+            body(random, "minecraft:zombie_nautilus", pos, 16.0)
                 .with("PersistenceRequired", true)
                 .with("variant", variant)
                 .with("Brain", Compound::new().with("memories", memories))

@@ -215,9 +215,11 @@ and start records across those saves.
   those mobs. Unsupported village and outpost mobs are kept in the same way.
   Outposts also set the area where pillagers spawn during play. Glowberry
   has no pillager simulation yet.
-- A spawned mob's attribute bonuses come partly from a random no seed
-  reaches, so none is saved: vanilla loads the mob without them. A
-  drowned is made up as Normal difficulty would in a chunk nobody has
+- A mansion mob, elder guardian, drowned or its mount saves the follow
+  range bonus from the level's random. A drowned's knockback resistance
+  and reinforcement chance vary even with the same draws from the level
+  and are left at their defaults. A drowned is made up as Normal
+  difficulty would in a chunk nobody has
   lived in; only Hard could also let it pick up loot there.
 - When the start is outside the nine chunks lent to decoration or is
   already complete and unloaded, the chunk containing each small ruin's
