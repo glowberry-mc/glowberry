@@ -58,6 +58,14 @@ Use `tools/replays.sh record "$ref" harvest-drops placement-obstacles shared-che
 * `shared-chest` measures the cursor and both views of the chest after creative middle drags. Bob then kills Alice with a named sword and both clients check the item tooltip.
 * `using-items` compares spyglass interruptions, throw sounds and cooldowns in packet order.
 
+## Menu clicks and distance
+
+Run `tools/replays.sh record "$ref" menu-routes` and `tools/replays.sh run "$ref" menu-routes`.
+A stale click requests all slots and the cursor after each shift click at an
+anvil, loom, stonecutter, cartography table, beacon, brewing stand and horse.
+The probe also checks when a chest, crafting table and furnace close as the
+player moves away, including changes to block interaction range.
+
 ## Game rules
 
 Run `python3 tools/admin-probe/gamerules.py "$ref"` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for two temporary offline servers on loopback: a stock world (58 active rules) and a world with `minecraft:minecart_improvements` enabled (all 59 rules). Set `GLOWBERRY_SERVER_JAR` to select another bundled jar. Replay both recordings with `GLOWBERRY_GAMERULE_TRACE="$ref" python3 tools/admin-probe/gamerules.py target/debug/glowberry`.

@@ -310,6 +310,7 @@ add anger 'python3 tools/admin-probe/anger.py $D' 'GLOWBERRY_ANGER_TRACE=$D/univ
 add game-modes 'python3 tools/admin-probe/modes.py $D' 'GLOWBERRY_MODE_TRACE=$D' 'drive tools/admin-probe/modes.py'
 add harvest-drops 'python3 tools/admin-probe/harvest.py $D' 'GLOWBERRY_HARVEST_TRACE=$D' 'drive tools/admin-probe/harvest.py'
 add placement-obstacles 'python3 tools/admin-probe/obstacles.py $D' 'GLOWBERRY_OBSTACLE_TRACE=$D' 'drive tools/admin-probe/obstacles.py'
+add menu-routes 'python3 tools/admin-probe/menu_routes.py $D' 'GLOWBERRY_MENU_ROUTES=$D' 'drive tools/admin-probe/menu_routes.py'
 add shared-chest 'python3 tools/admin-probe/shared.py $D' 'GLOWBERRY_SHARED_TRACE=$D' 'drive tools/admin-probe/shared.py'
 add using-items 'python3 tools/admin-probe/using.py $D' 'GLOWBERRY_USING_TRACE=$D' 'drive tools/admin-probe/using.py'
 add survival-tools 'python3 tools/admin-probe/tools.py $D' 'GLOWBERRY_TOOL_TRACE=$D' 'drive tools/admin-probe/tools.py'
