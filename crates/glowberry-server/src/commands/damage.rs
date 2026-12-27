@@ -11,7 +11,10 @@ use crate::game::{
 };
 use crate::loot::enchantment_level;
 use crate::vitals::DamageKind;
-use glowberry_data::tags::damage_type as harm;
+use glowberry_data::{
+    EntityTypeId,
+    tags::{damage_type as harm, entity_type::FALL_DAMAGE_IMMUNE},
+};
 
 const TYPES: &str = "minecraft:damage_type";
 
@@ -122,6 +125,12 @@ impl Game {
     /// The same for what isn't alive. Most of it can't be hurt.
     fn damage_thing(&mut self, slot: Slot, amount: f32, kind: DamageKind, hit: HitSource) -> bool {
         if self.entities.removed(slot) {
+            return false;
+        }
+        if kind.has(harm::IS_FALL)
+            && let Some(id) = EntityTypeId::from_name(self.entities.description(slot).0)
+            && FALL_DAMAGE_IMMUNE.contains(id.0)
+        {
             return false;
         }
         let striker = hit

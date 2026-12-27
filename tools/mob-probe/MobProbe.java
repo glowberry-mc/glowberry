@@ -1980,7 +1980,7 @@ public final class MobProbe {
                 "shulkers", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
-            boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider").contains(args[0]);
+            boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider", "falls", "falls-pack").contains(args[0]);
             boolean real = fixture || args[0].equals("normal") || args[0].equals("survey");
             repeatMaps = args[0].equals("trade-repeat");
             boolean normalMaps = repeatMaps || args[0].equals("trade-normal");
@@ -2030,6 +2030,7 @@ public final class MobProbe {
                     case "effects-reactions" -> effectReactions(server.overworld());
                     case "attributes" -> attributes(server.overworld());
                     case "damage" -> damage(server.overworld());
+                    case "falls", "falls-pack" -> falls(server.overworld());
                     case "bee-spawns" -> nestSpawns(server.overworld());
                     case "wither" -> wither(server.overworld());
                     case "copper" -> copper(server.overworld());
@@ -2698,6 +2699,37 @@ public final class MobProbe {
             }
             dump.println();
         }
+    }
+
+    static void falls(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        var server = world.getServer();
+        var src = server.createCommandSourceStack().withSuppressedOutput();
+        var player = new CombatClient().join(world, "Alice");
+        player.setPos(8, 100, 4);
+        for (var type : List.of(EntityTypes.IRON_GOLEM, EntityTypes.CHICKEN, EntityTypes.CAT,
+                EntityTypes.VEX, EntityTypes.PIG, EntityTypes.PLAYER)) {
+            var id = BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath();
+            LivingEntity target = type == EntityTypes.PLAYER ? player
+                : placeMob(world, (Mob)type.create(world, EntitySpawnReason.COMMAND), 8, 100, 6);
+            for (var source : List.of("fall", "stalagmite", "ender_pearl", "generic", "landing")) {
+                target.damageCooldownTime = 0;
+                target.setHealth(target.getMaxHealth());
+                if (source.equals("landing")) {
+                    target.causeFallDamage(5., 1.f, world.damageSources().fall());
+                } else {
+                    server.getCommands().performPrefixedCommand(src, "damage @e[type=" + id + ",limit=1] 2 " + source);
+                }
+                dump.println(id + " " + source + " " + target.getHealth());
+            }
+            if (target != player) target.discard();
+        }
+        server.getCommands().performPrefixedCommand(src, "summon item 8 100 6 {Item:{id:diamond,count:1}}");
+        var item = world.getEntities(player, new net.minecraft.world.phys.AABB(7, 99, 5, 9, 101, 7))
+            .stream().filter(e -> e instanceof net.minecraft.world.entity.item.ItemEntity).findFirst().orElseThrow();
+        server.getCommands().performPrefixedCommand(src, "damage @e[type=item,limit=1] 5 fall");
+        dump.println("item fall " + item.isAlive());
+        server.getPlayerList().remove(player);
     }
 
     static void damage(ServerLevel world) throws Exception {

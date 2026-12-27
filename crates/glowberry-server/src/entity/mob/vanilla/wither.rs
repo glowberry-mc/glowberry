@@ -65,7 +65,6 @@ pub(super) static WITHER: MobType = MobType {
     food: None,
     tempt_item: None,
     tracking_range: 160.,
-    fall_damage: false,
     descent_scale: None,
     appearance: None,
     voice: None,

@@ -466,7 +466,6 @@ pub const fn definition(
         } else {
             &Riding::DEFAULT
         },
-        fall_damage: true,
         descent_scale: None,
         appearance: None,
         voice: None,

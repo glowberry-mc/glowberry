@@ -260,7 +260,6 @@ const IRON_GOLEM: MobType = MobType {
         leash: Riding::ANIMAL.leash,
         ..Riding::DEFAULT
     },
-    fall_damage: false,
     hostile: None,
     sounds: &MobSounds {
         ambient: "",
@@ -340,7 +339,6 @@ const SPIRIT: MobType = MobType {
     height: 0.8_f32 as f64,
     eye_height: 0.51875_f32 as f64,
     riding: &SPRITE_RIDER,
-    fall_damage: false,
     hostile: Some(Hostile {
         melee: Some(melee(4., 1.)),
         ..HOSTILE

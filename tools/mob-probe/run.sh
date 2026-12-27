@@ -3,6 +3,12 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(realpath -m "$1")"
 shift
+if [[ ${1:-} == falls-pack ]]; then
+    pack="$work/worlds/mobs/datapacks/falls"
+    mkdir -p "$pack/data/minecraft/tags/entity_type"
+    echo '{"pack":{"description":"Fall immunity probe","min_format":129,"max_format":129}}' > "$pack/pack.mcmeta"
+    echo '{"replace":true,"values":["minecraft:pig","minecraft:player","minecraft:item"]}' > "$pack/data/minecraft/tags/entity_type/fall_damage_immune.json"
+fi
 if [[ ${1:-} == zombie-variants ]]; then
     "$here/../run-java.sh" "$here/MobProbe.java" "$work" zombie-variants
     PROBE_BIOME=minecraft:cold_ocean GLOWBERRY_PROBE_WORK="$work/ruin" \

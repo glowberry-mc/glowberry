@@ -258,7 +258,6 @@ pub struct MobType {
     pub tempt_item: Option<&'static str>,
     pub tracking_range: f64,
     pub riding: &'static super::riding::Riding,
-    pub fall_damage: bool,
     pub descent_scale: Option<f64>,
     pub appearance: Option<Variant>,
     pub voice: Option<Variant>,
@@ -2501,6 +2500,10 @@ impl Mob {
         Some(tread)
     }
 
+    pub(crate) fn fall_damage_immune(&self) -> bool {
+        glowberry_data::tags::entity_type::FALL_DAMAGE_IMMUNE.contains(self.type_id.0)
+    }
+
     /// Whether it does without air under water.
     fn breathes_water(&self) -> bool {
         glowberry_data::tags::entity_type::CAN_BREATHE_UNDER_WATER.contains(self.type_id.0)
@@ -2542,7 +2545,7 @@ impl Mob {
             rule: self.landing_rule(terrain, delta),
         };
         result.landing = Some(landing);
-        if self.ty.fall_damage && !in_lava {
+        if !in_lava && !self.fall_damage_immune() {
             let (kind, damage) = landing.damage(self.fall_care(), false);
             let damage = damage - self.ty.hooks.fall_cushion;
             if damage > 0.0 {

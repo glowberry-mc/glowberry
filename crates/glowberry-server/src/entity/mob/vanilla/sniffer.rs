@@ -191,7 +191,6 @@ pub(super) static SNIFFER: MobType = MobType {
         leash: Some(crate::entity::riding::Leash::BY_FOUR),
         ..Riding::ANIMAL
     },
-    fall_damage: true,
     descent_scale: None,
     appearance: None,
     voice: None,

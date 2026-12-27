@@ -295,7 +295,6 @@ pub(super) static FOX: MobType = MobType {
     tempt_item: None,
     tracking_range: 128.,
     riding: &Riding::ANIMAL,
-    fall_damage: true,
     descent_scale: None,
     appearance: None,
     voice: None,

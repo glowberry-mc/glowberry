@@ -979,7 +979,11 @@ impl Game {
         looting: u8,
         bypass: bool,
     ) -> bool {
-        if let Some(suffer) = self.entities.mob(slot).ty.hooks.suffer {
+        let mob = self.entities.mob(slot);
+        if mob.fall_damage_immune() && enchanting::damage_tag(source, tags::damage_type::IS_FALL) {
+            return false;
+        }
+        if let Some(suffer) = mob.ty.hooks.suffer {
             return suffer(self, slot, amount, source, attack, looting, bypass);
         }
         if self.world.raids.list.is_empty() || self.entities.mob(slot).health <= 0. {

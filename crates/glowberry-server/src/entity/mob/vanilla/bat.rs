@@ -26,7 +26,6 @@ pub(super) static BAT: MobType = MobType {
         despawn_when_far: Some(|_| true),
         ..Riding::DEFAULT
     },
-    fall_damage: false,
     descent_scale: None,
     appearance: None,
     voice: None,

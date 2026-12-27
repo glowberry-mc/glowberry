@@ -597,7 +597,6 @@ pub(super) mod tests {
             tempt_item: None,
             tracking_range: 80.0,
             riding: &crate::entity::riding::Riding::DEFAULT,
-            fall_damage: true,
             descent_scale: None,
             appearance: None,
             voice: None,

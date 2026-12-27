@@ -136,6 +136,8 @@ mob combat GLOWBERRY_COMBAT_TRACE replay_vanilla_combat
 mob weapons GLOWBERRY_WEAPON_TRACE replay_vanilla_weapons
 mob grudges GLOWBERRY_GRUDGE_TRACE grudges_match_vanilla
 mob damage GLOWBERRY_DAMAGE_TRACE replay_vanilla_damage
+mob falls GLOWBERRY_FALL_TRACE 'tests::fall_immunity_matches_vanilla'
+mob falls-pack GLOWBERRY_FALL_PACK_TRACE packed_fall_immunity_matches_vanilla
 mob effects GLOWBERRY_EFFECT_TRACE game::effects
 mob effects-reactions GLOWBERRY_REACTION_TRACE removal_and_launch_match_vanilla
 mob boat-seats GLOWBERRY_BOAT_SEATS boat_seats_match_vanilla boats

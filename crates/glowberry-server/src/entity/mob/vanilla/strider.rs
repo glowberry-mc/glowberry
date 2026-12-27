@@ -59,7 +59,6 @@ pub(super) static STRIDER: MobType = MobType {
     food: Some(tags::item::STRIDER_FOOD),
     tempt_item: Some("minecraft:warped_fungus_on_a_stick"),
     tracking_range: 160.0,
-    fall_damage: true,
     descent_scale: None,
     appearance: None,
     voice: None,

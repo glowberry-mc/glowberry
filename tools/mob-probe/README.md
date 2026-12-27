@@ -1022,6 +1022,16 @@ at four distances for rockets carrying zero, one, three or seven stars.
 Use the [combined recording](../velocity-probe/README.md#crossbows-and-tridents)
 to replay the results.
 
+## Fall immunity
+
+Run `tools/replays.sh record "$ref" falls falls-pack`, then
+`tools/replays.sh run "$ref" falls falls-pack`. Both plots compare
+five-block landings with two points of damage from the fall, stalagmite,
+ender pearl and generic damage types. The second replaces the
+`fall_damage_immune` tag with pigs, players and dropped items.
+A separate hit checks whether a dropped diamond survives. Iron golems, chickens
+and cats then take damage. Vexes take damage in both plots.
+
 ## Damage and death protection
 
 Use a fresh absolute directory outside the checkout for `ref`.

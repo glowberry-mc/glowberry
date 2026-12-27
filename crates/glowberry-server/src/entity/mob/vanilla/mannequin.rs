@@ -374,7 +374,6 @@ pub(super) static MANNEQUIN: MobType = MobType {
         rider_offset: |_| 0.6,
         ..Riding::DEFAULT
     },
-    fall_damage: true,
     descent_scale: None,
     appearance: None,
     voice: None,

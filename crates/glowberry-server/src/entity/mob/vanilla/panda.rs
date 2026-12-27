@@ -277,7 +277,6 @@ pub(super) static PANDA: MobType = MobType {
         leash: None,
         ..Riding::ANIMAL
     },
-    fall_damage: true,
     descent_scale: None,
     appearance: None,
     voice: None,

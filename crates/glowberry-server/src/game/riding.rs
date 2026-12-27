@@ -878,7 +878,7 @@ impl Game {
             } else if let Some(Vehicle::Mob(slot)) = self.entities.by_id(id).and_then(Vehicle::of) {
                 let rider = self.entities.mob(slot);
                 let (kind, damage) = landing.damage(rider.fall_care(), false);
-                let crashes = rider.ty.fall_damage && damage > 0.;
+                let crashes = damage > 0. && !rider.fall_damage_immune();
                 if crashes && rider.ty.hooks.mount.is_some() {
                     self.mount_impact(slot, landing, damage, kind.registry_name());
                     continue;
