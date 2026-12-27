@@ -166,7 +166,7 @@ impl<W: Host> Behaviour<W> {
     };
 
     pub const BULB: Self = Behaviour {
-        comparator_output: |_, _, state| 15 * u8::from(state.get(LIT) == Some(true)),
+        comparator_output: |_, _, state, _| 15 * u8::from(state.get(LIT) == Some(true)),
         on_write: |level, pos, state, old| {
             if old.block() != state.block() {
                 power(level, pos, state);

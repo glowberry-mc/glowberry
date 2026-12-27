@@ -1894,6 +1894,14 @@ fn blocked_chests_wait_for_a_comparator_update() {
 }
 
 #[test]
+fn shelves_read_only_from_behind_even_through_stone() {
+    assert_eq!(
+        comparator_changes(&container_trace("shelf_sides")),
+        [(2, "4,0,7", true), (2, "13,0,6", true)]
+    );
+}
+
+#[test]
 fn a_gate_opens_away_from_the_player() {
     let trace = run(&parse(
         "case gate 96 1 -1 3

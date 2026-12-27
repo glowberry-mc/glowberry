@@ -16,7 +16,7 @@ impl<W: Host> Behaviour<W> {
             level.set_block(pos, set(state, COPPER_GOLEM_POSE, pose), flags::DEFAULT);
             true
         },
-        comparator_output: |_, _, state| state.get(COPPER_GOLEM_POSE).unwrap() as u8 + 1,
+        comparator_output: |_, _, state, _| state.get(COPPER_GOLEM_POSE).unwrap() as u8 + 1,
         ..Behaviour::HORIZONTAL_AWAY
     };
 }

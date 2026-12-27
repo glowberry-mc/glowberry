@@ -414,7 +414,12 @@ fn crafter_signal_counts_disabled_slots_and_each_stack_once() {
         .set_block_entity(POS, BlockEntityData::from_nbt(Box::new(tag)));
     let level = blocks!(game);
     assert_eq!(
-        (level.behaviour(block::CRAFTER).comparator_output)(&level, POS, block::CRAFTER),
+        (level.behaviour(block::CRAFTER).comparator_output)(
+            &level,
+            POS,
+            block::CRAFTER,
+            Direction::North
+        ),
         5
     );
 }

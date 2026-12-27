@@ -105,8 +105,8 @@ pub struct Behaviour<W: Host> {
     pub power: fn(&BlockWorld<'_, W>, BlockPos, BlockState, Direction) -> u8,
     /// The part of that power which passes on through a conductor there.
     pub strong_power: fn(&BlockWorld<'_, W>, BlockPos, BlockState, Direction) -> u8,
-    /// What a comparator behind the block reads.
-    pub comparator_output: fn(&BlockWorld<'_, W>, BlockPos, BlockState) -> u8,
+    /// What a comparator reads, given the direction from the comparator to the block.
+    pub comparator_output: fn(&BlockWorld<'_, W>, BlockPos, BlockState, Direction) -> u8,
     /// A block event the block queued came up, with its type and data.
     /// Returns whether clients should hear of it.
     pub block_event: fn(&mut BlockWorld<'_, W>, BlockPos, BlockState, u8, u8) -> bool,

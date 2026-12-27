@@ -347,7 +347,7 @@ pub static POT: Behaviour = Behaviour {
     },
     interact_item: click,
     block_event: |_, _, _, kind, _| kind == 1,
-    comparator_output: |level, pos, _| {
+    comparator_output: |level, pos, _, _| {
         level
             .world()
             .and_then(|w| read(w, pos))
@@ -365,7 +365,7 @@ pub static BOOKS: Behaviour = Behaviour {
         ))
     },
     interact_item: click,
-    comparator_output: |level, pos, _| match level.world().and_then(|w| read(w, pos)) {
+    comparator_output: |level, pos, _, _| match level.world().and_then(|w| read(w, pos)) {
         Some(Contents::Books { last, .. }) => (*last + 1) as u8,
         _ => 0,
     },
@@ -405,7 +405,7 @@ pub static JUKEBOX: Behaviour = Behaviour {
     },
     after_replacement: |level, pos, old, _| interrupt(level, pos, old),
     interact_item: click,
-    comparator_output: |level, pos, _| match level.world().and_then(|w| read(w, pos)) {
+    comparator_output: |level, pos, _, _| match level.world().and_then(|w| read(w, pos)) {
         Some(Contents::Disc {
             song: Some(song), ..
         }) => song.signal,
@@ -423,11 +423,16 @@ pub static JUKEBOX: Behaviour = Behaviour {
 };
 
 pub static SHELF: Behaviour = Behaviour {
-    comparator_output: |level, pos, _| match level.world().and_then(|w| read(w, pos)) {
-        Some(Contents::Shelf(items)) => items.iter().enumerate().fold(0, |mask, (slot, item)| {
+    comparator_output: |level, pos, state, direction| {
+        if state.get(FACING) != Some(direction) {
+            return 0;
+        }
+        let Some(Contents::Shelf(items)) = level.world().and_then(|w| read(w, pos)) else {
+            return 0;
+        };
+        items.iter().enumerate().fold(0, |mask, (slot, item)| {
             mask | (u8::from(!item.is_empty()) << slot)
-        }),
-        _ => 0,
+        })
     },
     interact_item: click,
     placement: |p, id| {

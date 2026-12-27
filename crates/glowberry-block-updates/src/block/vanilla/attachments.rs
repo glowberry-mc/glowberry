@@ -22,7 +22,7 @@ use super::reshape_from_below;
 
 impl<W: Host> Behaviour<W> {
     pub const CAKE: Self = Behaviour {
-        comparator_output: |_, _, state| {
+        comparator_output: |_, _, state, _| {
             (7 - state.get(glowberry_data::property::BITES).unwrap_or(0)) * 2
         },
         supported: |level, pos, _| {
