@@ -92,6 +92,12 @@ pub(super) enum Order {
     Ordered,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Handoff {
+    Fresh,
+    Saved,
+}
+
 pub struct Pipeline {
     pool: Pool,
     slots: HashMap<ChunkPos, Slot>,
@@ -100,7 +106,7 @@ pub struct Pipeline {
     /// Finished chunks met as neighbours.
     finished: HashSet<ChunkPos>,
     /// Full chunks still with the game, including those it has saved.
-    handed_off: HashSet<ChunkPos>,
+    handed_off: HashMap<ChunkPos, Handoff>,
     /// Handed off chunks whose pre-light job has not yet returned its borders.
     prelighting: HashSet<ChunkPos>,
     /// Isolated outer-face sky-light/occlusion snapshots for recently finished
@@ -174,7 +180,7 @@ impl Pipeline {
             slots: HashMap::new(),
             queued: HashSet::new(),
             finished: HashSet::new(),
-            handed_off: HashSet::new(),
+            handed_off: HashMap::new(),
             prelighting: HashSet::new(),
             borders: HashMap::new(),
             wanted: HashSet::new(),
@@ -341,17 +347,28 @@ impl Pipeline {
     }
 
     pub fn handed_off(&self, pos: ChunkPos) -> bool {
-        self.handed_off.contains(&pos)
+        self.handed_off.contains_key(&pos)
     }
 
     pub fn loaded(&mut self, pos: ChunkPos) {
-        self.handed_off.insert(pos);
+        self.handed_off.insert(pos, Handoff::Saved);
+    }
+
+    pub fn full_saved(&mut self, pos: ChunkPos) {
+        if let Some(state) = self.handed_off.get_mut(&pos) {
+            *state = Handoff::Saved;
+        }
+    }
+
+    /// Until the first full save, the disk holds at most a partial.
+    pub fn unsaved(&self, pos: ChunkPos) -> bool {
+        self.handed_off.get(&pos) == Some(&Handoff::Fresh)
     }
 
     /// The chunk is on disk or in the write queue. A neighbour waiting on
     /// a distant job must still find it finished after the game drops it.
     pub fn released(&mut self, pos: ChunkPos) {
-        if self.handed_off.remove(&pos) && self.needed(pos, 2) {
+        if self.handed_off.remove(&pos).is_some() && self.needed(pos, 2) {
             self.finished.insert(pos);
         }
     }
@@ -480,7 +497,7 @@ impl Pipeline {
             if self.wanted.contains(&pos)
                 && let Some((region, borders)) = self.take_if_finished(pos)
             {
-                self.handed_off.insert(pos);
+                self.handed_off.insert(pos, Handoff::Fresh);
                 self.prelighting.insert(pos);
                 self.wanted.remove(&pos);
                 out.push((pos, region, borders));
@@ -878,7 +895,7 @@ mod tests {
         }
         // The game has the origin, and a job three chunks from it still
         // holds a chunk that its neighbour needs.
-        pipeline.handed_off.insert(ORIGIN);
+        pipeline.loaded(ORIGIN);
         let lent = pipeline.slots.get_mut(&at(2)).unwrap().chunk.take();
         pipeline.want(at(1), Stored::Absent);
         assert!(pipeline.pump(&mut |_| Stored::Full).is_empty());

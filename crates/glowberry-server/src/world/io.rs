@@ -1583,9 +1583,12 @@ impl Worker {
                         // partial in its row or column during pre-lighting.
                         continue;
                     }
+                    let queued = pending.get(&wall).filter(|entry| entry.stage.is_none());
+                    if !cardinal && queued.is_none() && pipeline.unsaved(wall) {
+                        continue;
+                    }
                     let centre = region[4].as_mut().unwrap();
                     let light = super::population::PopulationLight::needs_border(centre, dx, dz);
-                    let queued = pending.get(&wall).filter(|entry| entry.stage.is_none());
                     if let Some(entry) = queued {
                         if cardinal {
                             centre.remember_support(pos, |other| {
@@ -1929,6 +1932,9 @@ impl Worker {
             Ok(()) => {
                 if stage.is_none() {
                     self.failed_full.remove(&pos);
+                    if let Generation::Staged(pipeline) = &mut self.generation {
+                        pipeline.full_saved(pos);
+                    }
                 }
                 if stage != Some(Stage::Terrain) {
                     self.cave_spawners.remove(&pos);
@@ -2945,6 +2951,7 @@ mod tests {
         else {
             panic!("the first chunk should be finished");
         };
+        assert!(matches!(&worker.generation, Generation::Staged(p) if p.unsaved(ORIGIN)));
         storage::finish_generating(&mut chunk);
         chunk.set_block(0, 200, 0, block::GLASS);
         flush(&mut worker);
@@ -2962,6 +2969,9 @@ mod tests {
             copy: None,
         });
         flush(&mut worker);
+        assert!(
+            matches!(&worker.generation, Generation::Staged(p) if p.handed_off(ORIGIN) && !p.unsaved(ORIGIN))
+        );
         let saved = disk_chunk(&mut worker.storage, ORIGIN);
         assert_eq!(&*saved.status, "minecraft:full");
         assert_eq!(
