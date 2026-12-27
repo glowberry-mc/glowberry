@@ -345,6 +345,16 @@ const fn hooks(kind: Kind) -> MobHooks {
     MobHooks {
         comfort: Some(Comfort::Home(glowberry_data::block::GRASS_BLOCK)),
         alert: kind.camel(),
+        summoned: if kind.camel() {
+            Some(|mob, _, _, literal| {
+                // Explicit data skips the fresh camel's initial standing delay.
+                if literal {
+                    start_pose(mob, 0);
+                }
+            })
+        } else {
+            None
+        },
         stung: if kind.camel() {
             Some(crate::game::Game::camel_stung)
         } else {
