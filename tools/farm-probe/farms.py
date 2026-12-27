@@ -305,6 +305,63 @@ END_PACK = {"farm": {"#minecraft:tick": ["farm:count"], "farm:count":
     "execute in minecraft:the_end run tag @e[type=enderman,tag=!seen] add seen"}}
 
 
+CROPS = ("sugar_cane", "bamboo", "cactus", "kelp", "melon", "pumpkin")
+
+
+def plant_pack():
+    setup = ["kill @e[type=!player]", "fill -3 15 -4 26 26 22 air", "time set noon", "fill -2 17 14 16 18 14 glass", "fill -2 17 18 16 18 18 glass"]
+    totals = []
+    for index, crop in enumerate(CROPS):
+        z = index * 4
+        setup.extend([f"fill -1 17 {z-1} 16 24 {z+1} glass hollow", f"fill -1 16 {z} 16 16 {z} stone"])
+        totals.append(f"scoreboard players set {crop} farm 0")
+        for x in range(0, 16, 2):
+            setup.extend([f"setblock {x} 16 {z} hopper", f"setblock {x} 17 {z} rail",
+                          f"summon hopper_minecart {x+0.5} 17 {z+0.5}",
+                          f"setblock {x} 18 {z} dirt"])
+            if crop in ("melon", "pumpkin"):
+                setup.extend([f"setblock {x} 18 {z} dirt",
+                              f"setblock {x+1} 18 {z-1} water", f"setblock {x+1} 18 {z} farmland[moisture=7]",
+                              f"setblock {x+1} 19 {z} {crop}_stem[age=7]",
+                              f"setblock {x+1} 20 {z} observer[facing=down]",
+                              f"setblock {x} 20 {z} piston[facing=down]",
+                              f"fill {x} 21 {z} {x+1} 21 {z} redstone_wire"])
+            elif crop == "cactus":
+                setup.extend([f"fill {x-1} 19 {z-1} {x+1} 19 {z+1} air", f"setblock {x} 18 {z} sand", f"setblock {x} 19 {z} cactus[age=12]",
+                              f"setblock {x+1} 20 {z} oak_fence"])
+            else:
+                if crop == "sugar_cane":
+                    setup.append(f"setblock {x+1} 18 {z} water")
+                if crop == "kelp":
+                    setup.extend([f"fill {x+1} 19 {z} {x+1} 21 {z} glass", f"setblock {x+1} 22 {z} hopper", f"fill {x} 19 {z} {x} 23 {z} water"])
+                setup.extend([f"setblock {x} 19 {z} {crop}",
+                              f"setblock {x} 20 {z-1} piston[facing=south]",
+                              f"setblock {x} 21 {z-1} observer[facing=south]",
+                              f"setblock {x} 20 {z-2} stone",
+                              f"setblock {x} 21 {z-2} redstone_wire"])
+                if crop == "sugar_cane":
+                    setup.append(f"setblock {x} 20 {z} sugar_cane[age=12]")
+            item = "melon_slice" if crop == "melon" else crop
+            pos = f"{x+1} 22 {z}" if crop == "kelp" else f"{x} 16 {z}"
+            totals.extend([f"execute store result score stack farm if items block {pos} container.* {item}",
+                           f"scoreboard players operation {crop} farm += stack farm"])
+
+    return {"farm": {"farm:plant": "\n".join(setup), "farm:total": "\n".join(totals)}}
+
+
+def plants(p):
+    p.do("function farm:plant")
+    p.do("gamerule random_tick_speed 3")
+    advance(p, 6000)
+    p.do("gamerule random_tick_speed 0")
+    advance(p, 100)
+    p.do("function farm:total")
+    return {crop: dict(items=p.number(f"scoreboard players get {crop} farm"),
+                       hopper=p.number(f"execute if block 0 16 {i*4} hopper"),
+                       carts=p.number(f"execute if entity @e[type=hopper_minecart,x=0,y=17,z={i*4},dx=15,dy=1,dz=0]"))
+            for i, crop in enumerate(CROPS)}
+
+
 def inventory(item, count, slot=0):
     return f'{{Slot:{slot}b, id:"minecraft:{item}",count:{count}}}'
 
@@ -452,7 +509,10 @@ def record(p, runs, mode):
     results = []
     for _ in range(runs):
         row = {}
-        if mode in ("slime", "end"):
+        if mode == "plants":
+            row = plants(p)
+            print(mode, row, flush=True)
+        elif mode in ("slime", "end"):
             row[mode] = slime(p) if mode == "slime" else end_platform(p)
             print(mode, row[mode], flush=True)
         elif mode == "grinders":
@@ -478,6 +538,8 @@ def run(binary, mode, runs):
     pack = PACK
     if mode == "grinders":
         pack = grinder_pack()
+    elif mode == "plants":
+        pack = plant_pack()
     elif mode == "slime":
         pack = slime_pack()
     elif mode == "end":
@@ -497,7 +559,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path, help="recording folder, or server binary when replaying")
     parser.add_argument("--runs", type=int, default=5)
-    parser.add_argument("--mode", default="farms", choices=("farms", "wheat", "grinders", "machines", "pickup", "slime", "end"))
+    parser.add_argument("--mode", default="farms", choices=("farms", "wheat", "grinders", "machines", "pickup", "slime", "end", "plants"))
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("at least one run is required")
