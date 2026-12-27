@@ -401,7 +401,7 @@ fn a_lid_leaves_its_fellow_rider_and_a_floating_bullet_in_place() {
     player.awaiting_teleport = None;
     game.entities
         .links
-        .board_player(player.controls.vehicle, player.entity_id, true);
+        .board(boat, player.controls.vehicle, player.entity_id, true);
     for _ in 0..20 {
         settle(&mut game, shell);
     }

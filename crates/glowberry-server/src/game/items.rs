@@ -18,6 +18,7 @@ use crate::{
         ITEMS, LARGE_FIREBALLS, ORBS, PROPS, Slot, TNT, WIND_CHARGES,
         item::{DroppedItem, THROWN_DELAY},
         mob::Mob,
+        riding::Vehicle,
     },
     rng::Rng,
     world::chunk::ChunkPos,
@@ -230,10 +231,10 @@ impl Game {
     /// Pair newly visible entities once, then broadcast their changes.
     pub(super) fn sync_entities(&mut self) {
         let percentage = self.shared.config.entity_broadcast_range.get();
-        for player in &mut self.players {
+        for index in 0..self.players.len() {
             let mut gone = Vec::new();
             let entities = &self.entities;
-            let player_view = &*player;
+            let player_view = &self.players[index];
             for &id in &player_view.tracking {
                 if !entities
                     .by_id(id)
@@ -247,9 +248,17 @@ impl Game {
                 }
             }
             if !gone.is_empty() {
-                for id in &gone {
-                    player.tracking.remove(id);
+                // Pickups and merges can happen after the mount's turn.
+                for &id in &gone {
+                    if self.entities.links.has_root_riders()
+                        && let Some(slot) = self.entities.by_id(id)
+                        && self.entities.removed(slot)
+                    {
+                        self.release_root(slot);
+                    }
+                    self.players[index].tracking.remove(&id);
                 }
+                let player = &mut self.players[index];
                 player.remove_untracked_bars();
                 player.send(&play::RemoveEntities(&gone));
             }
@@ -326,7 +335,9 @@ impl Game {
                 {
                     player.send_bytes(orders);
                 }
-                if crate::entity::riding::Vehicle::of(slot).is_some() {
+                if Vehicle::of(slot).is_some_and(|v| {
+                    !matches!(v, Vehicle::Root(_)) || entities.links.has_root_riders()
+                }) {
                     super::leads::pair_links(entities, player, id);
                 }
             }
@@ -346,6 +357,9 @@ impl Game {
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
             if !Entities::is_mob(slot) {
+                if self.entities.links.has_root_riders() && self.entities.removed(slot) {
+                    self.release_root(slot);
+                }
                 continue;
             }
             let mob = self.entities.mob(slot);
@@ -368,32 +382,6 @@ impl Game {
                     let mut piece = Mob::new(ty, crate::host::uuid().as_u128(), mob.pos);
                     (split.child)(mob, &mut piece, index, &mut self.rng);
                     pieces.push(piece);
-                }
-            }
-        }
-        // A collected mount drops its player at its last position, even
-        // when the seat was below it. Send the seats before the removal.
-        if self.entities.links.any_riders() {
-            for index in 0..self.players.len() {
-                let vehicle = self.players[index].controls.vehicle;
-                if vehicle != 0
-                    && let Some(slot) = self.entities.by_id(vehicle)
-                    && matches!(slot.pool(), ITEMS | ORBS)
-                    && self.entities.removed(slot)
-                {
-                    let pos = self.entities.identity(slot).2;
-                    self.unseat(self.players[index].entity_id);
-                    let player = &mut self.players[index];
-                    if !player.tracking.contains(&vehicle) {
-                        let riders: smallvec::SmallVec<[_; 4]> =
-                            self.entities.links.riders(vehicle).collect();
-                        player.send(&play::SetPassengers {
-                            vehicle,
-                            passengers: &riders,
-                        });
-                    }
-                    player.position = pos;
-                    player.send_teleport(pos, [0.; 2], super::riding::KEEP_ALL);
                 }
             }
         }
@@ -508,7 +496,7 @@ pub(super) fn visible(
     }
     tracking_range(entities, slot).is_some_and(|range| {
         in_range(player, pos, range, percentage)
-            || entities.links.any_riders()
+            || entities.links.may_have_riders(slot)
                 && in_range(player, pos, riders_range(entities, id), percentage)
     })
 }

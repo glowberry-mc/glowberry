@@ -243,10 +243,13 @@ impl Game {
             let id = self.next_entity_id;
             self.next_entity_id += 1;
             let slot = self.install_entity(child.entity, id);
-            if position {
-                self.entities.mount(parent, slot);
-            } else {
-                self.entities.link_rider(parent, slot);
+            // An empty item vanishes at summon, leaving its riders behind.
+            if !self.entities.removed(parent) {
+                if position {
+                    self.entities.mount(parent, slot);
+                } else {
+                    self.entities.link_rider(parent, slot);
+                }
             }
             self.install_passengers(slot, child.passengers, position);
         }
@@ -413,12 +416,13 @@ impl Game {
             .riders(id)
             .next()
             .is_some_and(|r| self.entities.by_id(r).is_some());
+        let mount = self.entities.by_id(id).expect("supported mount");
         self.entities
             .links
-            .board_player(id, player.entity_id, first);
+            .board(mount, id, player.entity_id, first);
         player.controls.vehicle = id;
         player.controls.reported = false;
-        let vehicle = self.vehicle(index).expect("supported mount");
+        let vehicle = Vehicle::of(mount).expect("supported mount");
         self.world.caused_event(
             &self.rules,
             glowberry_data::game_event::ENTITY_MOUNT,
@@ -978,9 +982,44 @@ impl Game {
     }
 
     pub(super) fn unseat(&mut self, id: i32) {
-        let Some(parent) = self.entities.links.leave(id) else {
+        if let Some(parent) = self.detach_rider(id) {
+            self.send_seats(parent);
+        }
+    }
+
+    /// Only the departing player needs a seat update before the removal.
+    pub(super) fn release_root(&mut self, slot: Slot) {
+        if !self.entities.links.has_root_riders()
+            || !matches!(Vehicle::of(slot), Some(Vehicle::Root(_)))
+        {
             return;
-        };
+        }
+        let (vehicle, _, pos) = self.entities.identity(slot);
+        let riders: SmallVec<[_; 2]> = self.entities.links.riders(vehicle).collect();
+        for rider in riders {
+            self.detach_rider(rider);
+            let Some(player) = self.players.iter_mut().find(|p| p.entity_id == rider) else {
+                continue;
+            };
+            if player.tracking.contains(&vehicle) {
+                let passengers: SmallVec<[_; 2]> = self
+                    .entities
+                    .links
+                    .riders(vehicle)
+                    .filter(|&id| super::leads::knows(&self.entities, player, id))
+                    .collect();
+                player.send(&play::SetPassengers {
+                    vehicle,
+                    passengers: &passengers,
+                });
+            }
+            player.position[1] = player.position[1].max(pos[1]);
+            player.send_teleport(player.position, [0.; 2], KEEP_ALL);
+        }
+    }
+
+    fn detach_rider(&mut self, id: i32) -> Option<i32> {
+        let parent = self.entities.unlink_rider(id)?;
         let mut cause = Default::default();
         if let Some(slot) = self.entities.by_id(id) {
             self.entities.set_parent(slot, 0);
@@ -998,7 +1037,7 @@ impl Game {
                 self.fixture_sound(slot, "get_up");
             }
         }
-        self.send_seats(parent);
+        Some(parent)
     }
 
     pub(super) fn dismount(&mut self, index: usize) {

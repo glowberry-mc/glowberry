@@ -172,7 +172,7 @@ state left behind and the packets two players are sent. The world stands still
 between commands, so only what a command did shows. Use one fresh directory per mode:
 
 ```sh
-for mode in attributes attribute_ranges attribute_bases0 attribute_bases1 attribute_bases2 \
+for mode in gear_edit spawn_traits ride_hits attributes attribute_ranges attribute_bases0 attribute_bases1 attribute_bases2 \
   attribute_sent attribute_clients attribute_lives absorption damage damage_kinds0 damage_kinds1 \
   damage_kinds2 damage_types0 damage_types1 damage_types2 damage_players damage_rules \
   deaths deadly ride ride_kinds0 ride_kinds1 ride_turns ride_facing rotate enchant swing \
@@ -195,6 +195,7 @@ GLOWBERRY_ENTITY_COMMAND_TRACE="$ref" \
 | `attribute_sent`, `attribute_clients`, `attribute_lives` | What clients are told, and what lasts through a relog, a death and the End |
 | `damage`, `damage_kinds*`, `damage_types*`, `damage_rules` | Every damage type on everything that can or can't be hurt, by difficulty and game rule |
 | `damage_players`, `deaths`, `deadly` | Shields, totems, death messages and deaths in the middle of a function or a selector's list |
+| `ride_hits` | Projectiles rising into their riders, crystal knockback and the packets each client sees on removal |
 | `ride`, `ride_kinds*` | Vehicle seats, including projectiles, loose items, orbs, TNT, crystals and frames, stacks, loops and distant riders |
 | `environment` | Scalar values, colours, moon phases and adult and baby villager schedules at fixed times |
 | `stacks*` | How many can sit on one another, joined, summoned and with a player on top, over a restart |

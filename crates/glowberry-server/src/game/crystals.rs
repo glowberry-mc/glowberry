@@ -58,6 +58,7 @@ impl Game {
                 silent: false,
             }),
         };
+        self.release_root(slot);
         self.explode(blast);
         self.crystal_lost(slot, attacker);
         true

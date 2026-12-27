@@ -223,7 +223,7 @@ impl Game {
         let literal = command && !roll;
         let mut nbt = tag.unwrap_or_default();
         let new = crate::host::uuid().as_u128();
-        let entry = saved::summoned(kind, pos, new, &mut nbt, self.world.mob_registry())
+        let mut entry = saved::summoned(kind, pos, new, &mut nbt, self.world.mob_registry())
             .ok_or(SummonError::InvalidData)?;
         if let StoredEntity::Tree(tree) = &entry {
             if !self.tree_uuids_available(tree) {
@@ -237,6 +237,18 @@ impl Game {
                 return Err(SummonError::DuplicateUuid);
             }
         }
+        let root = match &mut entry {
+            StoredEntity::Tree(tree) => &mut tree.entity,
+            other => other,
+        };
+        if let StoredEntity::Item(item) = root
+            && item.stack.is_empty()
+        {
+            if !command {
+                return Err(SummonError::InvalidData);
+            }
+            item.removed = true;
+        }
         let id = self.next_entity_id;
         self.next_entity_id += 1;
         if let StoredEntity::Tree(mut tree) = entry {
@@ -248,36 +260,29 @@ impl Game {
             self.forget_nonsense(id);
             return Ok(root);
         }
-        let mut entry = entry;
-        match &mut entry {
-            StoredEntity::Mob(mob) => {
-                if roll {
-                    let mut random =
-                        glowberry_features::random::FeatureRandom::new(mob.uuid.as_u128() as i64);
-                    mob.roll_spawn_traits(&mut random);
-                }
-                self.prepare_summon(mob, &nbt, literal, roll);
-                if roll && mob.ty.appearance.is_some() {
-                    self.world.with_spot(pos.map(|v| v.floor() as i32), |spot| {
-                        mob.settle_look(spot, |count| self.rng.below(count));
-                    });
-                }
-                if roll && let Some(litter) = mob.ty.hooks.generated_litter {
-                    let biome = self.world.biome(pos.map(|v| v.floor() as i32));
-                    let mut random =
-                        glowberry_features::random::FeatureRandom::new(self.rng.next_u64() as i64);
-                    litter(mob, biome, &mut None, &mut random);
-                }
-                if roll && mob.ty.hooks.mount.is_some() {
-                    let mut random =
-                        glowberry_features::random::FeatureRandom::new(self.rng.next_u64() as i64);
-                    vanilla::mounts::generate(mob, &mut None, &mut random);
-                }
+        if let StoredEntity::Mob(mob) = &mut entry {
+            if roll {
+                let mut random =
+                    glowberry_features::random::FeatureRandom::new(mob.uuid.as_u128() as i64);
+                mob.roll_spawn_traits(&mut random);
             }
-            StoredEntity::Item(item) if item.stack.is_empty() => {
-                return Err(SummonError::InvalidData);
+            self.prepare_summon(mob, &nbt, literal, roll);
+            if roll && mob.ty.appearance.is_some() {
+                self.world.with_spot(pos.map(|v| v.floor() as i32), |spot| {
+                    mob.settle_look(spot, |count| self.rng.below(count));
+                });
             }
-            _ => {}
+            if roll && let Some(litter) = mob.ty.hooks.generated_litter {
+                let biome = self.world.biome(pos.map(|v| v.floor() as i32));
+                let mut random =
+                    glowberry_features::random::FeatureRandom::new(self.rng.next_u64() as i64);
+                litter(mob, biome, &mut None, &mut random);
+            }
+            if roll && mob.ty.hooks.mount.is_some() {
+                let mut random =
+                    glowberry_features::random::FeatureRandom::new(self.rng.next_u64() as i64);
+                vanilla::mounts::generate(mob, &mut None, &mut random);
+            }
         }
         let slot = self.install_entity(entry, id);
         self.forget_nonsense(id);
@@ -509,20 +514,27 @@ impl Game {
         if let Some((vehicle, parent_id)) = parent
             && !self.entities.removed(slot)
             && self.entities.parent(slot) == Some(parent_id)
+            && (!matches!(vehicle, Vehicle::Root(_)) || !self.entities.removed(vehicle.slot()))
         {
             self.entities.position_rider(vehicle, slot, false);
         }
-        if !self.entities.links.any_riders() {
+        if !self.entities.links.may_have_riders(slot) {
             return;
         }
         let Some(vehicle) = Vehicle::of(slot) else {
             return;
         };
+        if matches!(vehicle, Vehicle::Root(_)) && self.entities.removed(slot) {
+            self.release_root(slot);
+            return;
+        }
         let id = self.entities.identity(slot).0;
         let riders: SmallVec<[_; 2]> = self.entities.links.riders(id).collect();
         for rider in riders {
             // It went on its own turn. What has its id now is new here.
-            if self.entities.has_left(slot) {
+            if self.entities.has_left(slot)
+                || (matches!(vehicle, Vehicle::Root(_)) && self.entities.removed(slot))
+            {
                 break;
             }
             // An earlier passenger can dismount or teleport a later one.

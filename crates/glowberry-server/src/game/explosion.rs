@@ -309,6 +309,7 @@ impl Game {
                 }
                 crate::entity::CRYSTALS if !wind => {
                     if self.entities.crystal_mut(slot).destroy(false) {
+                        self.release_root(slot);
                         self.crystal_lost(slot, cause);
                     }
                 }

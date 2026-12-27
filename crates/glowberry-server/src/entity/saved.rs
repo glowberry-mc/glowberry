@@ -138,6 +138,15 @@ impl EntityTree {
             return None;
         }
         let entity = StoredEntity::read_single(nbt, mobs)?;
+        Self::with_passengers(entity, nbt, mobs, depth)
+    }
+
+    fn with_passengers(
+        entity: StoredEntity,
+        nbt: &Compound,
+        mobs: &MobRegistry,
+        depth: usize,
+    ) -> Option<Self> {
         // These pools can carry a tree but cannot themselves be passengers.
         let mount = depth == 0
             && matches!(
@@ -298,7 +307,7 @@ impl StoredEntity {
         mobs: &MobRegistry,
         counts: &mut Counts,
     ) -> glowberry_anvil::Result<Self> {
-        if let Some(entity) = Self::read_live(&nbt, mobs) {
+        if let Some(entity) = Self::read_live(&nbt, mobs, false) {
             return Ok(entity);
         }
         count_dormant(&nbt, counts);
@@ -306,11 +315,13 @@ impl StoredEntity {
         Ok(Self::Raw(encoded.into()))
     }
 
-    fn read_live(nbt: &Compound, mobs: &MobRegistry) -> Option<Self> {
+    fn read_live(nbt: &Compound, mobs: &MobRegistry, summoned: bool) -> Option<Self> {
+        let entity = Self::read_body(nbt, mobs, summoned)?;
         if nbt.contains("Passengers") {
-            return Some(Self::Tree(Box::new(EntityTree::read(nbt, mobs, 0)?)));
+            let tree = EntityTree::with_passengers(entity, nbt, mobs, 0)?;
+            return Some(Self::Tree(Box::new(tree)));
         }
-        Self::read_single(nbt, mobs)
+        Some(entity)
     }
 
     /// Reads back one entity whose saved data a command has changed.
@@ -319,6 +330,10 @@ impl StoredEntity {
     }
 
     fn read_single(nbt: &Compound, mobs: &MobRegistry) -> Option<Self> {
+        Self::read_body(nbt, mobs, false)
+    }
+
+    fn read_body(nbt: &Compound, mobs: &MobRegistry, summoned: bool) -> Option<Self> {
         let name = nbt.str("id")?;
         if prop::NAMES.contains(&name) {
             let prop = read_prop(nbt, [0.0; 3], [0.0; 2]);
@@ -326,7 +341,7 @@ impl StoredEntity {
         }
         let base = Base::read(nbt)?;
         match name {
-            ITEM => read_item(nbt, base).map(Self::Item),
+            ITEM => read_item(nbt, base, summoned).map(Self::Item),
             ORB => Some(Self::Orb(read_orb(nbt, base))),
             falling_block::NAME => read_falling_block(nbt, base).map(Self::FallingBlock),
             tnt::NAME => Some(Self::Tnt(read_tnt(nbt, base))),
@@ -464,7 +479,7 @@ pub fn summoned(
     }
     nbt.insert("id", kind);
     fill_summon(nbt, pos, uuid, mobs, 0)?;
-    StoredEntity::read_live(nbt, mobs)
+    StoredEntity::read_live(nbt, mobs, true)
 }
 
 fn fill_summon(
@@ -697,9 +712,14 @@ fn fall_distance(nbt: &Compound) -> f64 {
         .unwrap_or(0.)
 }
 
-fn read_item(nbt: &Compound, base: Base) -> Option<DroppedItem> {
-    let item = nbt.compound("Item")?;
-    let stack = ItemStack::from_nbt(item).ok()?;
+fn read_item(nbt: &Compound, base: Base, summoned: bool) -> Option<DroppedItem> {
+    // An unreadable saved stack must survive a reload. A summon still
+    // succeeds with its passengers when the stack cannot be created.
+    let empty = Compound::new();
+    let item = nbt.compound("Item").unwrap_or(&empty);
+    let stack = ItemStack::from_nbt(item)
+        .ok()
+        .or_else(|| summoned.then_some(ItemStack::EMPTY))?;
     let item_extra = item
         .iter()
         .filter(|(key, _)| !matches!(*key, "id" | "count" | "components"))
