@@ -37,6 +37,10 @@ The spectator plot records menu access, camera switches between a pig and a play
 
 The held item plot checks knowledge books in both hands, debug stick selection and reverse cycling, horn listeners inside and at the range limit, spyglass use, configured spawn eggs and trial spawners. A survival book is spent even if a recipe is missing. No part of that list is granted. Standing players can open a chest and toggle a lever while holding a debug stick. Sneaking bypasses those actions. Only creative operators can edit the block. The egg plot checks whether the resulting pig has the supplied UUID and whether a chicken passenger appears.
 
+## Survival tools
+
+Run `tools/replays.sh record "$ref" survival-tools` in a fresh directory, then `tools/replays.sh run "$ref" survival-tools`. This accepts the EULA for a temporary offline server on loopback. Alice clicks with either hand while Bob watches. Each row in `tools.json` gives the tool, target, hand, other stack and sneak input, then both clients’ events, sounds and particles. The final flags check the block predicate, whether the original item remains, one use, one break and, for pumpkins, four dropped seeds. Wheat and carrots test whether the crop stayed at age zero because the growth amount varies.
+
 ## Game rules
 
 Run `python3 tools/admin-probe/gamerules.py "$ref"` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for two temporary offline servers on loopback: a stock world (58 active rules) and a world with `minecraft:minecart_improvements` enabled (all 59 rules). Set `GLOWBERRY_SERVER_JAR` to select another bundled jar. Replay both recordings with `GLOWBERRY_GAMERULE_TRACE="$ref" python3 tools/admin-probe/gamerules.py target/debug/glowberry`.
