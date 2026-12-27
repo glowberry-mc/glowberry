@@ -1,0 +1,14 @@
+plot commands
+Alice at 8.5 80 6.5 0 0
+cmd summon sulfur_cube 8.5 80 8.5 {NoAI:1b,Size:0}
+tick 2
+cmd item replace entity @e[type=sulfur_cube,limit=1] armor.body with stone 3
+tick 2
+cmd item replace entity @e[type=sulfur_cube,limit=1] armor.body with stick
+tick 2
+cmd item replace entity @e[type=sulfur_cube,limit=1] armor.body with chest
+tick 2
+cmd loot replace entity @e[type=sulfur_cube,limit=1] armor.body loot {pools:[{rolls:1,entries:[{type:"minecraft:item",name:"minecraft:dirt"}]}]}
+tick 2
+cmd item replace entity @e[type=sulfur_cube,limit=1] armor.body with air
+tick 2

@@ -914,6 +914,8 @@ pub struct MobHooks {
     pub disliked_weapons: Option<TagKey>,
     pub picks_up_loot: bool,
     pub equipment_pickup: EquipmentPickup,
+    /// Extra items commands may put in the body slot alongside ordinary armour.
+    pub body_items: Option<TagKey>,
     /// Runs once its saved equipment has been read or changed.
     pub dressed: Option<fn(&mut Mob)>,
     /// Runs once a command has replaced its `data`, with what was there, to
@@ -1282,6 +1284,7 @@ impl MobHooks {
         disliked_weapons: None,
         picks_up_loot: false,
         equipment_pickup: EquipmentPickup::Standard,
+        body_items: None,
         dressed: None,
         edited: None,
         ballast: None,

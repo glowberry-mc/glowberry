@@ -226,7 +226,13 @@ impl Holder {
             let mob = game.entities.mob(slot);
             stacks.retain(|(i, stack)| match *i {
                 _ if stack.is_empty() => true,
-                BODY => fits(*i, stack) && mounts::bears(mob, "body"),
+                BODY => {
+                    mob.ty
+                        .hooks
+                        .body_items
+                        .is_some_and(|items| items.contains(stack.item().0))
+                        || fits(*i, stack) && mounts::bears(mob, "body")
+                }
                 SADDLE => fits(*i, stack) && mounts::bears(mob, "saddle"),
                 CURSOR => Some(stack.item()) == ItemId::from_name("minecraft:chest"),
                 i => worn(i).is_none() || fits(i, stack),
