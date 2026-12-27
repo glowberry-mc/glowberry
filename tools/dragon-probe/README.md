@@ -43,8 +43,8 @@ the resulting `impacts.txt`.
   blocks per tick rebounds at 0.148 after air drag and gravity.
 - **Fireballs.** Where one bursts and where its breath gathers, beside and on top
   of living things, boats, carts, crystals and the rest. It harms none of them.
-  One row with a pig on each side of a chunk border is left out, as Glowberry
-  goes through those chunks in another order. The `decor` replay has the frames,
+  With a pig on either side of z 0, the breath gathers in chunk 0 before
+  chunk -1. The `decor` replay has the frames,
   paintings and cushions.
 - **Impacts.** Fireballs and wither skulls stop on crystals, vehicles, falling
   blocks and primed TNT. The probe records the impact height, vehicle damage,

@@ -629,11 +629,6 @@ fn balls_match_vanilla() {
             .take(7)
             .filter_map(|v| v.parse().ok())
             .collect();
-        // Vanilla comes to the chunks at 0 before those at -1, and Glowberry
-        // the other way round, so they pick different pigs.
-        if what == "two 2.0 -2.0" {
-            continue;
-        }
         let row: Vec<&str> = what.split(' ').collect();
         let number = |at: usize| row[at].parse::<f64>().unwrap();
         let near = |x: f64, y: f64, z: f64| [0.5 + x, 150. + y, 0.5 + z];

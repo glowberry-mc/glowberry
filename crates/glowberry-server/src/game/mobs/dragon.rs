@@ -192,7 +192,8 @@ impl Game {
             .bystanders(area)
             .into_iter()
             .map(|(_, at, _)| at)
-            .find(|&at| distance_squared(at, pos) < 16.);
+            .filter(|&at| distance_squared(at, pos) < 16.)
+            .min_by_key(|&at| crate::entity::Entities::section_rank(at));
         let mut cloud = breath(owner, near.unwrap_or(pos), 1);
         cloud.shrink = (7. - cloud.radius) / cloud.duration as f32;
         self.dragon_event(2006, block_at(pos), 1);
