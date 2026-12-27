@@ -320,7 +320,12 @@ fn playsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(
     let targets = if context.get("targets").is_some() {
         select_players(game, source, context, "targets")?
     } else {
-        vec![game.players[source.player()?].conn]
+        let actor = source.origin(game).actor();
+        let player = game
+            .all_players()
+            .find(|p| Some(p.entity_id) == actor)
+            .ok_or_else(|| CommandError::new("permissions.requires.player"))?;
+        vec![player.conn]
     };
     let (origin, yaw, pitch) = source.location(game);
     let pos = match context.get("pos") {

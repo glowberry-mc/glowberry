@@ -83,3 +83,36 @@ summon item 0 140 2 {Tags:["drop"],Item:{id:stone,count:1}}
 effect give @e[tag=drop] luck
 effect clear @e[tag=drop] luck
 kill @e[tag=drop]
+particle bubble_column_up{pop_chance:0.375}
+particle bubble_column_up{pop_chance:-1}
+particle bubble_column_up{pop_chance:1.5}
+particle bubble_column_up{pop_chance:"no"}
+particle bubble_column_up{radius:1.5}
+particle dust{color:123,scale:0}
+particle dust{color:[0.5,0.6],scale:2}
+particle block{block_state:no_such_block}
+particle block{block_state:{id:no_such_block}}
+particle block{block_state:{id:oak_log,properties:{axis:bad}}}
+particle item{item:no_such_item}
+particle item{item:{id:no_such_item}}
+particle item{item:{id:air}}
+particle item{item:air}
+particle dust{color:[2.,-0.5,0.5],scale:1}
+particle dust_color_transition{from_color:[0.,1.,0.],to_color:[0.,0.,1.],scale:1}
+particle effect{power:-1}
+particle dragon_breath{power:-1}
+particle trail{target:[1.,2.,3.],color:123,duration:0}
+particle vibration{destination:{type:block,pos:[1,2,3]},arrival_in_ticks:-1}
+particle vibration{destination:{type:potato,pos:[1,2,3]},arrival_in_ticks:5}
+particle vibration{destination:{type:block,pos:[1,2]},arrival_in_ticks:5}
+particle vibration{destination:{type:block},arrival_in_ticks:5}
+particle sculk_charge{roll:-0.8}
+particle shriek{delay:-1}
+particle geyser_base{water_blocks:3,burst_impulse_base:-1}
+particle unknown_particle
+execute in the_nether run playsound test:bell
+execute in the_nether run title @s actionbar {selector:"@s"}
+execute in the_nether run tellraw @a {selector:"@s"}
+execute in the_nether run effect give @s luck
+execute in the_nether run effect clear
+execute in the_nether run give @s apple
