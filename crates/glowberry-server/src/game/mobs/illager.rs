@@ -671,10 +671,10 @@ pub(in crate::game) fn pair_fangs(f: &Fangs) -> Bytes {
         kind: i32::from(EntityTypeId::from_name("minecraft:evoker_fangs").unwrap().0),
         position: shown.pos,
         yaw: shown.yaw,
-        pitch: 0.,
+        pitch: shown.pitch,
         head_yaw: shown.yaw,
         data: 0,
-        velocity: [0.; 3],
+        velocity: f.saved.motion(),
     })
 }
 
