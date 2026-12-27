@@ -14,9 +14,8 @@ const BIOMES: &str = "minecraft:worldgen/biome";
 
 pub(super) fn register(commands: &mut Dispatcher) {
     let target = |name, registry| {
-        Builder::literal(name).then(
-            Builder::argument(name, CommandArgument::ResourceOrTag(registry)).executes_world(start),
-        )
+        Builder::literal(name)
+            .then(Builder::argument(name, CommandArgument::ResourceOrTag(registry)).executes(start))
     };
     commands.register(
         Builder::literal("locate")

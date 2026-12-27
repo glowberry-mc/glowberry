@@ -1205,7 +1205,6 @@ fn build_vtable() -> [*const c_void; VTABLE_LEN] {
 
 pub(super) struct Guest {
     deferred: Vec<Transfer>,
-    _lib: *mut c_void,
     isolate_thread: *mut c_void,
     tear_down: TearDownIsolateFn,
     event_mask: u64,
@@ -1350,7 +1349,6 @@ impl Guest {
         );
         Some(Box::new(Self {
             deferred: Vec::new(),
-            _lib: lib,
             isolate_thread: thread,
             tear_down,
             event_mask,

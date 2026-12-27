@@ -12,6 +12,7 @@ use crate::{
 };
 
 const TOP: i32 = MIN_Y + HEIGHT - 1;
+const MAX_DROP: i32 = 3;
 const CARDINAL: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
 
 /// Most mobs that mean no harm. They won't walk over fire and keep further away
@@ -23,12 +24,10 @@ pub const FARM_GROUND: Ground = Ground {
 
 /// Most monsters.
 pub const WILD_GROUND: Ground = Ground {
-    pass_open_doors: true,
     open_doors: false,
     float: true,
     costs: Costs::USUAL,
     wet: None,
-    max_drop: 3,
     step_height: 0.6,
     level: false,
     afloat: None,
@@ -53,7 +52,6 @@ pub const VILLAGE_GROUND: Ground = Ground {
 };
 
 pub struct Ground {
-    pub pass_open_doors: bool,
     /// Whether closed doors that open by hand count as open.
     pub open_doors: bool,
     /// Whether it paddles to the top of water and lava. The rest walk along
@@ -62,7 +60,6 @@ pub struct Ground {
     pub costs: Costs,
     /// How it plans while it stands in water, if that changes anything.
     pub wet: Option<&'static Ground>,
-    pub max_drop: i32,
     pub step_height: f64,
     /// Whether it counts only the ground it covers, not the climb.
     pub level: bool,
@@ -573,9 +570,6 @@ impl Ground {
                     {
                         surface = Surface::OpenDoor;
                     }
-                    if surface == Surface::OpenDoor && !self.pass_open_doors {
-                        surface = Surface::Solid;
-                    }
                     let cost = self.price(surface);
                     if cost < 0.0 {
                         closed = Some(closed.map_or(surface, |first| first.min(surface)));
@@ -645,7 +639,7 @@ impl Ground {
         let surface = self.surface(view, mob, at);
         match surface {
             Surface::Air => {
-                for drop in 1..=self.max_drop {
+                for drop in 1..=MAX_DROP {
                     let below = shift(at, 0, -drop, 0);
                     let surface = self.surface(view, mob, below);
                     if surface != Surface::Air {

@@ -295,7 +295,6 @@ type NativeExecute = fn(&mut Game, Sender, &Context<'_>) -> Result<(), CommandEr
 #[derive(Clone, Copy)]
 enum Execute {
     Native(NativeExecute),
-    World(NativeExecute),
     Condition,
     /// `/function`
     Function,
@@ -689,7 +688,7 @@ fn dispatch(game: &mut Game, source: Sender, input: &str, level: u8) {
         return;
     }
     let result = match parsed.execute {
-        Some(Execute::World(run) | Execute::Native(run)) if parsed.cursor == input.len() => {
+        Some(Execute::Native(run)) if parsed.cursor == input.len() => {
             // Taken now, since the command can renumber players.
             let sender = chain::Source::new(game, source);
             let result = run(game, source, &parsed.context);
@@ -1126,11 +1125,6 @@ impl Builder {
             "a redirect cannot have children"
         );
         self.children.push(child);
-        self
-    }
-
-    fn executes_world(mut self, execute: NativeExecute) -> Self {
-        self.node.execute = Some(Execute::World(execute));
         self
     }
 
@@ -2098,8 +2092,7 @@ fn log_chat(prefix: &str, text: &Text) {
     tracing::info!("{prefix} {}", names::plain(text));
 }
 
-fn send_feedback(game: &Game, source: impl Into<FeedbackSource>, sender: &Text, text: Text) {
-    let source = source.into();
+fn send_feedback(game: &Game, source: FeedbackSource, sender: &Text, text: Text) {
     let rules = game.world.game_rules();
     let console = matches!(source, FeedbackSource::Console);
     let rcon = console && game.capture.borrow().is_some();

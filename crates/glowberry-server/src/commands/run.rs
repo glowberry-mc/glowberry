@@ -748,7 +748,7 @@ impl Run {
             context.result.set(None);
             let outcome = match execute {
                 Execute::Condition => condition(game, sender, context, true),
-                Execute::Native(f) | Execute::World(f) => {
+                Execute::Native(f) => {
                     f(game, sender, context).map(|()| context.result.get().unwrap_or(1))
                 }
                 #[cfg(feature = "plugins")]

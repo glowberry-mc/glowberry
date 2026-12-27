@@ -49,11 +49,11 @@ pub(super) const MIRRORS: [(&str, Mirror); 3] = [
 pub(super) fn register(commands: &mut Dispatcher) {
     let literal = Builder::literal;
     let argument = Builder::argument;
-    let at = |name, run| argument(name, CommandArgument::BlockPos).executes_world(run);
+    let at = |name, run| argument(name, CommandArgument::BlockPos).executes(run);
 
     let feature = literal("feature").then(
         argument("feature", CommandArgument::Feature)
-            .executes_world(feature)
+            .executes(feature)
             .then(at("pos", feature)),
     );
     let depth = CommandArgument::Integer {
@@ -64,14 +64,14 @@ pub(super) fn register(commands: &mut Dispatcher) {
         argument("pool", CommandArgument::Resource(POOLS)).then(
             argument("target", CommandArgument::ResourceId).then(
                 argument("max_depth", depth)
-                    .executes_world(jigsaw)
+                    .executes(jigsaw)
                     .then(at("position", jigsaw)),
             ),
         ),
     );
     let structure = literal("structure").then(
         argument("structure", CommandArgument::Resource(STRUCTURES))
-            .executes_world(structure)
+            .executes(structure)
             .then(at("pos", structure)),
     );
     let integrity = CommandArgument::Float {
@@ -85,22 +85,20 @@ pub(super) fn register(commands: &mut Dispatcher) {
     let template = literal("template").then(
         argument("template", CommandArgument::ResourceId)
             .lists_templates(suggest_templates)
-            .executes_world(template)
+            .executes(template)
             .then(
                 at("pos", template).then(
                     argument("rotation", CommandArgument::TemplateRotation)
-                        .executes_world(template)
+                        .executes(template)
                         .then(
                             argument("mirror", CommandArgument::TemplateMirror)
-                                .executes_world(template)
+                                .executes(template)
                                 .then(
-                                    argument("integrity", integrity)
-                                        .executes_world(template)
-                                        .then(
-                                            argument("seed", seed)
-                                                .executes_world(template)
-                                                .then(literal("strict").executes_world(template)),
-                                        ),
+                                    argument("integrity", integrity).executes(template).then(
+                                        argument("seed", seed)
+                                            .executes(template)
+                                            .then(literal("strict").executes(template)),
+                                    ),
                                 ),
                         ),
                 ),

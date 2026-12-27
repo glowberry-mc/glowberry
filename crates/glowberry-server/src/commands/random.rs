@@ -11,25 +11,23 @@ pub(super) fn register(commands: &mut Dispatcher) {
     let arg = Builder::argument;
     let draw = |name| {
         lit(name).then(
-            arg("range", CommandArgument::IntRange)
-                .executes_world(draw)
-                .then(
-                    arg("sequence", CommandArgument::ResourceId)
-                        .requires(2)
-                        .suggests(suggest)
-                        .executes_world(draw),
-                ),
+            arg("range", CommandArgument::IntRange).executes(draw).then(
+                arg("sequence", CommandArgument::ResourceId)
+                    .requires(2)
+                    .suggests(suggest)
+                    .executes(draw),
+            ),
         )
     };
     let seeded = |target: Builder| {
-        let flag = |name| arg(name, CommandArgument::Bool).executes_world(reset);
+        let flag = |name| arg(name, CommandArgument::Bool).executes(reset);
         let seed = CommandArgument::Integer {
             min: None,
             max: None,
         };
-        target.executes_world(reset).then(
+        target.executes(reset).then(
             arg("seed", seed)
-                .executes_world(reset)
+                .executes(reset)
                 .then(flag("includeWorldSeed").then(flag("includeSequenceId"))),
         )
     };

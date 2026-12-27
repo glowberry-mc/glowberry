@@ -19,11 +19,11 @@ pub(super) fn register(commands: &mut Dispatcher) {
             argument("from", CommandArgument::BlockPos).then(
                 argument("to", CommandArgument::BlockPos).then(
                     argument("biome", CommandArgument::Resource(REGISTRY))
-                        .executes_world(fill)
+                        .executes(fill)
                         .then(
                             Builder::literal("replace").then(
                                 argument("filter", CommandArgument::ResourceOrTag(REGISTRY))
-                                    .executes_world(fill),
+                                    .executes(fill),
                             ),
                         ),
                 ),

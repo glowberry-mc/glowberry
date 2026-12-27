@@ -3,11 +3,7 @@
 use super::*;
 
 pub(super) fn register(commands: &mut Dispatcher) {
-    commands.register(
-        Builder::literal("version")
-            .requires(2)
-            .executes_world(version),
-    );
+    commands.register(Builder::literal("version").requires(2).executes(version));
 }
 
 fn version(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {

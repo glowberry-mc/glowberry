@@ -7,13 +7,10 @@ pub(super) fn register(commands: &mut Dispatcher) {
     kind.node.hints = Hints::Summonable;
     commands.register(
         Builder::literal("summon").requires(2).then(
-            kind.executes_world(summon).then(
+            kind.executes(summon).then(
                 Builder::argument("pos", CommandArgument::Vec3 { auto_center: true })
-                    .executes_world(summon)
-                    .then(
-                        Builder::argument("nbt", CommandArgument::NbtCompound)
-                            .executes_world(summon),
-                    ),
+                    .executes(summon)
+                    .then(Builder::argument("nbt", CommandArgument::NbtCompound).executes(summon)),
             ),
         ),
     );

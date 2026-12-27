@@ -9,14 +9,16 @@ pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(
         lit("stopwatch")
             .requires(2)
-            .then(lit("create").then(id().executes_world(create)))
-            .then(lit("query").then(
-                id().suggests(suggest).executes_world(query).then(
-                    Builder::argument("scale", CommandArgument::Double).executes_world(query),
+            .then(lit("create").then(id().executes(create)))
+            .then(
+                lit("query").then(
+                    id().suggests(suggest)
+                        .executes(query)
+                        .then(Builder::argument("scale", CommandArgument::Double).executes(query)),
                 ),
-            ))
-            .then(lit("restart").then(id().suggests(suggest).executes_world(restart)))
-            .then(lit("remove").then(id().suggests(suggest).executes_world(remove))),
+            )
+            .then(lit("restart").then(id().suggests(suggest).executes(restart)))
+            .then(lit("remove").then(id().suggests(suggest).executes(remove))),
     );
 }
 

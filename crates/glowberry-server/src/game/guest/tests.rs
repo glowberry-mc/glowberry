@@ -141,7 +141,6 @@ fn travelling_guest() -> Box<Guest> {
     }
     Box::new(Guest {
         deferred: Vec::new(),
-        _lib: ptr::null_mut(),
         isolate_thread: ptr::null_mut(),
         tear_down: stop,
         event_mask: EVENT_PLAYER_DEATH | EVENT_USE_BLOCK,
