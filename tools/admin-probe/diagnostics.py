@@ -1,0 +1,32 @@
+"""Record diagnostics permissions with five clients on a stock dedicated server."""
+import json
+from pathlib import Path
+import sys
+
+from gamerules import Client, connect_when_ready, error_head, free_port, start_server, stop_server, string, sync_all
+
+
+def record(work):
+    work.mkdir(parents=True)
+    port = free_port()
+    proc, log = start_server(work, port, None)
+    clients = []
+    try:
+        clients.append(connect_when_ready(port, "Op0", proc, work))
+        clients.extend(Client(port, f"Op{level}") for level in range(1, 5))
+        sync_all(proc, clients)
+        with (work / "permissions.tsv").open("w") as out:
+            for line in ("debug stop", "debug function test:missing", "perf stop"):
+                for level, client in enumerate(clients):
+                    client.clear()
+                    client.send("chat_command", string(line))
+                    client.barrier()
+                    print(level, line, json.dumps(error_head(client.chats)), sep="\t", file=out)
+    finally:
+        for client in clients:
+            client.close()
+        stop_server(proc, log)
+
+
+if __name__ == "__main__":
+    record(Path(sys.argv[1]).resolve())
