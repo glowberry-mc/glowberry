@@ -233,6 +233,28 @@ fn restock_updates_the_open_trade_screen_after_refills_and_missed_work() {
 }
 
 #[test]
+fn summoned_villagers_need_explicit_pickup_for_bread() {
+    for (tag, expected) in [
+        (None, false),
+        (Some(Compound::new()), false),
+        (Some(Compound::new().with("CanPickUpLoot", true)), true),
+    ] {
+        let (_dir, mut game) = village();
+        let _rx = observe(&mut game);
+        let slot = game
+            .summon_command("minecraft:villager", FIRST, tag)
+            .unwrap();
+        game.spawn_item(FIRST, [0.; 3], bread(2), 0, None);
+        entity_tick(&mut game);
+        let mob = game.entities.mob(slot);
+        assert_eq!(
+            mob.villager().unwrap().inventory.food_points() > 0,
+            expected
+        );
+    }
+}
+
+#[test]
 fn fetches_only_food_strictly_within_four_blocks() {
     let (_dir, mut game) = village();
     let slot = summon(&mut game, FIRST, 0);

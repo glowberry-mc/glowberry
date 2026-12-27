@@ -47,9 +47,11 @@ fn willing(mob: &Mob, villager: &Villager) -> bool {
 
 fn can_pick_up(mob: &Mob) -> bool {
     mob.health > 0.0
-        && mob.extra.as_ref().is_none_or(|extra| {
-            extra.bool("CanPickUpLoot") != Some(false) && extra.get("Inventory").is_none()
-        })
+        && mob.picks_up_loot()
+        && mob
+            .extra
+            .as_ref()
+            .is_none_or(|extra| extra.get("Inventory").is_none())
 }
 
 fn wants(villager: &Villager, stack: &ItemStack) -> bool {

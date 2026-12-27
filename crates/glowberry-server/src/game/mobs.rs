@@ -283,6 +283,10 @@ impl Game {
                     glowberry_features::random::FeatureRandom::new(self.rng.next_u64() as i64);
                 vanilla::mounts::generate(mob, &mut None, &mut random);
             }
+            // A command loads entity data even when it also rolls a litter.
+            if mob.ty.hooks.pickup_on_spawn && !nbt.contains("CanPickUpLoot") {
+                mob.flags.set_pickup(!command);
+            }
         }
         let slot = self.install_entity(entry, id);
         self.forget_nonsense(id);

@@ -301,6 +301,7 @@ pub(super) static FOX: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("fox", BLOCK),
     hooks: MobHooks {
+        pickup_on_spawn: true,
         snarls: true,
         untempted: true,
         ignores_bushes: true,

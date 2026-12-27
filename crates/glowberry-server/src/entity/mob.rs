@@ -916,6 +916,8 @@ pub struct MobHooks {
     pub speed_bonus: Option<fn(&Mob) -> f64>,
     pub preferred_weapons: Option<TagKey>,
     pub disliked_weapons: Option<TagKey>,
+    /// Fresh mobs start with pickup, but reading entity data resets the flag.
+    pub pickup_on_spawn: bool,
     pub picks_up_loot: bool,
     pub equipment_pickup: EquipmentPickup,
     /// Extra items commands may put in the body slot alongside ordinary armour.
@@ -1290,6 +1292,7 @@ impl MobHooks {
         speed_bonus: None,
         preferred_weapons: None,
         disliked_weapons: None,
+        pickup_on_spawn: false,
         picks_up_loot: false,
         equipment_pickup: EquipmentPickup::Standard,
         body_items: None,
@@ -1940,6 +1943,8 @@ impl Mob {
     }
 
     pub fn new(ty: RegisteredMob, uuid: u128, pos: [f64; 3]) -> Self {
+        let mut flags = MobFlags::default();
+        flags.set_pickup(ty.definition.hooks.pickup_on_spawn);
         Self {
             uuid: Uuid::from_u128(uuid),
             pos,
@@ -1961,7 +1966,7 @@ impl Mob {
             on_ground: false,
             no_ai: false,
             vehicle: 0,
-            flags: MobFlags::default(),
+            flags,
             fire: 0,
             frozen_ticks: 0,
             age: 0,
