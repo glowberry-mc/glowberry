@@ -31,6 +31,8 @@ fn is(replay: &mut Replay, test: &str) -> bool {
 fn a_mirrored_template_keeps_the_whole_turn_in_a_mobs_rotation() {
     let mut replay = open();
     replay.run("gamerule spawn_mobs false");
+    // Given a tick, it now and then turns its head.
+    replay.run("tick freeze");
     assert_eq!(
         count(
             &mut replay,
