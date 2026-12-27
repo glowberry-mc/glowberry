@@ -252,7 +252,11 @@ impl EntityStorage {
         self.read_chunk(pos).is_ok()
     }
 
-    pub fn load(&mut self, pos: ChunkPos) -> Result<Option<Box<EntityRead>>, ()> {
+    pub fn load(
+        &mut self,
+        pos: ChunkPos,
+        saved_ids: Option<&mut Vec<u128>>,
+    ) -> Result<Option<Box<EntityRead>>, ()> {
         // A finished chunk can come back between a pass's writes.
         if let Some(pass) = &mut self.pass
             && let Some(at) = pass.waiting.iter().position(|&(p, _)| p == pos)
@@ -275,6 +279,10 @@ impl EntityStorage {
             }
             if chunk.entities.is_empty() && chunk.extra.is_empty() {
                 return Ok(None);
+            }
+            // Dormant entities no longer expose their UUID after decoding.
+            if let Some(ids) = saved_ids {
+                uuids_in(&chunk.entities, ids);
             }
             let mut raw_counts = Counts::default();
             let entries = chunk

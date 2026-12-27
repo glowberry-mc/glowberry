@@ -1735,7 +1735,7 @@ impl Worker {
 
     fn promote_chunk(&mut self, pos: ChunkPos, mut chunk: Box<Chunk>) {
         chunk.dirty = true;
-        let entities = timing::READS.measure(|| self.entities.load(pos));
+        let entities = timing::READS.measure(|| self.entities.load(pos, None));
         self.failed |= entities.is_err();
         let loaded = Loaded::Chunk {
             pos,
@@ -1839,7 +1839,7 @@ impl Worker {
                 Ok(Some(chunk)) => match storage::status(&chunk) {
                     Status::Full => {
                         pipeline.loaded(pos);
-                        return Some(self.with_entities(pos, chunk, Arrival::Saved));
+                        return Some(self.saved_chunk(pos, chunk));
                     }
                     _ if pipeline.handed_off(pos) => return Some(Loaded::Failed(pos)),
                     status => for_generation(chunk, status),
@@ -1857,26 +1857,34 @@ impl Worker {
                         "showing a chunk vanilla hasn't finished generating"
                     );
                 }
-                Some(self.with_entities(pos, chunk, Arrival::Saved))
+                Some(self.saved_chunk(pos, chunk))
             }
             Ok(None) => {
                 let Generation::Quick(quick) = &self.generation else {
                     unreachable!("staged generation is handled above")
                 };
-                let mut chunk = quick.generate(pos);
+                let mut saved = Vec::new();
+                let ids = matches!(quick, Quick::Debug(_)).then_some(&mut saved);
+                let entities = timing::READS.measure(|| self.entities.load(pos, ids));
+                let mut chunk = quick.generate(pos, &saved);
                 chunk.dirty = true;
-                Some(self.with_entities(pos, Box::new(chunk), Arrival::Whole))
+                Some(Loaded::Chunk {
+                    pos,
+                    chunk: Box::new(chunk),
+                    entities,
+                    arrival: Arrival::Whole,
+                })
             }
             Err(()) => Some(Loaded::Failed(pos)),
         }
     }
 
-    fn with_entities(&mut self, pos: ChunkPos, chunk: Box<Chunk>, arrival: Arrival) -> Loaded {
+    fn saved_chunk(&mut self, pos: ChunkPos, chunk: Box<Chunk>) -> Loaded {
         Loaded::Chunk {
             pos,
             chunk,
-            entities: timing::READS.measure(|| self.entities.load(pos)),
-            arrival,
+            entities: timing::READS.measure(|| self.entities.load(pos, None)),
+            arrival: Arrival::Saved,
         }
     }
 

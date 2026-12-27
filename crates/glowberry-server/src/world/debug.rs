@@ -120,7 +120,7 @@ impl DebugGenerator {
         }
     }
 
-    pub(super) fn generate(&self, pos: ChunkPos) -> Chunk {
+    pub(super) fn generate(&self, pos: ChunkPos, saved: &[u128]) -> Chunk {
         let mut chunk = Chunk::empty_in(self.height);
         for x in 0..16 {
             for z in 0..16 {
@@ -132,7 +132,12 @@ impl DebugGenerator {
         chunk.fill_biome(self.biome);
         chunk.prime_heightmaps([true; 4]);
         for entity in entities_at(self.dimension, pos) {
-            storage::add_proto_entity(&mut chunk, entity);
+            // The entity region may have reached disk before the blocks.
+            if !crate::entity::saved::read_uuid(&entity, "UUID")
+                .is_some_and(|id| saved.contains(&id))
+            {
+                storage::add_proto_entity(&mut chunk, entity);
+            }
         }
         chunk
     }

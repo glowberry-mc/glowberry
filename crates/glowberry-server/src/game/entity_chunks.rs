@@ -815,6 +815,31 @@ pub(super) mod tests {
         }
     }
 
+    #[test]
+    fn debug_regeneration_keeps_one_copy_of_unsupported_mobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            world: dir.path().to_owned(),
+            level_type: LevelType::Debug,
+            online_mode: false,
+            ..Config::default()
+        };
+        // Boats are live here, but without mob registrations the allay stays encoded.
+        let pos = ChunkPos { x: -1, z: -1 };
+        let visit = || {
+            let mut game = open_config(config.clone(), MobRegistry::empty());
+            load(&mut game, pos);
+            let count = game.entity_chunks[&pos].raw.len();
+            game.shutdown_entities();
+            game.world.shutdown();
+            count
+        };
+        let first = visit();
+        assert!(first > 0);
+        fs::remove_dir_all(dir.path().join("dimensions/minecraft/overworld/region")).unwrap();
+        assert_eq!(visit(), first);
+    }
+
     pub(in crate::game) fn copy_folder(from: &Path, to: &Path) {
         fs::create_dir_all(to).unwrap();
         for entry in fs::read_dir(from).unwrap() {

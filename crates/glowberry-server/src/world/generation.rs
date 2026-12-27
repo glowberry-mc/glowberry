@@ -1078,10 +1078,10 @@ pub enum Quick {
 }
 
 impl Quick {
-    pub(super) fn generate(&self, pos: ChunkPos) -> Chunk {
+    pub(super) fn generate(&self, pos: ChunkPos, saved: &[u128]) -> Chunk {
         match self {
             Self::Flat(flat) => flat.generate(),
-            Self::Debug(debug) => debug.generate(pos),
+            Self::Debug(debug) => debug.generate(pos, saved),
         }
     }
 
