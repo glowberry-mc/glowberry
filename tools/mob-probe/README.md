@@ -1947,6 +1947,7 @@ step the client reports.
 | `hits`, `shove` | Hits from every angle, and being walked into |
 | `shots`, `harm` | Projectiles, blasts, other mobs, damage, death and splitting |
 | `contact` | Hot and cold blocks, sticking, leads and seats |
+| `frost` | Sliding off stone onto water or existing ice at several speeds, including airborne crossings |
 | `pickup` | Blocks and slimeballs on the ground |
 | `tnt` | Fuses, power, fire and the blast |
 | `flowers` | Golden dandelions on a baby cube and calf, their saved age, lock and the player’s remaining stack |

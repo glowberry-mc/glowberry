@@ -923,6 +923,8 @@ pub struct MobHooks {
     pub edited: Option<EditedHook>,
     /// What it carries inside, if that changes how it moves.
     pub ballast: Option<fn(&Mob) -> Option<Ballast>>,
+    /// Radius to freeze around the start of the step, after applying friction.
+    pub frost: Option<fn(&mut Mob, [f64; 3]) -> f32>,
     /// Damage that lands without harming it. It still sees who dealt it.
     pub shrugs_off: Option<fn(&Mob, DamageKind) -> bool>,
     /// Softens damage on its way in, before armour. Returns what is left of it.
@@ -1288,6 +1290,7 @@ impl MobHooks {
         dressed: None,
         edited: None,
         ballast: None,
+        frost: None,
         shrugs_off: None,
         braced: None,
         stung: None,

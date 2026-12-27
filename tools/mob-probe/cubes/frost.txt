@@ -1,0 +1,3 @@
+# From a single stone onto water, with and without a downward step.
+each 0.3 0.6 1.0 | plot frost_$ ; cmd fill 0 79 0 15 79 15 water ; cmd setblock 8 79 9 stone ; cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:blue_ice",count:1}}} ; tick 3 ; cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[$d,0.0d,0.0d]} ; trace 6 ; cmd fill 0 79 0 15 79 15 stone
+each ice frosted_ice water | plot ground_$ ; cmd fill 0 79 0 15 79 15 $ ; cmd setblock 8 79 9 stone ; cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:blue_ice",count:1}}} ; tick 3 ; cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0.6d,-0.08d,0.0d]} ; trace 6 ; cmd fill 0 79 0 15 79 15 stone

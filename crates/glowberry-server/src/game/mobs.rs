@@ -912,6 +912,10 @@ impl Game {
         if swimmer.is_some_and(|s| s.appearance == vanilla::aquatic::Appearance::Inflation) {
             self.sting_contacts(slot);
         }
+        if let Some(frost) = hooks.frost {
+            let radius = frost(self.entities.mob_mut(slot), before);
+            self.frost_walk(before, radius);
+        }
         self.mob_boots(slot, before);
         self.tick_mob_contact(slot, before);
         if let Some(moved) = hooks.after_move {

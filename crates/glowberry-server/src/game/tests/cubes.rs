@@ -880,6 +880,27 @@ fn commands_change_the_block_seen_by_both_viewers() {
 }
 
 #[test]
+fn cold_cubes_freeze_water_one_tick_after_crossing_on_the_ground() {
+    use glowberry_data::block;
+    let mut replay = Replay::new();
+    for step in [
+        "plot frost",
+        "cmd fill 0 79 0 15 79 15 water",
+        "cmd setblock 8 79 9 stone",
+        r#"cmd summon sulfur_cube 8.5 80 9.5 {Size:1,equipment:{body:{id:"minecraft:blue_ice",count:1}}}"#,
+        "tick 3",
+        "cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0.6d,-0.08d,0.0d]}",
+    ] {
+        replay.step(step);
+    }
+    let below = BlockPos::new(9, 79, 9);
+    for expected in [block::WATER, block::WATER, block::FROSTED_ICE] {
+        assert_eq!(replay.game.world.block(below).block(), expected.block());
+        replay.game_tick();
+    }
+}
+
+#[test]
 fn a_spear_launches_a_rolling_cube_along_the_thrust() {
     let mut replay = Replay::new();
     for step in [
