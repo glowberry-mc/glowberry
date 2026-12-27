@@ -2111,6 +2111,8 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     }
     // Size and other type-specific fields can determine the health limit.
     mob.extra = (!extra.is_empty()).then(|| Arc::new(extra));
+    mob.effects
+        .set_body_scale(mob.attribute("minecraft:scale", 1.) as f32);
     mob.dressed();
     if let ticks @ 1.. = portal_cooldown(nbt) {
         mob.set_portal_cooldown(ticks);

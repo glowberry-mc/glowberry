@@ -335,9 +335,29 @@ struct Active {
     location_groups: u8,
     location_speed: f32,
     location_efficiency: f32,
+    body_scale: f32,
 }
 
 impl Effects {
+    // Keep the scale with the sparse status attributes so computing a
+    // bounding box never has to search the saved attribute list. Zero is
+    // outside the scale range and denotes the ordinary size.
+    pub fn body_scale(&self) -> f32 {
+        match self.0.as_ref().map(|active| active.body_scale) {
+            None | Some(0.) => 1.,
+            Some(scale) => scale,
+        }
+    }
+
+    pub fn set_body_scale(&mut self, scale: f32) {
+        if scale != 1. {
+            self.0.get_or_insert_with(Default::default).body_scale = scale;
+        } else if let Some(active) = self.0.as_mut() {
+            active.body_scale = 0.;
+            self.trim();
+        }
+    }
+
     // Transient equipment attributes share the optional status storage.
     // Milk and status expiry must leave an active location group alone.
     pub fn location_groups(&self) -> u8 {
@@ -362,9 +382,7 @@ impl Effects {
         active.location_groups = groups;
         active.location_speed = speed;
         active.location_efficiency = efficiency;
-        if groups == 0 && active.effects.is_empty() && active.absorption == 0. {
-            self.0 = None;
-        }
+        self.trim();
     }
 
     pub fn death_tick(&mut self) -> bool {
@@ -539,7 +557,10 @@ impl Effects {
     /// Gives the memory back once nothing is left.
     fn trim(&mut self) {
         if self.0.as_ref().is_some_and(|active| {
-            active.effects.is_empty() && active.absorption == 0. && active.location_groups == 0
+            active.effects.is_empty()
+                && active.absorption == 0.
+                && active.location_groups == 0
+                && active.body_scale == 0.
         }) {
             self.0 = None;
         }

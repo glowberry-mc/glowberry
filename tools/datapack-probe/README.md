@@ -165,7 +165,7 @@ between commands, so only what a command did shows. Use one fresh directory per 
 
 ```sh
 for mode in attributes attribute_ranges attribute_bases0 attribute_bases1 attribute_bases2 \
-  attribute_sent attribute_clients attribute_lives damage damage_kinds0 damage_kinds1 \
+  attribute_sent attribute_clients attribute_lives absorption damage damage_kinds0 damage_kinds1 \
   damage_kinds2 damage_types0 damage_types1 damage_types2 damage_players damage_rules \
   deaths deadly ride ride_kinds0 ride_kinds1 ride_turns ride_facing rotate enchant swing \
   swing_turns compute_command compute_invalid same_block completions saves stacks0 stacks1 \
@@ -180,6 +180,7 @@ GLOWBERRY_ENTITY_COMMAND_TRACE="$ref" \
 | Mode | What it records |
 | --- | --- |
 | `attributes`, `attribute_ranges`, `attribute_bases*` | Every subcommand, the range of each attribute and the bases of every mob |
+| `absorption` | Attribute packets when players, armour stands and mobs gain, strengthen or lose absorption |
 | `attribute_sent`, `attribute_clients`, `attribute_lives` | What clients are told, and what lasts through a relog, a death and the End |
 | `damage`, `damage_kinds*`, `damage_types*`, `damage_rules` | Every damage type on everything that can or can't be hurt, by difficulty and game rule |
 | `damage_players`, `deaths`, `deadly` | Shields, totems, death messages and deaths in the middle of a function or a selector's list |
