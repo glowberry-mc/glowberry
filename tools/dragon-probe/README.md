@@ -39,8 +39,8 @@ the resulting `impacts.txt`.
   for a dragon in flight drifting up to 0.04 blocks to either side in a tick.
 - **Blows.** A fist, a sword with and without enchantments, a mace, arrows and
   tridents on the head, body and tail, in the air and on the perch: the health
-  left, the push, the wear and what becomes of the shot. A trident of ours comes
-  back up slower than vanilla's, which the replay allows for.
+  left, the push, the wear and what becomes of the shot. A trident falling at two
+  blocks per tick rebounds at 0.148 after air drag and gravity.
 - **Fireballs.** Where one bursts and where its breath gathers, beside and on top
   of living things, boats, carts, crystals and the rest. It harms none of them.
   One row with a pig on each side of a chunk border is left out, as Glowberry

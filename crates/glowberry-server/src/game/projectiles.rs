@@ -847,7 +847,12 @@ impl Game {
             }
             arrow.changed = true;
             let [x, y, z] = arrow.velocity;
-            arrow.velocity = [-x * 0.01, -y * 0.03, -z * 0.01];
+            let bounce = if matches!(target, Target::Mob(_, 1..)) {
+                0.1
+            } else {
+                0.03
+            };
+            arrow.velocity = [-x * 0.01, -y * bounce, -z * 0.01];
             let pos = arrow.pos;
             if landed {
                 match target {
