@@ -902,10 +902,6 @@ impl Game {
 
     pub(super) fn position_player(&mut self, index: usize, vehicle: Vehicle) {
         let player = &mut self.players[index];
-        if player.game_mode == GameMode::Spectator {
-            self.dismount(index);
-            return;
-        }
         let pos = vehicle.seat(&self.entities, player.entity_id);
         let before = std::mem::replace(&mut player.position, pos);
         player.moved |= before != pos;

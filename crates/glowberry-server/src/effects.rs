@@ -11,6 +11,9 @@ const KEY: &str = "active_effects";
 const AMBIENT: u8 = 1;
 const PARTICLES: u8 = 2;
 const ICON: u8 = 4;
+// An effect in the fact table supplies at most one attribute. A command
+// can take that modifier away without ending or hiding the effect.
+const REMOVED: u8 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EffectId(pub u8);
@@ -138,7 +141,7 @@ impl Effect {
             effect_id: i32::from(self.id.0),
             amplifier: self.amplifier,
             duration: self.duration,
-            flags: self.flags | if blend { 8 } else { 0 },
+            flags: self.flags & !REMOVED | if blend { 8 } else { 0 },
         }
     }
 
@@ -175,8 +178,10 @@ impl Effect {
             // A shorter ambient dose leaves a longer ordinary effect as it was.
             (incoming.flags & !AMBIENT) | (self.flags & AMBIENT)
         };
-        changed |= self.flags != flags;
-        self.flags = flags;
+        changed |= self.flags & !REMOVED != flags;
+        if changed {
+            self.flags = flags;
+        }
         changed
     }
 
@@ -321,7 +326,7 @@ pub enum Action {
 pub enum Change {
     Updated(UpdateMobEffect),
     Resend(UpdateMobEffect),
-    Removed(EffectId),
+    Removed { id: EffectId, modifier: bool },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -336,6 +341,15 @@ struct Active {
     location_speed: f32,
     location_efficiency: f32,
     body_scale: f32,
+    // Only allocated after removing a modifier from an equipped item.
+    removed: Option<Box<SmallVec<[Removed; 1]>>>,
+}
+
+#[derive(Clone, Debug)]
+struct Removed {
+    slot: usize,
+    attribute: &'static str,
+    id: Box<str>,
 }
 
 impl Effects {
@@ -406,6 +420,19 @@ impl Effects {
         }
         active.absorption = nbt.float("AbsorptionAmount").unwrap_or_default().max(0.0);
         Self((!active.effects.is_empty() || active.absorption > 0.0).then(|| Box::new(active)))
+    }
+
+    /// An NBT edit only replaces the saved effects and absorption. The
+    /// scale and equipment modifiers still belong to the live entity.
+    pub fn edit_saved(&mut self, replacement: Self) {
+        let Some(active) = self.0.as_mut() else {
+            *self = replacement;
+            return;
+        };
+        let edited = replacement.0.map(|a| *a).unwrap_or_default();
+        active.effects = edited.effects;
+        active.absorption = edited.absorption;
+        self.trim();
     }
 
     pub fn save(&self, nbt: &mut Compound) {
@@ -499,14 +526,14 @@ impl Effects {
         packet
     }
 
-    pub fn clear(&mut self, id: Option<EffectId>) -> SmallVec<[EffectId; 4]> {
+    pub fn clear(&mut self, id: Option<EffectId>) -> SmallVec<[(EffectId, bool); 4]> {
         let Some(active) = &mut self.0 else {
             return SmallVec::new();
         };
         let mut removed = SmallVec::new();
         active.effects.retain(|effect| {
             if id.is_none_or(|id| id == effect.id) {
-                removed.push(effect.id);
+                removed.push((effect.id, effect.flags & REMOVED == 0));
                 false
             } else {
                 true
@@ -525,7 +552,10 @@ impl Effects {
         active.effects.retain_mut(|effect| {
             // Absorption goes with the last of its hearts.
             if spent && effect.id.name() == "minecraft:absorption" {
-                changes.push(Change::Removed(effect.id));
+                changes.push(Change::Removed {
+                    id: effect.id,
+                    modifier: effect.flags & REMOVED == 0,
+                });
                 return false;
             }
             effect.count_down();
@@ -533,6 +563,7 @@ impl Effects {
                 && let Some(hidden) = effect.hidden.take()
             {
                 *effect = *hidden;
+                effect.flags &= !REMOVED;
                 if effect.duration != 0 {
                     changes.push(Change::Updated(effect.packet(entity_id, false)));
                 }
@@ -544,7 +575,10 @@ impl Effects {
                 }
                 true
             } else {
-                changes.push(Change::Removed(effect.id));
+                changes.push(Change::Removed {
+                    id: effect.id,
+                    modifier: effect.flags & REMOVED == 0,
+                });
                 false
             }
         });
@@ -561,6 +595,7 @@ impl Effects {
                 && active.absorption == 0.
                 && active.location_groups == 0
                 && active.body_scale == 0.
+                && active.removed.is_none()
         }) {
             self.0 = None;
         }
@@ -599,22 +634,95 @@ impl Effects {
         1.0 - f32::from(self.level("minecraft:resistance").min(5)) * 0.2
     }
 
+    pub fn remove_effect_modifier(&mut self, attribute: u16, id: &str) -> bool {
+        let Some(active) = self.0.as_mut() else {
+            return false;
+        };
+        let Some(row) = glowberry_data::EFFECT_MODIFIERS
+            .iter()
+            .find(|row| row.attribute == attribute && row.id == id)
+        else {
+            return false;
+        };
+        let Some(effect) = active
+            .effects
+            .iter_mut()
+            .find(|e| e.id.0 == row.effect && e.flags & REMOVED == 0)
+        else {
+            return false;
+        };
+        effect.flags |= REMOVED;
+        true
+    }
+
+    pub fn remove_gear_modifier(&mut self, slot: usize, attribute: &'static str, id: &str) {
+        self.0
+            .get_or_insert_default()
+            .removed
+            .get_or_insert_default()
+            .push(Removed {
+                slot,
+                attribute,
+                id: id.into(),
+            });
+    }
+
+    pub fn has_removed_gear(&self) -> bool {
+        self.0.as_ref().is_some_and(|a| a.removed.is_some())
+    }
+
+    pub fn gear_removed(&self, attribute: &str, id: Option<&str>) -> bool {
+        self.0
+            .as_ref()
+            .and_then(|a| a.removed.as_ref())
+            .is_some_and(|list| {
+                list.iter()
+                    .any(|m| m.attribute == attribute && id.is_none_or(|id| id == &*m.id))
+            })
+    }
+
+    pub fn removed_in_slot(&self, slot: usize) -> impl Iterator<Item = (&'static str, &str)> {
+        self.0
+            .as_ref()
+            .and_then(|a| a.removed.as_ref())
+            .into_iter()
+            .flat_map(|items| items.iter())
+            .filter(move |m| m.slot == slot)
+            .map(|m| (m.attribute, m.id.as_ref()))
+    }
+
+    pub fn gear_changed(&mut self, slot: usize) {
+        let Some(active) = self.0.as_mut() else {
+            return;
+        };
+        let Some(list) = active.removed.as_mut() else {
+            return;
+        };
+        list.retain(|m| m.slot != slot);
+        if list.is_empty() {
+            active.removed = None;
+            self.trim();
+        }
+    }
+
     pub fn modifiers<'a>(
         &self,
         attribute: u16,
     ) -> impl Iterator<Item = glowberry_protocol::packets::play::AttributeModifier<'a>> + '_ {
-        self.iter().flat_map(move |effect| {
-            glowberry_data::EFFECT_MODIFIERS
-                .iter()
-                .filter(move |row| row.effect == effect.id.0 && row.attribute == attribute)
-                .map(
-                    move |row| glowberry_protocol::packets::play::AttributeModifier {
-                        id: row.id,
-                        operation: row.operation,
-                        amount: f64::from(row.amount) * (1.0 + f64::from(effect.amplifier)),
-                    },
-                )
-        })
+        self.iter()
+            .filter(|effect| effect.flags & REMOVED == 0)
+            .flat_map(move |effect| {
+                glowberry_data::EFFECT_MODIFIERS
+                    .iter()
+                    .filter(move |row| row.effect == effect.id.0 && row.attribute == attribute)
+                    .map(
+                        move |row| glowberry_protocol::packets::play::AttributeModifier {
+                            id: row.id,
+                            operation: row.operation,
+                            amount: f64::from(row.amount) * (1.0 + f64::from(effect.amplifier)),
+                        },
+                    )
+            })
     }
 
     /// Effect modifiers are transient. Rebuild them from the active layer

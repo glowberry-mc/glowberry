@@ -1188,7 +1188,58 @@ def cast(p):
         p.value(f"execute if entity @e[type={kind},tag=cast]")
 
 
-MODES = {"cast": cast, "fittings": fittings, "motion": motion, "literal": literal, "offers": offers, "paths": paths, "edits": edits, "sources": sources, "literals": literals,
+@session()
+def temporary(p):
+    """What can be removed, and which changes bring a modifier back."""
+    p.freeze()
+    p.do("gamerule spawn_mobs false")
+    for actor in ("Alice", "pig", "armor_stand"):
+        if actor == "Alice":
+            who = actor
+        else:
+            p.summon(actor, f"minecraft:{actor}", "4 -60 4", "NoAI:1b")
+            who = p.who()
+        for effect, name in (("speed", "movement_speed"), ("absorption", "max_absorption")):
+            attr = f"attribute {who} {name}"
+            for line in (f"effect give {who} {effect} 100 1", f"{attr} get", f"{attr} modifier remove effect.{effect}",
+                         f"{attr} modifier remove effect.{effect}", f"{attr} get", f"effect give {who} {effect} 10 1",
+                         f"{attr} get", f"effect give {who} {effect} 101 1", f"{attr} get",
+                         f"effect give {who} {effect} 20 2", f"{attr} get", f"effect clear {who}", f"{attr} get"):
+                p.value(line)
+        for slot, item, name, modifier in (("armor.chest", "netherite_chestplate", "armor", "armor.chestplate"),
+                                           ("weapon.mainhand", "diamond_sword", "attack_damage", "base_attack_damage")):
+            attr = f"attribute {who} {name}"
+            equip = f"item replace entity {who} {slot} with"
+            for change in (item, item, "air", item):
+                p.do(f"{equip} {change}")
+                p.row("step", 1)
+                p.run("tick step 1")
+                p.idle(.1)
+                p.value(f"{attr} get")
+                p.value(f"{attr} modifier remove {modifier}")
+                p.value(f"{attr} get")
+
+    # Let the protection after joining expire before measuring the hit.
+    p.row("step", 60)
+    p.run("tick step 60")
+    p.idle(1)
+    p.do("gamemode survival Alice")
+    for actor in ("Alice", "pig"):
+        if actor == "Alice":
+            who = actor
+        else:
+            p.summon("unprotected", "minecraft:pig", "7 -60 3", "NoAI:1b")
+            who = p.who()
+        p.do(f"item replace entity {who} armor.chest with iron_chestplate")
+        p.row("step", 1)
+        p.run("tick step 1")
+        p.idle(.15)
+        p.value(f"attribute {who} armor modifier remove armor.chestplate")
+        p.value(f"damage {who} 3 generic")
+        p.show(f"entity {who}", "Health")
+
+
+MODES = {"temporary": temporary, "cast": cast, "fittings": fittings, "motion": motion, "literal": literal, "offers": offers, "paths": paths, "edits": edits, "sources": sources, "literals": literals,
          "deep_values": deep_values, "deep_joins": deep_joins, "deep_paths": deep_paths, "sizes": sizes,
          "blocks": blocks, **{f"entities{n}": entity_mode(n) for n in range(4)}, "targets": targets, "clients": clients,
          "compute": compute, "compute_edges": compute_edges, "clear": clear, **{f"slots{n}": slots_mode(n) for n in range(3)}, "block_slots": block_slots,

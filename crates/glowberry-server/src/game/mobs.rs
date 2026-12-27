@@ -1218,6 +1218,10 @@ impl Game {
                 );
             }
         }
+        if uses_armour {
+            defence[0] = mob.defence("minecraft:armor", defence[0]);
+            defence[1] = mob.defence("minecraft:armor_toughness", defence[1]);
+        }
         let previous_absorption = mob.effects.absorption();
         let protected = mob.ty.hooks.companion() == Some(vanilla::companions::Companion::Wolf)
             && !kind.has(tags::damage_type::BYPASSES_WOLF_ARMOR)

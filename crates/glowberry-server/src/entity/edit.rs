@@ -418,7 +418,7 @@ fn adopt_mob(live: &mut Mob, mut old: Mob, mut new: Mob, attributes: bool, now: 
         nbt
     };
     if effects(&old) != effects(&new) {
-        live.effects = std::mem::take(&mut new.effects);
+        live.effects.edit_saved(std::mem::take(&mut new.effects));
         live.sync.mark_effects_changed();
     }
     // Look at everything its type saves before the parts are moved out.
@@ -471,6 +471,13 @@ fn adopt_mob(live: &mut Mob, mut old: Mob, mut new: Mob, attributes: bool, now: 
         }
     }
     let cooldown = [old.portal_cooldown(), new.portal_cooldown()];
+    if live.effects.has_removed_gear() {
+        for (slot, name, stack) in old.equipped() {
+            if !crate::inventory::same_stack(&stack, &new.equipment(name)) {
+                live.effects.gear_changed(usize::from(slot));
+            }
+        }
+    }
     merge(&mut live.extra, &old.extra, &new.extra);
     if attributes {
         live.effects

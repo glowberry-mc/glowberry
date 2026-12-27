@@ -216,14 +216,14 @@ Current redstone limits:
 - **Command storage.** Kept in vanilla's files and shared by `/data`, `/execute if|store`, macros and text.
 - **`/clear`.** Counts or takes items by name, tag or components from every slot a player has, including the cursor and the crafting grid.
 - **`/item replace`, `fill` and `override`.** Put a stack in any named slot of a block, player or entity, or copy one from another. Armour, saddles and other special slots refuse what doesn't fit.
-- **Current limits.** Item modifiers (`/item modify` and the last argument of `from`) are missing. A `compute` source can't name a number provider by its id.
+- **`/item modify`.** Apply an item modifier to a stack or to the copy made by `from`. A `compute` source accepts a number provider by id.
 
 ## Entity commands
 
-- **`/attribute`.** Read any attribute, set or reset its base and add, remove or read modifiers, on players, mobs and armour stands. Changes last through a restart, a death (bases only, as in vanilla) and a trip to another dimension.
+- **`/attribute`.** Read any attribute, set or reset its base and add, remove or read modifiers, on players, mobs and armour stands. Saved changes last through a restart, a death (bases only, as in vanilla) and a trip to another dimension. A command can remove a modifier while leaving its effect or equipment in place.
 - **`/damage`.** Any damage type, at a position or from an attacker and what it used. Armour, enchantments, shields, totems, immunities, thorns and death messages all count.
 - **`/ride`.** Puts players, mobs, boats, minecarts, armour stands and displays on one another and takes them off, with vanilla's seats and landing places. Up to 200 entities can sit on one another, players aside.
 - **`/rotate`.** Turns anything by angles, towards a place or towards another entity.
 - **`/enchant` and `/swing`.** Vanilla's checks and messages, and any swing animation.
 - **`/compute`.** Works out a number provider and returns it, with the player, entity, block, damage or fishing context it is given.
-- **Current limits.** `/attribute` can't take away what armour and effects add. Arrows, items, orbs, lit TNT, crystals and frames can't carry or be carried by command. Spectators can't ride. `/compute` can't read `environment_attribute`.
+- **Current limits.** Arrows, items, orbs, lit TNT, crystals and frames can't carry or be carried by command. Entering spectator mode dismounts a player. A command can seat them again. `/compute` can't read `environment_attribute`.

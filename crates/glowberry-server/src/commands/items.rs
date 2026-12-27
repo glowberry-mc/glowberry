@@ -149,6 +149,13 @@ fn take(player: &mut Player, matches: impl Fn(&ItemStack) -> bool, limit: Option
     if let Some(left) = from(player.cursor()) {
         *player.cursor() = left;
     }
+    if found > 0 && limit != Some(0) && player.effects.has_removed_gear() {
+        for (slot, stack) in player.equipment() {
+            if stack.is_empty() {
+                player.gear_changed(usize::from(slot));
+            }
+        }
+    }
     found
 }
 

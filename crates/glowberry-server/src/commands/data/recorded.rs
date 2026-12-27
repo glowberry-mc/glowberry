@@ -276,17 +276,11 @@ fn known(mode: &str, kind: &str, line: &str) -> bool {
         // The second is rolled.
         "numbers" => line.contains("environment_attribute") || line.ends_with("compostable/low"),
         "compute_edges" => line.contains("min:4,max:5"),
-        // What gear and effects do for an attribute is worked out when it is
-        // read, so a command can't take it away. Players heal and get hurt as
-        // time passes for them.
-        "attributes" => {
-            let worked_out = ["armor.chestplate", "effect.speed", "base_attack_damage"];
-            worked_out.iter().any(|id| line.contains(id))
-                || line.ends_with("Alice armor get")
-                || line.ends_with("Alice attack_damage get")
-                || line == "data get entity Alice attributes"
-                || line == "data get entity Alice Health"
-        }
+        // Players heal and get hurt as time passes for them.
+        "attributes" => matches!(
+            line,
+            "data get entity Alice attributes" | "data get entity Alice Health"
+        ),
         // Slimes come in any size. The lists of the others differ over a base
         // that `/attribute` gives alike.
         _ if mode.starts_with("attribute_bases") => {
@@ -779,6 +773,10 @@ modes! { "GLOWBERRY_PACK_LOOT_TRACE":
     table_contexts_match_vanilla: "contexts",
     chests_match_vanilla_over_reloads: "chests",
     broken_files_match_vanilla: "broken",
+}
+
+modes! { "GLOWBERRY_TEMPORARY_TRACE":
+    temporary_modifiers: "temporary",
 }
 
 modes! { "GLOWBERRY_CAST_TRACE":

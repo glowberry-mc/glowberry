@@ -247,6 +247,9 @@ impl Game {
         if previous == GameMode::Spectator || mode == GameMode::Spectator {
             self.close_open_container(index, true);
         }
+        if mode == GameMode::Spectator {
+            self.dismount(index);
+        }
         let was_sleeping = mode == GameMode::Spectator && self.wake_without_progress(index);
         let player = &mut self.players[index];
         player.previous_game_mode = Some(player.game_mode);
@@ -1616,7 +1619,7 @@ impl Game {
             .zip(["minecraft:armor", "minecraft:armor_toughness"])
         {
             if !kind.has(damage_tags::BYPASSES_ARMOR) {
-                *value = player.tuned(name, || f64::from(*value)) as f32;
+                *value = player.combat_attribute(name, || f64::from(*value)) as f32;
             }
         }
         // Immunity prevents waking, but the cooldown on a previous hit does not.

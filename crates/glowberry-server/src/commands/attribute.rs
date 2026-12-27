@@ -175,14 +175,13 @@ fn modify(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
             let key = "commands.attribute.modifier.add.success";
             return Ok((1, Text::translate(key, [shown_id(), shown, who])));
         }
-        if !target.has_saved_modifier(game, name, &id) {
+        if !target.remove_modifier(game, name, &id) {
             return Err(CommandError::with_args(
                 "commands.attribute.failed.no_modifier",
                 [shown, who, shown_id()],
                 None,
             ));
         }
-        game.change_attribute(target, name, Change::Remove(&id));
         let key = "commands.attribute.modifier.remove.success";
         Ok((1, Text::translate(key, [shown_id(), shown, who])))
     })

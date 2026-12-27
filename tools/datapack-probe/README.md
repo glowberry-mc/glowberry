@@ -64,6 +64,12 @@ gives the same reasons.
 
 ## Data and item commands
 
+The individual replays `literal`, `motion-edits`, `cast` and `fittings` cover
+literal summons and edits, stationary entities and splits, a player's thrown
+pearl and fishing bobber, and which slots take loot. `temporary-modifiers`
+removes armour and effect modifiers and checks the next hit. Run each with
+`tools/replays.sh record "$ref" NAME` and `tools/replays.sh run "$ref" NAME`.
+
 `data_commands.py` records `/data`, `/clear` and `/item` on a vanilla server: every
 reply, the result `execute store` sees, the data left behind and, in some modes, the
 packets a second player is sent. Use one fresh directory per mode, named after it:
