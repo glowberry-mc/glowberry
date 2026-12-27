@@ -96,6 +96,12 @@ async fn check(bot: &Client) -> eyre::Result<()> {
 
     carry(bot).await?;
 
+    // The end of the stream is beyond normal block reach of the barrel.
+    bot.write_command_packet("tp @s 98.5 -60 40.5");
+    wait_for(bot, "back at the barrel", || {
+        Ok(bot.position()?.distance_to(output.center()) < 3.)
+    })
+    .await?;
     bot.look_at(output.center());
     let menu = bot
         .open_container_at(output)
