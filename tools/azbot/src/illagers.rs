@@ -73,9 +73,11 @@ async fn check(bot: &Client) -> eyre::Result<()> {
                 captain.look_at()?;
                 captain.attack();
             }
-        } else if let Some(drop) = bot.nearest_entity_by::<&ItemItem, With<Item>>(|item: &ItemItem| {
-            item.0.kind() == ItemKind::OminousBottle
-        })? {
+        } else if let Some(drop) =
+            bot.nearest_entity_by::<&ItemItem, With<Item>>(|item: &ItemItem| {
+                item.0.kind() == ItemKind::OminousBottle
+            })?
+        {
             let at = drop.position()?;
             bot.write_command_packet(&format!("tp @s {} -60 {}", at.x, at.z));
         }
@@ -114,8 +116,17 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     .await?;
     bot.write_command_packet("effect give @s resistance 30 4");
     bot.write_command_packet("tp @s 8.5 -60 4.5");
-    bot.wait_ticks(10).await;
-    bot.write_command_packet("summon evoker 8.5 -60 7.5");
+    wait_for(bot, "not in position for the evoker", || {
+        Ok(bot
+            .position()?
+            .distance_to(azalea::Vec3::new(8.5, -60., 4.5))
+            < 0.1)
+    })
+    .await?;
+    // Keep the caster in sight while it rolls for a target.
+    bot.write_command_packet(
+        r#"summon evoker 8.5 -60 7.5 {attributes:[{id:"minecraft:movement_speed",base:0.0d}]}"#,
+    );
     let mut vex = false;
     // Vex hits can knock the player away between casts.
     for tick in 0..240 {
