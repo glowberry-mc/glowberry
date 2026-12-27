@@ -116,13 +116,19 @@ fn pausing_releases_frozen_pearl_chunks_in_every_dimension() {
     game.set_frozen(true);
     for dimension in [Dimension::Nether, Dimension::Overworld] {
         game.enter(dimension);
-        game.entities.pearl_holds.push((ChunkPos { x: 0, z: 0 }, i64::MAX));
+        game.entities
+            .pearl_holds
+            .push((ChunkPos { x: 0, z: 0 }, i64::MAX));
     }
     pass(&mut game, 19);
     assert_eq!(game.entities.pearl_holds.len(), 1);
     pass(&mut game, 1);
     assert!(game.entities.pearl_holds.is_empty());
-    assert!(game.parked.iter().all(|d| d.entities.pearl_holds.is_empty()));
+    assert!(
+        game.parked
+            .iter()
+            .all(|d| d.entities.pearl_holds.is_empty())
+    );
     game.shutdown();
 }
 
