@@ -294,7 +294,7 @@ add monument 'tools/structure-probe/places.sh $D monument_basin_1; tools/spawn-p
 admin() { add "$1" "$(modes "python3 tools/admin-probe/$2" "$4"); $scoreboard \$D/tree $5" "$3=\$D" "$6"; }
 admin locations locations.py GLOWBERRY_LOCATE_TRACE 'force locate worlds poi complete surfaces heights spacing teams refusals edges dead far' locations 'commands::replay world::locate world::poi'
 admin world-edits world_edit.py GLOWBERRY_WORLD_EDIT_TRACE 'setblock fill clone dimensions biomes gaps wide overhangs template jigsaw features-0 features-1 structures-0 structures-1 structures-2 structures-3 complete' edits edit::recorded
-admin tick tick.py GLOWBERRY_TICK_TRACE 'replies frozen living more edges travel floating stopwatch random diagnostics' ticks 'commands::tick commands::diagnostics'
+admin tick tick.py GLOWBERRY_TICK_TRACE 'replies frozen living more edges travel floating stopwatch random diagnostics diagnostic_limits' ticks 'commands::tick commands::diagnostics'
 probe[tick]=${probe[tick]/\/tree /\/trees }
 probe[tick]+='; python3 tools/admin-probe/diagnostics.py $D/perms'
 for mode in bed text effects; do

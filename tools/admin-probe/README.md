@@ -228,6 +228,7 @@ Run `python3 tools/admin-probe/tick.py "$ref/<mode>" <mode>` in the repository r
 | `stopwatch` | `/stopwatch` replies, `execute if stopwatch`, freezes, rates and the saved file |
 | `random` | `/random` ranges, sequences, seeds and flags, who sees them and the saved file |
 | `diagnostics` | `/debug`, `/perf`, `/jfr`, `/version` and the debug subscriptions before and after losing operator status |
+| `diagnostic_limits` | Missing macro arguments, recursive and delayed function traces, two stops in one tick and the report after losing operator status |
 | `pace` | Ticks, time packets and keep-alives at different rates and in a sprint. Run it alone |
 | `autosave_<rate>`, `autosave_sprint`, `autosave_frozen` | When the world saves itself. These take ten minutes |
 
@@ -237,7 +238,9 @@ Record the command trees with `tools/run-java.sh tools/scoreboard-probe/Scoreboa
 GLOWBERRY_TICK_TRACE="$ref" cargo test -p glowberry-server --lib -- commands::tick commands::diagnostics
 ```
 
-Subscription 0 sends operators a `debug_sample` each tick. The list replaces the previous one. One last packet can arrive after unsubscribing. The replay checks the shape of the four nanosecond counters and the sample type. World overlays use separate block, chunk, entity and event packets.
+Subscription 0 sends a `debug_sample` each tick at operator levels 1 to 4. The list replaces the previous one. One last packet can arrive after unsubscribing. The replay checks the shape of the four nanosecond counters and the sample type. World overlays use separate block, chunk, entity and event packets.
+
+Vanilla reports a missing macro argument and a trace of zero commands in zero functions, leaving an empty file. Hitting the command limit leaves a partial trace with no completion message. Both stops in one tick succeed and only one report arrives. The starter still receives the timing and report filename after losing operator status.
 
 Every sample in `frozen` and `living` says how many ticks the player has had since the scene began, so the replay asks at the same moment without a clock. Measured times are left out of the comparison. Give `pace`, `floating` or an autosave mode a server binary after its name to drive that instead of vanilla.
 

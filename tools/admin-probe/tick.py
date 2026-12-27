@@ -964,7 +964,35 @@ def diagnostics(p):
     p.logged(r".")
 
 
-MODES = {"replies": replies, "frozen": frozen, "living": living, "more": more, "pace": pace, "stopwatch": stopwatches, "random": random,
+@session({"limits": {
+    "t:macro": "$say $(word)",
+    "t:loop": "function t:loop",
+    "t:plain": "say hello",
+    "t:wait": "locate poi minecraft:lodestone\nspreadplayers 200 300 0 3 false @s",
+    "t:skip": "execute if block 90000 0 0 air run return 2",
+    "t:twice": "\n".join(f"execute store success storage probe:stops {key} int 1 run perf stop"
+                         for key in ("first", "second")),
+}})
+def diagnostic_limits(p):
+    p.join()
+    p.do("gamerule max_command_sequence_length 12")
+    for name in ("macro", "loop", "plain", "skip", "wait"):
+        p.ask("debug function t:" + name)
+        p.idle(1.1)
+        for path in sorted((p.work / "debug").glob("debug-trace-*.txt")):
+            p.row("trace", name, path.name, path.stat().st_size)
+    p.ask("perf start")
+    p.idle(1)
+    p.ask("function t:twice")
+    heard(p, 2)
+    p.ask("data get storage probe:stops first")
+    p.ask("data get storage probe:stops second")
+    p.ask("perf start")
+    p.console("deop Alice")
+    heard(p, 12)
+
+
+MODES = {"diagnostic_limits": diagnostic_limits, "replies": replies, "frozen": frozen, "living": living, "more": more, "pace": pace, "stopwatch": stopwatches, "random": random,
          "edges": edges, "travel": travel, "floating": floating, "diagnostics": diagnostics,
          "autosave_20": autosave((), 700, 2), "autosave_100": autosave(("tick rate 100",), 700, 2),
          "autosave_1000": autosave(("tick rate 1000",), 700, 2), "autosave_1": autosave(("tick rate 1",), 700, 2),

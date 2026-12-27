@@ -496,6 +496,16 @@ impl Run {
         self.go_on(game, None, observe);
     }
 
+    pub(super) fn trace_result(&mut self, outcome: &Result<i32, CommandError>) {
+        if let Some(trace) = &mut self.trace {
+            let line = match outcome {
+                Ok(n) => format!("Result {n}"),
+                Err(error) => format!("Failed {}", error.key),
+            };
+            trace.line(self.tasks.len(), &line);
+        }
+    }
+
     fn go_on(mut self, game: &mut Game, mut wait: Option<Wait>, observe: Observe<'_>) {
         loop {
             if let Some(wait) = wait {
@@ -551,6 +561,7 @@ impl Run {
     }
 
     fn next_line(&mut self, game: &mut Game, observe: Observe<'_>) -> Option<Wait> {
+        let traced = self.trace.is_some() && self.tasks.len() == 1;
         let Some(Task::Calls(calls)) = self.tasks.last_mut() else {
             unreachable!("a function is running")
         };
@@ -575,9 +586,12 @@ impl Run {
         if calls.line == calls.lines {
             self.load.entries -= 1;
         }
+        let caller = &calls.branches[calls.branch as usize];
         let branch = Branch {
-            source: calls.branches[calls.branch as usize].source.silenced(),
-            stores: None,
+            source: caller.source.silenced(),
+            // A trace stores each command's result as it runs. A skipped
+            // command or a limit reached before one runs leaves it alone.
+            stores: if traced { caller.stores.clone() } else { None },
         };
         let at = At {
             step: 0,
@@ -786,13 +800,7 @@ impl Run {
                 continue;
             }
             let value = outcome.as_ref().ok().copied();
-            if let Some(trace) = &mut self.trace {
-                let line = match &outcome {
-                    Ok(n) => format!("Result {n}"),
-                    Err(error) => format!("Failed {}", error.key),
-                };
-                trace.line(self.tasks.len(), &line);
-            }
+            self.trace_result(&outcome);
             if !in_function {
                 observe(value);
             }
@@ -830,6 +838,7 @@ impl Run {
         let mut room = self.room();
         let library = functions::library(game);
         let named = functions::named(game, context);
+        let tracing = context.has_literal("debug");
         // What the last plan was made with, and why it stops short.
         let mut last = None;
         for branch in branches {
@@ -854,7 +863,7 @@ impl Run {
                     continue;
                 }
             };
-            if context.has_literal("debug") {
+            if tracing {
                 let trace = if at.returning {
                     Err(CommandError::new("commands.debug.function.noReturnRun"))
                 } else if self.under_way().is_some() {
@@ -879,15 +888,37 @@ impl Run {
                     self.full = true;
                     return;
                 };
+                let refusal = refusal.map(|error| {
+                    if tracing {
+                        return error;
+                    }
+                    let id = called.functions(library)[plan.count as usize];
+                    CommandError::with_args(
+                        "commands.function.instantiationFailure",
+                        [
+                            library.name(id).to_owned().into(),
+                            Text::translate(error.key, error.args).into(),
+                        ],
+                        None,
+                    )
+                });
                 plans.push(plan);
                 last = Some((arguments, refusal));
             }
             if let Some((_, Some(refusal))) = &last {
-                fail(game, refusal);
+                if tracing {
+                    // Tracing reports the functions it could prepare, even
+                    // when that leaves an empty file. No command ran to store.
+                    if !at.forked {
+                        refusal.clone().send(game, sender, input);
+                    }
+                } else {
+                    fail(game, refusal);
+                }
             }
             kept.push(branch);
             plans.last_mut().expect("made above").end = kept.len() as u32;
-            if context.has_literal("debug") {
+            if tracing {
                 // A trace follows only the first executor of a fork.
                 break;
             }
@@ -990,7 +1021,7 @@ impl Run {
                 return self.push(Task::Calls(calls));
             }
             let broken = (plan.count as usize) < functions.len();
-            let mut result = calls.result.take();
+            let result = calls.result.take();
             let index = calls.branch;
             calls.branch += 1;
             calls.function = 0;
@@ -1005,13 +1036,11 @@ impl Run {
             }
             if !in_function && let Some(trace) = self.trace.take() {
                 let sender = calls.branches[index as usize].source.enter(game);
-                trace.finish(game, sender, &library, functions);
-                // A trace with no explicit return stores failure.
-                result.get_or_insert(None);
+                trace.finish(game, sender, &library, &functions[..plan.count as usize]);
             }
             let returning = matches!(calls.kind, Kind::Return);
             if broken {
-                // The failure has already been stored.
+                // An ordinary call already stored failure. Traces only store commands that ran.
                 if returning {
                     self.abandon();
                     return;

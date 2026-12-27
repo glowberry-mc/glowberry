@@ -229,6 +229,8 @@ class Client:
                 self.rule_values.append(parse_game_rule_values(body))
             elif name == "system_chat":
                 self.chats.append(normalise_chat(read_network_nbt(io.BytesIO(body))))
+            elif name == "debug_sample":
+                self.reactive.append(["debug_sample", body.hex()])
             elif name == "game_event":
                 kind = body[0]
                 if kind in (11, 12):

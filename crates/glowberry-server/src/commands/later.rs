@@ -262,7 +262,10 @@ impl Game {
             self.views_changed |= !command.kept.is_empty();
             #[cfg(not(target_arch = "wasm32"))]
             self.note_command();
-            let held = command.held;
+            let mut held = command.held;
+            if let Some((run, _)) = &mut held.then {
+                run.trace_result(&outcome);
+            }
             let value = outcome.as_ref().ok().copied();
             if let Some(store) = held.stores {
                 store.write(self, value);
