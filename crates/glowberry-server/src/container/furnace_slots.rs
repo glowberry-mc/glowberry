@@ -45,10 +45,6 @@ impl MenuSlots for FurnaceView<'_> {
         }
     }
 
-    fn can_gather(&self, slot: usize) -> bool {
-        slot != furnace::OUTPUT
-    }
-
     fn get_swap(&self, button: i8) -> Option<&ItemStack> {
         self.inventory.get_swap(button)
     }

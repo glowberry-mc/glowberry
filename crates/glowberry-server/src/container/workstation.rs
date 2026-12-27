@@ -486,7 +486,12 @@ impl MenuSlots for View<'_> {
             }
         };
         let mut moved = move_into(self, &mut moving, range, reverse);
-        if !moved && self.station.kind != StationKind::Enchanting && slot >= player_start {
+        let fallback = match self.station.kind {
+            StationKind::Enchanting => false,
+            StationKind::Grindstone => self.station.inputs[..2].iter().all(|s| !s.is_empty()),
+            _ => true,
+        };
+        if !moved && fallback && slot >= player_start {
             let split = player_start + 27;
             let range = if slot < split {
                 split..end

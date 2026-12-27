@@ -1721,7 +1721,21 @@ mod tests {
         assert_eq!(inventory.slot(36).count(), 64);
         assert!(store.0.items[furnace::FUEL].is_empty());
         assert_eq!(store.0.items[furnace::OUTPUT].count(), 1);
+
+        inventory.set_slot(9, ItemStack::EMPTY);
+        inventory.set_slot(44, ItemStack::EMPTY);
+        store.0.set_slot(furnace::OUTPUT, stack("iron_ingot", 5));
+        for (start, end, left) in [(62, 62, 5), (59, 64, 0)] {
+            menu.carried = stack("iron_ingot", start);
+            let gather = make_click(7, menu.sync.state_id, ContainerInput::PickupAll, 3, 0);
+            let result = menu.click(&mut inventory, &mut store, &gather, &mut |_| {});
+            assert_eq!(menu.carried.count(), end);
+            assert_eq!(store.0.items[furnace::OUTPUT].count(), left);
+            assert_eq!(result.furnace, (left == 0).then_some(pos));
+        }
     }
+
+    mod clicks;
 
     #[test]
     fn crafting_table_shift_click_crafts_all_and_close_returns_grid() {
