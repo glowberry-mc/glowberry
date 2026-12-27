@@ -178,7 +178,10 @@ format above with an extra field after the layout for bone meal acceptance
 and any dropped items. In a `surface` plot the ground is level with the
 clicked block. The replay compares every changed block, including the
 flowers picked for each biome, and the pending ticks on grass plots. In
-a pale garden, newly placed closed eyeblossoms get a tick.
+a pale garden, newly placed closed eyeblossoms get a tick. The last
+eight plots grow pale moss beside a row of logs. Each uses a fresh level
+random seeded with 43 so the replay can check the order in which carpets
+grow tall sides independently of the patch seed.
 
 The wall plots check pale moss carpet against a ledge, a two-block wall
 and a corner with one or both sides already grown. Glow lichen can turn

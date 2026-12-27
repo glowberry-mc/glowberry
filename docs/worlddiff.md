@@ -320,11 +320,18 @@ reopening just the lichen chunk. A departing chunk also answers marked
 faces in its neighbours before it can unload. All 658 marked positions
 in the two recordings match.
 
-A second read of a saved neighbour can answer both an unresolved face
-and an animal placement check in shade within six steps of the edge.
-Only the sections needed for support or near the surface have their block
-palettes resolved. The temporary light pass takes the brighter channel
-at each border cell. With seed 42 and structures off, loading (3, -1),
+A second read of an unloaded neighbour can answer both an unresolved
+face and an animal placement check in shade within six steps of the edge.
+Grass and flowers leave the sky open. Only sections needed for support
+or near the surface have their block palettes resolved. The temporary
+light pass takes the brighter channel at each border cell within reach.
+
+On seed 42 with structures, loading the 17 rows from z -8 to 8 around
+the origin and saving after row 0 used to cause 38 extra border reads
+(37 for light and one for growth). All the chunks were still loaded.
+Tracking them until unload removes all 38 reads.
+
+With seed 42 and structures off, loading (3, -1),
 saving and reopening just (4, -1) used to leave six of 256 surface checks
 too dark. All 256 now agree with the light after loading the neighbours.
 
