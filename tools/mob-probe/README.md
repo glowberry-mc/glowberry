@@ -759,7 +759,7 @@ Two scenarios still await scoreboards (#90). The replay skips `friends` and
 
 ## Bees
 
-Both bee modes keep a 7x7 area of chunks ticking with grass over dirt.
+The bee modes keep a 7x7 area of chunks ticking with grass over dirt.
 A worker that flies beyond its plot can still find its way home.
 
 The `bees` mode follows a worker from a nest to a poppy and back. It
@@ -809,6 +809,13 @@ of the trip times. Each `farm` line records the plot, trial, honey
 delivered, returns and greatest distance from the hive. Honey resets
 after each delivery so a full hive cannot hide the next one.
 
+The `first-bees` mode drops a new worker from three blocks up. Before
+its first route it falls, landing on tick 11. After flying it keeps
+`NoGravity` even between routes. A survival player hits another worker
+either before its first tick or just after it. Both hits cost one health
+point. Over 64 seeds only the second group targets and stings the player
+in the next 250 ticks.
+
 The `bee-stings` mode has a survival player hit a bee one to six blocks
 away, in the air or resting on the grass, while the player stands still
 or strafes at 0.1 blocks a tick. Each bee is held until it has had a
@@ -833,9 +840,11 @@ work="$(mktemp -d)"
 tools/mob-probe/run.sh "$work/flight" bees
 tools/mob-probe/run.sh "$work/farms" bee-farms
 tools/mob-probe/run.sh "$work/stings" bee-stings
+tools/mob-probe/run.sh "$work/first" first-bees
 tools/spawn-probe/run.sh bee-spawns > "$work/spawns.txt"
 GLOWBERRY_BEE_TRACE="$work/flight/mobs.txt" \
   GLOWBERRY_BEE_FARMS="$work/farms/mobs.txt" \
+  GLOWBERRY_FIRST_BEES="$work/first/mobs.txt" \
   GLOWBERRY_BEE_STINGS="$work/stings/mobs.txt" \
   GLOWBERRY_BEE_SPAWNS="$work/spawns.txt" \
   cargo test -p glowberry-server --lib mobs::bees -- --nocapture

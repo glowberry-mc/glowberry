@@ -144,6 +144,7 @@ mob effects-reactions GLOWBERRY_REACTION_TRACE removal_and_launch_match_vanilla
 mob boat-seats GLOWBERRY_BOAT_SEATS boat_seats_match_vanilla boats
 mob bees GLOWBERRY_BEE_TRACE mobs::bees
 mob bee-farms GLOWBERRY_BEE_FARMS matches_vanilla_bee_farms
+mob first-bees GLOWBERRY_FIRST_BEES first_bees_match_vanilla
 mob bee-stings GLOWBERRY_BEE_STINGS matches_vanilla_sting_delays
 mob copper-golems GLOWBERRY_COPPER_GOLEM_TRACE matches_vanilla_copper_golem_trace copper
 mob copper-reach GLOWBERRY_COPPER_REACH_TRACE matches_vanilla_copper_reach_trace

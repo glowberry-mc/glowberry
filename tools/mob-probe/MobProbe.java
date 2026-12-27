@@ -2234,6 +2234,7 @@ public final class MobProbe {
                     case "hearts" -> hearts(server.overworld());
                     case "special", "phantoms" -> special(server.overworld(), args[0].equals("phantoms"));
                     case "bee-farms" -> beeFarms(server.overworld());
+                    case "first-bees" -> firstBees(server.overworld());
                     case "bee-stings" -> beeStings(server.overworld());
                     case "flat" -> flat(server.overworld(), args);
                     case "normal" -> normal(server.overworld(), args);
@@ -4156,6 +4157,64 @@ public final class MobProbe {
         var data = mob.getEntityData().getNonDefaultValues();
         if (data != null) for (var v : data) if (v.id() == 17) return v.value().toString();
         return "IDLE";
+    }
+
+    static void firstBees(ServerLevel world) throws Exception {
+        flatGround(world);
+        var player = new CombatClient().join(world, "Hitter");
+        player.setGameMode(GameType.SURVIVAL);
+        for (int seed = 0; seed < 8; seed++) {
+            var bee = EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND);
+            bee.setPos(10.5, 83, 8.5);
+            world.addFreshEntity(bee);
+            bee.getRandom().setSeed(seed);
+            boolean flew = false;
+            for (int t = 1; t <= 200; t++) {
+                world.tick(() -> true);
+                boolean flying = !bee.getNavigation().isDone();
+                if (flew && !flying && bee.getY() > 80.1) {
+                    dump.printf("idle %d %d %b %s %s%n", seed, t, bee.isNoGravity(), vec12(bee.position()), vec12(bee.getDeltaMovement()));
+                }
+                flew |= flying;
+            }
+            bee.discard();
+        }
+        for (String plot : List.of("fall", "fresh", "awake")) {
+            for (int seed = 0; seed < 64; seed++) {
+                clearArenaEntities(world, player);
+                player.teleportTo(8.5, 80, 8.5);
+                player.setDeltaMovement(Vec3.ZERO);
+                player.removeAllEffects();
+                player.setHealth(player.getMaxHealth());
+                for (int t = 0; t < 20; t++) player.doTick();
+                var bee = EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND);
+                boolean fall = plot.equals("fall");
+                bee.setPos(10.5, fall ? 83 : 80, 8.5);
+                if (!world.addFreshEntity(bee)) throw new IllegalStateException("Could not add bee");
+                bee.getRandom().setSeed(seed);
+                if (plot.equals("awake")) world.tick(() -> true);
+                if (!fall) player.attack(bee);
+                float hp = bee.getHealth();
+                int target = -1, sting = -1;
+                for (int t = 1; t <= (fall ? 12 : 250); t++) {
+                    world.tick(() -> true);
+                    player.doTick();
+                    if (fall) {
+                        if (!bee.getNavigation().isDone()) break;
+                        dump.printf(java.util.Locale.ROOT, "fall %d %d %.12f %.12f%n",
+                            seed, t, bee.getY(), bee.getDeltaMovement().y);
+                    }
+                    if (target < 0 && bee.getTarget() == player) target = t;
+                    if (saveMob(world, bee).getBooleanOr("HasStung", false)) {
+                        sting = t;
+                        break;
+                    }
+                }
+                if (!fall) dump.printf("%s %d %.1f %d %d%n", plot, seed, hp, target, sting);
+                bee.discard();
+            }
+        }
+        world.getServer().getPlayerList().remove(player);
     }
 
     // A player hits a bee and the probe follows it tick by tick until its
