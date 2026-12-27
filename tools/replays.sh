@@ -184,6 +184,7 @@ mob creeper-drops GLOWBERRY_CREEPER_DROPS_TRACE creeper_drops_match_vanilla_prob
 mob push GLOWBERRY_PUSH_TRACE replay_vanilla_push
 mob noai-push GLOWBERRY_NOAI_PUSH_TRACE no_ai_pushes
 add raids 'tools/mob-probe/run.sh $D raids' 'GLOWBERRY_RAID_TRACE=$D' game::raids
+add raid-life 'tools/mob-probe/run.sh $D raids life' 'GLOWBERRY_RAID_LIFE=$D/life/life.txt' raid_life
 # Plots on the spawn probe's runner write a file named after the plots.
 plots() { add "$1" "tools/mob-probe/run.sh \$D $2" "$3=\$D/$1.txt" "$4"; }
 plots allays allays GLOWBERRY_ALLAY_TRACE matches_vanilla_allay_trace

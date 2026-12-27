@@ -77,7 +77,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** Runs whole raids as a black box and records what a client, the saves and the raiders show. */
-public final class RaidProbe {
+public class RaidProbe {
     static PrintWriter dump;
     static MinecraftServer server;
     static ServerLevel world;
@@ -382,6 +382,7 @@ public final class RaidProbe {
     }
 
     // ---- scenes ----
+    static void life(String[] args) throws Exception { RaidLife.record(); }
 
     /** Generates and saves the chunks every other scene forces. Copy the world to skip that wait. */
     static void prepare(String[] args) throws Exception {

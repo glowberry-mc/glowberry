@@ -1,0 +1,269 @@
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.*;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.npc.villager.Villager;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.entity.raid.Raider;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.phys.Vec3;
+
+/** Village plots use the same flat world and packet listener as the wave recordings. */
+final class RaidLife extends RaidProbe {
+    static void record() throws Exception {
+        force(world, 6);
+        bells();
+        gifts();
+        delayedHero();
+        shelter();
+        aid();
+        defeat();
+    }
+
+    static void bells() throws Exception {
+        // 34 walks in, 35 spawns after the ring and 36 hears a second ring during resonance.
+        for (int trigger : new int[]{-1, 0, 31, 32, 33, 34, 35, 36}) {
+            reset();
+            site("bell", HOME, false);
+            var hero = new Client("Listener").join(world, 8.5, -60, 6.5);
+            var targets = new ArrayList<Mob>();
+            if (trigger >= 0) targets.add(add(EntityTypes.PILLAGER, 8.5 + trigger, -60, 8.5));
+            for (int d : new int[]{33, 47, 48, 49}) targets.add(add(EntityTypes.WITCH, 8.5, -60, 8.5 + d));
+            targets.add(add(EntityTypes.ZOMBIE, 6.5, -60, 8.5));
+            for (var m : targets) m.setNoAi(true);
+            var villagers = new ArrayList<Villager>();
+            for (int d : new int[]{12, 31, 32, 33}) villagers.add((Villager)add(EntityTypes.VILLAGER, 8.5 - d, -60, 8.5));
+            site(BED, HOME.offset(-18, 0, 0), false);
+            quiet();
+            String last = "";
+            for (int t = 1; t <= 330; t++) {
+                if (trigger == 34 && t == 20) targets.getFirst().setPos(18.5, -60, 8.5);
+                if (trigger == 35 && t == 20) add(EntityTypes.PILLAGER, 18.5, -60, 8.5).setNoAi(true);
+                if (trigger == 36 && t == 1) targets.getFirst().setPos(18.5, -60, 8.5);
+                if (trigger == 36 && t == 10) clear(HOME.south());
+                if (t == 1 || trigger == 36 && t == 11) site("redstone_block", HOME.south(), false);
+                step();
+                for (var e : hero.events) if (e.contains("block.bell")) dump.printf("bell %d %d %s%n", trigger, t, e);
+                quiet();
+                for (var m : targets) {
+                    var effect = m.getEffect(MobEffects.GLOWING);
+                    if (effect != null && (effect.getDuration() == 60 || effect.getDuration() == 1))
+                        dump.printf("glow %d %d %d %s %d %b %b %b%n", trigger, t, targets.indexOf(m), kind(m),
+                            effect.getDuration(), effect.isAmbient(), effect.isVisible(), effect.showIcon());
+                }
+                var v = villagers.getFirst();
+                var state = villagers.stream().map(m -> m.getBrain().hasMemoryValue(MemoryModuleType.HEARD_BELL_TIME) ? "1" : "0").reduce("", String::concat)
+                    + " " + v.getBrain().getActiveNonCoreActivity() + " " + v.getBrain().getMemory(MemoryModuleType.HIDING_PLACE);
+                if (!state.equals(last) || t == 15) dump.printf("hide %d %d %s %s%n", trigger, t, state, mind(v));
+                last = state;
+            }
+            clear(HOME.south());
+            clear(HOME);
+            clear(HOME.offset(-18, 0, 0));
+        }
+        dump.flush();
+    }
+
+    static Villager donor(String job) {
+        var tag = new CompoundTag();
+        var data = new CompoundTag();
+        data.putString("type", "minecraft:plains");
+        data.putString("profession", "minecraft:" + (job.equals("baby") ? "none" : job));
+        data.putInt("level", 2);
+        tag.put("VillagerData", data);
+        tag.putInt("Xp", 10);
+        var v = EntityTypes.VILLAGER.create(world, EntitySpawnReason.COMMAND);
+        v.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), tag));
+        if (job.equals("baby")) v.setAge(-24000);
+        v.setPos(8.5, -60, 8.5);
+        world.addFreshEntity(v);
+        return v;
+    }
+
+    static void gifts() throws Exception {
+        reset();
+        var hero = new Client("Gift").join(world, 10.5, -60, 8.5);
+        omen(hero, MobEffects.HERO_OF_THE_VILLAGE, 1000000, 1);
+        for (var job : List.of("armorer", "butcher", "cartographer", "cleric", "farmer", "fisherman",
+                "fletcher", "leatherworker", "librarian", "mason", "shepherd", "toolsmith", "weaponsmith", "none", "nitwit", "baby")) {
+            for (int d : job.equals("none") ? new int[]{2, 4, 5, 6, 15, 16, 17} : new int[]{2}) {
+                travel(hero, 8.5 + d, 8.5);
+                var v = donor(job);
+                v.getRandom().setSeed(31L * d + job.hashCode());
+                int last = 0;
+                for (int t = 1; t <= (d == 2 && job.equals("none") ? 180000 : 1300); t++) {
+                    v.setPos(8.5, -60, 8.5);
+                    v.setDeltaMovement(Vec3.ZERO);
+                    step();
+                    if (d >= 5 && t == 650) dump.printf("near %d %b%n", d,
+                        v.getBrain().getMemory(MemoryModuleType.NEAREST_VISIBLE_PLAYER).orElse(null) == hero.player);
+                    for (var e : world.getAllEntities()) if (e instanceof ItemEntity item && item.isAlive()) {
+                        dump.printf("gift %s %d %d %s %s %s%n", job, d, t, item.getItem(), at(item.position()), at(item.getDeltaMovement()));
+                        item.discard();
+                        last = t;
+                    }
+                    if (last > 0 && !(job.equals("none") && d == 2)) break;
+                }
+                if (last == 0) dump.printf("miss %s %d%n", job, d);
+                v.discard();
+                dump.flush();
+            }
+        }
+    }
+
+    static void delayedHero() throws Exception {
+        reset();
+        var hero = new Client("Visitor").join(world, 10.5, -60, 8.5);
+        var v = donor("none");
+        for (int t = 1; t <= 1600; t++) {
+            if (t == 901) omen(hero, MobEffects.HERO_OF_THE_VILLAGE, 1200, 0);
+            v.setPos(8.5, -60, 8.5);
+            v.setDeltaMovement(Vec3.ZERO);
+            step();
+            for (var e : world.getAllEntities()) if (e instanceof ItemEntity item && item.isAlive()) {
+                dump.printf("late %d %s%n", t - 900, item.getItem());
+                return;
+            }
+        }
+        throw new IllegalStateException("No gift");
+    }
+
+    static void shelter() throws Exception {
+        for (int trial = 0; trial < 32; trial++) {
+            world.getRandom().setSeed(10007L * trial);
+            var hero = open(0);
+            hero.player.setGameMode(GameType.CREATIVE);
+            var v = donor("none");
+            v.getRandom().setSeed(3241L * trial);
+            v.getBrain().setMemory(MemoryModuleType.HOME, GlobalPos.of(world.dimension(), HOME));
+            v.setPermanentlyInvulnerable(true);
+            if (trial % 2 == 0) {
+                site("bell", HOME.south(2), false);
+                v.getBrain().setMemory(MemoryModuleType.MEETING_POINT, GlobalPos.of(world.dimension(), HOME.south(2)));
+            }
+            String last = "";
+            for (int t = 1; t <= 750; t++) {
+                if (t <= 300) v.setPos(8.5, -60, 11.5);
+                if (t == 301) { v.setPos(14.5, -60, 8.5); v.getNavigation().stop(); }
+                if (t == 501) world.getGameRules().set(net.minecraft.world.level.gamerules.GameRules.RAIDS, false, server);
+                step();
+                for (var r : raiders()) r.setNoAi(true);
+                for (var e : hero.events) if (e.contains("block.bell")) dump.printf("alarm %d %d %s%n", trial, t, e);
+                quiet();
+                String state = v.getBrain().getActiveNonCoreActivity() + " " + v.getBrain().getMemory(MemoryModuleType.HIDING_PLACE);
+                if (!state.equals(last) || t == 350 || t == 500 || t == 750)
+                    dump.printf("shelter %d %d %s %s%n", trial, t, state, mind(v));
+                last = state;
+            }
+            clear(HOME);
+            clear(HOME.south(2));
+        }
+        dump.flush();
+    }
+
+    static void aid() throws Exception {
+        var hero = open(0);
+        hero.player.setGameMode(GameType.SPECTATOR);
+        wave();
+        var keep = reserve();
+        var ally = (Raider)volunteer(EntityTypes.RAVAGER, 15.5, 8.5);
+        var witch = (Raider)volunteer(EntityTypes.WITCH, 11.5, 8.5);
+        run(25);
+        for (var r : raiders()) if (r != keep && r != ally && r != witch) r.discard();
+        rows("healers");
+        witch.setNoAi(false);
+        witch.getRandom().setSeed(234567);
+        for (int hp : new int[]{100, 5, 4, 3}) {
+            for (int t = 1; t <= 4000; t++) {
+                if (t % 200 == 1) witch.getRandom().setSeed(1009L * hp + t);
+                ally.setHealth(hp);
+                witch.setPos(11.5, -60, 8.5);
+                witch.setDeltaMovement(Vec3.ZERO);
+                step();
+                for (var e : world.getAllEntities()) if (e instanceof Projectile p && e.tickCount == 0)
+                    dump.printf("aid %d %d %s%n", hp, t, save(p).get("Item"));
+            }
+        }
+        for (int d : new int[]{20, 17, 16, 15, 11, 10, 9, 4}) {
+            int targets = 0, shots = 0;
+            for (int t = 1; t <= 600; t++) {
+                ally.setPos(11.5 + d, -60, 8.5);
+                witch.setPos(11.5, -60, 8.5);
+                witch.setDeltaMovement(Vec3.ZERO);
+                step();
+                if (witch.getTarget() == ally) targets++;
+                for (var e : world.getAllEntities()) if (e instanceof Projectile p && e.tickCount == 0) shots++;
+            }
+            dump.printf("medic %d %d %d%n", d, targets, shots);
+        }
+        // A second witch, then an outsider who cannot join, at the same distance.
+        ally.discard();
+        for (var type : List.of(EntityTypes.WITCH, EntityTypes.PILLAGER)) {
+            var neighbour = (Raider)add(type, 15.5, -60, 8.5);
+            neighbour.setCanJoinRaid(false);
+            neighbour.setNoAi(true);
+            int targets = 0;
+            for (int t = 1; t <= 300; t++) {
+                witch.setPos(11.5, -60, 8.5);
+                step();
+                if (witch.getTarget() == neighbour) targets++;
+            }
+            dump.printf("outsider %s %d%n", kind(neighbour), targets);
+            neighbour.discard();
+        }
+        clear(HOME);
+        dump.flush();
+    }
+
+    static void defeat() throws Exception {
+        for (int trial = 0; trial < 40; trial++) {
+            world.getRandom().setSeed(10007L * trial);
+            var hero = open(0);
+            hero.player.setGameMode(GameType.CREATIVE);
+            wave();
+            var group = new ArrayList<Raider>();
+            for (var type : List.of(EntityTypes.PILLAGER, EntityTypes.VINDICATOR, EntityTypes.EVOKER, EntityTypes.RAVAGER, EntityTypes.WITCH))
+                group.add((Raider)volunteer(type, 4.5 + 3 * group.size(), 8.5));
+            run(25);
+            for (var r : raiders()) if (!group.contains(r)) r.discard();
+            for (var r : group) {
+                r.getRandom().setSeed(65537L * trial + group.indexOf(r));
+                r.setNoAi(false);
+            }
+            loud = true;
+            quiet();
+            clear(HOME);
+            int[] first = new int[5], last = new int[5], jumps = new int[5], sounds = new int[5];
+            for (int t = 1; t <= 620; t++) {
+                step();
+                for (int i = 0; i < group.size(); i++) {
+                    var r = group.get(i);
+                    if (r.isCelebrating()) {
+                        if (first[i] == 0) {
+                            first[i] = t;
+                            if (trial == 0) for (var field : r.getEntityData().getNonDefaultValues())
+                                if (field.id() >= 16) dump.printf("flag %s %d %s%n", kind(r), field.id(), field.value());
+                        }
+                        last[i] = t;
+                        if (r.getDeltaMovement().y > 0.3) jumps[i]++;
+                    }
+                    for (String e : hero.events) if (e.contains("entity." + kind(r) + ".celebrate")) sounds[i]++;
+                }
+                if (trial == 0) for (var e : hero.events) if (e.contains("celebrate") || e.startsWith("data:"))
+                    dump.printf("party %d %s%n", t, e);
+                quiet();
+            }
+            for (int i = 0; i < group.size(); i++)
+                dump.printf("loss %s %d %d %d %d%n", kind(group.get(i)), first[i], last[i], jumps[i], sounds[i]);
+            loud = false;
+            dump.flush();
+        }
+    }
+}
