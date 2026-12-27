@@ -25,6 +25,15 @@ It opens no network socket. Keep the temporary world and output outside
 the repository. Rust tests compare against the probe values using the same
 seed and Java random source. Live gameplay uses Glowberry's gameplay RNG.
 
+## Container drops
+
+Run `tools/replays.sh record "$ref" container-drops` and
+`tools/replays.sh run "$ref" container-drops` with an absolute directory
+outside the checkout. The probe disables `block_drops` and compares item
+totals from TNT and mob explosions, Survival mining and Creative mining.
+Only Creative mining returns a filled shulker box. The other containers
+release their contents in all four cases.
+
 ## End crystals and the exit
 
 Use fresh directories outside the checkout for both runs.

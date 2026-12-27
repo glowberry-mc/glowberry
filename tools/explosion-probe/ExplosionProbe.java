@@ -79,6 +79,11 @@ public final class ExplosionProbe {
                 server.close();
                 System.exit(0);
             }
+            if (args.length > 0 && args[0].equals("containers")) {
+                containers(world);
+                server.close();
+                System.exit(0);
+            }
             crater(world, false, 3, 80);
             crater(world, false, 6, 112);
             crater(world, true, 3, 144);
@@ -334,6 +339,60 @@ public final class ExplosionProbe {
             for (int i = 0; i < 64 && world.getChunkSource().pollTask(); i++) {}
             world.tick(() -> true);
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Chunk never started ticking");
+        }
+    }
+
+    static void containers(ServerLevel world) throws Exception {
+        loadEntities(world);
+        var server = world.getServer();
+        var src = server.createCommandSourceStack().withSuppressedOutput();
+        var player = new ServerPlayer(server, world, new GameProfile(UUID.randomUUID(), "Miner"),
+            ClientInformation.createDefault());
+        player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND),
+            player, CommonListenerCookie.createInitial(player.getGameProfile(), false)) {
+            @Override public void send(Packet<?> packet) {}
+        };
+        player.setPos(4.5, 140, 6.5);
+        world.addNewPlayer(player);
+        player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
+        var pos = new BlockPos(4, 140, 4);
+        server.getCommands().performPrefixedCommand(src, "gamerule block_drops false");
+        var plots = new java.util.ArrayList<String>();
+        for (var block : "chest trapped_chest copper_chest barrel dispenser dropper hopper brewing_stand crafter furnace smoker blast_furnace campfire soul_campfire oak_shelf shulker_box red_shulker_box".split(" ")) {
+            plots.add(block + "{Items:[{Slot:0b,id:diamond,count:3}]}");
+        }
+        plots.add("lectern[has_book=true]{Book:{id:writable_book,count:1}}");
+        plots.add("decorated_pot{item:{id:diamond,count:3}}");
+        plots.add("chiseled_bookshelf[slot_0_occupied=true]{Items:[{Slot:0b,id:book,count:1}]}");
+        plots.add("jukebox[has_record=true]{RecordItem:{id:music_disc_cat,count:1}}");
+        try (var out = new PrintWriter("containers.txt")) {
+            for (var mode : java.util.List.of("tnt", "mob", "mine", "creative")) {
+                player.setGameMode(mode.equals("mine") ? net.minecraft.world.level.GameType.SURVIVAL
+                    : net.minecraft.world.level.GameType.CREATIVE);
+                for (var plot : plots) {
+                    server.getCommands().performPrefixedCommand(src, "setblock 4 140 4 " + plot);
+                    if (world.getBlockEntity(pos) == null) throw new IllegalStateException(plot);
+                    if (mode.equals("mine") || mode.equals("creative")) {
+                        player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,
+                            new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND_PICKAXE));
+                        player.gameMode.destroyBlock(pos);
+                    } else {
+                        world.explode(null, 4.5, 140.5, 4.5, 4, mode.equals("tnt")
+                            ? Level.ExplosionInteraction.TNT : Level.ExplosionInteraction.MOB);
+                    }
+                    if (!world.isEmptyBlock(pos)) throw new IllegalStateException(mode + " " + plot);
+                    var drops = new java.util.TreeMap<String, Integer>();
+                    for (var entity : world.getAllEntities()) {
+                        if (entity instanceof net.minecraft.world.entity.item.ItemEntity item && !item.isRemoved()) {
+                            var stack = item.getItem();
+                            var id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem());
+                            drops.merge(id.toString(), stack.getCount(), Integer::sum);
+                            item.discard();
+                        }
+                    }
+                    out.println(mode + " " + plot + " " + drops);
+                }
+            }
         }
     }
 

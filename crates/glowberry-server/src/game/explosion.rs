@@ -598,28 +598,18 @@ impl Game {
                     });
                 });
             }
-            match entity {
-                Some(BlockEntityData::Storage(storage))
-                    if storage.kind != StorageKind::ShulkerBox =>
-                {
-                    self.drop_removed_block_entity(pos, state, BlockEntityData::Storage(storage));
+        }
+        // Loose contents survive even when the block itself drops nothing.
+        // A shulker's slots travel only on the box. Blasts award no furnace XP.
+        match entity {
+            Some(BlockEntityData::Storage(storage)) if storage.kind == StorageKind::ShulkerBox => {}
+            Some(BlockEntityData::Furnace(furnace)) => {
+                for stack in furnace.items {
+                    self.spawn_block_drop(pos, stack);
                 }
-                Some(BlockEntityData::Lectern(desk)) => self.spawn_block_drop(pos, desk.book),
-                Some(data @ BlockEntityData::Display(_)) => {
-                    self.drop_removed_block_entity(pos, state, data)
-                }
-                Some(BlockEntityData::Campfire(fire)) => {
-                    for stack in fire.items {
-                        self.spawn_block_drop(pos, stack);
-                    }
-                }
-                Some(BlockEntityData::Furnace(furnace)) => {
-                    for stack in furnace.items {
-                        self.spawn_block_drop(pos, stack);
-                    }
-                }
-                _ => {}
             }
+            Some(data) => self.drop_removed_block_entity(pos, state, data),
+            None => {}
         }
         self.blast_write(pos, block::AIR, effects);
         self.release_silverfish(pos, state);
