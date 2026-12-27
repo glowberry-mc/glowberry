@@ -361,6 +361,16 @@ fn lost_light_reply_can_be_reissued_after_failed_shutdown() {
         server.complete_worldgen_job(&worker.run(job)).unwrap();
     };
     assert!(WorldgenReply::from_bytes(light.as_ref().to_vec()).is_err());
+    for index in [0, 8, 16, 17, 18, 32, light.as_ref().len() - 1] {
+        let mut bytes = light.clone().into_bytes();
+        bytes[index] ^= 1;
+        assert!(WorldgenJob::from_bytes(bytes).is_err());
+    }
+    for len in [0, light.as_ref().len() - 1, light.as_ref().len() + 1] {
+        let mut bytes = light.clone().into_bytes();
+        bytes.resize(len, 0);
+        assert!(WorldgenJob::from_bytes(bytes).is_err());
+    }
     let damaged = worker.run(light.clone()).into_bytes();
     assert!(WorldgenJob::from_bytes(damaged.clone()).is_err());
     for len in [0, damaged.len() - 1, damaged.len() + 1] {
