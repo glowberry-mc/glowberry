@@ -59,7 +59,7 @@ impl Game {
         if look {
             self.gather_fighters();
         }
-        self.show_bar(!self.battle().record.killed);
+        self.show_bar(!self.battle().record.killed && !self.battle().barred);
         self.leave_aftermath();
         self.drive_fight();
         let fight = self.battle_mut();
@@ -79,14 +79,23 @@ impl Game {
     }
 
     fn drive_fight(&mut self) {
-        if self.battle().viewers.is_empty() {
+        if self.battle().barred || self.battle().viewers.is_empty() {
             return;
         }
         if !self.battle().settled {
-            if !self.world.load_arena() {
-                return;
+            match self.world.load_arena() {
+                Ok(false) => return,
+                Ok(true) => self.battle_mut().settled = true,
+                Err(pos) => {
+                    tracing::warn!(
+                        ?pos,
+                        "suspending the dragon fight until the End reopens, unreadable arena chunk"
+                    );
+                    self.battle_mut().barred = true;
+                    self.show_bar(false);
+                    return;
+                }
             }
-            self.battle_mut().settled = true;
         }
         if self.battle().record.unseen {
             self.survey_island();

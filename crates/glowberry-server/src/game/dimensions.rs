@@ -54,7 +54,6 @@ impl Game {
         self.world.has_worldgen_loans() || self.parked.iter().any(|p| p.world.has_worldgen_loans())
     }
 
-    #[cfg(any(test, feature = "embedded"))]
     pub(super) fn open_worlds(&mut self) -> impl Iterator<Item = &mut World> {
         std::iter::once(&mut self.world).chain(self.parked.iter_mut().map(|p| &mut p.world))
     }

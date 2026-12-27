@@ -158,6 +158,9 @@ impl Game {
 
     /// The chunks that the End keeps for its dragon fight.
     pub(super) fn fight_view(&self) -> Option<View> {
+        if self.pace.paused() {
+            return None;
+        }
         self.world.fight.as_ref()?.holds()
     }
 

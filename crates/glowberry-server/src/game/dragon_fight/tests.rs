@@ -720,6 +720,53 @@ fn check_aftermath(game: &mut Game, y: i32) {
     assert!(!record.gateways.contains(&gates[0]));
 }
 
+#[test]
+fn a_pause_releases_the_island_and_saves_the_unfinished_exit() {
+    let dir = test_world();
+    let (mut game, _packets) = visit(&dir, 4);
+    fall_far_out(&mut game);
+    game.shared.config.pause_when_empty_seconds.set(1);
+    game.set_frozen(true);
+    game.leave(1, None);
+    let mut wait = Wait::new("the empty server to pause");
+    loop {
+        wait.on_world(&game.world);
+        game.consider_pause();
+        game.tick();
+        if game.rest().is_some() {
+            break;
+        }
+    }
+    assert!(!game.is_open(Dimension::End));
+    game.shutdown();
+    let (mut game, _packets) = visit(&dir, 4);
+    assert_eq!(game.battle().record.aftermath, Some(Aftermath::Exit));
+    check_aftermath(&mut game, 61);
+    game.shutdown();
+}
+
+#[test]
+fn an_unreadable_arena_releases_the_fight_view() {
+    let dir = test_world();
+    let region = Dimension::End.folder(&dir.0).join("region");
+    std::fs::create_dir_all(&region).unwrap();
+    // The middle chunk points at a sector with an invalid compression byte.
+    let mut bytes = vec![0u8; 3 * 4096];
+    bytes[..4].copy_from_slice(&[0, 0, 2, 1]);
+    bytes[8192..8197].copy_from_slice(&[0, 0, 0, 2, 99]);
+    std::fs::write(region.join("r.0.0.mca"), bytes).unwrap();
+    let (mut game, _packets) = visit(&dir, 2);
+    let mut wait = Wait::new("the failed arena read");
+    while !game.battle().barred {
+        wait.on_world(&game.world);
+        step(&mut game);
+    }
+    assert!(game.battle().holds().is_none());
+    assert!(game.battle().record.unseen);
+    assert!(game.fight_dragon().is_none());
+    game.shutdown();
+}
+
 /// What a dragon leaves waits for the chunks it goes into, and comes once.
 #[test]
 fn a_death_far_out_leaves_its_exit_later() {
