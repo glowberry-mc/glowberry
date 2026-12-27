@@ -678,6 +678,12 @@ impl Player {
         self.sneaking && !self.flying
     }
 
+    fn menu_valid(&self, world: &World) -> bool {
+        self.open_container
+            .as_ref()
+            .is_none_or(|menu| menu.still_valid(&self.actor(), world))
+    }
+
     fn actor(&self) -> Actor<'_> {
         Actor {
             entity_id: self.entity_id,
@@ -1597,13 +1603,15 @@ impl Game {
 
     fn workstation_button(&mut self, index: usize, id: i32, button: i32) {
         let player = &mut self.players[index];
+        if !player.menu_valid(&self.world) {
+            return;
+        }
         let Some(container) = &mut player.open_container else {
             return;
         };
         if container.id() != id
             || player.vitals.is_dead()
             || player.game_mode == GameMode::Spectator
-            || !container.still_valid(player.position, &self.world)
         {
             return;
         }
@@ -1651,12 +1659,14 @@ impl Game {
 
     fn rename_item(&mut self, index: usize, name: &str) {
         let player = &mut self.players[index];
+        if !player.menu_valid(&self.world) {
+            return;
+        }
         let Some(container) = &mut player.open_container else {
             return;
         };
         if player.vitals.is_dead()
             || player.game_mode == GameMode::Spectator
-            || !container.still_valid(player.position, &self.world)
             || !container.rename(name, player.inventory.creative())
         {
             return;
@@ -2422,6 +2432,7 @@ impl Game {
                 let vehicle = self.menu_vehicle(index);
                 let mut changed_mount = None;
                 let player = &mut self.players[index];
+                let valid = player.menu_valid(&self.world);
                 let (result, workstation_use) = if let Some(container) =
                     player.open_container.as_mut()
                     && click.container_id == container.id()
@@ -2435,7 +2446,7 @@ impl Game {
                         | ContainerKind::Furnace { .. } => {
                             !player.vitals.is_dead()
                                 && (container.vehicle_id().is_none() || vehicle.is_some())
-                                && container.still_valid(player.position, &self.world)
+                                && valid
                         }
                         ContainerKind::Merchant(_) => trader_ok,
                         _ => true,
@@ -3400,7 +3411,7 @@ impl Game {
                 && self.players[i].open_container.as_ref().is_none_or(|c| {
                     let world = &self.world;
                     (c.vehicle_id().is_none() || self.menu_vehicle(i).is_some())
-                        && c.still_valid(self.players[i].position, world)
+                        && c.still_valid(&self.players[i].actor(), world)
                 });
             if !valid {
                 self.close_open_container(i, true);

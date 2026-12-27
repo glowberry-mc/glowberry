@@ -879,31 +879,29 @@ impl OpenContainer {
         taken
     }
 
-    /// Whether the container block(s) are still valid and within reach (8
-    /// blocks). A merchant's trader is checked by the game thread, which
-    /// can see entities.
-    pub fn still_valid(&self, player_pos: [f64; 3], world: &World) -> bool {
+    /// Open menus allow four extra blocks beyond the player's interaction range.
+    pub fn still_valid(&self, actor: &crate::block::Actor<'_>, world: &World) -> bool {
+        let near = |pos| actor.within_block_range(pos, 4.);
         match &self.kind {
             ContainerKind::Lectern { pos, .. } => {
                 let state = world.block(*pos);
                 state.block().name() == "minecraft:lectern"
                     && state.get(glowberry_data::property::HAS_BOOK) == Some(true)
-                    && within_reach(player_pos, *pos)
+                    && near(*pos)
             }
             ContainerKind::Merchant(_) => true,
             ContainerKind::Workstation(station) => {
-                within_reach(player_pos, station.pos)
+                near(station.pos)
                     && StationKind::at(world.block(station.pos).block().name())
                         == Some(station.kind)
             }
             ContainerKind::Furnace { block, kind, .. } => {
                 world.open_inventories.contains(*block)
                     && world.block(block.pos).block().name() == kind.id()
-                    && within_reach(player_pos, block.pos)
+                    && near(block.pos)
             }
             ContainerKind::CraftingTable { pos, .. } => {
-                world.block(*pos).block().name() == "minecraft:crafting_table"
-                    && within_reach(player_pos, *pos)
+                world.block(*pos).block().name() == "minecraft:crafting_table" && near(*pos)
             }
             ContainerKind::Storage {
                 kind,
@@ -921,7 +919,7 @@ impl OpenContainer {
                     let pos = block.pos;
                     world.open_inventories.contains(block)
                         && StorageKind::menu_for(state.block()) == Some(*kind)
-                        && within_reach(player_pos, pos)
+                        && near(pos)
                         && (*kind == StorageKind::EnderChest
                             || world
                                 .block_entity(pos)
@@ -1046,13 +1044,6 @@ pub fn container_sound_pos(
             f64::from(primary.z) + 0.5,
         ]
     }
-}
-
-pub fn within_reach(player_pos: [f64; 3], pos: BlockPos) -> bool {
-    let dx = player_pos[0] - (f64::from(pos.x) + 0.5);
-    let dy = player_pos[1] - (f64::from(pos.y) + 0.5);
-    let dz = player_pos[2] - (f64::from(pos.z) + 0.5);
-    dx * dx + dy * dy + dz * dz <= 64.0
 }
 
 /// Maps a 36-slot player inventory section starting at `base` to `Inventory`
