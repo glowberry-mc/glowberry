@@ -2462,7 +2462,7 @@ sounds and particles are random.
 ## Movement attributes
 
 The `tuning` plot changes a pig's scale, gravity, jump strength, step height,
-temptation range and water movement efficiency. It checks the edge of a food
-goal before removing the goals for the motion measurements. The water rows
+temptation range, follow range and water movement efficiency. It checks the
+limits of food and targeting goals before removing the goals for motion. The water rows
 record both coasting and a forward input, with and without ground contact.
 Run `tools/replays.sh record <directory> tuning` to record it.
