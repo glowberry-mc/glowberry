@@ -2617,7 +2617,11 @@ script under different names, which leaves less to chance. The events in
 Matrix rows with several outcomes have to give no outcome vanilla didn't.
 The two tick matrices record a set of individual events. For example, the
 upper and lower halves of a pitcher crop can break in the same tick. The
-other matrices record whole sequences in order.
+replay requires the whole set for scheduled ticks, including silence when
+nothing is in range. Random ticks may produce any recorded event or none.
+The other matrices record whole sequences in order. The snow golems in
+the landing plots have zero movement speed so they cannot wander away and
+place more snow after landing.
 
 Every event is compared but those in `UNCHECKED` in the test, each with the
 place it still differs. Damage and death still depend on when hunger, sunlight

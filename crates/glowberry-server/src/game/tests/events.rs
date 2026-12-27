@@ -573,6 +573,17 @@ struct Faults {
     asides: Vec<String>,
 }
 
+/// The probe records scheduled ticks as a sorted set, including both halves
+/// when an unsupported crop breaks. Silence is still an outcome to compare.
+fn scheduled_events<'a>(rows: impl Iterator<Item = &'a str>) -> String {
+    let mut events: Vec<_> = rows
+        .filter(|row| !row.is_empty() && in_earshot(row))
+        .collect();
+    events.sort_unstable();
+    events.dedup();
+    events.join(" + ")
+}
+
 /// Everything a matrix tried, against the lists of what came of it.
 fn matrix(text: &str, faults: &mut Faults) -> usize {
     let mut replay = Replay::new();
@@ -600,6 +611,11 @@ fn matrix(text: &str, faults: &mut Faults) -> usize {
             let withs = parts.next().unwrap().split(' ');
             let outcomes = parts.next().unwrap().split(" | ");
             let outcomes: Vec<_> = outcomes.map(expected).collect();
+            let outcomes = if kind == "B" {
+                vec![scheduled_events(outcomes.iter().map(String::as_str))]
+            } else {
+                outcomes
+            };
             wanted.extend(withs.map(|with| (with, outcomes.clone())));
         }
         let mut wrong: std::collections::BTreeMap<(bool, String), Vec<&str>> = Default::default();
@@ -614,13 +630,17 @@ fn matrix(text: &str, faults: &mut Faults) -> usize {
             let chance = wanted.len() > 1 || matches!(kind, "G");
             for _ in 0..if chance { 40 } else { 1 } {
                 let said = replay.attempt(kind, what, with);
-                let said = said.split(" + ").filter(|row| in_earshot(row));
-                // The tick probe records individual events in a set. In particular
-                // both halves of an unsupported pitcher crop can break in one tick.
-                if matches!(kind, "G" | "B") {
-                    seen.extend(said.map(str::to_owned));
+                let rows = said.split(" + ");
+                if kind == "B" {
+                    seen.insert(scheduled_events(rows));
+                } else if kind == "G" {
+                    seen.extend(rows.filter(|row| in_earshot(row)).map(str::to_owned));
                 } else {
-                    seen.insert(said.collect::<Vec<_>>().join(" + "));
+                    seen.insert(
+                        rows.filter(|row| in_earshot(row))
+                            .collect::<Vec<_>>()
+                            .join(" + "),
+                    );
                 }
                 tries += 1;
             }
@@ -1007,6 +1027,94 @@ fn plots(
     count
 }
 
+#[test]
+fn scheduled_ticks_require_every_recorded_event() {
+    let mut faults = Faults::default();
+    matrix(
+        "I stone
+B minecraft:stone
+B minecraft:stone @ stone @ block_destroy 8.5000,80.5000,8.5000 - stone
+B minecraft:dispenser[facing=north,triggered=false]
+B minecraft:dispenser[facing=north,triggered=false] @ stone @ block_activate 8.5000,80.5000,8.5000 - dispenser | block_destroy 8.5000,80.5000,8.5000 - stone",
+        &mut faults,
+    );
+    assert_eq!(faults.wrong.len(), 2, "{:?}", faults.wrong);
+}
+
+#[test]
+fn only_an_open_shell_closes_after_teleporting() {
+    let mut replay = Replay::new();
+    replay.game.rng = crate::rng::Rng::seeded(42);
+    for peek in [0, 100] {
+        let mut moved = false;
+        for _ in 0..128 {
+            replay.step("plot");
+            replay.step(&format!(
+                "cmd summon shulker 8.5 80 8.5 {{Health:10f,Peek:{peek}b}}"
+            ));
+            replay.said.clear();
+            replay.step("cmd damage @e[type=shulker,limit=1] 1 generic");
+            if !replay
+                .said
+                .iter()
+                .any(|(_, row)| row.starts_with("teleport "))
+            {
+                continue;
+            }
+            moved = true;
+            let slot = replay
+                .game
+                .entities
+                .by_id(replay.newest().unwrap())
+                .unwrap();
+            let destination = replay.game.entities.mob(slot).pos;
+            replay.step("tick 2");
+            let closes: Vec<_> = replay
+                .said
+                .iter()
+                .filter(|(_, row)| row.starts_with("container_close "))
+                .map(|(tick, row)| (*tick, place(row)))
+                .collect();
+            assert_eq!(
+                closes,
+                if peek == 0 {
+                    vec![]
+                } else {
+                    vec![(2, destination)]
+                }
+            );
+            break;
+        }
+        assert!(moved);
+    }
+}
+
+#[test]
+fn a_dispenser_places_eggs_and_fluids_at_different_positions() {
+    let mut replay = Replay::new();
+    for (item, target, event, z) in [
+        ("bucket", "water", "fluid_pickup", 8.5),
+        ("powder_snow_bucket", "air", "fluid_place", 8.5),
+        ("flint_and_steel", "air", "block_place", 8.5),
+        ("zombie_spawn_egg", "air", "entity_place", 9.5),
+    ] {
+        replay.step("plot");
+        replay.step(&format!("cmd setblock 8 80 8 {target}"));
+        replay.step(&format!(
+            "cmd setblock 8 80 9 dispenser[facing=north]{{Items:[{{Slot:0b,id:{item}}}]}}"
+        ));
+        replay.step("tick 2");
+        replay.step("cmd setblock 8 81 9 redstone_block");
+        replay.said.clear();
+        replay.step("tick 4");
+        assert_eq!(
+            replay.said,
+            [(4, format!("{event} 8.5000,80.5000,{z:.4} - -"))],
+            "{item}"
+        );
+    }
+}
+
 /// The rules most easily broken, for wherever there is no recording.
 #[test]
 fn events_keep_their_order_and_their_cause() {
@@ -1029,6 +1137,21 @@ fn events_keep_their_order_and_their_cause() {
              cmd summon experience_orb 9.5 80 8.5 {Value:1} ; \
              cmd summon tnt 8.5 80 9.5 {fuse:2} ; tick 4",
             "explode tnt, entity_damage -",
+        ),
+        (
+            "cmd summon item 8.5 80 8.5 {Item:{id:stone,count:1},PickupDelay:100} ; \
+             cmd damage @e[type=item,limit=1] 0 generic",
+            "entity_damage -",
+        ),
+        (
+            "Alice at 8.5 80 5.5 0 29 ; cmd setblock 8 80 8 water ; \
+             cmd item replace entity Alice hotbar.0 with glass_bottle ; Alice air",
+            "fluid_pickup Alice",
+        ),
+        (
+            "Alice at 8.5 80 6.5 ; cmd summon oak_chest_boat 8.5 80 8.5 ; tick 2 ; \
+             Alice sneak true ; Alice tap last 0 0.5 0 ; tick 2 ; Alice at 0.5 80 0.5 ; tick 4",
+            "container_open Alice, container_close Alice",
         ),
         (
             "cmd setblock 8 80 8 dropper ; cmd setblock 8 81 8 redstone_block ; tick 4",
