@@ -477,6 +477,9 @@ def management_settings(server):
         trace[f"{len(trace)} {method} {json.dumps(params)}"] = client.call(method, *params)
 
     for name, values in {
+            "accept_transfers": [True, False], "entity_broadcast_range": [75, 100],
+            "hide_online_players": [True, False], "pause_when_empty_seconds": [30, 60],
+            "player_idle_timeout": [5, 0], "status_replies": [False, True],
             "autosave": [False, True], "difficulty": ["hard", "easy"],
             "enforce_allowlist": [True, False], "use_allowlist": [True, False],
             "max_players": [5, 20], "allow_flight": [True, False],
@@ -502,7 +505,9 @@ def saved_settings(server):
     """What the calls above left in server.properties."""
     names = ["difficulty", "enforce-whitelist", "white-list", "max-players", "allow-flight", "motd",
              "spawn-protection", "force-gamemode", "gamemode", "view-distance",
-             "simulation-distance", "status-heartbeat-interval", "op-permission-level"]
+             "simulation-distance", "status-heartbeat-interval", "op-permission-level",
+             "accepts-transfers", "entity-broadcast-range-percentage", "hide-online-players",
+             "pause-when-empty-seconds", "player-idle-timeout", "enable-status"]
     lines = (server.work / "server.properties").read_text().splitlines()
     return sorted(line for line in lines if line.split("=")[0] in names)
 
