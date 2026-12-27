@@ -1,6 +1,13 @@
 use std::{env, path::Path, process::Command};
 
 fn main() {
+    println!("cargo:rerun-if-changed=CharacterNames.java");
+    let status = Command::new("java")
+        .args(["-Xmx128m", "CharacterNames.java"])
+        .arg(env::var_os("OUT_DIR").unwrap())
+        .status()
+        .expect("building Unicode names requires JDK 25");
+    assert!(status.success(), "could not build Unicode names");
     println!(
         "cargo:rustc-env=GLOWBERRY_BUILD_TARGET={}",
         env::var("TARGET").unwrap()
