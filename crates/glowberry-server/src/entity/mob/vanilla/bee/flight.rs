@@ -1,10 +1,10 @@
 //! A bee fits in one air cell. A diagonal needs every adjoining cell
 //! clear so a turn cannot cut through the frame of an opening.
 
-use super::{Flight, Mob, Rng, Terrain, block_at, flower, home};
+use super::{ATTACKING, Flight, FlightGoal, Mob, Rng, Terrain, block_at, flower, has, home};
 use crate::block::{DirectionExt, relative};
 use crate::entity::mob::navigation::{Destinations, Edges, Navigation, View};
-use glowberry_data::{block, tags};
+use glowberry_data::{block, property::Direction, tags};
 use glowberry_protocol::packets::block::{BlockPos, DIRECTIONS_3D};
 use smallvec::smallvec;
 
@@ -21,13 +21,27 @@ pub(in crate::entity::mob::vanilla) fn open(view: &View<'_>, at: BlockPos) -> bo
         && !tags::block::FIRE.contains(state.block().0)
 }
 
+// Parrots and allays also use these edges. Only a worker's attack uses
+// the nearest height and a route into the player's carpet.
+fn attacking(mob: &Mob) -> bool {
+    mob.ty.hooks.flight == Some(FlightGoal::Pollinate) && has(mob, ATTACKING)
+}
+
 impl Navigation for Air {
     fn can_plan(&self, _: &dyn Terrain, _: &Mob) -> bool {
         true
     }
 
+    fn stop_on_contact(&self, mob: &Mob) -> bool {
+        attacking(mob)
+    }
+
     fn start(&self, view: &mut View<'_>, mob: &Mob) -> Option<BlockPos> {
-        let origin = block_at(mob.pos);
+        let mut feet = mob.pos;
+        if attacking(mob) {
+            feet[1] += 0.5;
+        }
+        let origin = block_at(feet);
         view.loaded(origin).then_some(origin)
     }
 
@@ -35,27 +49,42 @@ impl Navigation for Air {
         open(view, target).then_some(target)
     }
 
-    fn edges(&self, view: &mut View<'_>, _: &Mob, from: BlockPos) -> Edges {
+    fn edges(&self, view: &mut View<'_>, mob: &Mob, from: BlockPos) -> Edges {
         let mut edges = Edges::new();
+        let attack = attacking(mob);
         // Prefer open air to skimming the floor. The last step onto a
         // flower can still descend to ground level.
+        let clear = |at| {
+            open(view, at)
+                || attack
+                    && view.loaded(at)
+                    && tags::block::WOOL_CARPETS.contains(view.terrain.block(at).block().0)
+        };
         let mut add = |at| {
-            if !open(view, at) {
+            if !clear(at) {
                 return false;
             }
             let below = BlockPos::new(at.x, at.y - 1, at.z);
-            edges.push((at, if open(view, below) { 0.0 } else { 1.0 }));
+            edges.push((at, if clear(below) { 0.0 } else { 1.0 }));
             true
         };
         let mut free = [false; 6];
         let mut diagonal = [[false; 6]; 6];
-        for (i, face) in DIRECTIONS_3D.into_iter().enumerate() {
+        // Where two cells are equally close to a blocked target, an
+        // attacking worker tries the level approach before dropping.
+        let directions = if attack {
+            use Direction::*;
+            [North, South, West, East, Down, Up]
+        } else {
+            DIRECTIONS_3D
+        };
+        for (i, face) in directions.into_iter().enumerate() {
             let side = relative(from, face);
             if !add(side) {
                 continue;
             }
             free[i] = true;
-            for (j, &other) in DIRECTIONS_3D[..i].iter().enumerate() {
+            for (j, &other) in directions[..i].iter().enumerate() {
                 if !free[j] || face.opposite() == other {
                     continue;
                 }
@@ -65,7 +94,7 @@ impl Navigation for Air {
                 }
                 diagonal[i][j] = true;
                 // A climb across a diagonal needs all three edges clear.
-                for (k, &third) in DIRECTIONS_3D[..j].iter().enumerate() {
+                for (k, &third) in directions[..j].iter().enumerate() {
                     if diagonal[i][k] && diagonal[j][k] {
                         add(relative(corner, third));
                     }

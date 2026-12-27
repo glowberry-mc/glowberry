@@ -828,6 +828,17 @@ either before its first tick or just after it. Both hits cost one health
 point. Over 64 seeds only the second group targets and stings the player
 in the next 250 ticks.
 
+The `bee-routes` mode holds a hit worker until it starts attacking at each
+of five heights, two and six blocks east of the player. It records every
+cell and the first tick of motion on grass, white carpet and a bottom
+slab. The bee starts in the nearest vertical cell. Its route enters
+carpet but stops short of a slab. An
+attack aims for the player's own cell even from two blocks away, where
+sending a bee to the player directly can end a block short. From rest
+six blocks away on grass the first push is 0.1764 blocks up and as far
+forwards. A second plot has the player hit a worker after its first tick
+on 40 seeds per surface and records whether it stings within 250 ticks.
+
 The `bee-stings` mode has a survival player hit a bee one to six blocks
 away, in the air or resting on the grass, while the player stands still
 or strafes at 0.1 blocks a tick. Each bee is held until it has had a
@@ -852,11 +863,13 @@ work="$(mktemp -d)"
 tools/mob-probe/run.sh "$work/flight" bees
 tools/mob-probe/run.sh "$work/farms" bee-farms
 tools/mob-probe/run.sh "$work/stings" bee-stings
+tools/mob-probe/run.sh "$work/routes" bee-routes
 tools/mob-probe/run.sh "$work/first" first-bees
 tools/spawn-probe/run.sh bee-spawns > "$work/spawns.txt"
 GLOWBERRY_BEE_TRACE="$work/flight/mobs.txt" \
   GLOWBERRY_BEE_FARMS="$work/farms/mobs.txt" \
   GLOWBERRY_FIRST_BEES="$work/first/mobs.txt" \
+  GLOWBERRY_BEE_ROUTES="$work/routes/mobs.txt" \
   GLOWBERRY_BEE_STINGS="$work/stings/mobs.txt" \
   GLOWBERRY_BEE_SPAWNS="$work/spawns.txt" \
   cargo test -p glowberry-server --lib mobs::bees -- --nocapture
