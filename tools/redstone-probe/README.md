@@ -27,6 +27,15 @@ trace recorded from it, to run a few cases, and `GLOWBERRY_REDSTONE_ACTUAL` to a
 scratch file to keep Glowberry's trace for a diff. Keep traces and test worlds outside the
 repository.
 
+## Container comparators
+
+Run `tools/replays.sh record "$ref" redstone-containers` and
+`tools/replays.sh run "$ref" redstone-containers` outside the recording directory.
+A conductor or a sitting cat above either half of a chest makes it read zero.
+Glass, leaves, a slab and a standing cat leave the signal alone. Placing and
+removing stone leave the previous reading until a slot changes. The wire
+goes dark on tick 9 and lights on tick 17.
+
 ## Sculk sensors
 
 The `sculk_` layouts use `emit x y z event` to send a registry event at
