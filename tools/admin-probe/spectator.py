@@ -21,6 +21,8 @@ def cameras(client, sync):
         if name == "add_entity":
             entity = number(buf)
             ids[entity] = buf.read(16)
+        if name == "system_chat" and b"container.spectatorCantOpen" in body:
+            events.append("loot refused")
         if name == "open_screen":
             menus.append(number(buf))
         if name == "set_camera":
@@ -64,10 +66,21 @@ def cameras(client, sync):
     def aim():
         client.send("spectator_action", var(bob_id + 1))
 
+    sync("item replace entity Alice hotbar.0 with dirt")
+    for slot in (36, 1):
+        client.send("container_click", var(0) + var(0) + struct.pack(">h", slot) + bytes(4))
+        client.barrier()
+    client.matched = False
+    sync("execute if items entity Alice hotbar.* dirt run say matched")
+    trace.append(["before switch", client.matched])
     aim()
     client.send("teleport_to_entity", bob_uuid)
     record("survival")
     record("mode", "gamemode spectator Alice")
+    client.matched = False
+    sync("execute if items entity Alice inventory.* dirt run say matched",
+         "execute if items entity Alice hotbar.* dirt run say matched")
+    trace.append(["returned grid", client.matched])
     bob.barrier()
     trace.append(["visible", visible])
     pos = struct.pack(">Q", (1 << 38) | (-60 & 4095))
@@ -86,21 +99,34 @@ def cameras(client, sync):
         for menu in menus:
             client.send("container_close", var(menu))
 
+    sync("setblock 1 -60 0 stone", "item replace entity Alice inventory.0 with stone")
+    client.send("pick_item_from_block", pos + bytes(1))
+    client.barrier()
+    client.matched = False
+    sync("execute if items entity Alice weapon.mainhand stone run say matched")
+    trace.append(["pick", client.matched])
     sync("setblock 1 -60 0 air")
-    for kind in ("chest_minecart", "hopper_minecart", "oak_chest_boat", "cow"):
+    for kind in ("chest_minecart", "hopper_minecart", "oak_chest_boat", "cow", "loot"):
         before = set(ids)
-        sync(f"summon {kind} 1.5 -60 0.5 {{NoAI:1b,Tags:[case]}}")
+        if kind == "loot":
+            sync('summon chest_minecart 1.5 -60 0.5 {Tags:[case],LootTable:"minecraft:chests/simple_dungeon"}')
+        else:
+            sync(f"summon {kind} 1.5 -60 0.5 {{NoAI:1b,Tags:[case]}}")
         while not ids.keys() - before:
             client.until("add_entity")
         entity = max(ids.keys() - before)
         menus.clear()
+        events.clear()
         client.send("interact", var(entity) + bytes(3))
         time.sleep(.4)
         client.barrier()
-        trace.append([kind, bool(menus)])
+        trace.append([kind, bool(menus), *events])
+        events.clear()
         for menu in menus:
             client.send("container_close", var(menu))
         sync("kill @e[tag=case]", "kill @e[type=item]")
+    sync("summon marker 2 -60 0 {Tags:[hidden]}")
+    record("marker", "spectate @e[tag=hidden,limit=1] Alice")
     sync("summon pig 1.5 -60 0.5 {NoAI:1b,Tags:[camera]}")
     record("mob", "spectate @e[tag=camera,limit=1] Alice")
     record("switch", "spectate Bob Alice")

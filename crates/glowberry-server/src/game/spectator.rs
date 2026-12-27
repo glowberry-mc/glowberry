@@ -2,15 +2,18 @@
 use super::*;
 
 impl Player {
-    pub(super) fn loads_chunks(&self, world: &World) -> bool {
-        self.game_mode != GameMode::Spectator
-            || world
-                .game_rules()
-                .get_bool("minecraft:spectators_generate_chunks", true)
+    pub(super) fn loads_chunks(&self, spectators_generate_chunks: bool) -> bool {
+        spectators_generate_chunks || self.game_mode != GameMode::Spectator
     }
 }
 
 impl Game {
+    pub(super) fn spectators_generate_chunks(&self) -> bool {
+        self.world
+            .game_rules()
+            .get_bool("minecraft:spectators_generate_chunks", true)
+    }
+
     pub(super) fn aim_camera(&mut self, index: usize, id: i32) {
         let viewer = &self.players[index];
         if viewer.game_mode != GameMode::Spectator || viewer.vitals.is_dead() {
@@ -35,7 +38,9 @@ impl Game {
 
     pub(super) fn camera_pose(&self, id: i32) -> Option<([f64; 3], [f32; 2])> {
         if let Some(slot) = self.entities.by_id(id) {
-            if self.entities.removed(slot) || slot.is_mob() && self.entities.mob(slot).health <= 0.
+            if self.entities.removed(slot)
+                || slot.pool() == crate::entity::PROPS && self.entities.prop(slot).is_marker()
+                || slot.is_mob() && self.entities.mob(slot).health <= 0.
             {
                 return None;
             }
@@ -50,7 +55,10 @@ impl Game {
             return false;
         };
         let viewer = &self.players[index];
-        if viewer.game_mode != GameMode::Spectator || viewer.entity_id == id {
+        if viewer.game_mode != GameMode::Spectator
+            || viewer.vitals.is_dead()
+            || viewer.entity_id == id
+        {
             return false;
         }
         if viewer.camera != Some(id) {
@@ -235,15 +243,74 @@ mod tests {
     }
 
     #[test]
-    fn a_spectator_can_inspect_cargo_without_boarding_or_generating_loot() {
+    fn death_and_respawn_leave_the_viewer_on_their_own_camera() {
         let (_dir, mut game, _alice) = joined_game();
+        let _bob = join_reader(&mut game, 2, "bob");
+        game.set_game_mode(0, GameMode::Spectator);
+        let bob = game.players[1].entity_id;
+        assert!(game.attach_camera(0, bob));
+        game.kill(0);
+        assert!(game.players[0].vitals.is_dead());
+        assert_eq!(game.players[0].camera, None);
+        assert!(!game.attach_camera(0, bob));
+        let spawn = [4.5, 140., 6.5];
+        game.finish_respawn(0, Dimension::Overworld, spawn, [0.; 2]);
+        assert!(!game.players[0].vitals.is_dead());
+        assert_eq!(game.players[0].camera, None);
+        assert_eq!(game.players[0].position, spawn);
+    }
+
+    #[test]
+    fn refused_marker_does_not_take_the_viewer_across_dimensions() {
+        let (_dir, mut game, _alice) = joined_game();
+        game.set_game_mode(0, GameMode::Spectator);
+        let start = game.players[0].position;
+        game.enter(Dimension::Nether);
+        game.summon("minecraft:marker", [2., 80., 2.], commands::probe_tag("{}"))
+            .unwrap();
+        commands::console(
+            &mut game,
+            "execute in the_nether run spectate @e[type=marker,limit=1] alice",
+        );
+        game.enter(Dimension::Overworld);
+        assert_eq!(game.players[0].camera, None);
+        assert_eq!(game.players[0].position, start);
+    }
+
+    #[test]
+    fn jumping_between_worlds_clears_the_packet_cause_in_both() {
+        let (_dir, mut game, _alice) = joined_game();
+        let _bob = join_reader(&mut game, 2, "bob");
+        game.set_game_mode(0, GameMode::Spectator);
+        let bob = game.players[1].uuid;
+        game.change_dimension(1, Dimension::Nether, [2., 80., 2.], [0.; 2], false);
+        game.enter(Dimension::Overworld);
+        game.apply_packet(0, play::Serverbound::TeleportToEntity(bob));
+        assert_eq!(game.dimension(), Dimension::Nether);
+        for world in game.open_worlds() {
+            assert_eq!(world.blame(Cause::default()), Cause::default());
+        }
+    }
+
+    #[test]
+    fn a_spectator_can_inspect_cargo_without_boarding_or_generating_loot() {
+        use glowberry_protocol::{
+            Clientbound, Reader,
+            item::StackCodec,
+            packets::inventory::{ContainerInput, ContainerSetContent},
+        };
+        let (_dir, mut game, mut alice) = joined_game();
         let pos = [4.5, 140., 6.5];
         entity_chunks::tests::load(&mut game, ChunkPos::containing(pos[0], pos[2]));
         game.players[0].position = pos;
         game.set_game_mode(0, GameMode::Spectator);
         for (kind, data, opens) in [
             ("oak_chest_boat", "{}", true),
-            ("chest_minecart", "{}", true),
+            (
+                "chest_minecart",
+                "{Items:[{Slot:0b,id:'minecraft:diamond',count:3}]}",
+                true,
+            ),
             ("hopper_minecart", "{}", true),
             ("oak_boat", "{}", false),
             (
@@ -260,6 +327,25 @@ mod tests {
             game.interact_mob(0, id, Hand::Main);
             assert_eq!(game.players[0].open_container.is_some(), opens, "{kind}");
             assert_eq!(game.players[0].controls.vehicle, 0);
+            if kind == "chest_minecart" && opens {
+                while alice.try_recv().is_ok() {}
+                crate::game::tests::storage::click(&mut game, 0, 0, ContainerInput::Pickup);
+                let packet = std::iter::from_fn(|| alice.try_recv().ok())
+                    .find(|body| Reader::new(body).varint().unwrap() == ContainerSetContent::ID)
+                    .unwrap();
+                let mut r = Reader::new(&packet);
+                for _ in 0..4 {
+                    r.varint().unwrap();
+                }
+                let stack = ItemStack::decode_optional(&mut r, StackCodec::Trusted).unwrap();
+                assert_eq!(stack.item().name(), "minecraft:diamond");
+                assert_eq!(stack.count(), 3);
+            } else if kind == "chest_minecart" {
+                assert_eq!(
+                    game.entities.cargo(slot).data().unwrap().str("LootTable"),
+                    Some("minecraft:chests/simple_dungeon")
+                );
+            }
             game.close_open_container(0, false);
         }
     }
@@ -274,6 +360,9 @@ mod tests {
         game.send_chunks(0, &mut Vec::new());
         let centre = game.players[0].view.center;
         assert!(!game.world.is_loading(centre));
+        entity_chunks::tests::load(&mut game, centre);
+        game.unload_chunks();
+        assert!(game.world.loaded(centre).is_none());
         game.set_game_mode(0, GameMode::Survival);
         game.send_chunks(0, &mut Vec::new());
         assert!(game.world.is_loading(centre));

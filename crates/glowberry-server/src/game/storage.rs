@@ -193,15 +193,7 @@ impl Game {
         {
             let player = &mut self.players[index];
             player.next_container_id = player.next_container_id % 100 + 1;
-            player.send(&SystemChat {
-                text: &Text::from_nbt(
-                    Compound::new()
-                        .with("color", "red")
-                        .with("translate", "container.spectatorCantOpen")
-                        .into(),
-                ),
-                overlay: true,
-            });
+            player.refuse_loot();
             return;
         }
         if kind == StorageKind::ShulkerBox
@@ -470,5 +462,19 @@ impl Game {
             }
         }
         self.world.shulker_lids.retain(|&(_, step)| step > 0);
+    }
+}
+
+impl Player {
+    pub(super) fn refuse_loot(&self) {
+        self.send(&SystemChat {
+            text: &Text::from_nbt(
+                Compound::new()
+                    .with("color", "red")
+                    .with("translate", "container.spectatorCantOpen")
+                    .into(),
+            ),
+            overlay: true,
+        });
     }
 }

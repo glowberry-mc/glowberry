@@ -444,7 +444,6 @@ impl Game {
         let from = self.dimension();
         let origin = self.players[index].position;
         let mut player = self.take_player(index, dimension);
-        player.camera = None;
         player.credits_pending = false;
         let level = self.commands.permission(&self.shared, player.uuid);
         player.send(&play::Respawn {
@@ -551,6 +550,7 @@ impl Game {
         self.cancel_bow(index);
         self.dismount(index);
         self.players[index].waiting_chest = None;
+        self.players[index].camera = None;
         let player = self.remove_player(index, was_sleeping);
         self.enter(dimension);
         player
