@@ -356,3 +356,28 @@ reports the golem's position above a hidden zombie after both ordinary steps
 and a sprint. The replay compares fixed counts and block states exactly.
 Read the means in `logs/player-farms.log` for random outcomes. Record vanilla
 again in a fresh folder before treating a difference as a change in yield.
+
+## Grinders and machines
+
+Use the same record and run commands with these names.
+
+* `farm-grinders` runs a dark room, a zombie spawner and a low ceiling with
+  cats and trapdoors for 4,800 ticks each. The natural rooms flush for 180
+  ticks every 480. Count arrivals, arrivals less survivors and hopper items.
+  The cat room also counts creepers separately.
+* `farm-slime` uses a golem over campfires in chunk (2, 0) on seed 42 for
+  4,800 ticks. Arrivals include smaller slimes after a split. `farm-end`
+  runs a raised endermite lure above a drop for 2,400 ticks. Both report
+  survivors separately as a disappearance need not be a kill.
+* `farm-machines` records the ticks when output counts change for a filter
+  and overflow, hopper cart, furnace, dropper lift, shulker box, brewing
+  stand, ice stream and two crafters. It also checks the final height in a
+  bubble column and the potion. Compare 1,000 active ticks uninterrupted,
+  with a restart at tick 24 and with 600 ticks out of range at tick 24.
+* `farm-pickup` reads pickup flags after summoning with omitted, empty and
+  explicit data, breeding villagers and placing a village template.
+
+For a longer wheat sample, run `python3 tools/farm-probe/farms.py DIR
+--mode wheat --runs 40` in a fresh recording directory. Set
+`GLOWBERRY_PLAYER_FARMS=DIR/wheat.json` and pass the server binary in place
+of DIR to replay the same number of rounds.

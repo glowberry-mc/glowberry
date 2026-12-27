@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "admin-probe"))
+from locations import flatten, text
 from tick import Probe
 from tick_end import string
 
@@ -156,47 +157,361 @@ def flow(p, run):
     return p.number("data get entity @e[type=iron_golem,limit=1] Pos[2] 100")
 
 
-def record(p, runs):
+def pickup(p):
+    kinds = ("villager", "wandering_trader", "piglin", "piglin_brute", "dolphin", "sulfur_cube",
+             "allay", "fox", "panda", "zombie", "skeleton", "drowned", "husk", "zombie_villager",
+             "zombified_piglin", "witch", "vex")
+    flags = {}
+    for kind in kinds:
+        flags[kind] = []
+        for i, nbt in enumerate(("", "{}", "{CanPickUpLoot:0b}", "{CanPickUpLoot:1b}")):
+            p.do(f"summon {kind} {i*3} 20 0 {nbt}".rstrip())
+            target = f"@e[type={kind},x={i*3},y=20,z=0,distance=..1,limit=1]"
+            flags[kind].append(p.number(f"data get entity {target} CanPickUpLoot"))
+        p.idle(0.4)
+    clear(p)
+    assert breeder(p)["births"] == 1
+    flags["family"] = p.number("execute if entity @e[type=villager,nbt={CanPickUpLoot:1b}]")
+    clear(p)
+    p.do("fill -7 19 -4 7 19 4 stone")
+    # Template lookup can finish after the next command on the game thread.
+    p.flush()
+    p.client.send("chat_command", string("place template minecraft:village/plains/villagers/unemployed 0 20 0"))
+    p.client.until("system_chat", b"commands.place.template.")
+    flags["template"] = p.number("data get entity @e[type=villager,limit=1] CanPickUpLoot")
+    return flags
+
+
+KINDS = ("zombie", "skeleton", "creeper", "spider", "witch", "zombie_villager")
+
+
+def grinder_pack():
+    counter = []
+    for kind in KINDS:
+        counter.extend([f"execute as @e[type={kind},tag=!seen] run scoreboard players add {kind} farm 1",
+                        f"tag @e[type={kind},tag=!seen] add seen"])
+    items = []
+    for x in range(8):
+        for z in (8, 9):
+            items.extend([f"execute store result score stack farm if items block {x} 110 {z} container.* *",
+                          "scoreboard players operation drops farm += stack farm"])
+    return {"farm": {"#minecraft:tick": ["farm:count"], "farm:count": "\n".join(counter),
+                    "farm:items": "\n".join(items)}}
+
+
+def grinder(p, mode):
+    p.do("gamerule spawn_mobs false")
+    p.do("tp @s 3 111 -2")
+    p.do("kill @e[type=!player]")
+    advance(p, 25)
+    for line in ("fill -1 109 -1 8 141 10 air", "fill -1 109 7 8 135 10 tinted_glass hollow",
+                 "fill 0 110 8 7 110 9 hopper", "fill -1 135 -1 8 140 10 tinted_glass hollow",
+                 "fill 0 135 0 7 135 7 stone", "fill 0 134 8 7 135 9 air",
+                 "fill 0 135 8 7 135 8 crimson_wall_sign[facing=south]",
+                 "fill 0 135 9 7 135 9 crimson_wall_sign[facing=north]",
+                 "setblock 3 110 -2 glass", "kill @e[type=item]"):
+        p.do(line)
+    for key in (*KINDS, "drops"):
+        p.do(f"scoreboard players set {key} farm 0")
+    if mode == "creeper":
+        p.do("fill 0 137 0 7 137 9 oak_trapdoor[half=top]")
+        for x in (1, 6):
+            p.do(f"summon cat {x}.5 136 0.5 " + "{NoAI:1b,PersistenceRequired:1b}")
+    if mode == "spawner":
+        p.do("tp @s 3 141 4")
+        p.do('setblock 3 138 4 spawner{SpawnData:{entity:{id:"minecraft:zombie"}}}')
+        p.do("fill 0 136 0 7 136 0 water")
+        advance(p, 4800)
+    else:
+        p.do("gamerule spawn_mobs true")
+        for _ in range(10):
+            advance(p, 300)
+            p.do("fill 0 136 0 7 136 0 water")
+            advance(p, 180)
+            p.do("fill 0 136 0 7 136 0 air")
+        p.do("gamerule spawn_mobs false")
+    p.do("function farm:items")
+    spawned = [p.number(f"scoreboard players get {kind} farm") for kind in KINDS]
+    alive = p.number("execute if entity @e[tag=seen]")
+    return dict(spawned=sum(spawned), creepers=spawned[2], killed=sum(spawned) - alive, items=p.number("scoreboard players get drops farm"),
+                hopper=p.number("execute if block 3 110 8 hopper"), water=p.number("execute if block 0 136 0 water"))
+
+
+def slime(p):
+    for line in ("time set noon", "tp @s 40 74 8", "gamerule spawn_mobs false", "kill @e[type=!player]"):
+        p.do(line)
+    advance(p, 40)
+    for line in ("fill 31 30 -1 48 45 16 air", "fill 31 31 -1 48 41 16 glass hollow",
+                 "fill 31 41 -1 48 41 16 air", "fill 32 36 0 47 36 15 stone",
+                 "fill 38 36 6 41 36 9 air", "fill 38 32 6 41 32 9 hopper",
+                 "fill 38 33 6 41 33 9 soul_campfire", "fill 39 36 7 40 36 8 glass",
+                 "summon iron_golem 40 37 8 {NoAI:1b,PersistenceRequired:1b}",
+                 "scoreboard players set slime farm 0", "scoreboard players set drops farm 0",
+                 "kill @e[type=item]", "gamerule spawn_mobs true"):
+        p.do(line)
+    advance(p, 4800)
+    p.do("gamerule spawn_mobs false")
+    p.do("function farm:items")
+    return dict(spawned=p.number("scoreboard players get slime farm"),
+                alive=p.number("execute if entity @e[type=slime,tag=seen]"),
+                items=p.number("scoreboard players get drops farm"),
+                hopper=p.number("execute if block 38 32 6 hopper"),
+                golem=p.number("execute if entity @e[type=iron_golem]"))
+
+
+def slime_pack():
+    items = []
+    for x in range(38, 42):
+        for z in range(6, 10):
+            items.extend([f"execute store result score stack farm if items block {x} 32 {z} container.* slime_ball",
+                          "scoreboard players operation drops farm += stack farm"])
+    return {"farm": {"#minecraft:tick": ["farm:count"], "farm:count":
+                     "execute as @e[type=slime,tag=!seen,x=31,y=30,z=-1,dx=17,dy=15,dz=17] run scoreboard players add slime farm 1\n"
+                     "tag @e[type=slime,tag=!seen,x=31,y=30,z=-1,dx=17,dy=15,dz=17] add seen",
+                     "farm:items": "\n".join(items)}}
+
+
+def end_platform(p):
+    p.do("execute in minecraft:the_end run tp @s 512 70 1")
+    p.idle(2)
+    p.do("kill @e[type=enderman]")
+    p.do("kill @e[type=endermite]")
+    advance(p, 60)
+    p.do("fill 503 69 -9 521 120 9 air")
+    for line in ("fill 503 115 -9 521 115 9 stone", "fill 511 115 -1 513 115 1 air",
+                 "fill 510 69 -2 514 114 2 glass hollow","fill 511 70 -1 513 114 1 air",
+                 "fill 511 69 -1 513 69 1 hopper", "setblock 512 119 0 glass",
+                 "summon endermite 512.5 120 0.5 {NoAI:1b,PersistenceRequired:1b}",
+                 "fill 511 116 -1 513 116 -1 oak_trapdoor[open=true,facing=south]",
+                 "fill 511 116 1 513 116 1 oak_trapdoor[open=true,facing=north]",
+                 "setblock 511 116 0 oak_trapdoor[open=true,facing=east]",
+                 "setblock 513 116 0 oak_trapdoor[open=true,facing=west]",
+                 "tp @s 512 70 3", "setblock 512 69 3 glass"):
+        p.do(line)
+    p.do("scoreboard players set end farm 0")
+    p.do("gamerule spawn_mobs true")
+    advance(p, 2400)
+    p.do("gamerule spawn_mobs false")
+    return dict(spawned=p.number("scoreboard players get end farm"),
+                alive=p.number("execute if entity @e[type=enderman]"),
+                pearls=sum(p.number(f"execute if items block {x} 69 {z} container.* ender_pearl")
+                           for x in range(511, 514) for z in range(-1, 2)),
+                bait=p.number("execute if entity @e[type=endermite]"),
+                hopper=p.number("execute if block 512 69 0 hopper"))
+
+
+END_PACK = {"farm": {"#minecraft:tick": ["farm:count"], "farm:count":
+    "execute in minecraft:the_end as @e[type=enderman,tag=!seen] run scoreboard players add end farm 1\n"
+    "execute in minecraft:the_end run tag @e[type=enderman,tag=!seen] add seen"}}
+
+
+def inventory(item, count, slot=0):
+    return f'{{Slot:{slot}b, id:"minecraft:{item}",count:{count}}}'
+
+
+def machines():
+    # A locked filter with 41 matching items and four filler items.
+    layout = [
+        "fill -5 18 -10 16 29 6 air",
+        "fill 0 22 1 0 22 3 stone", "setblock 0 21 2 stone", "setblock 0 21 4 stone",
+        "setblock 0 20 3 stone", "setblock 0 21 3 repeater[facing=south]",
+        "setblock 0 21 1 redstone_wall_torch[facing=north]",
+        "setblock 0 23 1 comparator[facing=north]",
+        "fill 0 23 2 0 23 3 redstone_wire", "setblock 0 22 4 redstone_wire",
+        "setblock 0 21 0 barrel", "setblock 0 22 0 hopper",
+        "setblock 0 23 0 hopper[facing=north]{Items:[" + inventory("iron_ingot", 41) + ", " +
+            ", ".join(inventory("stick", 1, i) for i in range(1, 5)) + "]}",
+        "setblock 1 24 0 hopper", "setblock 1 23 0 barrel", "setblock 0 24 0 hopper[facing=east]",
+        "setblock 3 20 0 barrel", "setblock 3 21 0 hopper", "setblock 3 22 0 rail",
+        "setblock 5 20 0 hopper", "setblock 5 21 0 furnace", "setblock 5 22 0 hopper",
+        "setblock 6 21 0 hopper[facing=west]",
+        "fill 8 20 0 8 22 0 dropper[facing=up]", "setblock 8 23 0 barrel",
+        "setblock -3 20 0 blue_shulker_box", "setblock -3 21 0 hopper",
+        "setblock 12 20 0 hopper", "setblock 12 21 0 brewing_stand",
+        "setblock 13 20 0 redstone_block",
+        "fill -2 20 -6 9 22 -4 glass hollow", "fill -1 20 -5 6 20 -5 blue_ice",
+        "setblock 7 20 -5 hopper", "setblock 8 21 -5 glass", "setblock -1 21 -5 water",
+        "fill 11 19 -6 13 27 -4 glass hollow", "setblock 12 19 -5 soul_sand",
+        "fill 12 20 -5 12 26 -5 water",
+        "setblock 1 20 5 crafter[orientation=east_up]",
+        "setblock 2 20 5 crafter[orientation=east_up]", "setblock 3 20 5 barrel",
+        "kill @e[type=item]",
+    ]
+    start = [
+        "summon item 0.5 21.2 -4.5 {Item:{id:'minecraft:coal',count:7},Motion:[0d, 0d, 0d]}",
+        "summon item 12.5 20.2 -4.5 {Item:{id:'minecraft:clay_ball',count:1},Motion:[0d, 0d, 0d]}",
+        "data merge block 1 20 5 {Items:[" + inventory("iron_nugget", 1, 8) + ", " +
+            ", ".join(inventory("iron_nugget", 1, i) for i in range(8)) + "]}",
+        "data merge block 2 20 5 {Items:[" + ", ".join(inventory("iron_ingot", 1, i) for i in range(8)) + "]}",
+        "setblock 0 20 5 redstone_block",
+        "setblock 0 25 0 barrel{Items:[" + inventory("iron_ingot", 6) + ", " + inventory("stone", 5, 1) + "]}",
+        "summon hopper_minecart 3.5 22 0.5 {Items:[" + inventory("gold_ingot", 12) + "]}",
+        "setblock 5 23 0 barrel{Items:[" + inventory("raw_iron", 4) + "]}",
+        "setblock 7 21 0 hopper[facing=west]{Items:[" + inventory("coal", 1) + "]}",
+        "data merge block 8 20 0 {Items:[" + inventory("dirt", 8) + "]}",
+        "setblock -3 22 0 barrel{Items:[" + inventory("stone", 16) + "]}",
+        'data merge block 12 21 0 {Items:[{Slot:0b, id:"minecraft:potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:water"}}},' +
+            inventory("nether_wart", 1, 3) + ", " + inventory("blaze_powder", 1, 4) + "]}",
+    ]
+    return layout, start
+
+
+OUTPUTS = {"filter": "0 21 0", "overflow": "1 23 0", "cart": "3 20 0", "furnace": "5 20 0",
+           "lift": "8 23 0", "box": "-3 20 0", "brew": "12 20 0", "ice": "7 20 -5", "chain": "3 20 5"}
+
+
+def machine_pack():
+    layout, start = machines()
+    tick = ["scoreboard players add t farm 1"]
+    for key, pos in OUTPUTS.items():
+        tick.extend([f"execute store result score now farm if items block {pos} container.* *",
+                     f"execute unless score now farm = {key} farm store result storage farm:s n int 1 run scoreboard players get t farm",
+                     f"execute unless score now farm = {key} farm run data modify storage farm:s {key} append from storage farm:s n",
+                     f"scoreboard players operation {key} farm = now farm"])
+        start.extend([f"scoreboard players set {key} farm 0", f"data modify storage farm:s {key} set value []"])
+    start.extend(["scoreboard players set t farm 0", "scoreboard players set run farm 1"])
+    return {"farm": {"#minecraft:tick": ["farm:tick"],
+                    "#minecraft:load": ["farm:load"],
+                    "farm:load": "execute if score run farm matches 1 run tick freeze",
+                    "farm:tick": "execute if score run farm matches 1 if loaded 0 21 0 if loaded -3 20 0 if loaded 7 20 -5 run function farm:measure",
+                    "farm:measure": "\n".join(tick), "farm:setup": "\n".join(layout), "farm:start": "\n".join(start)}}
+
+
+def transport(p, interrupt=None):
+    p.do("function farm:setup")
+    advance(p, 40)
+    p.do("function farm:start")
+    for turn in range(12):
+        if turn == 2 and interrupt:
+            p = interrupt(p)
+        if turn == 1:
+            p.do("setblock 2 21 5 redstone_block")
+        p.do("fill 9 20 0 9 22 0 redstone_block")
+        advance(p, 6)
+        p.do("fill 9 20 0 9 22 0 air")
+        advance(p, 6)
+    advance(p, 276)
+    p.do("setblock 13 20 0 air")
+    advance(p, 580)
+    p.do("scoreboard players set run farm 0")
+    results = {}
+    for key, pos in OUTPUTS.items():
+        reply = p.run(f"data get storage farm:s {key}")
+        times = flatten(text(reply[0])["with"][-1])
+        results[key] = [p.number(f"execute if items block {pos} container.* *"), times]
+    results["bubble"] = p.number("data get entity @e[type=item,nbt={Item:{id:'minecraft:clay_ball'}},limit=1] Pos[1] 100")
+    results["potion"] = p.number('execute if items block 12 20 0 container.* potion[potion_contents~{potion:"minecraft:awkward"}]')
+    return results
+
+
+def machine_run(binary, mode):
+    with tempfile.TemporaryDirectory() as folder:
+        def open_server(pack):
+            p = Probe(Path(folder) / "server", io.StringIO(), binary, pack, difficulty="normal")
+            p.join()
+            p.do("tick freeze")
+            p.do("gamemode creative")
+            p.do("tp @s 0 30 0")
+            p.do("gamerule spawn_mobs false")
+            p.do("gamerule random_tick_speed 0")
+            p.do("scoreboard objectives add farm dummy")
+            return p
+
+        def interrupt(old):
+            nonlocal server
+            if mode == "restart":
+                old.stop()
+                server = open_server(None)
+            elif mode == "away":
+                old.do("scoreboard players set run farm 0")
+                old.do("tp @s 512 20 512")
+                advance(old, 600)
+                old.do("tp @s 0 30 0")
+                old.idle(2)
+                old.do("scoreboard players set run farm 1")
+            return server
+
+        server = open_server(machine_pack())
+        try:
+            return transport(server, interrupt)
+        finally:
+            server.stop()
+
+
+def record(p, runs, mode):
     p.join()
     for line in ("tick freeze", "gamemode creative", "tp @s 0 30 0", "time set midnight",
                  "gamerule spawn_mobs false", "gamerule random_tick_speed 0",
                  "scoreboard objectives add farm dummy"):
         p.do(line)
-    sensor(p)
-    print("Golem Z at tick 100 (cm), ordinary and sprint", flow(p, step), flow(p, advance), flush=True)
+    if mode == "pickup":
+        return pickup(p)
+    if mode == "farms":
+        sensor(p)
+        print("Golem Z at tick 100 (cm), ordinary and sprint", flow(p, step), flow(p, advance), flush=True)
     results = []
     for _ in range(runs):
         row = {}
-        for build in (iron, breeder, hall):
-            clear(p)
-            row[build.__name__] = build(p)
-            print(build.__name__, row[build.__name__], flush=True)
+        if mode in ("slime", "end"):
+            row[mode] = slime(p) if mode == "slime" else end_platform(p)
+            print(mode, row[mode], flush=True)
+        elif mode == "grinders":
+            for design in ("dark", "spawner", "creeper"):
+                row[design] = grinder(p, design)
+                print(design, row[design], flush=True)
+        else:
+            for build in ((hall,) if mode == "wheat" else (iron, breeder, hall)):
+                clear(p)
+                row[build.__name__] = build(p)
+                print(build.__name__, row[build.__name__], flush=True)
         results.append(row)
     return results
+
+
+def run(binary, mode, runs):
+    if mode == "machines":
+        rows = {}
+        for case in ("normal", "restart", "away"):
+            rows[case] = machine_run(binary, case)
+            print(case, rows[case], flush=True)
+        return rows
+    pack = PACK
+    if mode == "grinders":
+        pack = grinder_pack()
+    elif mode == "slime":
+        pack = slime_pack()
+    elif mode == "end":
+        pack = END_PACK
+    with tempfile.TemporaryDirectory() as folder:
+        p = Probe(Path(folder) / "server", io.StringIO(), binary, pack, difficulty="normal")
+        try:
+            return record(p, runs, mode)
+        except Exception:
+            print((p.work / "console.log").read_text()[-1200:])
+            raise
+        finally:
+            p.stop()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path, help="recording folder, or server binary when replaying")
     parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--mode", default="farms", choices=("farms", "wheat", "grinders", "machines", "pickup", "slime", "end"))
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("at least one run is required")
     reference = os.getenv("GLOWBERRY_PLAYER_FARMS")
-    binary = args.path.resolve() if reference else None
-    vanilla = json.loads(Path(reference).read_text()) if reference else None
-    with tempfile.TemporaryDirectory() as folder:
-        p = Probe(Path(folder) / "server", io.StringIO(), binary, PACK, difficulty="normal")
-        try:
-            rows = record(p, len(vanilla) if vanilla is not None else args.runs)
-        except Exception:
-            print((p.work / "console.log").read_text()[-1200:])
-            raise
-        finally:
-            p.stop()
-    if vanilla is None:
-        with (args.path / "farms.json").open("x") as out:
+    if not reference:
+        rows = run(None, args.mode, args.runs)
+        with (args.path / f"{args.mode}.json").open("x") as out:
             json.dump(rows, out, indent=2)
+        return
+    vanilla = json.loads(Path(reference).read_text())
+    rows = run(args.path.resolve(), Path(reference).stem, len(vanilla))
+    if isinstance(vanilla, dict):
+        for key, expected in vanilla.items():
+            assert rows[key] == expected, (key, expected, rows[key])
         return
     print("Mean per run", "vanilla", "Glowberry")
     for build, values in vanilla[0].items():
