@@ -335,7 +335,7 @@ impl Embedded {
             let start = crate::host::Instant::now();
             self.game.handle_queued(&self.events);
             self.game.tick();
-            self.game.record_tick(start.elapsed());
+            self.game.record_tick(start.elapsed(), Duration::ZERO);
             !self.host.stopped()
         })
     }

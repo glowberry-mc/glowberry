@@ -42,6 +42,10 @@ impl Clientbound for SetCamera {
 pub enum Serverbound {
     AcceptTeleportation(i32),
     ClientTickEnd,
+    /// The latest subscription list replaces the previous one.
+    DebugSubscriptions {
+        tick_chart: bool,
+    },
     MovePlayer(MovePlayer),
     MoveVehicle(VehiclePosition, bool),
     Chat(Box<ChatInput>),
@@ -227,6 +231,17 @@ impl Serverbound {
                 Self::MoveVehicle(VehiclePosition { position, rotation }, r.bool()?)
             }
             serverbound::CLIENT_TICK_END => Self::ClientTickEnd,
+            serverbound::DEBUG_SUBSCRIPTION_REQUEST => {
+                let count = r.varint()?;
+                if !(0..=256).contains(&count) {
+                    return Err(DecodeError::Invalid("invalid debug subscription count"));
+                }
+                let mut tick_chart = false;
+                for _ in 0..count {
+                    tick_chart |= r.varint()? == 0;
+                }
+                Self::DebugSubscriptions { tick_chart }
+            }
             serverbound::MOVE_PLAYER_POS => {
                 let position = Some(position()?);
                 Self::MovePlayer(MovePlayer {
@@ -852,6 +867,21 @@ impl Clientbound for TickingState {
     fn write(&self, out: &mut BytesMut) {
         out.put_f32(self.rate);
         out.put_bool(self.frozen);
+    }
+}
+
+/// Total, tick work, tasks between ticks and idle time, in nanoseconds.
+pub struct TickSample(pub [u64; 4]);
+
+impl Clientbound for TickSample {
+    const ID: i32 = clientbound::DEBUG_SAMPLE;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(4);
+        for nanos in self.0 {
+            out.put_u64(nanos);
+        }
+        out.put_varint(0);
     }
 }
 

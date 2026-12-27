@@ -5,9 +5,63 @@
 
 use std::time::Duration;
 
-use glowberry_protocol::Text;
+use glowberry_protocol::{Text, encode, packets::play::TickSample};
 
+use super::{ConnId, Game};
 use crate::{host::Instant, world::World};
+
+pub(super) struct Chart {
+    viewers: Vec<ConnId>,
+    last: Instant,
+}
+
+impl Game {
+    pub(super) fn subscribe_chart(&mut self, index: usize, enabled: bool) {
+        let player = &self.players[index];
+        if enabled && self.shared.admin.read().unwrap().is_operator(player.uuid) {
+            let chart = self.tick_chart.get_or_insert_with(|| {
+                Box::new(Chart {
+                    viewers: Vec::new(),
+                    last: Instant::now(),
+                })
+            });
+            if !chart.viewers.contains(&player.conn) {
+                chart.viewers.push(player.conn);
+            }
+        } else if let Some(chart) = &mut self.tick_chart {
+            chart.viewers.retain(|&conn| conn != player.conn);
+            if chart.viewers.is_empty() {
+                self.tick_chart = None;
+            }
+        }
+    }
+
+    pub(super) fn send_chart(&mut self, tick: Duration, tasks: Duration) {
+        let Some(mut chart) = self.tick_chart.take() else {
+            return;
+        };
+        let now = Instant::now();
+        let total = (now - chart.last).max(tick + tasks);
+        chart.last = now;
+        let sample = encode(&TickSample(
+            [total, tick, tasks, total - tick - tasks].map(|d| d.as_nanos() as u64),
+        ));
+        let admin = self.shared.admin.read().unwrap();
+        chart.viewers.retain(|&conn| {
+            let Some(player) = self.all_players().find(|p| p.conn == conn) else {
+                return false;
+            };
+            if !admin.is_operator(player.uuid) {
+                return false;
+            }
+            player.send_bytes(sample.clone());
+            true
+        });
+        if !chart.viewers.is_empty() {
+            self.tick_chart = Some(chart);
+        }
+    }
+}
 
 pub(super) struct TabStats {
     since: Instant,

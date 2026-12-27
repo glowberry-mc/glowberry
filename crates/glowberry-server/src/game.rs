@@ -338,7 +338,7 @@ fn run_loop(game: &mut Game, inbox: Inbox, console: Receiver<String>) {
             let began_tick = Instant::now();
             game.consider_pause();
             game.tick();
-            game.record_tick(now.elapsed() + std::mem::take(&mut handling));
+            game.record_tick(now.elapsed(), std::mem::take(&mut handling));
             let interval = game.pace.interval();
             next_tick += interval;
             // After a stall, carry on from now rather than racing to catch up.
@@ -437,6 +437,7 @@ pub(crate) struct Game {
     tab_stats: Option<stats::TabStats>,
     /// The last minute of tick times, for the status line.
     tick_times: stats::TickTimes,
+    tick_chart: Option<Box<stats::Chart>>,
     diagnostics: commands::diagnostics::Profiles,
     pace: pace::Pace,
     #[cfg(not(target_arch = "wasm32"))]
@@ -994,6 +995,7 @@ impl Game {
             ticks: 0,
             tab_stats: None,
             tick_times: stats::TickTimes::new(),
+            tick_chart: None,
             diagnostics: Default::default(),
             status_at: Instant::now(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2273,6 +2275,9 @@ impl Game {
             }
             // Handled before the credits filter above.
             play::Serverbound::ClientTickEnd | play::Serverbound::MovePlayer(_) => {}
+            play::Serverbound::DebugSubscriptions { tick_chart } => {
+                self.subscribe_chart(index, tick_chart);
+            }
             play::Serverbound::KeepAlive(id) => {
                 if player.keep_alive_pending == Some(id) {
                     player.keep_alive_pending = None;
@@ -3151,8 +3156,10 @@ impl Game {
         }
     }
 
-    /// Feeds the status line, and the player list footer if it's on.
-    fn record_tick(&mut self, took: Duration) {
+    /// Counts work between ticks separately for the client's chart.
+    fn record_tick(&mut self, tick: Duration, tasks: Duration) {
+        self.send_chart(tick, tasks);
+        let took = tick + tasks;
         self.tick_times.record(took);
         commands::diagnostics::record(self, took);
         if !self.shared.config.tab_stats {
