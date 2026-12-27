@@ -829,6 +829,40 @@ fn sound(bytes: &[u8]) -> Option<String> {
 }
 
 #[test]
+fn a_hoglins_growth_lock_and_conversion_immunity_are_independent() {
+    let mut replay = Replay::new();
+    for (kind, locked) in [
+        ("hoglin", true),
+        ("piglin", false),
+        ("zoglin", false),
+        ("zombie", false),
+    ] {
+        replay.step("plot lock");
+        replay.step("Alice at 8.5 80 6.5");
+        replay.step(&format!(
+            "cmd summon {kind} 8.5 80 8.5 {{Age:-100,IsBaby:1b,NoAI:1b}}"
+        ));
+        replay.step("tick 2");
+        replay.step("cmd item replace entity Alice weapon.mainhand with golden_dandelion 3");
+        replay.step("Alice tap e1 0 0.25 0");
+        replay.step("tick 1");
+        let entities = &replay.game.entities;
+        let mob = entities.mob(entities.mob_slots().next().unwrap());
+        assert_eq!(mob.flags.age_locked(), locked, "{kind}");
+        if locked {
+            let packets = crate::game::mobs::pairing(mob);
+            let mut reader = Reader::new(&packets[1]);
+            assert_eq!(reader.varint().unwrap(), clientbound::SET_ENTITY_DATA);
+            assert_eq!(reader.varint().unwrap(), mob.id);
+            let fields = metadata(reader.bytes(reader.remaining()).unwrap());
+            for (key, expected) in [(16, 1), (17, 1), (18, 0)] {
+                assert!(fields.contains(&(key, &[8, expected][..])), "{fields:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn locked_mounts_ignore_growth_food_but_can_gain_temper() {
     let mut replay = Replay::new();
     for (kind, food, left) in [
