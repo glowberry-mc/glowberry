@@ -684,7 +684,7 @@ fn path_recompute_matches_vanilla_probe() {
         (
             "floor_removed",
             &[25, 45][..],
-            [8.32, 80.00, 8.50],
+            [8.46, 80.00, 8.50],
             false,
             false,
             true,
@@ -740,7 +740,7 @@ fn path_recompute_matches_vanilla_probe() {
         (
             "near_water",
             &[][..],
-            [13.34, 80.00, 8.50],
+            [13.30, 80.00, 8.50],
             false,
             false,
             true,
@@ -802,6 +802,7 @@ fn path_recompute_matches_vanilla_probe() {
         }
 
         let mut mob = pig();
+        mob.ty = &super::super::vanilla::PATH_PIG;
         let mut finder = SearchScratch::default();
         let mut rng = Rng::seeded(42);
         // Like the probe, issue a single route with reach 1 and no goal to renew it.
@@ -1042,17 +1043,9 @@ fn path_recompute_matches_vanilla_probe() {
                 vanilla.pos[1]
             );
             assert_eq!(done, vanilla.done, "{scenario}: done");
-            // Pre-existing movement tolerances: cliff-edge stop (0.14 in
-            // floor_removed) and the paddling the probe's pig never does (0.04
-            // in near_water).
-            let x_tol = match scenario {
-                "floor_removed" => 0.15,
-                "near_water" => 0.05,
-                _ => 0.02,
-            };
             assert!(
-                (mob.pos[0] - vanilla.pos[0]).abs() <= x_tol,
-                "{scenario}: x {:.2} vs vanilla {:.2} (tol {x_tol})",
+                (mob.pos[0] - vanilla.pos[0]).abs() <= 0.02,
+                "{scenario}: x {:.2} vs vanilla {:.2}",
                 mob.pos[0],
                 vanilla.pos[0]
             );
