@@ -320,6 +320,8 @@ impl Game {
     }
 
     /// Whether one could go after `foe` from where it stands.
+    /// Glowberry keeps the piglin's own range. In vanilla a ticking brute
+    /// can interrupt a hoglin hunt beyond 12 blocks, even from far away.
     fn may_fight(&self, mob: &Mob, foe: Living) -> bool {
         self.may_mind(mob, foe, mob.follow_range())
     }
