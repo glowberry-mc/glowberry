@@ -180,6 +180,7 @@ GLOWBERRY_ENTITY_COMMAND_TRACE="$ref" \
 | Mode | What it records |
 | --- | --- |
 | `attributes`, `attribute_ranges`, `attribute_bases*` | Every subcommand, the range of each attribute and the bases of every mob |
+| `literal` (data probe) | Failed writes on new and existing storage, explicit summon data and changed entity metadata |
 | `absorption` | Attribute packets when players, armour stands and mobs gain, strengthen or lose absorption |
 | `attribute_sent`, `attribute_clients`, `attribute_lives` | What clients are told, and what lasts through a relog, a death and the End |
 | `damage`, `damage_kinds*`, `damage_types*`, `damage_rules` | Every damage type on everything that can or can't be hurt, by difficulty and game rule |

@@ -349,7 +349,7 @@ impl Game {
             }
         }
         if let Some(summoned) = mob.ty.hooks.summoned {
-            summoned(mob, nbt, &mut self.rng);
+            summoned(mob, nbt, &mut self.rng, literal);
         }
         if mob.type_id.name() == crate::entity::mob::nether::BRUTE {
             nether::set_brute_home(mob, self.world.dimension().id());

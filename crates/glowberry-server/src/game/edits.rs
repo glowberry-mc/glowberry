@@ -19,7 +19,7 @@ use super::{
 use crate::{
     effects::EffectId,
     entity::{
-        ARROWS, BOBBERS, CRYSTALS, CUSHIONS, Entities, FIREBALLS, FRAMES, ITEMS, LARGE_FIREBALLS,
+        ARROWS, BOBBERS, CARTS, TNT, ROCKETS, CRYSTALS, CUSHIONS, Entities, FIREBALLS, FRAMES, ITEMS, LARGE_FIREBALLS,
         PAINTINGS, PEARLS, PROPS, STANDS, Slot, edit::Edited, fireball::Blast, riding::Vehicle,
     },
 };
@@ -36,6 +36,7 @@ struct Common {
     silent: bool,
     floats: bool,
     frozen: i32,
+    display: Option<glowberry_data::BlockState>,
 }
 
 impl Common {
@@ -68,6 +69,11 @@ impl Common {
             };
         let unseen = slot.pool() == FRAMES && entities.frame(slot).invisible;
         Self {
+            display: match slot.pool() {
+                CARTS => extra.and_then(|data| data.get("DisplayState")),
+                TNT => extra.and_then(|data| data.get("block_state")),
+                _ => None,
+            }.and_then(crate::entity::saved::read_state),
             flags: u8::from(burning)
                 | u8::from(unseen) << 5
                 | if on("Glowing") { GLOWING } else { 0 },
@@ -81,7 +87,7 @@ impl Common {
     }
 
     /// Tells a viewer who thinks it looks like `before`.
-    fn update(&self, id: i32, before: &Self) -> Option<Bytes> {
+    fn update(&self, id: i32, slot: Slot, before: &Self, rocket: Option<&ItemStack>) -> Option<Bytes> {
         let name = self.name.clone().map(Text::from_nbt);
         let mut values = SmallVec::<[(u8, EntityData); 7]>::new();
         let mut put = |slot, value, same: bool| {
@@ -115,6 +121,17 @@ impl Common {
             frozen,
             self.frozen == before.frozen,
         );
+        if let Some(stack) = rocket {
+            values.push((play::THROWN_ITEM, EntityData::ItemStack(stack)));
+        }
+        if self.display != before.display {
+            let state = self.display.map(|s| u32::from(s.0));
+            values.push(match slot.pool() {
+                CARTS => (11, EntityData::OptionalBlockState(state)),
+                TNT => (9, EntityData::BlockState(state.unwrap_or(u32::from(glowberry_data::block::TNT.0)))),
+                _ => unreachable!(),
+            });
+        }
         (!values.is_empty()).then(|| {
             encode(&play::SetEntityData {
                 entity_id: id,
@@ -137,7 +154,7 @@ pub(super) fn introduce(entities: &Entities, slot: Slot, kinds: [i32; 2]) -> Sma
             air: if look.air == 0 { 0 } else { 300 },
             ..Common::default()
         };
-        packets.extend(look.update(entities.identity(slot).0, &plain));
+        packets.extend(look.update(entities.identity(slot).0, slot, &plain, None));
     }
     packets
 }
@@ -292,7 +309,13 @@ impl Game {
                 self.broadcast_entity(id, body.clone());
             }
         }
-        if let Some(body) = after.common.update(id, &before.common) {
+        // Reloading a rocket repeats the stack even when only its lifetime
+        // changed. A different stack already went out with its own metadata.
+        let rocket = (slot.pool() == ROCKETS && before.own == after.own).then(|| {
+            let ball = self.entities.fireball(slot);
+            ball.stack(ball.thrown().expect("rocket"))
+        });
+        if let Some(body) = after.common.update(id, slot, &before.common, rocket.as_ref()) {
             self.broadcast_entity(id, body);
         }
         let bare: SmallVec<[(u8, ItemStack); 8]> = before

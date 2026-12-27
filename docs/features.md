@@ -226,4 +226,4 @@ Current redstone limits:
 - **`/rotate`.** Turns anything by angles, towards a place or towards another entity.
 - **`/enchant` and `/swing`.** Vanilla's checks and messages, and any swing animation.
 - **`/compute`.** Works out a number provider and returns it, with the player, entity, block, damage or fishing context it is given.
-- **Current limits.** `/attribute` can't take away what armour and effects add. A mob keeps and shows a changed `scale`, `gravity`, `step_height`, `jump_strength` (mounts use theirs), `tempt_range` and `water_movement_efficiency`, but they don't change how it moves yet. Arrows, items, orbs, lit TNT, crystals and frames can't carry or be carried by command. Spectators can't ride. `/compute` can't name a provider by its id, and can't read `environment_attribute` or conditions such as `entity_properties`.
+- **Current limits.** `/attribute` can't take away what armour and effects add. Arrows, items, orbs, lit TNT, crystals and frames can't carry or be carried by command. Spectators can't ride. `/compute` can't read `environment_attribute`.

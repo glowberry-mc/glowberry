@@ -629,7 +629,7 @@ fn write_chicken(mob: &Mob, nbt: &mut Compound) {
     nbt.insert("IsChickenJockey", mob.state[4] != 0);
 }
 
-fn summoned_chicken(mob: &mut Mob, nbt: &Compound, rng: &mut Rng) {
+fn summoned_chicken(mob: &mut Mob, nbt: &Compound, rng: &mut Rng, _: bool) {
     if !nbt.contains("EggLayTime") {
         set_egg_timer(mob, 6000 + rng.below(6000) as i32);
     }
