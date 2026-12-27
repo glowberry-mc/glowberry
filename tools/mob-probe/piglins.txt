@@ -291,12 +291,23 @@ case hunt_% 400
 0 cmd summon piglin 4.5 160 6.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},%}
 0 cmd summon piglin 4.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},%}
 
+# At 16 blocks a piglin keeps its target unless a brute is present.
+# Test the range on its own and the mixed party within both follow ranges.
 case hunt_still 900
 0 fresh
 0 watch activity attack_target avoid_target! celebrate_location! dancing!
 0 cmd summon hoglin 12.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[prey]}
 0 cmd summon piglin 4.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
 0 cmd summon piglin -3.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin -6.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 14.5 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+
+case hunt_still_brute 900
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon hoglin 12.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[prey]}
+0 cmd summon piglin 4.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 0.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
 0 cmd summon piglin -6.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
 0 cmd summon piglin 14.5 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
 0 cmd summon piglin_brute 16.5 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
@@ -307,7 +318,7 @@ case hunt_killed 500
 0 cmd summon hoglin 12.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],Tags:[prey]}
 0 cmd summon piglin 9.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
 0 cmd summon piglin 4.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
-0 cmd summon piglin -3.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 2.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
 0 cmd summon piglin -6.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
 0 cmd summon piglin 14.5 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
 0 cmd summon piglin_brute 16.5 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
@@ -446,7 +457,7 @@ case retreat_% 400
 
 # What they are afraid of
 
-each zombified_piglin zoglin hoglin wither_skeleton wither zombie
+each zombified_piglin zoglin hoglin wither_skeleton zombie
 case fear_% 240
 0 fresh
 0 watch activity attack_target avoid_target! celebrate_location! dancing!
@@ -455,6 +466,16 @@ case fear_% 240
 0 cmd summon piglin_brute 8.5 160 4.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
 0 cmd summon % 12.5 160 8.5 {IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
 200 cmd tp @e[type=%] 30.5 160 8.5
+
+# A wither can still fly out of range at zero movement speed.
+case fear_wither 240
+0 fresh
+0 watch activity attack_target avoid_target! celebrate_location! dancing!
+0 cmd summon piglin 8.5 160 8.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon piglin 8.5 160 12.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_sword}},attributes:[{id:movement_speed,base:0}],IsBaby:1b}
+0 cmd summon piglin_brute 8.5 160 4.5 {IsImmuneToZombification:1b,equipment:{mainhand:{id:golden_axe}},attributes:[{id:movement_speed,base:0}]}
+0 cmd summon wither 12.5 160 8.5 {NoAI:1b,NoGravity:1b,IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}]}
+200 cmd tp @e[type=wither] 30.5 160 8.5
 
 each 13.5 14.0 14.4 14.6 16.5
 case fear_near_% 100
