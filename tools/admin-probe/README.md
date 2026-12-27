@@ -35,7 +35,7 @@ Run `tools/replays.sh record "$ref" spectator held-items` in a fresh directory o
 
 The spectator plot records menu access, camera switches between a pig and a player, death, sneaking, mode changes, a dimension change, logout and chunk generation with the rule off. An ordinary attack and the dedicated spectator action are separate packets. When the target crosses dimensions the observer arrives there on their own camera. The plot also checks marker refusal, picking a block, the crafting grid after a mode change and the refusal message on a cart with unopened loot.
 
-The held item plot checks knowledge books in both hands, debug stick selection and reverse cycling, horn listeners inside and at the range limit, spyglass use, configured spawn eggs and trial spawners. A survival book is spent even if a recipe is missing. No part of that list is granted. The egg plot checks whether the resulting pig has the supplied UUID and whether a chicken passenger appears.
+The held item plot checks knowledge books in both hands, debug stick selection and reverse cycling, horn listeners inside and at the range limit, spyglass use, configured spawn eggs and trial spawners. A survival book is spent even if a recipe is missing. No part of that list is granted. Standing players can open a chest and toggle a lever while holding a debug stick. Sneaking bypasses those actions. Only creative operators can edit the block. The egg plot checks whether the resulting pig has the supplied UUID and whether a chicken passenger appears.
 
 ## Game rules
 

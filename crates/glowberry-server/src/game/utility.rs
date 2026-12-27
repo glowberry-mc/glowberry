@@ -177,10 +177,32 @@ mod tests {
 
     #[test]
     fn horn_cooldown_survives_release_and_spyglass_stops_on_swap() {
-        let (_dir, mut game, _out) = joined_game();
+        use crate::game::tests::join_reader;
+        use glowberry_protocol::{Clientbound, Reader, packets::block::EntitySound};
+        let (_dir, mut game, mut alice) = joined_game();
+        let mut bob = join_reader(&mut game, 2, "bob");
+        let mut far = join_reader(&mut game, 3, "far");
         game.set_game_mode(0, GameMode::Survival);
+        for (player, x) in game.players.iter_mut().zip([0., 200., 256.]) {
+            player.position = [x, 140., 0.];
+        }
         game.world.trace = Some(Vec::new());
         use_held(&mut game, Hand::Off, "goat_horn");
+        for (out, expected) in [(&mut alice, 0), (&mut bob, 1), (&mut far, 0)] {
+            let sounds = std::iter::from_fn(|| out.try_recv().ok())
+                .filter(|body| {
+                    let mut r = Reader::new(body);
+                    if r.varint().unwrap() != EntitySound::ID {
+                        return false;
+                    }
+                    r.varint().unwrap();
+                    assert_eq!(r.varint().unwrap(), play::SoundSource::Records as i32);
+                    assert_eq!(r.varint().unwrap(), game.players[0].entity_id);
+                    true
+                })
+                .count();
+            assert_eq!(sounds, expected);
+        }
         assert!(game.world.trace.take().unwrap().iter().any(|event| matches!(event, crate::world::Traced::Heard(glowberry_data::game_event::INSTRUMENT_PLAY, pos) if *pos == game.players[0].position)));
         assert_eq!(
             game.players[0].cooldowns.remaining("minecraft:goat_horn"),
@@ -210,7 +232,30 @@ mod tests {
         game.players[0]
             .inventory
             .set_slot(36, probe_item("debug_stick"));
-        let click = |game: &mut Game, select| assert!(game.debug_stick(0, pos, Hand::Main, select));
+        game.players[0].position = [4.5, 140., 6.5];
+        let click = |game: &mut Game, select| {
+            let action = if select {
+                play::Serverbound::PlayerAction(PlayerAction {
+                    action: PlayerActionKind::StartDestroyBlock,
+                    pos,
+                    direction: Direction::Up,
+                    sequence: 1,
+                })
+            } else {
+                play::Serverbound::UseItemOn(UseItemOn {
+                    hand: Hand::Main,
+                    sequence: 2,
+                    hit: glowberry_protocol::packets::block::BlockHit {
+                        pos,
+                        face: Direction::Up,
+                        cursor: [0.5; 3],
+                        inside: false,
+                        world_border: false,
+                    },
+                })
+            };
+            game.handle_packet(0, action);
+        };
         game.set_game_mode(0, GameMode::Creative);
         click(&mut game, false);
         assert_eq!(game.world.block(pos), stairs);
@@ -224,6 +269,12 @@ mod tests {
         click(&mut game, false);
         assert_eq!(game.world.block(pos), stairs);
         game.set_game_mode(0, GameMode::Creative);
+        game.world
+            .set_block(pos, glowberry_data::block::CRAFTING_TABLE);
+        click(&mut game, false);
+        assert!(game.players[0].open_container.is_some());
+        game.close_open_container(0, false);
+        game.world.set_block(pos, stairs);
         click(&mut game, true);
         click(&mut game, true);
         game.world.set_block(pos, glowberry_data::block::OAK_LOG);

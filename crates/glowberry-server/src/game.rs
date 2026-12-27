@@ -2752,10 +2752,6 @@ impl Game {
             (index, false)
         };
 
-        if can_use && !handled && self.debug_stick(index, pos, packet.hand, false) {
-            self.show_clicked(index, pos, hit.face);
-            return;
-        }
         if can_use && !handled && self.use_navigation(index, pos, packet.hand) {
             return;
         }
@@ -2881,7 +2877,8 @@ impl Game {
             self.open_sign(index, pos, true);
         }
         if pass {
-            if self.place_wall_entity(index, pos, hit.face, packet.hand)
+            if self.debug_stick(index, pos, packet.hand, false)
+                || self.place_wall_entity(index, pos, hit.face, packet.hand)
                 || self.place_cushion(index, hit, packet.hand)
                 || self.place_crystal(index, pos, packet.hand)
                 || self.place_stand(index, hit, packet.hand)
