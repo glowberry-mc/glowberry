@@ -2461,6 +2461,11 @@ distance in three dimensions. All four reach sculk, but only a parrot sends
 a sound packet. In `players.txt` a stride due on first finding ground while
 already in water sends a swim. Later grounded strides send steps.
 
+In `eggs.txt`, a player uses pig and cow eggs on stone. The player and the
+nearby listener hear the animal immediately. The observer 16.1 blocks away
+hears nothing. The redstone probe checks the same sounds before the
+dispenser smoke and click.
+
 In `weapons.txt`, `gear` counts armed mobs before their first turn. It tries
 128 plain summons per type, then an empty compound, `NoAI`, empty equipment
 and a stick. A skeleton egg with `NoAI` still gives a bow. Replay this
