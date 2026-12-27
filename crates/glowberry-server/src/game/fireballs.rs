@@ -467,8 +467,10 @@ impl Game {
             };
             let inside = (0..3)
                 .all(|axis| before[axis] > inflated.min[axis] && before[axis] < inflated.max[axis]);
-            // One that has just bounced off starts inside its deflector's margin.
+            // A large fireball has to enter the box, even if it starts
+            // inside the margin of somebody who just mounted it.
             if let Some(time) = (!is_thrown
+                && !large
                 && inside
                 && !matches!(victim, Struck::Living(it, _) if self.deflects(it)))
             .then_some(0.0)

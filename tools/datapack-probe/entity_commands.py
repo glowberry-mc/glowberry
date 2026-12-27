@@ -765,6 +765,19 @@ def ride(p):
 
 
 @watched()
+def fireball_entry(p):
+    """Let the margin grow, then start inside, just short or well clear."""
+    for moving in (False, True):
+        for height in (-48.35, -48., -47.95, -47.5):
+            p.layout(f"{moving} {height}")
+            v = p.add("v", "fireball", "4.5 -48 9.5", "NoGravity:1b")
+            p.step(5)
+            p.add("a", "pig", f"4.5 {height} 9.5", STILL + ',Health:200f,attributes:[{id:"minecraft:max_health",base:200d}]')
+            command = f"data merge entity {v} {{Motion:[0d,1.8d,0d]}}" if moving else "execute if entity @e[tag=v]"
+            p.tp(command, "a", "v", keys=("Pos", "Health"), ticks=1)
+
+
+@watched()
 def ride_hits(p):
     """Watch the rider and observer through a collision or a removal."""
     for kind, rider in (("fireball", "item_display"), ("fireball", "pig"), ("wither_skull", "pig"),
@@ -1328,7 +1341,7 @@ def lowered(*kinds):
     return record
 
 
-MODES = {"ride_hits": ride_hits, "gear_edit": gear_edit, "spawn_traits": spawn_traits, "environment": environment, "absorption": absorption, **{f"attribute_bases{n}": attribute_bases(n) for n in range(3)}, "attributes": attributes, "attribute_ranges": attribute_ranges, "attribute_sent": attribute_sent, "attribute_clients": attribute_clients, "attribute_lives": attribute_lives,
+MODES = {"fireball_entry": fireball_entry, "ride_hits": ride_hits, "gear_edit": gear_edit, "spawn_traits": spawn_traits, "environment": environment, "absorption": absorption, **{f"attribute_bases{n}": attribute_bases(n) for n in range(3)}, "attributes": attributes, "attribute_ranges": attribute_ranges, "attribute_sent": attribute_sent, "attribute_clients": attribute_clients, "attribute_lives": attribute_lives,
          "damage": damage, **{f"damage_kinds{n}": damage_kinds(n) for n in range(3)}, **{f"damage_types{n}": damage_types(n) for n in range(3)}, "damage_players": damage_players, "deaths": deaths, "damage_rules": damage_rules, "deadly": deadly, "ride": ride, **{f"ride_kinds{n}": ride_kinds(n) for n in range(2)}, "ride_turns": ride_turns, "ride_facing": ride_facing, "rotate": rotate, "enchant": enchant, "compute_invalid": compute_invalid, "swing_turns": swing_turns, "swing": swing,
          "compute_command": compute, "same_block": same_block, "completions": completions, "saves": saves, **{f"lowered{n}": lowered(*kinds) for n, kinds in enumerate(((None, "pig"), ("zombie", "camel"), ("armor_stand",)))}, **{f"stacks{n}": partial(stacks, n) for n in range(3)}}
 
