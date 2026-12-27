@@ -322,12 +322,24 @@ fn place_on_wall(game: &mut Game) {
 #[test]
 fn placing_a_sign_opens_its_editor_even_when_the_wall_gains_a_post() {
     let (_dir, mut game, [mut packets, _]) = readers();
+    while packets.try_recv().is_ok() {}
     place_on_wall(&mut game);
     let editor = encode(&play::OpenSignEditor {
         pos: POS,
         front: true,
     });
-    assert!(std::iter::from_fn(|| packets.try_recv().ok()).any(|body| body == editor));
+    let update = |pos| {
+        encode(&BlockUpdate {
+            pos,
+            state: game.world.block(pos),
+        })
+    };
+    let sign_update = update(POS);
+    let support = update(BlockPos::new(0, 139, 0));
+    let shown: Vec<_> = std::iter::from_fn(|| packets.try_recv().ok())
+        .filter(|body| body == &editor || body == &sign_update || body == &support)
+        .collect();
+    assert_eq!(shown, [sign_update.clone(), editor, support, sign_update]);
     submit(&mut game, 0, true, "welcome");
     assert_eq!(
         sign(&game).faces[1].list("messages").unwrap()[0].as_str(),

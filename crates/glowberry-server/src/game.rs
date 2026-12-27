@@ -2937,6 +2937,12 @@ impl Game {
         let held = item.clone();
         if let Some(at) = placed {
             self.furnish_block(at, placed_stack.as_ref(), operator);
+            let state = self.world.block(at);
+            if glowberry_data::tags::block::ALL_SIGNS.contains(state.block().0) {
+                // The editor needs its sign before the normal two click corrections.
+                self.players[index].send(&BlockUpdate { pos: at, state });
+                self.open_sign(index, at, true);
+            }
         }
         self.show_clicked(index, pos, hit.face);
         if let Some((before, result)) = interaction {
@@ -2961,11 +2967,6 @@ impl Game {
             self.furnish_structure_block(index, at, placed_stack.as_ref());
         }
         self.apply_effects(effects_out);
-        if let Some(pos) = placed
-            && glowberry_data::tags::block::ALL_SIGNS.contains(self.world.block(pos).block().0)
-        {
-            self.open_sign(index, pos, true);
-        }
         if pass {
             if self.debug_stick(index, pos, packet.hand, false)
                 || self.place_wall_entity(index, pos, hit.face, packet.hand)
