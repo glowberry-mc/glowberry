@@ -269,11 +269,20 @@ impl Player {
             | self.effects.shared_flags()
     }
 
+    fn take_draw(&mut self) -> Option<Draw> {
+        let draw = self.draw.take()?;
+        // Lowering the item clears the use bit but keeps the hand until the next use.
+        self.combat.last_use_offhand = draw.hand == Hand::Off;
+        Some(draw)
+    }
+
     pub(super) fn hands_metadata(&self) -> [(u8, EntityData<'static>); 5] {
-        let hands = self
+        let offhand = self
             .draw
             .as_ref()
-            .map_or(0, |draw| 1 | (u8::from(draw.hand == Hand::Off) << 1))
+            .map_or(self.combat.last_use_offhand, |draw| draw.hand == Hand::Off);
+        let hands = u8::from(self.draw.is_some())
+            | (u8::from(offhand) << 1)
             | (u8::from(self.combat.spin.is_some()) << 2);
         [
             (
@@ -504,7 +513,7 @@ impl Game {
 
     fn stop_using(&mut self, index: usize) -> Option<Draw> {
         let player = &mut self.players[index];
-        let draw = player.draw.take()?;
+        let draw = player.take_draw()?;
         if self.world.listening() && player.game_mode != GameMode::Spectator {
             let key = "minecraft:use_effects";
             let vibrates = match enchanting::component(&draw.stack, key) {
@@ -795,7 +804,7 @@ impl Game {
             let elapsed = self.ticks.saturating_sub(draw.start);
             let left = u64::from(ticks).saturating_sub(elapsed);
             if left == 0 {
-                let draw = self.players[index].draw.take().unwrap();
+                let draw = self.players[index].take_draw().unwrap();
                 self.finish_eating(index, draw.hand, draw.slot, &draw.stack);
                 self.sync_player_use(index);
             } else if left % 4 == 3 && elapsed > 1 + u64::from(ticks) * 7 / 32 {

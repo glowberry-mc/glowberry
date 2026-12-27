@@ -43,6 +43,7 @@ pub(super) struct Combat {
     pub last_attacker: i32,
     pub attacker_type: u16,
     pub credit: u8,
+    pub last_use_offhand: bool,
     /// One plus the tick of the last visible swing. A rejected swing still resets attack charge.
     last_whack: Option<std::num::NonZeroU64>,
     pub spin: Option<(u8, ItemStack)>,
