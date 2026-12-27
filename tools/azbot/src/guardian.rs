@@ -44,6 +44,12 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     let health = bot.health()?;
     for _ in 0..800 {
         if let Some(guardian) = bot.nearest_entity_by::<(), With<Guardian>>(|_| true)? {
+            // A guardian cannot start or sustain a beam within three blocks.
+            let at = guardian.position()?;
+            if at.distance_to(bot.position()?) <= 3. {
+                let z = if at.z < 4.5 { 7.5 } else { 1.5 };
+                bot.write_command_packet(&format!("tp @s 0.5 -60 {z}"));
+            }
             charged |= guardian.component::<AttackTarget>()?.0 == bot.minecraft_id()?.0;
             if charged && bot.health()? < health {
                 break;
