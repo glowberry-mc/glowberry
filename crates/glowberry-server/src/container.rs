@@ -1522,7 +1522,16 @@ impl<S: BlockEntityStore> MenuSlots for StorageView<'_, S> {
             }
         } else {
             // Player inventory -> chest fills forwards from slot 0.
-            move_into(self, &mut moving, 0..n, false);
+            let moved = move_into(self, &mut moving, 0..n, false);
+            if !moved && self.store.mount().is_some() {
+                let split = n + 27;
+                let target = if slot < split {
+                    split..n + PLAYER_SLOTS
+                } else {
+                    n..split
+                };
+                move_into(self, &mut moving, target, false);
+            }
         }
         self.set(slot, moving);
     }
