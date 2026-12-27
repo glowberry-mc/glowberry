@@ -29,7 +29,7 @@ const fn guardian(elder: bool, sounds: &'static MobSounds) -> MobType {
         height: size as f64,
         eye_height: (size * 0.5) as f64,
         speed: if elder { 0.3_f32 as f64 } else { 0.5 },
-        navigation: &aquatic::WATER,
+        navigation: &aquatic::GUARDIAN,
         follow_range: 16.,
         panic_speed: 0.,
         tempt_speed: 0.,
