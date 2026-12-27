@@ -227,3 +227,9 @@ GLOWBERRY_TICK_TRACE="$ref" cargo test -p glowberry-server --lib commands::tick
 Every sample in `frozen` and `living` says how many ticks the player has had since the scene began, so the replay asks at the same moment without a clock. Measured times are left out of the comparison. Give `pace`, `floating` or an autosave mode a server binary after its name to drive that instead of vanilla.
 
 Run `tools/azbot/run-e2e.sh tick <server> <bot>` as an operator in survival. The bot hangs a diamond in a frozen world, steps until it lands, sprints through ten minutes and draws twice from the same seed.
+
+## Input order
+
+Run `tools/replays.sh record "$ref" input-order` and `tools/replays.sh run "$ref" input-order`. The offline operator sends an action and a state query in one write, then repeats the query after a console barrier. A slower tick gives the batch room to arrive together. Each pair in `order.json` records which queries saw the condition. The snowball and cow start with the condition true. The other actions make it true.
+
+Both command packets see the state before movement, a held slot change, a container swap, digging, emptying a composter, throwing a snowball and hitting a cow. Neither a client tick boundary nor a separate write after a list reply makes the server apply the slot change early. An unsigned command between two chat messages answers first, then both messages arrive in order. The signed command packet carries no argument signatures on this offline server. The chat probe covers signed arguments.

@@ -1,0 +1,113 @@
+"""Observe play actions either side of a command in one TCP write."""
+import io
+import json
+import os
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import time
+
+from tick_end import number, packets, run, string, var
+
+
+def frame(name, body=b""):
+    raw = var(packets["play"]["serverbound"]["minecraft:" + name]["protocol_id"]) + body
+    return var(len(raw)) + raw
+
+
+def message(name, text):
+    body = string(text)
+    if name != "chat_command":
+        body += struct.pack(">q", int(time.time() * 1000)) + bytes(14)
+    return frame(name, body)
+
+
+def plot(connect, sync):
+    c = connect()
+    sync(c, "op Alice", "tick rate 5", "gamemode creative Alice", "tp Alice 0.5 -60 0.5")
+    c.barrier()
+    trace = {}
+    pos = struct.pack(">Q", 2 << 38 | (-60 & 4095))
+    end = frame("client_tick_end")
+    slot = frame("set_carried_item", b"\0\1")
+
+    def chat(body):
+        return next(word for word in ("first", "second") if word.encode() in body)
+
+    def observe(batch):
+        c.socket.sendall(batch + message("chat_command", "list"))
+        seen = []
+        while True:
+            name, body = c._read_packet()
+            if name == "system_chat":
+                if b"commands.list.players" in body:
+                    return seen
+                if b"observed" in body:
+                    seen.append("command")
+            if name == "player_chat":
+                seen.append(chat(body))
+
+    def check(label, action, condition, *setup):
+        for kind, boundary in (("chat_command", False), ("chat_command_signed", False),
+                               ("chat_command", True)):
+            sync(c, "clear Alice", "tp Alice 0.5 -60 0.5", *setup)
+            c.send("set_carried_item", bytes(2))
+            c.send_tick_end()
+            sync(c)
+            query = f'execute if {condition} run tellraw @s "observed"'
+            if label == "attack":
+                c.send("chat_command", string("summon cow 2 -60 0.5 {NoAI:1b}"))
+                entity = number(io.BytesIO(c.until("add_entity")))
+                action = frame("attack", var(entity))
+                sync(c)
+            before = observe(action + (end if boundary else b"") + message(kind, query) + end)
+            sync(c)
+            after = observe(message("chat_command", query))
+            trace[label + " " + ("next" if boundary else kind)] = [before, after]
+            if label == "attack":
+                sync(c, "kill @e[type=cow]")
+
+    check("move", frame("move_player_pos", struct.pack(">dddB", 1.5, -60, .5, 1)),
+          "entity @s[x=1.5,y=-60,z=0.5,distance=..0.2]")
+    item = "item replace entity Alice hotbar.1 with stone"
+    check("slot", slot, "items entity @s weapon.mainhand stone", item)
+    sync(c)
+    c.send("set_carried_item", bytes(2))
+    c.barrier()
+    trace["separate write"] = observe(message("chat_command", 'execute if items entity @s weapon.mainhand stone run tellraw @s "observed"'))
+    check("click", frame("container_click", b"\0\0\0%\0\2\0\0"),
+          "items entity @s hotbar.0 stone", item)
+    check("dig", frame("player_action", b"\0" + pos + b"\1\1"),
+          "block 2 -60 0 air", "setblock 2 -60 0 stone")
+    check("block", frame("use_item_on", b"\0" + pos + b"\1" + struct.pack(">fff??", .5, 1, .5, False, False) + b"\2"),
+          "block 2 -60 0 composter[level=0]", "setblock 2 -60 0 composter[level=8]")
+    sync(c, "gamemode survival Alice")
+    check("use", frame("use_item", b"\0\3" + bytes(8)),
+          "items entity @s hotbar.0 snowball", "item replace entity Alice hotbar.0 with snowball")
+    sync(c, "setblock 2 -60 0 air", "kill @e[type=!player]")
+    check("attack", None, "entity @e[type=cow,nbt={Health:10.0f}]")
+    sync(c)
+    trace["chat"] = observe(message("chat", "first") + message("chat_command", 'tellraw @s "observed"')
+                            + message("chat", "second") + end)
+    while len(trace["chat"]) < 3:
+        trace["chat"].append(chat(c.until("player_chat")))
+    c.close()
+    return trace
+
+
+if __name__ == "__main__":
+    replay = os.getenv("GLOWBERRY_INPUT_ORDER_TRACE")
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp) if replay else Path(sys.argv[1]).resolve()
+        folder.mkdir(exist_ok=True)
+        actual = run(folder / "order", str(Path(sys.argv[1]).resolve()) if replay else None, plot)
+        print(actual)
+        path = Path(replay or folder) / "order.json"
+        if replay:
+            expected = json.loads(path.read_text())
+            if actual != expected:
+                raise AssertionError((expected, actual))
+        else:
+            path.write_text(json.dumps(actual, indent=2) + "\n")
+            print(path)
