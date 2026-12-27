@@ -180,6 +180,23 @@ Alice air
 tick 6
 each explosions:[{shape:small_ball,colors:[I;255]}] flight_duration:1 | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 81 8 stone ; cmd summon firework_rocket 8.5 81.5 6.5 {ShotAtAngle:1b,LifeTime:40,Motion:[0.0d,0.0d,0.9d],FireworksItem:{id:firework_rocket,components:{'minecraft:fireworks':{$}}}} ; tick 5
 each explosions:[{shape:small_ball,colors:[I;255]}] flight_duration:1 | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon iron_golem 8.5 80 9.5 {NoAI:1b,attributes:[{id:knockback_resistance,base:1}]} ; cmd summon firework_rocket 8.5 81.5 6.5 {ShotAtAngle:1b,LifeTime:40,Motion:[0.0d,0.0d,0.9d],FireworksItem:{id:firework_rocket,components:{'minecraft:fireworks':{$}}}} ; tick 5
+# Wings count the way through what is not quite air.
+each chicken{NoGravity:1b,Motion:[0.8d,0.0d,0.0d],attributes:[{id:movement_speed,base:0}]} parrot{NoGravity:1b,Motion:[0.8d,0.0d,0.0d],attributes:[{id:movement_speed,base:0},{id:flying_speed,base:0}]} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; put $ 4.5 84.2 8.5 ; tick 20
+each chicken{NoGravity:1b,Motion:[0.8d,0.0d,0.0d],attributes:[{id:movement_speed,base:0}]} parrot{NoGravity:1b,Motion:[0.8d,0.0d,0.0d],attributes:[{id:movement_speed,base:0},{id:flying_speed,base:0}]} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 4 83 7 7 86 9 light[level=0] ; put $ 4.5 84.2 8.5 ; tick 20
+# A meal that grows or shrinks on the way.
+each 1 2 3 | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with golden_apple 2 ; tick 2 ; Alice air ; tick 10 ; cmd item replace entity Alice hotbar.0 with golden_apple $ ; tick 30
+plot
+Bob at 0.5 80 0.5
+cmd item replace entity Alice hotbar.0 with golden_apple 1
+tick 2
+Alice air
+tick 10
+cmd item replace entity Alice hotbar.0 with golden_apple 2
+tick 30
+# A weapon taken away while it is drawn, and a death with it drawn.
+each iron_sword air stick | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 8.5 80 3.5 ; cmd effect give Alice resistance 1000 4 ; cmd summon skeleton 8.5 80 8.5 {Tags:["m"],attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:bow}}} ; tick 12 ; cmd item replace entity @e[tag=m] weapon.mainhand with $ ; tick 30
+each iron_sword air stick | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 8.5 80 3.5 ; cmd effect give Alice resistance 1000 4 ; cmd summon pillager 8.5 80 8.5 {Tags:["m"],attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:crossbow}}} ; tick 12 ; cmd item replace entity @e[tag=m] weapon.mainhand with $ ; tick 30
+each skeleton{Tags:["m"],attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:bow}}} pillager{Tags:["m"],attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:crossbow}}} | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 8.5 80 3.5 ; cmd effect give Alice resistance 1000 4 ; put $ 8.5 80 8.5 ; tick 12 ; cmd kill @e[tag=m] ; tick 5
 plot
 cmd gamerule block_drops true
 cmd time set 6000
