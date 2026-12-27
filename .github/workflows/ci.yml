@@ -375,7 +375,7 @@ jobs:
 
   gate:
     name: CI passed
-    needs: [changes, check, compare, platforms, build, e2e, docs]
+    needs: [changes, check, compare, platforms, build, bot, e2e, docs]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
     permissions:
@@ -389,6 +389,7 @@ jobs:
           COMPARE_RESULT: ${{ needs.compare.result }}
           PLATFORMS_RESULT: ${{ needs.platforms.result }}
           BUILD_RESULT: ${{ needs.build.result }}
+          BOT_RESULT: ${{ needs.bot.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
           DOCS_RESULT: ${{ needs.docs.result }}
           EXPERIMENT: ${{ contains(github.event.pull_request.labels.*.name, 'experiment') }}
@@ -403,6 +404,7 @@ jobs:
               echo "::error::Experiment: checks passed, the build and bot modes were skipped"
               exit 1
             fi
+            test "$BOT_RESULT" = success
             if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
               test "$BUILD_RESULT" = success
               test "$E2E_RESULT" = success
