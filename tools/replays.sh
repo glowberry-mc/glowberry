@@ -232,7 +232,7 @@ script decor GLOWBERRY_DECOR_TRACE
 script fixtures GLOWBERRY_FIXTURE_TRACE
 tests[decor]=decor_matches_vanilla
 # The wildlife replays read each mode's recording from one folder.
-add wildlife 'mkdir -p $D/traces; for m in frogs frog-hunt frog-breed frog-leaps frog-pool turtles turtle-eggs turtle-home turtle-sea turtle-homing dolphins dolphin-company dolphin-anger nautiluses nautilus-rides zombie-nautiluses undead-shells sea-life-feeding; do tools/mob-probe/run.sh $D/$m $m; cp $D/$m/mobs.txt $D/traces/$m.txt; done; MOB_PROBE_BIOME=minecraft:ocean tools/mob-probe/run.sh $D/dolphin-treasure dolphin-treasure; cp $D/dolphin-treasure/mobs.txt $D/traces/' \
+add wildlife 'mkdir -p $D/traces; for m in frogs frog-hunt frog-breed frog-leaps frog-pool turtles turtle-eggs turtle-home turtle-sea turtle-homing dolphins dolphin-company dolphin-boats dolphin-anger nautiluses nautilus-hunt nautilus-rides zombie-nautiluses undead-shells sea-life-feeding; do tools/mob-probe/run.sh $D/$m $m; cp $D/$m/mobs.txt $D/traces/$m.txt; done; MOB_PROBE_BIOME=minecraft:ocean tools/mob-probe/run.sh $D/dolphin-treasure dolphin-treasure; cp $D/dolphin-treasure/mobs.txt $D/traces/' \
     'GLOWBERRY_WILDLIFE_TRACE=$D/traces' 'mobs::frog mobs::turtle mobs::eggs mobs::dolphin mobs::nautilus'
 probe[wildlife]+='dolphin-treasure.txt'
 

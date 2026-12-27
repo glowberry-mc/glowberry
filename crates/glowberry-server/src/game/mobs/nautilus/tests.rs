@@ -665,3 +665,64 @@ fn a_wild_young_one_grows_on_fish_and_is_not_tamed() {
     let saved = StoredEntity::Mob(mob).into_nbt().unwrap();
     assert_eq!(saved.bool("PersistenceRequired"), Some(true));
 }
+
+#[test]
+fn nautilus_hunt_matches_vanilla() {
+    let Some(text) = recording("nautilus-hunt") else {
+        return;
+    };
+    let (_dir, mut game) = sea();
+    let _packets = join_probe(&mut game, [8.5, 96., 8.5]);
+    for row in text.lines() {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let ["hunt", mode, _, _, hit, health, _, targeted, _] = fields[..] else {
+            panic!("{row}")
+        };
+        let kind = KINDS[usize::from(mode == "undead")];
+        let difficulty = if mode == "peaceful" {
+            glowberry_anvil::Difficulty::Peaceful
+        } else {
+            glowberry_anvil::Difficulty::Normal
+        };
+        game.world.set_difficulty(difficulty);
+        let shell = kept(&mut game, kind, MIDDLE, "wild");
+        if mode == "tame" {
+            tame(&mut game, shell);
+        } else if mode == "young" {
+            game.entities.mob_mut(shell).set_age(-5000);
+        }
+        let species = if mode == "cod" {
+            "minecraft:cod"
+        } else {
+            "minecraft:pufferfish"
+        };
+        let x = if mode == "near" { 10.5 } else { 14.5 };
+        let mut data = Compound::new();
+        if mode == "inflated" {
+            data.insert("PuffState", 2_i32);
+        }
+        let fish = game.summon(species, [x, 74., 8.5], data).unwrap();
+        let id = game.entities.mob(fish).id;
+        let initial = game.entities.mob(fish).health;
+        let mut first = 0;
+        let mut hurt = 0;
+        for tick in 1..=600 {
+            run(&mut game, shell);
+            run(&mut game, fish);
+            if game.entities.mob(shell).goal_target == id && first == 0 {
+                first = tick;
+            }
+            if game.entities.mob(fish).health < initial {
+                hurt = tick;
+                break;
+            }
+        }
+        assert_eq!(first, targeted.parse::<i32>().unwrap(), "{row}");
+        assert_eq!(hurt, hit.parse::<i32>().unwrap(), "{row}");
+        assert_eq!(
+            game.entities.mob(fish).health,
+            health.parse::<f32>().unwrap(),
+            "{row}"
+        );
+    }
+}

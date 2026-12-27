@@ -28,7 +28,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Records frogs, turtles, dolphins and nautiluses for MobProbe. */
 final class WildlifeProbe {
-    static final List<String> MODES = List.of("shore", "wildlife-types", "frogs", "frog-hunt", "frog-breed", "frog-jump", "frog-leaps", "frog-pool", "frog-eggs", "turtles", "turtle-eggs", "turtle-home", "turtle-sea", "turtle-homing", "turtle-raid", "dolphins", "dolphin-company", "dolphin-play", "dolphin-treasure", "dolphin-grudge", "dolphin-anger", "nautiluses", "nautilus-rides", "zombie-nautiluses", "undead-shells", "sea-life-feeding");
+    static final List<String> MODES = List.of("dolphin-boats", "nautilus-hunt", "shore", "wildlife-types", "frogs", "frog-hunt", "frog-breed", "frog-jump", "frog-leaps", "frog-pool", "frog-eggs", "turtles", "turtle-eggs", "turtle-home", "turtle-sea", "turtle-homing", "turtle-raid", "dolphins", "dolphin-company", "dolphin-play", "dolphin-treasure", "dolphin-grudge", "dolphin-anger", "nautiluses", "nautilus-rides", "zombie-nautiluses", "undead-shells", "sea-life-feeding");
 
     static java.io.PrintWriter dump;
     static ServerLevel world;
@@ -70,6 +70,8 @@ final class WildlifeProbe {
             case "dolphin-anger" -> dolphinAnger();
             case "undead-shells" -> undeadShells();
             case "sea-life-feeding" -> feeding();
+            case "dolphin-boats" -> boats();
+            case "nautilus-hunt" -> hunt();
             case "nautiluses" -> nautiluses();
             case "nautilus-rides" -> nautilusRides();
             case "zombie-nautiluses" -> zombieNautiluses();
@@ -1321,6 +1323,71 @@ final class WildlifeProbe {
             player.getMainHandItem().toString().replace(' ', '_'), nbt.get("Age"), nbt.get("InLove"), nbt.contains("Owner"), nbt.get("PersistenceRequired"), nbt.get("equipment"), more, client.events.toString().replace(' ', '_'), player.isPassenger());
         player.stopRiding();
         player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+    }
+
+    static void boats() throws Exception {
+        biome("minecraft:ocean");
+        deepSea();
+        for (String mode : List.of("row", "coast", "drift", "far", "stop", "slow", "paddles", "wait")) {
+            for (int seed = 0; seed < 48; seed++) {
+                settle(27000 + seed);
+                var dolphin = spawn(EntityTypes.DOLPHIN, 8.5, 78, 8.5, seed * 123L);
+                var boat = EntityTypes.OAK_BOAT.create(world, EntitySpawnReason.COMMAND);
+                double start = mode.equals("far") ? 14.5 : 10.5;
+                boat.setPos(start, 79.6, 8.5);
+                boat.setYRot(-90);
+                world.addFreshEntity(boat);
+                player.setPos(start, 80, 8.5);
+                player.setYRot(-90);
+                if (!mode.equals("drift")) player.startRiding(boat, true, false);
+                double speed = mode.equals("slow") ? 0.1 : 0.2;
+                for (int t = 1; t <= 120; t++) {
+                    boolean row = !mode.equals("coast") && !mode.equals("drift") && !(mode.equals("stop") && t > 60);
+                    if (mode.equals("wait")) speed = t <= 40 ? 0 : 0.2;
+                    boat.setPos(start + speed * Math.max(0, t - (mode.equals("wait") ? 40 : 0)), 79.6, 8.5);
+                    if (mode.equals("paddles")) boat.setPaddleState(true, true);
+                    boat.setDeltaMovement(speed, 0, 0);
+                    if (player.getVehicle() == boat) player.setPos(boat.getX(), 80, 8.5);
+                    player.setLastClientInput(new net.minecraft.world.entity.player.Input(row, false, false, false, false, false, false));
+                    player.zza = row ? 1 : 0;
+                    tick();
+                    if (t % 10 == 0) dump.printf("boat %s %d %d %s %.2f %b %.2f%n", mode, seed, t, MobProbe.vector(dolphin.position()), dolphin.distanceTo(boat), player.getVehicle() == boat, player.zza);
+                    heard();
+                }
+                player.stopRiding();
+                player.setPos(8.5, 96, 8.5);
+            }
+        }
+    }
+
+    static void hunt() throws Exception {
+        biome("minecraft:ocean");
+        deepSea();
+        player.setPos(8.5, 96, 8.5);
+        for (String mode : List.of("wild", "tame", "young", "undead", "inflated", "near", "peaceful", "cod")) {
+            world.getServer().setDifficulty(mode.equals("peaceful") ? net.minecraft.world.Difficulty.PEACEFUL : net.minecraft.world.Difficulty.NORMAL, true);
+            for (int seed = 0; seed < 48; seed++) {
+                settle(22000 + seed);
+                var shell = mode.equals("undead") ? spawn(EntityTypes.ZOMBIE_NAUTILUS, 8.5, 74, 8.5, seed * 123L)
+                    : spawn(EntityTypes.NAUTILUS, 8.5, 74, 8.5, seed * 123L);
+                if (mode.equals("tame")) shell.tame(player);
+                if (mode.equals("young")) shell.setAge(-5000);
+                double x = mode.equals("near") ? 10.5 : 14.5;
+                var prey = mode.equals("cod") ? spawn(EntityTypes.COD, x, 74, 8.5, seed)
+                    : spawn(EntityTypes.PUFFERFISH, x, 74, 8.5, seed);
+                if (mode.equals("inflated")) ((net.minecraft.world.entity.animal.fish.Pufferfish) prey).setPuffState(2);
+                double travel = 0;
+                int dash = 0, hit = 0, target = 0;
+                for (int t = 1; t <= 600; t++) {
+                    travel += shell.getDeltaMovement().length();
+                    tick();
+                    if (sounds().contains("dash") && dash == 0) dash = t;
+                    if (shell.getTarget() == prey && target == 0) target = t;
+                    if (prey.getHealth() < prey.getMaxHealth()) { hit = t; break; }
+                }
+                dump.printf("hunt %s %d %d %d %.1f %.1f %d %.2f%n", mode, seed, dash, hit, prey.getHealth(), shell.getHealth(), target, travel);
+            }
+        }
     }
 
     static void nautiluses() throws Exception {
