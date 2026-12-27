@@ -457,6 +457,11 @@ mod tests {
         let long = format!(r#"{{type:"notice",title:"{}"}}"#, "界".repeat(22000));
         assert!(parse_dialog(&mut Cursor::new(&long, 0)).is_err());
         for malformed in [
+            r#"{type:"notice",title:"A",inputs:[{type:"text",label:"X",key:"x",multiline:{height:513}}]}"#,
+            r#"{type:"notice",title:"A",inputs:[{type:"text",label:"X",key:"x",multiline:{max_lines:0}}]}"#,
+            r#"{type:"notice",title:"A",action:{label:"Go",action:{type:"dynamic/custom",id:"x",additions:1}}}"#,
+            r#"{type:"notice",title:"A",body:{type:"item",item:{id:"stone",components:{custom_name:{score:1}}}}}"#,
+            r#"{type:"dialog_list",title:"A",dialogs:[{type:"notice"}]}"#,
             r#"{type:"notice",title:"Hi",action:{label:"Go",action:{type:"dynamic/run_command",template:"$(bad name)"}}}"#,
             r#"{type:"notice",title:"Hi",action:{label:"Go",action:{type:"dynamic/run_command",template:"$(x"}}}"#,
             r#"{type:"notice",title:"Hi",action:{label:"Go",action:{type:"dynamic/run_command",template:"hello"}}}"#,

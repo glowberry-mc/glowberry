@@ -57,13 +57,13 @@ ANSWERS = {
 class Joining:
     """A client that answers each packet as its script says."""
 
-    def __init__(self, port, name="Bob", intent=2, protocol=modes.version["protocol_version"]):
+    def __init__(self, port, name="Bob", intent=2, protocol=modes.version["protocol_version"], opening=None):
         self.socket = socket.create_connection(("127.0.0.1", port), timeout=30)
         self.reader = self.socket.makefile("rb")
         self.phase = "handshake"
         self.send("intention", var(protocol) + string("localhost") + struct.pack(">HB", port, intent))
         self.phase = "login"
-        self.send("hello", string(name) + bytes(16))
+        self.send(*(opening or ("hello", string(name) + bytes(16))))
 
     def close(self):
         self.reader.close()
@@ -126,7 +126,8 @@ class Joining:
                 raise TimeoutError(f"no {name}")
             if packet == "keep_alive":
                 self.send(packet, body)
-            if packet in ("transfer", "show_dialog", "clear_dialog", *FINAL):
+            if packet in ("transfer", "show_dialog", "clear_dialog", "cookie_request", "store_cookie",
+                          "custom_report_details", "start_configuration", "resource_pack_push", "resource_pack_pop", *FINAL):
                 seen.append([packet, body.decode("latin-1")])
             if packet == name or packet in FINAL:
                 return seen
@@ -203,7 +204,8 @@ def asked(server):
         "answer 8": (pack(answer(8)), ()),
         "answer -1": (pack(answer(-1)), ()),
     })
-    for name, packet in {"declined": answer(DECLINED), "cookie": cookie()}.items():
+    for name, packet in {"declined": answer(DECLINED), "cookie": cookie(),
+                         "unsolicited configuration": ("configuration_acknowledged", b"")}.items():
         client = Joining(server.port).join()
         client.send(*answer(LOADED))
         client.send(*click(b"\0"))
@@ -289,6 +291,9 @@ def record(Server, together, work, binary):
     def nothing():
         with Server(work / "joining-nothing", binary) as server:
             return {"nothing set": {
+                "login cookie": outcome(server, opening=cookie()),
+                "largest login cookie": outcome(server, opening=cookie(5120)),
+                "oversized login cookie": outcome(server, opening=cookie(5121))[0][0],
                 "join": outcome(server),
                 "transferred here": outcome(server, intent=3),
                 "refused": refused(server, {
@@ -370,7 +375,8 @@ def client_commands(Server, work, binary):
                         break
                     if kind in (*FINAL, "start_configuration"):
                         raise AssertionError(kind)
-                    if kind in ("post_effects", "show_dialog", "resource_pack_push", "resource_pack_pop"):
+                    if kind in ("post_effects", "show_dialog", "resource_pack_push", "resource_pack_pop",
+                                "cookie_request", "store_cookie", "custom_report_details"):
                         packets.append([kind, body.hex()])
             return heard
 
@@ -402,6 +408,13 @@ def client_commands(Server, work, binary):
                 'dialog show Bob {type:"notice",title:"Hi",body:{type:"item",item:{id:"stone"}}}',
                 'dialog show Bob {type:"notice",title:"Hi",action:{label:"Go",action:{type:"show_dialog",dialog:"server_links"}}}',
                 'dialog show Bob {type:"notice",title:"Hi",action:{label:"Button",action:{type:"custom",id:"demo:click"}}}',
+                'dialog show Alice {type:"notice",title:"Hi",inputs:[{type:"text",key:"x",label:"X",initial:"Hi",multiline:{max_lines:5,height:75},max_length:80}]}',
+                'dialog show Alice {type:"notice",title:"Hi",inputs:[{type:"text",key:"x",label:"X",multiline:{}}]}',
+                'dialog show Alice {type:"notice",title:"Hi",action:{label:"Go",action:{type:"custom",id:"test:a",payload:{x:1}}}}',
+                'dialog show Alice {type:"notice",title:"Hi",action:{label:"Go",action:{type:"dynamic/custom",id:"test:b",additions:{x:"ok"}}}}',
+                'dialog show Alice {type:"notice",title:"Hi",action:{label:"Go",action:{type:"show_dialog",dialog:{type:"notice",title:"Inner"}}}}',
+                'dialog show Alice {type:"dialog_list",title:"Hi",dialogs:[{type:"notice",title:"One"},{type:"notice",title:"Two"}]}',
+                'dialog show Bob {type:"notice",title:"Hi",body:{type:"item",item:{id:"stone",count:2,components:{custom_name:"Rock",custom_data:{x:1},lore:["Grey"]}}}}',
                 'dialog show Bob {type:"notice",title:"Hi",body:[{type:"plain_message",contents:"One"},{type:"plain_message",contents:"Two",width:150}]}']:
             reply = rcon.run(command)
             rcon.run("scoreboard players set r t -7")
