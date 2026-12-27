@@ -484,19 +484,114 @@ pub fn footing(
     moved: Option<[f64; 3]>,
     reach: f64,
 ) -> BlockState {
-    let [x, z] = [0, 2].map(|i| (bounds.min[i] + bounds.max[i]) / 2.);
-    let at = |[x, z]: [i32; 2], y: f64| terrain.block(BlockPos::new(x, cell(y), z));
+    Floor::new(terrain, bounds, moved.unwrap_or_default(), moved.is_some()).at(reach)
+}
+
+/// One move can ask for the supporting column at several depths. Keep the
+/// last block only until the end of this move, even for a resting body.
+pub(super) struct Floor<'a> {
+    terrain: &'a dyn Terrain,
+    bounds: &'a Aabb,
+    delta: [f64; 3],
+    grounded: bool,
+    last: Option<(BlockPos, BlockState)>,
+}
+
+impl<'a> Floor<'a> {
+    pub(super) fn new(
+        terrain: &'a dyn Terrain,
+        bounds: &'a Aabb,
+        delta: [f64; 3],
+        grounded: bool,
+    ) -> Self {
+        Self {
+            terrain,
+            bounds,
+            delta,
+            grounded,
+            last: None,
+        }
+    }
+
+    /// A resting item's clearance check already reads the block under it.
+    /// Remember it when it supports the centre. At edges another column can
+    /// win a tie, so leave those to the full search.
+    pub(super) fn item_stuck(&mut self) -> bool {
+        let bounds = self.bounds;
+        let area = shrunk(bounds);
+        let [x, z] = [0, 2].map(|i| (bounds.min[i] + bounds.max[i]) / 2.);
+        let y = bounds.min[1];
+        let centre = BlockPos::new(cell(x), cell(y - 0.000_001), cell(z));
+        collisions_with(self.terrain, &area, |pos| {
+            let state = self.terrain.block(pos);
+            let boxes = state.data().collision.boxes();
+            if pos == centre && (is_full_block(state) || supports_centre(bounds, pos, boxes)) {
+                self.last = Some((pos, state));
+            }
+            boxes
+        })
+        .next()
+        .is_some()
+    }
+
+    pub(super) fn at(&mut self, reach: f64) -> BlockState {
+        let y = cell(self.bounds.min[1] - reach);
+        let (pos, state) = self.last.get_or_insert_with(|| {
+            let [x, z] = [0, 2].map(|i| (self.bounds.min[i] + self.bounds.max[i]) / 2.);
+            let [cx, cz] = [x, z].map(cell);
+            let [dx, _, dz] = self.delta;
+            if !self.grounded {
+                let pos = BlockPos::new(cx, y, cz);
+                return (pos, self.terrain.block(pos));
+            };
+            let touch = self.bounds.min[1] - 0.000_001;
+            let pos = BlockPos::new(cx, cell(touch), cz);
+            let state = self.terrain.block(pos);
+            if !is_full_block(state)
+                && let Some([bx, bz]) = bearing(self.terrain, self.bounds, [x, z], [dx, dz])
+                && [bx, bz] != [cx, cz]
+            {
+                let pos = BlockPos::new(bx, y, bz);
+                return (pos, self.terrain.block(pos));
+            }
+            (pos, state)
+        });
+        if pos.y != y {
+            pos.y = y;
+            *state = self.terrain.block(*pos);
+        }
+        *state
+    }
+}
+
+/// A shape touching the sole in the nearest column wins outright unless
+/// the centre is on a boundary. Keep a margin for rounding in the distance.
+fn supports_centre(bounds: &Aabb, pos: BlockPos, boxes: &[Aabb]) -> bool {
     let y = bounds.min[1];
-    let centre = [x, z].map(cell);
+    boxes.iter().any(|b| {
+        let top = f64::from(pos.y) + b.max[1];
+        top > y - 0.000_001
+            && top <= y
+            && [(0, pos.x), (2, pos.z)].into_iter().all(|(i, at)| {
+                let centre = (bounds.min[i] + bounds.max[i]) / 2. - f64::from(at);
+                let lo = f64::from(at) + b.min[i];
+                let hi = f64::from(at) + b.max[i];
+                (0.000_001..0.999_999).contains(&centre)
+                    && lo < bounds.max[i]
+                    && hi > bounds.min[i]
+                    && cell((lo + hi) / 2.) == at
+            })
+    })
+}
+
+fn bearing(
+    terrain: &dyn Terrain,
+    bounds: &Aabb,
+    [x, z]: [f64; 2],
+    back: [f64; 2],
+) -> Option<[i32; 2]> {
+    let y = bounds.min[1];
     let touch = y - 0.000_001;
-    let mut under = None;
-    let Some([dx, _, dz]) = moved.filter(|_| !is_full_block(*under.insert(at(centre, touch))))
-    else {
-        // Most often it is the same block as the one it stands on.
-        return under
-            .filter(|_| cell(touch) == cell(y - reach))
-            .unwrap_or_else(|| at(centre, y - reach));
-    };
     let bearing = |[dx, dz]: [f64; 2]| {
         let [x0, x1] = [bounds.min[0], bounds.max[0]].map(|v| v - dx);
         let [z0, z1] = [bounds.min[2], bounds.max[2]].map(|v| v - dz);
@@ -512,8 +607,7 @@ pub fn footing(
             .min_by(|a, b| away(a).total_cmp(&away(b)))
     };
     // A body can land and slide off within one tick.
-    let column = bearing([0.; 2]).or_else(|| bearing([dx, dz]));
-    at(column.unwrap_or(centre), y - reach)
+    bearing([0.; 2]).or_else(|| bearing(back))
 }
 
 /// How much of its sideways speed a body keeps. Soul sand and honey take most
@@ -559,13 +653,39 @@ pub fn touch_down(
     bounds: &Aabb,
     delta: [f64; 3],
     down: f64,
-    [gravity, keeps]: [f64; 2],
+    falls: [f64; 2],
     velocity: &mut [f64; 3],
 ) {
-    velocity[1] = 0.;
-    if down < -gravity {
-        let rule = terrain.landing_rule(footing(terrain, bounds, Some(delta), CONTACT));
-        velocity[1] = REBOUND * rule.spring(down, delta[1], gravity, 0., keeps);
+    Floor::new(terrain, bounds, delta, true).touch_down(down, falls, velocity);
+}
+
+impl Floor<'_> {
+    pub(super) fn touch_down(
+        &mut self,
+        down: f64,
+        [gravity, keeps]: [f64; 2],
+        velocity: &mut [f64; 3],
+    ) {
+        velocity[1] = 0.;
+        if down < -gravity {
+            let block = self.at(CONTACT);
+            let rule = self.terrain.landing_rule(block);
+            velocity[1] = REBOUND * rule.spring(down, self.delta[1], gravity, 0., keeps);
+        }
+    }
+
+    pub(super) fn contact(&mut self, wanted: [f64; 3], velocity: &mut [f64; 3]) -> BlockContact {
+        if self.grounded {
+            self.hold_back(velocity);
+        }
+        let falls = velocity[1] < SLIDE_FROM;
+        BlockContact::touch(
+            self.terrain,
+            *self.bounds,
+            [self.delta, wanted],
+            velocity,
+            |state| column_or_honey(self.terrain, state, falls),
+        )
     }
 }
 
@@ -602,13 +722,7 @@ impl BlockContact {
         grounded: bool,
         velocity: &mut [f64; 3],
     ) -> Self {
-        if grounded {
-            hold_back(terrain, &bounds, delta, velocity);
-        }
-        let falls = velocity[1] < SLIDE_FROM;
-        Self::touch(terrain, bounds, [delta, wanted], velocity, |state| {
-            column_or_honey(terrain, state, falls)
-        })
+        Floor::new(terrain, &bounds, delta, grounded).contact(wanted, velocity)
     }
 
     /// The same for a body that works out its own bubble columns. Returns
@@ -621,7 +735,7 @@ impl BlockContact {
         velocity: &mut [f64; 3],
     ) -> bool {
         if grounded {
-            hold_back(terrain, &bounds, path[0], velocity);
+            Floor::new(terrain, &bounds, path[0], true).hold_back(velocity);
         }
         velocity[1] < SLIDE_FROM
             && Self::touch(terrain, bounds, path, velocity, |state| {
@@ -645,7 +759,9 @@ impl BlockContact {
         let mut blocks = Blocks::new(terrain);
         let around: Cells = [
             std::array::from_fn(|i| cell(bounds.min[i] + INSET - delta[i].max(0.))),
-            std::array::from_fn(|i| cell(bounds.max[i] - INSET - delta[i].min(0.)) + 1),
+            std::array::from_fn(|i| {
+                cell(bounds.max[i] - INSET - delta[i].min(0.)).saturating_add(1)
+            }),
         ];
         if !Self::nears(&mut blocks, around, velocity[1] < SLIDE_FROM, &touch) {
             return Self::default();
@@ -694,9 +810,9 @@ impl BlockContact {
                 continue;
             }
             let [outer, middle, inner] = loops;
-            for a in 0..=hi[outer] - lo[outer] {
-                for b in 0..=hi[middle] - lo[middle] {
-                    for c in 0..=hi[inner] - lo[inner] {
+            for a in 0..=hi[outer].saturating_sub(lo[outer]) {
+                for b in 0..=hi[middle].saturating_sub(lo[middle]) {
+                    for c in 0..=hi[inner].saturating_sub(lo[inner]) {
                         let mut at = lo;
                         for (i, along) in [(outer, a), (middle, b), (inner, c)] {
                             at[i] = if i == axis && step < 0. {
@@ -728,9 +844,12 @@ impl BlockContact {
         falls: bool,
         touch: &impl Fn(BlockState) -> Option<Touch>,
     ) -> bool {
-        const MANY: i64 = 256;
         let [from, to] = cells;
-        if (0..3).map(|i| i64::from(to[i] - from[i])).product::<i64>() > MANY {
+        // A saturated upper bound cannot represent the exclusive end.
+        let volume = (0..3).fold(1_i32, |n, i| {
+            n.saturating_mul(to[i].saturating_sub(from[i]))
+        });
+        if volume > 256 || to.contains(&i32::MAX) {
             return true;
         }
         if !falls && blocks.dry(cells) {
@@ -759,7 +878,9 @@ impl BlockContact {
             }
         };
         let y_speed = &mut velocity[1];
-        let above = terrain.block(BlockPos::new(pos.x, pos.y + 1, pos.z)).data();
+        let above = terrain
+            .block(BlockPos::new(pos.x, pos.y.saturating_add(1), pos.z))
+            .data();
         let surface = above.fluid.is_empty() && above.collision.boxes().is_empty();
         if surface {
             self.surfaces.push(pos);
@@ -775,16 +896,22 @@ impl BlockContact {
     }
 }
 
-/// Slime holds back whatever slides over it without bouncing.
-fn hold_back(terrain: &dyn Terrain, bounds: &Aabb, delta: [f64; 3], velocity: &mut [f64; 3]) {
-    if (velocity[0] == 0. && velocity[2] == 0.) || velocity[1].abs() >= 0.1 {
-        return;
+impl Floor<'_> {
+    pub(super) fn sliding([x, y, z]: [f64; 3]) -> bool {
+        (x != 0. || z != 0.) && y.abs() < 0.1
     }
-    let floor = footing(terrain, bounds, Some(delta), CONTACT);
-    if terrain.landing_rule(floor) == LandingRule::Slime {
-        let keeps = 0.4 + velocity[1].abs() * 0.2;
-        velocity[0] *= keeps;
-        velocity[2] *= keeps;
+
+    /// Slime holds back whatever slides over it without bouncing.
+    fn hold_back(&mut self, velocity: &mut [f64; 3]) {
+        if !Self::sliding(*velocity) {
+            return;
+        }
+        let floor = self.at(CONTACT);
+        if self.terrain.landing_rule(floor) == LandingRule::Slime {
+            let keeps = 0.4 + velocity[1].abs() * 0.2;
+            velocity[0] *= keeps;
+            velocity[2] *= keeps;
+        }
     }
 }
 
@@ -915,6 +1042,14 @@ pub(crate) fn block_collisions<'a>(
     terrain: &'a dyn Terrain,
     area: &'a Aabb,
 ) -> impl Iterator<Item = Aabb> + 'a {
+    collisions_with(terrain, area, |pos| terrain.collision_boxes(pos))
+}
+
+fn collisions_with<'a>(
+    terrain: &'a dyn Terrain,
+    area: &'a Aabb,
+    mut shapes: impl FnMut(BlockPos) -> &'static [Aabb] + 'a,
+) -> impl Iterator<Item = Aabb> + 'a {
     let lo = area.min.map(|v| cell(v - EPSILON));
     let hi = area.max.map(|v| cell(v + EPSILON));
     (lo[0]..=hi[0])
@@ -922,7 +1057,7 @@ pub(crate) fn block_collisions<'a>(
         // Fences and walls stick up past their block.
         .flat_map(move |(x, z)| (lo[1] - 1..=hi[1]).map(move |y| [x, y, z]))
         .flat_map(move |[x, y, z]| {
-            let boxes = terrain.collision_boxes(BlockPos::new(x, y, z));
+            let boxes = shapes(BlockPos::new(x, y, z));
             let origin = [x, y, z].map(f64::from);
             boxes.iter().map(move |b| Aabb {
                 min: std::array::from_fn(|i| b.min[i] + origin[i]),
@@ -1194,11 +1329,14 @@ pub fn step_up(
 
 /// Whether any block collision box overlaps `bbox`.
 pub fn is_stuck(terrain: &dyn Terrain, bbox: &Aabb) -> bool {
-    let shrunk = Aabb {
+    block_collisions(terrain, &shrunk(bbox)).next().is_some()
+}
+
+fn shrunk(bbox: &Aabb) -> Aabb {
+    Aabb {
         min: bbox.min.map(|v| v + EPSILON),
         max: bbox.max.map(|v| v - EPSILON),
-    };
-    block_collisions(terrain, &shrunk).next().is_some()
+    }
 }
 
 /// Whether `bbox` has neither blocks nor fluid in it.

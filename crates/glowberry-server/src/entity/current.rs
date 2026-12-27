@@ -231,7 +231,7 @@ pub(super) type Cells = [[i32; 3]; 2];
 fn cells(bounds: Aabb) -> Cells {
     [
         bounds.min.map(|v| cell(v + INSET)),
-        bounds.max.map(|v| -cell(INSET - v)),
+        bounds.max.map(|v| cell(INSET - v).saturating_neg()),
     ]
 }
 
@@ -259,11 +259,14 @@ impl<'a> Blocks<'a> {
     /// Whether every section these blocks are in is known to hold no fluid. Most
     /// don't, which spares whatever stands in them from reading its blocks.
     pub(super) fn dry(&mut self, [[x0, y0, z0], past]: Cells) -> bool {
-        let [x1, y1, z1] = past.map(|v| v - 1);
+        let [x1, y1, z1] = past.map(|v| v.saturating_sub(1));
         (x0 >> 4..=x1 >> 4).all(|x| {
             (z0 >> 4..=z1 >> 4).all(|z| {
-                self.chunk(ChunkPos { x, z })
-                    .is_some_and(|chunk| !chunk.holds_fluid(y0, y1))
+                self.chunk(ChunkPos { x, z }).is_some_and(|chunk| {
+                    y0 >= chunk.max_y()
+                        || y1 < chunk.min_y()
+                        || !chunk.holds_fluid(y0, y1.min(chunk.max_y() - 1))
+                })
             })
         })
     }
