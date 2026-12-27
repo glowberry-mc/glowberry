@@ -8068,6 +8068,7 @@ public final class MobProbe {
                 }
             }
         }
+        server.getPlayerList().remove(player);
     }
 
     static void guardianReview(ServerLevel world) throws Exception {
