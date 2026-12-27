@@ -680,7 +680,10 @@ struct IoGuard(Dimension, tokio::sync::watch::Sender<bool>);
 impl Drop for IoGuard {
     fn drop(&mut self) {
         if std::thread::panicking() {
-            error!(dimension = self.0.id(), "chunk IO thread stopped unexpectedly, stopping server");
+            error!(
+                dimension = self.0.id(),
+                "chunk IO thread stopped unexpectedly, stopping server"
+            );
             self.1.send_replace(true);
         }
     }
@@ -773,8 +776,8 @@ struct Worker {
     retry_borders: Vec<LevelFile>,
     #[cfg(not(target_arch = "wasm32"))]
     unreadable: Vec<&'static str>,
-    /// Whether a player's file has failed to write since the last full save.
-    players_failed: bool,
+    /// The latest failed snapshot, including mounts that left with a player.
+    pending_players: HashMap<u128, Box<PlayerData>>,
     /// Sticky through flush and shutdown, including writes of unloaded chunks.
     failed: bool,
     loaded: Sender<Loaded>,
@@ -830,7 +833,7 @@ impl Worker {
             retry_borders: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             unreadable: Vec::new(),
-            players_failed: false,
+            pending_players: HashMap::new(),
             failed: false,
             loaded,
         }
@@ -904,7 +907,7 @@ impl Worker {
                         pipeline.order = super::pipeline::Order::Live;
                         self.stop_generating(&requests);
                     }
-                    self.failed |= !self.entities.retry();
+                    self.retry_storage(None);
                     self.flush_writes(&requests);
                     self.sync_regions();
                     let _ = done.send(());
@@ -1073,7 +1076,7 @@ impl Worker {
     }
 
     fn save_unclaimed(&mut self, requests: &Receiver<Request>, inbox: Receiver<Loaded>, time: i64) {
-        self.failed |= !self.entities.retry();
+        self.retry_storage(None);
         self.stop_generating(requests);
         for loaded in inbox.try_iter() {
             if let Loaded::Chunk {
@@ -1142,6 +1145,30 @@ impl Worker {
         }
         self.unreadable.swap_remove(index);
         true
+    }
+
+    /// A failed logout has no live player to send the file again. Store it
+    /// before checking whether this save can retire spare entity copies.
+    fn retry_storage(&mut self, save: Option<u64>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.pending_players.is_empty() {
+            self.pending_players.retain(|&uuid, data| {
+                if data.write(&self.world, uuid).is_err() {
+                    return true;
+                }
+                self.entities.player_saved(data);
+                false
+            });
+            if self.pending_players.is_empty() {
+                self.pending_players.shrink_to_fit();
+            }
+        }
+        if let Some(save) = save
+            && self.pending_players.is_empty()
+        {
+            self.entities.reached(save);
+        }
+        self.failed |= !self.entities.retry();
     }
 
     fn handle(&mut self, request: Request) {
@@ -1307,13 +1334,7 @@ impl Worker {
             }
             Request::BeginEntities(live, pass) => self.entities.begin(live, pass),
             Request::EndEntities => self.failed |= !self.entities.end(),
-            Request::EntitiesSaved(save) => {
-                // A mount in a player's file is only stored if that was.
-                if !std::mem::take(&mut self.players_failed) {
-                    self.entities.reached(save);
-                }
-                self.failed |= !self.entities.retry();
-            }
+            Request::EntitiesSaved(save) => self.retry_storage(Some(save)),
             #[cfg(not(target_arch = "wasm32"))]
             Request::Protect(file) => self.unreadable.push(file),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1368,7 +1389,10 @@ impl Worker {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Request::LoadPlayer { conn, uuid } => {
-                let data = PlayerData::read(&self.world, uuid).map_err(|e| e.to_string());
+                let data = match self.pending_players.get(&uuid) {
+                    Some(pending) => Ok(Some((**pending).clone())),
+                    None => PlayerData::read(&self.world, uuid).map_err(|e| e.to_string()),
+                };
                 let statistics = Statistics::read(&self.world, uuid);
                 let advancements = Box::new(crate::advancements::Saved::read(&self.world, uuid));
                 let _ = self.loaded.send(Loaded::Player(PlayerRead {
@@ -1394,11 +1418,15 @@ impl Worker {
                     error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player statistics: {e}");
                 }
                 match data.write(&self.world, uuid) {
-                    Ok(()) => self.entities.player_saved(&data),
+                    Ok(()) => {
+                        self.pending_players.remove(&uuid);
+                        self.entities.player_saved(&data);
+                    }
                     Err(e) => {
                         self.failed = true;
-                        self.players_failed = true;
-                        error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player data: {e}");
+                        if self.pending_players.insert(uuid, data).is_none() {
+                            error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player data: {e}");
+                        }
                     }
                 }
             }
@@ -1429,7 +1457,7 @@ impl Worker {
                 self.find_cave_spider(spots, claim, reply)
             }
             Request::Flush(done) => {
-                self.failed |= !self.entities.retry();
+                self.retry_storage(None);
                 while !self.order.is_empty() {
                     self.write_next();
                 }
