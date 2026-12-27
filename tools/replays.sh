@@ -322,6 +322,7 @@ add held-items 'python3 tools/admin-probe/held.py $D' 'GLOWBERRY_HELD_TRACE=$D' 
 add spectator 'python3 tools/admin-probe/spectator.py $D' 'GLOWBERRY_SPECTATOR_TRACE=$D' 'drive tools/admin-probe/spectator.py'
 add game-rules 'python3 tools/admin-probe/gamerules.py $D' 'GLOWBERRY_GAMERULE_TRACE=$D' 'drive tools/admin-probe/gamerules.py'
 add game-tests 'python3 tools/admin-probe/game_tests.py $D' 'GLOWBERRY_GAME_TEST_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/game_tests.py'
+add pack-tests 'python3 tools/admin-probe/test_instances.py $D runs' 'GLOWBERRY_PACK_TEST_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/test_instances.py'
 add test-instances 'python3 tools/admin-probe/test_instances.py $D' 'GLOWBERRY_TEST_INSTANCE_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/test_instances.py'
 add test-blocks 'python3 tools/admin-probe/test_blocks.py $D' 'GLOWBERRY_TEST_BLOCK_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/test_blocks.py'
 add structure-blocks "$(modes 'python3 tools/admin-probe/structure_blocks.py' 'actions limits loose detect detect-names power saving creatures names loading odd-0 odd-1 files jigsaws restart players-0 players-1 players-2 players-3 players-4 generate-0 generate-1 generate-2')" \

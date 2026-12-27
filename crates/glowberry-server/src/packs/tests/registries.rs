@@ -362,3 +362,35 @@ fn missing_entries_survive_saving_and_return_with_the_pack() {
     save(&path, nbt);
     world.shutdown();
 }
+
+#[test]
+fn game_tests_from_packs_reach_the_editor_without_network_ids() {
+    if !alone() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    Server::write(
+        &dir.path().join("datapacks/tests"),
+        &[
+            (
+                "data/probe/test_environment/calm.json",
+                r#"{"type":"minecraft:all_of","definitions":[]}"#,
+            ),
+            (
+                "data/probe/test_instance/wait.json",
+                r#"{
+                "type":"minecraft:block_based","structure":"probe:wait",
+                "environment":"probe:calm","max_ticks":40,"setup_ticks":1,"required":true
+            }"#,
+            ),
+        ],
+    );
+    let world = open_world(dir.path());
+    let test = glowberry_data::test_info("probe:wait").unwrap();
+    assert_eq!(test.structure, "probe:wait");
+    assert_eq!(test.environment, "probe:calm");
+    assert_eq!((test.setup, test.limit, test.required), (1, 40, true));
+    assert_eq!(test.function, None);
+    assert!(glowberry_data::test_info("minecraft:always_pass").is_some());
+    world.shutdown();
+}

@@ -277,7 +277,7 @@ pub struct Loaded {
     pub registries: Registries,
 }
 
-/// Entries of the registries a client is sent, which only a start applies.
+/// Registry entries and game tests applied at startup.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub struct Registries {
@@ -311,6 +311,10 @@ impl Registries {
         let entries = self.packs.keys().filter_map(|path| {
             let (namespace, rest) = path.strip_prefix("data/")?.split_once('/')?;
             let (kind, name) = rest.strip_suffix(".json")?.split_once('/')?;
+            // Game tests share the startup image but have no network ids.
+            if matches!(kind, "test_instance" | "test_environment") {
+                return None;
+            }
             Some((kind, format!("{namespace}:{name}")))
         });
         let entries: Vec<_> = entries.collect();
