@@ -91,6 +91,17 @@ impl<'a> Cursor<'a> {
                 ch if ch == quote => return Ok(value),
                 '\\' => match self.read() {
                     Some(ch) if ch == quote || ch == '\\' => value.push(ch),
+                    Some('N') if snbt && self.eat('{') => {
+                        let (name, _) = self
+                            .rest()
+                            .split_once('}')
+                            .ok_or_else(|| self.error("snbt.parser.invalid_character_name"))?;
+                        self.pos += name.len() + 1;
+                        value.push(
+                            names::lookup(name)
+                                .ok_or_else(|| self.error("snbt.parser.invalid_character_name"))?,
+                        );
+                    }
                     Some(ch) if snbt && let Some(ch) = self.escape(ch) => value.push(ch),
                     Some(ch) => {
                         return Err(CommandError::with_args(
@@ -1649,6 +1660,7 @@ pub(crate) fn json_to_nbt(value: &serde_json::Value) -> Tag {
     }
 }
 
+mod names;
 mod particle;
 pub(super) use particle::{Particle, parse_particle};
 

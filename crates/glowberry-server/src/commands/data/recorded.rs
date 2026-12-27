@@ -246,8 +246,6 @@ fn known(mode: &str, kind: &str, line: &str) -> bool {
                 // Read by a command that gave no answer in time.
                 || line == "loot give Alice loot t:rolls"
         }
-        // Characters by their Unicode names.
-        "literals" => line.contains("\\N{Snowman}") || line.ends_with("p:v/104 v"),
         // Vanilla lets a merge nest deeper than its own files can hold.
         "deep_joins" => line.contains(" merge from "),
         // Fields of a player that aren't kept.
