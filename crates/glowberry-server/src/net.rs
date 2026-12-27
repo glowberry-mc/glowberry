@@ -573,14 +573,16 @@ async fn before_play(
     conn.max_frame = 3_100;
     let opening = async {
         // Left unanswered as in vanilla, an old ping waits for its timeout.
-        if shared.config.legacy_status && shared.config.status_replies.get() {
-            let old_reply = status::old_reply(conn.first_bytes().await?, shared);
-            if let Some(reply) = old_reply {
-                if shared.config.allowed_connection_ids.is_empty() {
-                    conn.stream.write_all(&reply).await?;
-                }
-                return Ok(None);
+        if shared.config.legacy_status
+            && shared.config.status_replies.get()
+            && let Some(detailed) = status::old_ping(conn.first_bytes().await?)
+        {
+            if shared.config.allowed_connection_ids.is_empty() {
+                conn.stream
+                    .write_all(&status::old_reply(detailed, shared))
+                    .await?;
             }
+            return Ok(None);
         }
         conn.read().await.map(Some)
     };
@@ -1618,6 +1620,27 @@ mod tests {
 
     fn translated(key: &str) -> serde_json::Value {
         serde_json::json!({ "translate": key })
+    }
+
+    #[test]
+    fn connection_ids_are_case_sensitive_and_optional_only_without_a_list() {
+        assert!(allows_connection("", "host?_id=demo&x=%"));
+        for host in ["host", "host?id=demo", "host?_id=Demo", "host?_id="] {
+            assert!(!allows_connection("demo", host), "{host}");
+        }
+    }
+
+    #[test]
+    fn connection_ids_use_the_last_decoded_value_and_check_the_whole_query() {
+        let allowed = "demo, a b,abc:123";
+        for query in ["_id=a+b", "_id=abc%3A123", "%5fid=demo", "_id=bad&_id=demo"] {
+            assert!(
+                allows_connection(allowed, &format!("host?{query}")),
+                "{query}"
+            );
+        }
+        assert!(!allows_connection(allowed, "host?_id=demo&_id=bad"));
+        assert!(!allows_connection(allowed, "host?_id=demo&x=%"));
     }
 
     #[tokio::test(start_paused = true)]

@@ -919,6 +919,7 @@ dependencies = [
  "wasmtime",
  "wat",
  "x25519-dalek",
+ "zeroize",
  "zip",
 ]
 

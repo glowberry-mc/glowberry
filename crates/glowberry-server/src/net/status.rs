@@ -130,15 +130,17 @@ fn sample(players: &[Listed]) -> Value {
     picked.into()
 }
 
-/// The answer to a ping from an old client, if that is what these first bytes
-/// are. The very oldest send one byte and get less back.
-pub(super) fn old_reply(first: &[u8], shared: &Shared) -> Option<Bytes> {
-    let detailed = match first {
-        [OLD_PING] => false,
+/// The very oldest clients send one byte and get less back.
+pub(super) fn old_ping(first: &[u8]) -> Option<bool> {
+    match first {
+        [OLD_PING] => Some(false),
         // A handshake of 254 bytes starts the same way, then has its id.
-        [OLD_PING, 1] | [OLD_PING, 1, 0xFA, ..] => true,
-        _ => return None,
-    };
+        [OLD_PING, 1] | [OLD_PING, 1, 0xFA, ..] => Some(true),
+        _ => None,
+    }
+}
+
+pub(super) fn old_reply(detailed: bool, shared: &Shared) -> Bytes {
     let motd = shared.config.motd.get();
     let online = shared.online.load(Ordering::Relaxed);
     let max = shared.config.max_players.get();
@@ -153,5 +155,5 @@ pub(super) fn old_reply(first: &[u8], shared: &Shared) -> Option<Bytes> {
     reply.put_u8(0xFF);
     reply.put_u16(text.encode_utf16().count() as u16);
     text.encode_utf16().for_each(|unit| reply.put_u16(unit));
-    Some(reply.freeze())
+    reply.freeze()
 }

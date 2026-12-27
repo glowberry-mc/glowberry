@@ -26,9 +26,9 @@ pub struct Exchange {
 
 impl Exchange {
     pub fn generate() -> Result<Self, Unspecified> {
-        let mut seed = [0; 32];
-        getrandom::fill(&mut seed).map_err(|_| Unspecified)?;
-        let private = StaticSecret::from(seed);
+        let mut seed = zeroize::Zeroizing::new([0; 32]);
+        getrandom::fill(&mut *seed).map_err(|_| Unspecified)?;
+        let private = StaticSecret::from(*seed);
         let raw = PeerKey::from(&private);
         let mut public = [0; X25519_DER_LEN];
         public[..SPKI_HEADER.len()].copy_from_slice(&SPKI_HEADER);
