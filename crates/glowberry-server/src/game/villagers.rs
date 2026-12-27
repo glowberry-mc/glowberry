@@ -435,6 +435,9 @@ impl Game {
         let Some(villager) = mob.villager_mut() else {
             return;
         };
+        if !self.world.raids.has_hero && villager.brain.gift_approach != 0 {
+            villager.brain.gift_approach = 0;
+        }
         villager.age_gossip(game_time);
         if let Some(customer) = villager.traded_with.take() {
             villager.add_gossip(customer, GossipKind::Trading, 2);

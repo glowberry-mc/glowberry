@@ -183,6 +183,7 @@ impl Game {
                 mob.goal_target = id;
                 let mut state = mob.goals.hostile();
                 state.attack_cooldown = 0;
+                state.unseen = 0;
                 mob.goals.set_hostile(state);
                 mob.reset_navigation();
             }

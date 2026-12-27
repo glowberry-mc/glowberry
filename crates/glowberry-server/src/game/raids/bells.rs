@@ -34,13 +34,15 @@ impl Game {
             if tags::entity_type::RAIDERS.contains(mob.type_id.0) && intersects(&area, &mob.bbox())
             {
                 raiders.push(mob.id);
-            } else if mob.villager().is_some() && distance_squared(origin, mob.pos) < 32. * 32. {
+            } else if mob.villager().is_some()
+                && !mob.no_ai
+                && distance_squared(origin, mob.pos) < 32. * 32.
+                && self.world.raids.near(block_at(mob.pos), RANGE).is_none()
+            {
                 villagers.push(slot);
             }
         });
-        for slot in villagers {
-            self.alert_villager(slot);
-        }
+        self.alert_villagers(&villagers);
         let bells = &mut self.world.raids.bells;
         if let Some(bell) = bells.iter_mut().find(|b| b.pos == pos) {
             bell.ticks = 0;

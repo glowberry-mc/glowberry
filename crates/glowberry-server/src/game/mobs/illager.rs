@@ -80,12 +80,26 @@ impl Game {
         let raiding = raid.is_some();
         let won = raid
             .is_some_and(|i| self.world.raids.list[i].status == crate::world::raids::Status::Loss);
+        // A cast finishes before celebrating. Drinking keeps its own clock
+        // and can overlap the celebration, even without another patient.
+        if attack == AttackGoal::Raider(Role::Evoker)
+            && won
+            && self.entities.mob(slot).state[0] != 0
+        {
+            return self.evoker_goal(slot, None);
+        }
         let mob = self.entities.mob_mut(slot);
         if won || illager::celebrating(mob) {
+            if won {
+                mob.set_aggressive(false);
+            }
             if mob.goal_update() || !won {
                 illager::celebrate(mob, won);
             }
             if illager::celebrating(mob) {
+                if attack == AttackGoal::Witch {
+                    self.witch_goal(slot, None);
+                }
                 return Some(self.celebrate_raid(slot, attack));
             }
         }

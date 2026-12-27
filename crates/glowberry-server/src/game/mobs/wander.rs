@@ -97,7 +97,11 @@ impl Game {
     }
 
     /// Ten guesses at somewhere to go, grass before anything else.
-    pub(super) fn stroll_place(&mut self, slot: Slot, [across, up]: [i64; 2]) -> Option<BlockPos> {
+    pub(in crate::game) fn stroll_place(
+        &mut self,
+        slot: Slot,
+        [across, up]: [i64; 2],
+    ) -> Option<BlockPos> {
         let mob = self.entities.mob(slot);
         let from = block_at(mob.pos);
         let post = self.lead_post(slot);

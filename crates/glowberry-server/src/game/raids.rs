@@ -1059,11 +1059,6 @@ impl Game {
         }
     }
 
-    /// Whether a raider without a target has a raid to follow.
-    pub(super) fn raiding(&self, slot: Slot) -> bool {
-        self.raid_of(slot).is_some()
-    }
-
     /// Lets go of a raider whose raid is over. Returns whether it did.
     pub(super) fn retire_raider(&mut self, slot: Slot) -> bool {
         let left = illager::raid(self.entities.mob(slot)).is_some() && self.raid_of(slot).is_none();

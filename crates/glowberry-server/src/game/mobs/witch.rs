@@ -18,7 +18,9 @@ impl Game {
     /// A witch in a raid can support even an unaffiliated raider. The
     /// hundred tick interval starts when it chooses one, before the throw.
     pub(super) fn witch_patient(&mut self, slot: Slot) -> Option<Slot> {
-        if !self.raiding(slot) {
+        // Even after defeat the witch alternates between helping and celebrating.
+        let raid = self.raid_of(slot)?;
+        if self.world.raids.list[raid].status == crate::world::raids::Status::Victory {
             return None;
         }
         let witch = self.entities.mob_mut(slot);
@@ -131,6 +133,16 @@ impl Game {
             Pursuit::Walk { speed: 1. }
         });
         let mut state = mob.goals.hostile();
+        if helping {
+            state.unseen = if visible { 0 } else { state.unseen + 1 };
+            if state.unseen > 60 && mob.goal_update() {
+                mob.goal_target = 0;
+                state.unseen = 0;
+                mob.goals.set_hostile(state);
+                mob.reset_navigation();
+                return None;
+            }
+        }
         let fire = state.attack_cooldown == 1
             && visible
             && (helping || distance <= 100.)
