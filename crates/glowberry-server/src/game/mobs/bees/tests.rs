@@ -1060,8 +1060,8 @@ fn bees_gather_nectar_less_than_a_block_from_the_hover_point() {
     let (_dir, mut game) = plot();
     game.world.set_block(BlockPos::new(8, 79, 9), blocks::DIRT);
     game.world.set_block(FLOWER, blocks::POPPY);
-    let trace = std::env::var_os("GLOWBERRY_BEE_TRACE")
-        .map(|path| std::fs::read_to_string(path).unwrap());
+    let trace =
+        std::env::var_os("GLOWBERRY_BEE_TRACE").map(|path| std::fs::read_to_string(path).unwrap());
     for (offset, expected) in [(0.999, true), (1., false)] {
         game.discard_entities_for_trace();
         let pos = [8.5 + offset, 80.6, 9.5];
@@ -1347,6 +1347,49 @@ fn matches_vanilla_bee_farms() {
         plots.push(name);
     }
     assert_eq!(plots, ["open", "box", "hole", "wall", "tree"]);
+}
+
+#[test]
+fn a_worker_returns_through_a_single_opening_beyond_the_hive() {
+    let (_dir, mut game) = plot();
+    let home = BlockPos::new(3, 80, 5);
+    for x in 0..16 {
+        for z in 0..16 {
+            game.world
+                .set_block(BlockPos::new(x, 79, z), blocks::GRASS_BLOCK);
+        }
+    }
+    for x in 5..=11 {
+        for z in 1..=7 {
+            for y in 80..=84 {
+                if x == 5 || x == 11 || z == 1 || z == 7 || y == 84 {
+                    game.world.set_block(BlockPos::new(x, y, z), blocks::GLASS);
+                }
+            }
+        }
+    }
+    game.world.set_block(BlockPos::new(8, 81, 7), blocks::AIR);
+    let hive = blocks::BEEHIVE.with(FACING, Direction::South).unwrap();
+    game.world.set_block(BlockPos::new(8, 80, 3), hive);
+    game.world.set_block(home, hive);
+    let worker = game
+        .summon(
+            bee::NAME,
+            [8.5, 80.25, 4.325],
+            Compound::new()
+                .with("hive_pos", bee::coordinates(home))
+                .with("HasNectar", true)
+                .with("NoGravity", true),
+        )
+        .unwrap();
+    tick(&mut game);
+    assert_eq!(bee::home(game.entities.mob(worker)), Some(home));
+    // Vanilla reached this hive on ticks 104 and 105, before a failed
+    // search could retry after 200 ticks.
+    assert!((1..200).any(|_| {
+        tick(&mut game);
+        hive::occupants(&game.world, home).len() == 1
+    }));
 }
 
 #[test]

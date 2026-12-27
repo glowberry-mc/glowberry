@@ -617,9 +617,12 @@ impl SearchScratch {
                     if old.expanded {
                         continue;
                     }
-                    // As in vanilla, the last way tried to a cell counts here,
-                    // even if a shorter one is kept.
-                    old.distance = walked;
+                    // A worker flying out through an opening keeps the distance
+                    // of its chosen path. A longer detour to the same cell
+                    // would use up its range before it could leave the room.
+                    if mob.ty.hooks.flight != Some(FlightGoal::Pollinate) {
+                        old.distance = walked;
+                    }
                 }
                 let cost = base_cost + length + penalty;
                 if walked >= range
@@ -649,6 +652,7 @@ impl SearchScratch {
                 } else {
                     let old = &mut nodes[index];
                     old.parent = current_id;
+                    old.distance = walked;
                     old.cost = cost;
                     if old.slot != UNQUEUED {
                         open.update(nodes, index, score);
