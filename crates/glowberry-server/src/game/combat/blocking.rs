@@ -7,7 +7,7 @@ use glowberry_protocol::item::{Component, ComponentValue as Value};
 
 const BLOCKS_ATTACKS: &str = "minecraft:blocks_attacks";
 
-pub(in crate::game) fn can_block(stack: &ItemStack) -> bool {
+pub(crate) fn can_block(stack: &ItemStack) -> bool {
     match enchantments::component(stack, BLOCKS_ATTACKS) {
         Some(patch) => patch.is_some(),
         None => stack.item().blocking().is_some(),

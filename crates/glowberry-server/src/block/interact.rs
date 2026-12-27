@@ -67,7 +67,7 @@ pub fn use_item_on(
         });
         return UseResult::Done;
     }
-    if let Some(result) = super::vanilla::use_tool(level, actor, item, hit, state) {
+    if let Some(result) = super::vanilla::use_tool(level, actor, item, hand, hit, state) {
         return result;
     }
     place(
