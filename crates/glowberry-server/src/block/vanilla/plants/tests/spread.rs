@@ -26,6 +26,59 @@ fn grass_needs_room_for_both_halves_at_the_build_limit() {
 }
 
 #[test]
+fn pale_moss_uses_one_stream_across_the_log_wall() {
+    use crate::block::canvas::Canvas;
+    use glowberry_features::{Worldgen, random::FeatureRandom};
+    use glowberry_terrain::random::{Legacy, Xoroshiro};
+
+    // Farm probe, patch seed 7. The level rolls tall, low, tall. Giving
+    // the same patch a command's random changes only the sides it grows.
+    for (command, sides) in [
+        (false, ["tall", "low", "tall"]),
+        (true, ["low", "low", "low"]),
+    ] {
+        crate::world::tests::scratch_world("pale-moss", |world| {
+            for z in -8..=8 {
+                for x in -8..=8 {
+                    world.set_block(offset(P, x, 0, z), block::STONE);
+                }
+            }
+            for z in -4..=4 {
+                for y in 1..=2 {
+                    world.set_block(offset(P, 2, y, z), block::OAK_LOG);
+                }
+            }
+            world.set_block(P, block::PALE_MOSS_BLOCK);
+            world.block_random = Legacy::new(43);
+            let rules = Rules::vanilla();
+            let mut changes = Changes::default();
+            let mut level = BlockWorld::new(world, &rules, &mut changes);
+            if command {
+                let feature =
+                    Worldgen::load().configured_feature("minecraft:pale_moss_patch_bonemeal");
+                let mut canvas = Canvas::new(&mut level, false, Xoroshiro::from_seed(1));
+                assert!(feature.place(
+                    &mut canvas,
+                    &mut FeatureRandom::new(7),
+                    [P.x, P.y + 1, P.z],
+                    &|_, _| true
+                ));
+            } else {
+                assert!(surface::apply(&mut level, P, block::PALE_MOSS_BLOCK, 7));
+            }
+            for (z, side) in [0, 1, 3].into_iter().zip(sides) {
+                let carpet = level.block(offset(P, 1, 1, z));
+                assert_eq!(
+                    carpet.get_str("east"),
+                    Some(side),
+                    "command={command} z={z}"
+                );
+            }
+        });
+    }
+}
+
+#[test]
 fn matches_vanilla_spread_trace() {
     let Some(path) = std::env::var_os("GLOWBERRY_SPREAD_TRACE") else {
         return;
