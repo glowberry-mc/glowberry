@@ -133,6 +133,20 @@ fn a_blast_shortens_the_fuse_and_a_save_keeps_it() {
 }
 
 #[test]
+fn an_empty_cube_ignores_a_stale_pickup_flag() {
+    let (_dir, mut game) = setup();
+    let _packets = join_probe(&mut game, [8.5, -60., 6.5]);
+    let slot = cube(
+        &mut game,
+        Compound::new().with("Size", 1).with("CanPickUpLoot", false),
+    );
+    game.spawn_item(PLACE, [0.; 3], farm_stack("blue_ice", 1), 0, None);
+    game.tick_entities();
+    let mob = game.entities.mob(slot);
+    assert!(laden(mob) && !mob.picks_up_loot());
+}
+
+#[test]
 fn a_block_counts_before_the_first_tick() {
     let (_dir, mut game) = setup();
     let _packets = join_probe(&mut game, [8.5, -60., 6.5]);
