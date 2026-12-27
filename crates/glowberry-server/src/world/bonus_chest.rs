@@ -71,6 +71,9 @@ impl World {
     }
 
     fn has_room_on_ground(&self, pos: BlockPos) -> bool {
+        if pos.y > self.max_y() {
+            return false;
+        }
         let state = self.block(pos).data();
         let ground = self.block(BlockPos::new(pos.x, pos.y - 1, pos.z));
         state.is_replaceable() && state.fluid.is_empty() && super::spawn::has_whole_top(ground)
@@ -132,6 +135,21 @@ mod tests {
     fn first_chunk(world: &World) -> ChunkPos {
         let [x, y, z] = world.spawn().pos;
         ChunkPos::of_block(BlockPos::new(x, y, z))
+    }
+
+    #[test]
+    fn no_chest_above_the_height_limit() {
+        let dir = scratch("ceiling");
+        let mut config = config(&dir);
+        config.generator_settings =
+            r#"{"layers":[{"block":"minecraft:stone","height":384}]}"#.into();
+        let mut world = World::open(&config).unwrap();
+        let first = first_chunk(&world);
+        assert_eq!(world.spawn().pos[1], 320);
+        assert_eq!(chests(&mut world, first), 0);
+        assert!(world.loaded(first).unwrap().block_entities().is_empty());
+        world.shutdown();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
