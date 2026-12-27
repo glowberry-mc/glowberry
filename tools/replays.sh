@@ -61,7 +61,7 @@ add light 'tools/light-harness/run.sh $D' 'GLOWBERRY_LIGHT_REF=$D' '-p glowberry
 
 # Redstone: the usual layouts, then the ones kept in files of their own
 add redstone 'tools/redstone-probe/run.sh $D' 'GLOWBERRY_REDSTONE_TRACE=$D/vanilla.txt' redstone_traces
-for plot in shelves playlist song-end sparse place double chains long-chain repower creative hoppers pistons \
+for plot in containers shelves playlist song-end sparse place double chains long-chain repower creative hoppers pistons \
     bridge posreset order comparator hopperclock reinsert pots reload sculk-reload wither commands edits; do
     add "redstone-$plot" "tools/redstone-probe/run.sh \$D \$repo/tools/redstone-probe/$plot.txt" \
         "GLOWBERRY_REDSTONE_LAYOUTS=\$repo/tools/redstone-probe/$plot.txt GLOWBERRY_REDSTONE_TRACE=\$D/vanilla.txt" matches_vanilla_redstone_traces
@@ -105,6 +105,7 @@ add fishing "$velocity/FishingProbe.java \$D" 'GLOWBERRY_FISH_TRACE=$D/fishing.t
 # Includes passenger turns, motion, tracking and falls in both cart modes.
 add carts "$velocity/CartProbe.java \$D" 'GLOWBERRY_CART_TRACE=$D/carts.txt' game::carts
 add boats "$velocity/BoatProbe.java \$D" 'GLOWBERRY_BOAT_TRACE=$D/boats.txt' game::boats
+add container-drops "$explosion \$D containers" 'GLOWBERRY_CONTAINER_DROPS=$D/containers.txt' container_drops_match_vanilla
 add respawn-blasts "$explosion \$D" 'GLOWBERRY_BLAST_TRACE=$D/respawn-blasts.txt' respawn_blasts_match_vanilla
 add end-fight "$explosion \$D end active" 'GLOWBERRY_END_PROBE=$D' 'crystal_matches_vanilla a_found_exit_saves_as_in_vanilla'
 add shulkers 'tools/mob-probe/run.sh $D shulkers' 'GLOWBERRY_SHULKER_TRACE=$D/mobs.txt' 'vanilla_lid_and_flight vanilla_shulker_tracking vanilla_shulker_copies dragon_breath_reach_matches_vanilla'

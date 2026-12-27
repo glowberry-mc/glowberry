@@ -738,6 +738,13 @@ impl Game {
                 1,
             );
             self.players[index].add_exhaustion(0.005);
+            if !self
+                .world
+                .game_rules()
+                .get_bool("minecraft:block_drops", true)
+            {
+                return broke;
+            }
             if let Some(stack) = hive_drop {
                 self.spawn_block_drop(pos, stack);
                 return broke;
@@ -774,12 +781,7 @@ impl Game {
                 };
                 self.spawn_block_drop(pos, stack);
             }
-            if self
-                .world
-                .game_rules()
-                .get_bool("minecraft:block_drops", true)
-                && let Some([least, most]) = self.rules.experience(state.block())
-            {
+            if let Some([least, most]) = self.rules.experience(state.block()) {
                 let points = self.rng.between(least.into(), most.into()) as f32;
                 let points = enchanting::modify(
                     &tool,
