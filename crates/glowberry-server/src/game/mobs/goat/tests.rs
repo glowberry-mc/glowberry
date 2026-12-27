@@ -289,6 +289,29 @@ fn a_goat_in_the_middle_of_a_ram_saves_as_one_at_rest() {
 }
 
 #[test]
+fn only_a_goat_that_has_been_a_kid_saves_its_attack_base() {
+    let (_dir, watch) = staged(
+        "case ages 3
+        0 cmd summon goat 8.5 160 8.5 {NoAI:1b}
+        0 cmd summon goat 11.5 160 8.5 {NoAI:1b,Age:-2}
+        0 cmd summon goat 5.5 160 8.5 {NoAI:1b,Age:-2000}",
+    );
+    let game = &watch.replay.game;
+    for (name, base) in [("E0", None), ("E1", Some(2.)), ("E2", Some(1.))] {
+        let slot = watch.find(name);
+        let nbt = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+        let attack = "minecraft:attack_damage";
+        let saved = crate::entity::attributes::entry(Some(&nbt), attack)
+            .and_then(crate::entity::attributes::base);
+        assert_eq!(saved, base, "{name}");
+        assert_eq!(
+            game.entities.mob(slot).registered_attribute(attack),
+            Some(base.unwrap_or(2.))
+        );
+    }
+}
+
+#[test]
 fn kids_take_after_a_parent_and_have_both_horns() {
     let goat = || Mob::new(crate::entity::mob::test_type(goat::NAME), 1, [0.; 3]);
     let offspring = goat().ty.breeding.as_ref().unwrap().offspring;

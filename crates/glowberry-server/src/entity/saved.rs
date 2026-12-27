@@ -2267,7 +2267,7 @@ fn write_mob(mob: Mob) -> Compound {
         (anchor.write_attributes)(&mob, &mut nbt);
     }
     // Build ordinary attribute lists only when saving. Preserve custom bases and modifiers.
-    let scaled = mob.ty.hooks.scaled_attributes;
+    let scaled = mob.saved_scales();
     let rolled = mob.data::<Bases>();
     let bonuses = SpawnBonuses::get(&mob);
     if (!scaled.is_empty() || rolled.is_some() || bonuses.is_some())
@@ -2334,7 +2334,7 @@ fn inline_attributes(mob: &mut Mob, value: &Tag) -> bool {
     let Some(mut entries) = value.as_list() else {
         return false;
     };
-    for &(name, base) in mob.ty.hooks.scaled_attributes.iter().rev() {
+    for &(name, base) in mob.saved_scales().iter().rev() {
         let Some((last, rest)) = entries.split_last() else {
             break;
         };

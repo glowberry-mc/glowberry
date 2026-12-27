@@ -13,6 +13,8 @@ pub const SCREAMS: u8 = 1;
 /// Horns it has lost.
 pub const LEFT: u8 = 2;
 pub const RIGHT: u8 = 4;
+/// Growing up leaves an explicit attack base, even at the adult default.
+const GROWN: u8 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -196,6 +198,8 @@ pub(super) static GOAT: MobType = MobType {
         double_bite: true,
         fall_cushion: 10.,
         flees_from: Some(tags::damage_type::PANIC_CAUSES),
+        grown: Some(|mob| mob.variant |= GROWN),
+        save_scaled: |mob| mob.age < 0 || mob.variant & GROWN != 0,
         scaled_attributes: &[(
             "minecraft:attack_damage",
             |mob| {
