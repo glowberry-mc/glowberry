@@ -686,7 +686,9 @@ impl Game {
     pub(super) fn tick_movement(&mut self, index: usize) {
         let p = &mut self.players[index];
         // Prediction can land a tick before the client reports touching down.
-        if let Some(stream) = &mut p.stream {
+        if p.motion.packets != 0
+            && let Some(stream) = &mut p.stream
+        {
             stream.reported_ground = Some(p.on_ground);
         }
         p.motion.packets = 0;
