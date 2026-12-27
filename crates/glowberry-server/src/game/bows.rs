@@ -863,9 +863,14 @@ impl Game {
         let player = &mut self.players[index];
         let mut equipment = smallvec::SmallVec::<[_; 6]>::new();
         let mut retuned = smallvec::SmallVec::<[bytes::Bytes; 1]>::new();
+        let mut swapped = false;
         for (slot, stack) in player.equipment() {
             let previous = &player.sent_equipment[usize::from(slot)];
             if !same_stack(&stack, previous) {
+                if slot == 0 {
+                    swapped = same_stack(&stack, &player.sent_equipment[1])
+                        && same_stack(player.inventory.off_hand(), previous);
+                }
                 if slot >= 2
                     && previous.item() != stack.item()
                     && player.game_mode != GameMode::Spectator
@@ -891,21 +896,31 @@ impl Game {
                 player.statistics.scores_changed = true;
                 player.sent_equipment[usize::from(slot)] = stack.clone();
                 player.beacon.ranges = None;
-                equipment.push((slot, stack));
+                if !swapped || slot >= 2 {
+                    equipment.push((slot, stack));
+                }
             }
         }
-        if equipment.is_empty() {
+        if !swapped && equipment.is_empty() {
             return;
         }
 
         let entity_id = player.entity_id;
-        let body = encode(&play::SetEquipment {
-            entity_id,
-            slots: &equipment,
+        // Vanilla signals the exchange separately from any armour changed this tick.
+        let swap = swapped.then(|| {
+            encode(&play::EntityEvent {
+                entity_id,
+                event: 55,
+            })
+        });
+        let gear = (!equipment.is_empty()).then(|| {
+            encode(&play::SetEquipment {
+                entity_id,
+                slots: &equipment,
+            })
         });
         for observer in self.players.iter().filter(|p| p.peers.contains(&entity_id)) {
-            observer.send_bytes(body.clone());
-            for body in &retuned {
+            for body in swap.iter().chain(&gear).chain(&retuned) {
                 observer.send_bytes(body.clone());
             }
         }

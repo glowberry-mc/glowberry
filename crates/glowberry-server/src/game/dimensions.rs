@@ -771,10 +771,17 @@ impl Player {
         {
             packets.extend(self.attribute_packet(name));
         }
-        packets.push(encode(&play::SetEquipment {
-            entity_id: self.entity_id,
-            slots: &self.equipment(),
-        }));
+        let gear: smallvec::SmallVec<[_; 6]> = self
+            .equipment()
+            .into_iter()
+            .filter(|(_, stack)| !stack.is_empty())
+            .collect();
+        if !gear.is_empty() {
+            packets.push(encode(&play::SetEquipment {
+                entity_id: self.entity_id,
+                slots: &gear,
+            }));
+        }
         packets
     }
 
