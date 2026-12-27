@@ -4,7 +4,9 @@ use glowberry_anvil::Difficulty;
 use glowberry_data::{Aabb, block, enchantments::ValueKind};
 use glowberry_protocol::packets::play::GameMode;
 
-use super::{Game, Mob, Player, Pursuit, Slot, Target, distance_squared, melee_attribute};
+use super::{
+    Game, Mob, Player, Pursuit, Slot, Target, distance_squared, melee_attribute, ranged::hand_state,
+};
 use crate::{
     effects::{Effect, EffectId},
     enchantments::{self, Context, MAIN},
@@ -371,7 +373,10 @@ impl Game {
                 &mut self.rng,
             );
         }
-        if hostile.ranged.is_some() && self.entities.mob(slot).goal_target != id {
+        // It lets go once it has nobody to aim at or nothing to aim with.
+        if let Some(ranged) = &hostile.ranged
+            && (mob.goal_target != id || hand_state(mob) != 0 && ranged.hand(mob).is_none())
+        {
             self.lower_weapon(slot);
         }
         let mob = self.entities.mob_mut(slot);

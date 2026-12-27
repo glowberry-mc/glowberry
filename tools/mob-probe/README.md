@@ -2615,11 +2615,14 @@ What `quiet` showed:
 - An item in use sends `item_interact_finish` when it is let go of, swapped or
   used up to its limit, unless none of it is left: thrown away, cleared or the
   last one eaten.
+  What counts is the slot at the last bite, whatever was in it at the first.
 - A mob that raises a bow, a crossbow or a trident sends `item_interact_start`,
-  then `item_interact_finish` as it lets go, before the shot. A drowned keeps its
-  trident up from one throw to the next. Spears and potions send neither.
+  then `item_interact_finish` as it lets go, before the shot or when the weapon
+  is taken away. A drowned keeps its trident up from one throw to the next.
+  Spears and potions send neither.
 - A minecart put down by hand ignores the water it starts in. One from a command
   or a save splashes, which no other vehicle, shot or mob does.
+- A bird counts its strides through any block, but only flaps in air.
 - A dispenser's shears take a lead off, but never gear.
 - Spit, a shulker's bullet and a rocket are heard from where they start. Other
   shots are heard from the end of their first move.

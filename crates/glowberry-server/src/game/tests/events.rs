@@ -1166,6 +1166,69 @@ fn mobs_are_heard_to_raise_their_weapons() {
     }
 }
 
+/// One whose weapon is taken away as it aims stops aiming.
+#[test]
+fn mobs_let_go_of_a_weapon_that_is_taken_away() {
+    for (kind, item) in [("skeleton", "bow"), ("pillager", "crossbow")] {
+        let mut replay = Replay::new();
+        for step in [
+            "plot",
+            "cmd time set 18000",
+            "Bob at 0.5 80 0.5",
+            "Alice at 8.5 80 3.5",
+            "cmd effect give Alice resistance 1000 4",
+            &format!(
+                "put {kind}{{attributes:[{{id:movement_speed,base:0}}],\
+                 equipment:{{mainhand:{{id:{item}}}}}}} 8.5 80 8.5"
+            ),
+        ] {
+            replay.step(step);
+        }
+        let heard = |replay: &Replay, event: &str| {
+            let rows = replay.said.iter();
+            rows.filter(|(_, row)| row.starts_with(event)).count()
+        };
+        for _ in 0..100 {
+            replay.said.clear();
+            replay.step("tick 1");
+            if heard(&replay, "item_interact_start") == 1 {
+                break;
+            }
+        }
+        assert_eq!(heard(&replay, "item_interact_start"), 1, "{kind}");
+        replay.said.clear();
+        replay.step(&format!(
+            "cmd item replace entity @e[type={kind}] weapon.mainhand with stick"
+        ));
+        replay.step("tick 30");
+        assert_eq!(heard(&replay, "item_interact_finish"), 1, "{kind}");
+        assert_eq!(heard(&replay, "item_interact_start"), 0, "{kind}");
+    }
+}
+
+/// Only what is left at the end counts, not what there was at the first bite.
+#[test]
+fn a_meal_is_let_go_of_if_some_is_left() {
+    for (first, then, finishes) in [(2, 1, false), (2, 2, true), (1, 2, true)] {
+        let mut replay = Replay::new();
+        replay.step("plot");
+        let hold =
+            |count| format!("cmd item replace entity Alice hotbar.0 with golden_apple {count}");
+        for step in [&hold(first), "tick 2", "Alice air", "tick 10", &hold(then)] {
+            replay.step(step);
+        }
+        replay.said.clear();
+        replay.step("tick 30");
+        let heard = |event| replay.said.iter().any(|(_, row)| row.starts_with(event));
+        assert!(heard("eat"));
+        assert_eq!(
+            heard("item_interact_finish"),
+            finishes,
+            "{first} then {then}"
+        );
+    }
+}
+
 /// The fruit moves whoever ate it, then the meal is over at the other end.
 #[test]
 fn a_meal_ends_where_the_fruit_leaves_the_eater() {

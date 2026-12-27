@@ -828,10 +828,13 @@ impl Game {
             let elapsed = self.ticks.saturating_sub(draw.start);
             let left = u64::from(ticks).saturating_sub(elapsed);
             if left == 0 {
-                let draw = self.players[index].take_draw().unwrap();
+                let player = &mut self.players[index];
+                let draw = player.take_draw().unwrap();
+                // More of it may have come or gone since the first bite.
+                let some_left = player.game_mode == GameMode::Creative
+                    || player.inventory.slot(draw.slot).count() > 1;
                 self.finish_eating(index, draw.hand, draw.slot, &draw.stack);
-                let creative = self.players[index].game_mode == GameMode::Creative;
-                if creative || draw.stack.count() > 1 {
+                if some_left {
                     self.use_event(
                         index,
                         &draw.stack,
