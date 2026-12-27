@@ -413,11 +413,13 @@ public final class ExplosionProbe {
         world.addNewPlayer(player);
         player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
         try (var out = new PrintWriter("wither.txt")) {
-            for (var kind : java.util.List.of("spawn", "black", "blue")) {
+            world.getGameRules().set(net.minecraft.world.level.gamerules.GameRules.SPAWN_MOBS, false, server);
+            for (var kind : java.util.List.of("spawn", "black", "blue", "protected")) {
+                world.getGameRules().set(net.minecraft.world.level.gamerules.GameRules.MOB_GRIEFING, !kind.equals("protected"), server);
                 var wall = new BlockPos(12, 100, 8);
                 world.setBlockAndUpdate(wall, Blocks.OBSIDIAN.defaultBlockState());
                 String command = kind.equals("spawn") ? "summon wither 8.5 100 8.5 {Invul:1}"
-                    : "summon wither_skull 8.5 100 8.5 {Motion:[0.1d,0d,0d],dangerous:" + (kind.equals("blue") ? 1 : 0) + "b}";
+                    : "summon wither_skull 8.5 100 8.5 {Motion:[0.1d,0d,0d],dangerous:" + (kind.equals("black") ? 0 : 1) + "b}";
                 server.getCommands().performPrefixedCommand(src, command);
                 var entity = world.getEntities(player, new net.minecraft.world.phys.AABB(8, 99, 8, 9, 101, 9)).getFirst();
                 for (int t = 0; t < 30 && blasts.isEmpty(); t++) {

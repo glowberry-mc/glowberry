@@ -89,4 +89,4 @@ Run `tools/run-java.sh tools/explosion-probe/ExplosionProbe.java "$ref" wither`
 in a fresh directory. The player records the spawn blast and two skulls
 striking obsidian. Replay the flight positions, blast centres, radii and
 surviving blocks with `GLOWBERRY_WITHER_BLASTS="$ref/wither.txt" cargo test -p glowberry-server --lib wither_blasts_match_vanilla`.
-The replay also switches off mob griefing and checks the wall survives.
+A second blue skull hits the wall with mob griefing off. The recording and replay both check that the obsidian survives.

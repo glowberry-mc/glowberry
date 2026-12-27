@@ -272,7 +272,8 @@ async fn main() -> AppExit {
             "--bucket" => state.bucket = true,
             "--copper" => state.copper = true,
             "--trials" => state.trials = true,
-            "--wither" => state.wither = true,
+            "--wither" => state.wither = Some(false),
+            "--wither-restart" => state.wither = Some(true),
             "--cauldron" => state.cauldron = true,
             "--plants" => state.plants = true,
             "--bees" => state.farm = Some(farm::Mode::Bees),
@@ -445,7 +446,7 @@ pub struct State {
     bucket: bool,
     copper: bool,
     trials: bool,
-    wither: bool,
+    wither: Option<bool>,
     cauldron: bool,
     plants: bool,
     farm: Option<farm::Mode>,
@@ -785,8 +786,8 @@ async fn dispatch(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     if state.trials {
         return trials::handle(bot, event).await;
     }
-    if state.wither {
-        return wither::handle(bot, event).await;
+    if let Some(restarted) = state.wither {
+        return wither::handle(bot, event, restarted).await;
     }
     if state.copper {
         return copper::handle(bot, event).await;

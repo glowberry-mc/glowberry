@@ -19,6 +19,8 @@ use std::sync::Mutex;
 #[derive(Default)]
 struct Seen {
     boss: Option<i32>,
+    uuid: String,
+    fired: bool,
     invulnerable: bool,
     bar: bool,
     charging: bool,
@@ -29,10 +31,10 @@ struct Seen {
 
 static SEEN: std::sync::LazyLock<Mutex<Seen>> = std::sync::LazyLock::new(Default::default);
 
-pub(super) async fn handle(bot: Client, event: Event) -> Result<()> {
+pub(super) async fn handle(bot: Client, event: Event, restarted: bool) -> Result<()> {
     match event {
         Event::Init => {
-            if let Err(e) = check(&bot).await {
+            if let Err(e) = check(&bot, restarted).await {
                 eprintln!("Wither test failed: {e:#}");
                 std::process::exit(1);
             }
@@ -42,8 +44,10 @@ pub(super) async fn handle(bot: Client, event: Event) -> Result<()> {
             let mut seen = SEEN.lock().unwrap();
             match &*p {
                 Packet::AddEntity(add) if add.entity_type == EntityKind::Wither => {
-                    seen.boss = Some(add.id.0)
+                    seen.boss = Some(add.id.0);
+                    seen.uuid = add.uuid.to_string();
                 }
+                Packet::LevelEvent(e) if e.event_type == 1024 => seen.fired = true,
                 Packet::SetEntityData(data) if seen.boss == Some(data.id.0) => {
                     seen.invulnerable |= data.packed_items.0.iter().any(|field| {
                         field.index == 19 && matches!(field.value, EntityDataValue::Int(1..=220))
@@ -74,8 +78,18 @@ pub(super) async fn handle(bot: Client, event: Event) -> Result<()> {
     Ok(())
 }
 
-async fn check(bot: &Client) -> Result<()> {
+async fn check(bot: &Client, restarted: bool) -> Result<()> {
     wait_for_spawn(bot).await?;
+    if restarted {
+        let uuid = std::fs::read_to_string("wither.uuid")?;
+        wait_for(bot, "damaged Wither and fresh shot after restart", || {
+            let seen = SEEN.lock().unwrap();
+            Ok(seen.uuid == uuid && seen.bar && !seen.invulnerable && seen.fired)
+        })
+        .await?;
+        println!("The same damaged Wither fired again after the restart");
+        return Ok(());
+    }
     for command in [
         "gamerule spawn_mobs false",
         "difficulty normal",
@@ -158,6 +172,8 @@ async fn check(bot: &Client) -> Result<()> {
     .await?;
     bot.write_command_packet("effect give @e[type=wither,limit=1] instant_health 1 2");
     wait_for(bot, "boss health", || Ok(SEEN.lock().unwrap().damaged)).await?;
+    bot.write_command_packet("effect give @s resistance infinite 4 true");
+    std::fs::write("wither.uuid", &SEEN.lock().unwrap().uuid)?;
     println!("Wither charged, exploded and took damage");
     Ok(())
 }

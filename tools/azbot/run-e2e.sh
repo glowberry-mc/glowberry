@@ -257,7 +257,7 @@ settings.write_bytes(gzip.compress(data.replace(old, string(b"minecraft:snowy_pl
 PYTHON
     fi
     run_visit "${args[@]}"
-    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == armour-stands || $mode == displays || $mode == mannequin || $mode == decor || $mode == cushions || $mode == bundles || $mode == functions || $mode == datapacks || $mode == data || $mode == storage || $mode == village || $mode == raid || $mode == boat || $mode == mounts || $mode == goat-fox || $mode == happy-ghast || $mode == far-mobs || $mode == structure-blocks || $mode == warden || $mode == dragon ) && $status == 0 ]]; then
+    if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == armour-stands || $mode == displays || $mode == mannequin || $mode == decor || $mode == cushions || $mode == bundles || $mode == functions || $mode == datapacks || $mode == data || $mode == storage || $mode == village || $mode == raid || $mode == wither || $mode == boat || $mode == mounts || $mode == goat-fox || $mode == happy-ghast || $mode == far-mobs || $mode == structure-blocks || $mode == warden || $mode == dragon ) && $status == 0 ]]; then
         mv server.log first-server.log
         if [[ $mode == warden ]]; then
             # Three more shrieks and their rests would take most of a minute.
@@ -394,7 +394,10 @@ case "$mode" in
         grep -Fq "Sculk sensor lit the lamp for footsteps and a goat horn" bot.txt
         grep -Fq "A death beside a catalyst spread sculk" bot.txt
         ;;
-    wither) grep -Fq "Wither charged, exploded and took damage" bot.txt ;;
+    wither)
+        grep -Fq "Wither charged, exploded and took damage" bot.txt
+        grep -Fq "The same damaged Wither fired again after the restart" bot.txt
+        ;;
     scoreboard) grep -Fq "Sidebar, team and bossbar survived restart" bot.txt ;;
     border) grep -Fq "Moving border survived restart" bot.txt ;;
     locations) grep -Fq "A forced chunk kept its hopper running before and after the restart" bot.txt ;;
