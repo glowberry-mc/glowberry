@@ -123,6 +123,10 @@ public final class StepProbe {
             var f = line.split(" ");
             switch (f[0]) {
                 case "case" -> {}
+                case "hatch" -> {
+                    hatch(f[1] + "_spawn_egg");
+                    report();
+                }
                 case "gear" -> gear(f[1]);
                 case "blast" -> blast(f[1], f[2]);
                 case "clock" -> out.println("phase " + mover.getId() + " " + mover.tickCount);
@@ -178,6 +182,18 @@ public final class StepProbe {
         out.println();
     }
 
+    static void hatch(String item) {
+        var player = walker.player;
+        player.setGameMode(GameType.CREATIVE);
+        player.setPos(1.5, 100, 0.5);
+        RaidProbe.command("item replace entity Walker weapon.mainhand with " + item);
+        var hand = net.minecraft.world.InteractionHand.MAIN_HAND;
+        var hit = new net.minecraft.world.phys.BlockHitResult(new Vec3(0.5, 100, 0.5),
+            net.minecraft.core.Direction.UP, SITE.below(), false);
+        hush();
+        player.gameMode.useItemOn(player, world, player.getItemInHand(hand), hand, hit);
+    }
+
     // Read the hand before a first turn can change it.
     static void gear(String kind) {
         var cases = new ArrayList<>(List.of("", " {}", " {NoAI:1b}", " {equipment:{}}", " {equipment:{mainhand:{id:stick}}}"));
@@ -187,15 +203,7 @@ public final class StepProbe {
             int trials = data.isEmpty() ? 128 : 1;
             for (int i = 0; i < trials; i++) {
                 if (data.equals(" egg")) {
-                    var player = walker.player;
-                    player.setGameMode(GameType.CREATIVE);
-                    player.setPos(1.5, 100, 0.5);
-                    RaidProbe.command("item replace entity Walker weapon.mainhand with " + kind
-                        + "_spawn_egg[entity_data={id:'minecraft:" + kind + "',NoAI:1b}]");
-                    var hand = net.minecraft.world.InteractionHand.MAIN_HAND;
-                    var hit = new net.minecraft.world.phys.BlockHitResult(new Vec3(0.5, 100, 0.5),
-                        net.minecraft.core.Direction.UP, SITE.below(), false);
-                    player.gameMode.useItemOn(player, world, player.getItemInHand(hand), hand, hit);
+                    hatch(kind + "_spawn_egg[entity_data={id:'minecraft:" + kind + "',NoAI:1b}]");
                 } else {
                     RaidProbe.command("summon " + kind + " 0.5 100 0.5" + data);
                 }

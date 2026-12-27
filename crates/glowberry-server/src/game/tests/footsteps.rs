@@ -541,6 +541,81 @@ impl Replay {
     }
 }
 
+#[test]
+fn eggs_sound_once_before_the_first_turn() {
+    use crate::block::dispenser::Target;
+    use glowberry_data::property::Direction;
+    use glowberry_protocol::packets::block::Hand;
+
+    let mut replay = Replay::new(&[
+        ("walker", [1.5, 100., 0.5]),
+        ("near", [0.5, 100., 3.5]),
+        ("far", [0.5, 100., 16.6]),
+    ]);
+    let trace = traces("eggs.txt");
+    let game = &mut replay.game;
+    game.players[0].game_mode = GameMode::Creative;
+    for (kind, volume) in [("pig", 1.), ("cow", 0.4)] {
+        let egg = crate::loot::farm_stack(&format!("{kind}_spawn_egg"), 1);
+        let expected = [("walker", volume), ("near", volume)];
+        if let Some(trace) = &trace {
+            let case = trace
+                .split_once(&format!("case hatch_{kind}\n"))
+                .unwrap()
+                .1
+                .split("\n\n")
+                .next()
+                .unwrap();
+            let sounds: Vec<_> = case
+                .lines()
+                .filter_map(|line| line.strip_prefix("sound "))
+                .map(|line| {
+                    let f: Vec<_> = line.split_whitespace().collect();
+                    assert!(
+                        f[1].starts_with(&format!("entity.{kind}")) && f[1].ends_with(".ambient")
+                    );
+                    assert_eq!(f[2], "neutral");
+                    assert_eq!(numbers::<3>(&f[3..]), [0.5, 100., 0.5]);
+                    (f[0], f[6].parse::<f32>().unwrap())
+                })
+                .collect();
+            assert_eq!(sounds, expected);
+        }
+        for dispenser in [false, true] {
+            game.entities.remove_where(|_, _| true);
+            if dispenser {
+                assert!(game.dispenser_target(BlockPos::new(0, SITE, 0), Target::Spawn, &egg));
+            } else {
+                game.players[0]
+                    .inventory
+                    .set_slot(crate::inventory::HOTBAR.start, egg.clone());
+                game.use_egg(
+                    0,
+                    Hand::Main,
+                    BlockPos::new(0, SITE - 1, 0),
+                    Some(Direction::Up),
+                );
+            }
+            let mut heard = Vec::new();
+            for (who, rx) in &mut replay.ears {
+                while let Ok(body) = rx.try_recv() {
+                    if let Some((name, source, at, [volume, _])) = read_sound(&body) {
+                        assert!(
+                            name.starts_with(&format!("minecraft:entity.{kind}"))
+                                && name.ends_with(".ambient"),
+                            "{name}"
+                        );
+                        assert_eq!((source, at), ("neutral", [0.5, 100., 0.5]));
+                        heard.push((*who, volume));
+                    }
+                }
+            }
+            assert_eq!(heard, expected);
+            game.tick_entities();
+        }
+    }
+}
+
 macro_rules! scripts {
     ($($name:ident $file:literal),* $(,)?) => {$(
         #[test]

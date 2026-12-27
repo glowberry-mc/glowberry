@@ -134,6 +134,18 @@ impl Game {
             return;
         }
         let known = SoundEventId::from_name(name).filter(|_| range.is_none());
+        // The redstone probe hears sounds at their source, even with nobody nearby.
+        #[cfg(test)]
+        if let (Some(trace), Some(sound)) = (&mut self.world.trace, known) {
+            trace.push(crate::world::Traced::Sound(Sound {
+                sound,
+                source,
+                position,
+                volume,
+                pitch,
+                seed: 0,
+            }));
+        }
         let reach = range.map_or_else(|| earshot(volume), f64::from);
         self.broadcast_entity_sound(position, reach, except, |seed| {
             let Some(sound) = known else {
