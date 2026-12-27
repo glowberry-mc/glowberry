@@ -10,7 +10,6 @@ use super::{
     conditions::Test,
     decode::{
         Decoded, Decoder, Map, Needs, double, flag, integer, list, many, plain, text, unknown_type,
-        unsupported,
     },
     entity::Person,
 };
@@ -184,7 +183,10 @@ impl<T: Numeric> Number<T> {
                 "storage" => Self::storage(map),
                 "conditional" => Self::conditional(decoder, map),
                 "number_dispatcher" => Self::dispatch(decoder, map),
-                "environment_attribute" => Err(unsupported("environment_attribute numbers")),
+                "environment_attribute" => Err(format!(
+                    "{} cannot be converted to an integer",
+                    super::environment::key(map)?
+                )),
                 _ => Err(unknown_type(T::TYPES, &id)),
             }
         })
@@ -492,6 +494,13 @@ impl Numeric for f32 {
     }
 
     fn own(decoder: &mut Decoder, kind: &str, map: Map<'_>) -> Option<Decoded<Number<Self>>> {
+        if kind == "environment_attribute" {
+            return Some(
+                super::environment::key(map)
+                    .and_then(super::environment::number)
+                    .map(|sample| Number::work(move |roll| finite(sample(&roll.scene)))),
+            );
+        }
         let change: fn(f32) -> f32 = match kind {
             "ceil" => f32::ceil,
             "floor" => f32::floor,

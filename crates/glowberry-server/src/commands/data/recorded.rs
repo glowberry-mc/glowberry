@@ -253,14 +253,12 @@ fn known(mode: &str, kind: &str, line: &str) -> bool {
         "deep_joins" => line.contains(" merge from "),
         // Fields of a player that aren't kept.
         "sources" => line.contains("entity Alice") || line.ends_with("p:s/1585 new"),
-        // Rolled, or read from what isn't modelled here.
+        // The older recordings don't set the clock. The environment
+        // replay covers the daylight track with a known time.
         "compute" | "compute_command" => {
-            let random = [
-                "environment_attribute",
-                "compostable/low",
-                "compostable/medium",
-            ];
-            random.iter().any(|name| line.contains(name))
+            line.contains(" float ") && line.contains("gameplay/sky_light_level")
+                || line.contains("compostable/low")
+                || line.contains("compostable/medium")
         }
         // A roll covers one of the slots, and a pot keeps one of the stacks.
         // Who picks a bush isn't told, nor who hit a mob that dies later.
@@ -270,11 +268,9 @@ fn known(mode: &str, kind: &str, line: &str) -> bool {
                 || ["pots", "sweet_berry_bush"].contains(&kind) && line.starts_with("execute as ")
                 || kind == "hurt before" && line.starts_with("execute as ")
         }
-        // What the time and the place say of the gameplay isn't read yet, and
-        // dividing by nothing takes the command down in vanilla.
-        "predicates" => line.contains("environment_attribute") || line.contains("period:0}"),
-        // The second is rolled.
-        "numbers" => line.contains("environment_attribute") || line.ends_with("compostable/low"),
+        // Dividing by nothing takes the command down in vanilla.
+        "predicates" => line.contains("period:0}"),
+        "numbers" => line.ends_with("compostable/low"),
         "compute_edges" => line.contains("min:4,max:5"),
         // Players heal and get hurt as time passes for them.
         "attributes" => matches!(
@@ -393,6 +389,9 @@ fn replay(folder: &str, mode: &'static str) {
     };
     // Far enough to follow what a command moves.
     trace.replay.view = 8;
+    if mode == "environment" {
+        crate::world::enable_experimental_end();
+    }
     let mut reload = None;
     let mut rolled = false;
     let (mut follow, mut again) = (false, false);
@@ -773,6 +772,10 @@ modes! { "GLOWBERRY_PACK_LOOT_TRACE":
     table_contexts_match_vanilla: "contexts",
     chests_match_vanilla_over_reloads: "chests",
     broken_files_match_vanilla: "broken",
+}
+
+modes! { "GLOWBERRY_ENVIRONMENT_TRACE":
+    environment_values: "environment",
 }
 
 modes! { "GLOWBERRY_TEMPORARY_TRACE":

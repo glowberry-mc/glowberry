@@ -953,6 +953,64 @@ def compute(p):
 
 
 @session()
+def environment(p):
+    """Which environment values are numbers, at known times and in each dimension."""
+    p.freeze()
+    p.do("gamerule spawn_mobs false")
+    p.do("time set noon")
+
+    def number(name, ty="float", where="default"):
+        p.value(f'compute {where} {ty} {{type:environment_attribute,attribute:"{name}"}}')
+
+    def check(name, value):
+        test = f'{{type:environment_attribute_check,attribute:"{name}",value:{value}}}'
+        p.value(f"compute default integer {{type:conditional,condition:{test},on_true:1,on_false:2}}")
+
+    for name in [*registry("environment_attribute"), "minecraft:nope"]:
+        number(name)
+        number(name, "integer")
+        check(name, "true")
+    for name, colors in {
+        "ambient_light_color": [0x0a0a0a],
+        "block_light_tint": [0xffd88c],
+        "cloud_color": [0xccffffff, 0xffffffff],
+        "fog_color": [0xc0d8ff],
+        "night_vision_color": [0x999999],
+        "sky_color": [0x78a7ff],
+        "sky_light_color": [0xffffff],
+        "sunrise_sunset_color": [0x00ffe533],
+        "water_fog_color": [0x050533],
+    }.items():
+        for color in sorted({*colors, 0, 0xffffff}):
+            signed = color if color < 2**31 else color - 2**32
+            check("visual/" + name, str(signed))
+            check("visual/" + name, f'"#{color:06x}"')
+    for time in (200, 748, 1701, 5025, 6001, 7170, 9999, 15937, 19135, 23789):
+        p.do(f"time set {time}")
+        number("visual/sun_angle")
+        number("visual/moon_angle")
+    for time in (0, 133, 6000, 11867, 12000, 13670, 18000, 21062, 21905, 22330, 23500, 24000, 96000):
+        p.do(f"time set {time}")
+        for name in ("sky_light_level", "surface_slime_spawn_chance", "turtle_egg_hatch_chance", "cat_waking_up_gift_chance"):
+            number("gameplay/" + name)
+        for name in ("sky_light_factor", "sun_angle", "moon_angle", "star_brightness"):
+            number("visual/" + name)
+        for name in ("bees_stay_in_hive", "creaking_active", "eyeblossom_open", "monsters_burn"):
+            check("gameplay/" + name, "true")
+    for context in ("entity Alice", "block 1 -60 1"):
+        number("gameplay/sky_light_level", where=context)
+    for value in ("false", "5", "1b"):
+        check("gameplay/can_start_raid", value)
+    for dimension in ("the_nether", "the_end", "overworld"):
+        p.do("time set noon")
+        for name in registry("environment_attribute"):
+            context = f"execute in minecraft:{dimension} run compute default"
+            p.value(f'{context} float {{type:environment_attribute,attribute:"{name}"}}')
+            test = f'{{type:environment_attribute_check,attribute:"{name}",value:true}}'
+            p.value(f'{context} integer {{type:conditional,condition:{test},on_true:1,on_false:2}}')
+
+
+@session()
 def compute_invalid(p):
     """What the command says about numbers that can't be worked out or don't fit."""
     p.freeze()
@@ -1198,7 +1256,7 @@ def lowered(*kinds):
     return record
 
 
-MODES = {"absorption": absorption, **{f"attribute_bases{n}": attribute_bases(n) for n in range(3)}, "attributes": attributes, "attribute_ranges": attribute_ranges, "attribute_sent": attribute_sent, "attribute_clients": attribute_clients, "attribute_lives": attribute_lives,
+MODES = {"environment": environment, "absorption": absorption, **{f"attribute_bases{n}": attribute_bases(n) for n in range(3)}, "attributes": attributes, "attribute_ranges": attribute_ranges, "attribute_sent": attribute_sent, "attribute_clients": attribute_clients, "attribute_lives": attribute_lives,
          "damage": damage, **{f"damage_kinds{n}": damage_kinds(n) for n in range(3)}, **{f"damage_types{n}": damage_types(n) for n in range(3)}, "damage_players": damage_players, "deaths": deaths, "damage_rules": damage_rules, "deadly": deadly, "ride": ride, **{f"ride_kinds{n}": ride_kinds(n) for n in range(2)}, "ride_turns": ride_turns, "ride_facing": ride_facing, "rotate": rotate, "enchant": enchant, "compute_invalid": compute_invalid, "swing_turns": swing_turns, "swing": swing,
          "compute_command": compute, "same_block": same_block, "completions": completions, "saves": saves, **{f"lowered{n}": lowered(*kinds) for n, kinds in enumerate(((None, "pig"), ("zombie", "camel"), ("armor_stand",)))}, **{f"stacks{n}": partial(stacks, n) for n in range(3)}}
 

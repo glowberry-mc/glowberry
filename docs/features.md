@@ -225,5 +225,5 @@ Current redstone limits:
 - **`/ride`.** Puts players, mobs, boats, minecarts, armour stands and displays on one another and takes them off, with vanilla's seats and landing places. Up to 200 entities can sit on one another, players aside.
 - **`/rotate`.** Turns anything by angles, towards a place or towards another entity.
 - **`/enchant` and `/swing`.** Vanilla's checks and messages, and any swing animation.
-- **`/compute`.** Works out a number provider and returns it, with the player, entity, block, damage or fishing context it is given.
-- **Current limits.** Arrows, items, orbs, lit TNT, crystals and frames can't carry or be carried by command. Entering spectator mode dismounts a player. A command can seat them again. `/compute` can't read `environment_attribute`.
+- **`/compute`.** Works out a number provider and returns it, with the player, entity, block, damage or fishing context it is given. Float providers can read environment attributes. Predicates can compare numbers, flags and colours.
+- **Current limits.** Arrows, items, orbs, lit TNT, crystals and frames can't carry or be carried by command. Entering spectator mode dismounts a player. A command can seat them again.
