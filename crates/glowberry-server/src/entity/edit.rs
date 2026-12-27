@@ -241,7 +241,7 @@ impl Entities {
         match (old, new) {
             (StoredEntity::Item(old), StoredEntity::Item(new)) => {
                 let live = self.item_mut(slot);
-                take!(live, old, new; pos, vel, yaw, pitch, age, pickup_delay, on_ground, thrower, owner);
+                take!(live, old, new; pos, vel, yaw, pitch, age, pickup_delay, on_ground, fall, thrower, owner);
                 live.saved.take(&old.saved, &new.saved);
                 if changed("Item") {
                     live.stack = new.stack;
@@ -251,7 +251,7 @@ impl Entities {
             }
             (StoredEntity::Orb(old), StoredEntity::Orb(new)) => {
                 let live = self.orb_mut(slot);
-                take!(live, old, new; pos, velocity, rotation, points, count, age, on_ground);
+                take!(live, old, new; pos, velocity, rotation, points, count, age, on_ground, fall);
                 live.saved.take(&old.saved, &new.saved);
             }
             (StoredEntity::Arrow(old), StoredEntity::Arrow(new)) => {
@@ -281,7 +281,7 @@ impl Entities {
             }
             (StoredEntity::Tnt(old), StoredEntity::Tnt(new)) => {
                 let live = self.tnt_mut(slot);
-                take!(live, old, new; portal_cooldown, pos, velocity, rotation, fuse, on_ground);
+                take!(live, old, new; portal_cooldown, pos, velocity, rotation, fuse, on_ground, fall);
                 merge(&mut live.extra, &old.extra, &new.extra);
             }
             (StoredEntity::Cart(old), StoredEntity::Cart(new)) => {

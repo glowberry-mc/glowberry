@@ -562,6 +562,19 @@ fn an_eruption_lifts_what_is_over_it_and_breaks_a_fall() {
 }
 
 #[test]
+fn tnt_adds_to_a_saved_fall_until_it_lands() {
+    let mut replay = Replay::new();
+    replay.step("plot falling");
+    replay.step("cmd summon tnt 8.5 82.5 8.5 {Motion:[0d,-0.3d,0d],fall_distance:5d}");
+    let slot = replay.slots()[0];
+    for (ticks, expected) in [(1, 5.34), (5, 0.)] {
+        replay.ticks(ticks);
+        let saved = replay.game.entities.snapshot_data(slot).unwrap();
+        assert_eq!(saved.double("fall_distance"), Some(expected));
+    }
+}
+
+#[test]
 fn a_spring_lifts_an_eye_and_softens_its_saved_fall() {
     let mut replay = spring("lava");
     console(

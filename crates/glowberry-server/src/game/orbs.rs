@@ -82,7 +82,8 @@ impl Orb {
 
         let [x, y, z] = self.pos;
         let block = BlockPos::new(x.floor() as i32, y.floor() as i32, z.floor() as i32);
-        Immersion::of(world, self.hitbox()).carry(&mut self.velocity);
+        let immersion = Immersion::of(world, self.hitbox());
+        immersion.carry(&mut self.velocity);
         if physics::eyes_in_water(world, [x, y + SIZE * 0.85, z]) {
             self.velocity[0] *= 0.99;
             self.velocity[1] = (self.velocity[1] + 0.0005).min(0.06);
@@ -113,6 +114,11 @@ impl Orb {
         let wanted = self.velocity;
         let fall_speed = wanted[1];
         moved.apply_to(&mut self.pos, self.velocity);
+        self.fall = physics::fall_after(
+            self.fall,
+            moved.delta[1],
+            self.on_ground || immersion.water().is_some(),
+        );
         let landed = self.on_ground.then_some(moved.delta);
         let bounds = self.hitbox();
         let footing = || physics::footing(world, &bounds, landed, physics::LONG_REACH);
@@ -215,6 +221,7 @@ impl Game {
             ticks: 0,
             target: None,
             on_ground: false,
+            fall: 0.,
             saved: Default::default(),
         };
         let id = orb.id;

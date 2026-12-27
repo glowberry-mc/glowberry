@@ -682,6 +682,12 @@ pub(super) fn readable_stack(nbt: &Compound) -> bool {
     ItemStack::from_nbt(nbt).is_ok_and(|stack| !stack.is_empty())
 }
 
+fn fall_distance(nbt: &Compound) -> f64 {
+    nbt.double("fall_distance")
+        .filter(|v| v.is_finite() && *v > 0.)
+        .unwrap_or(0.)
+}
+
 fn read_item(nbt: &Compound, base: Base) -> Option<DroppedItem> {
     let item = nbt.compound("Item")?;
     let stack = ItemStack::from_nbt(item).ok()?;
@@ -695,6 +701,7 @@ fn read_item(nbt: &Compound, base: Base) -> Option<DroppedItem> {
         uuid: base.uuid,
         pos: base.pos,
         vel: base.velocity,
+        fall: fall_distance(nbt),
         yaw: base.rotation[0],
         pitch: base.rotation[1],
         stack,
@@ -714,7 +721,7 @@ fn read_item(nbt: &Compound, base: Base) -> Option<DroppedItem> {
         },
         saved: SavedFields::read(
             nbt,
-            &["Item", "PickupDelay", "Owner", "Thrower"],
+            &["Item", "PickupDelay", "Owner", "Thrower", "fall_distance"],
             Some(item_extra),
         ),
     })
@@ -729,6 +736,7 @@ fn write_item(item: DroppedItem) -> Compound {
         on_ground: item.on_ground,
     }
     .write(ITEM, item.saved)
+    .with("fall_distance", item.fall)
     .with("Age", item.age)
     .with("PickupDelay", item.pickup_delay);
     if let Some(owner) = item.owner {
@@ -768,7 +776,8 @@ fn read_orb(nbt: &Compound, base: Base) -> Orb {
         ticks: 0,
         target: None,
         on_ground: base.on_ground,
-        saved: SavedFields::read(nbt, &["Value", "Count"], None),
+        fall: fall_distance(nbt),
+        saved: SavedFields::read(nbt, &["Value", "Count", "fall_distance"], None),
     }
 }
 
@@ -781,6 +790,7 @@ fn write_orb(orb: Orb) -> Compound {
         on_ground: orb.on_ground,
     }
     .write(ORB, orb.saved)
+    .with("fall_distance", orb.fall)
     .with("Age", orb.age)
     .with("Value", orb.points as i16)
     .with("Count", orb.count)
@@ -1140,7 +1150,8 @@ fn read_tnt(nbt: &Compound, base: Base) -> PrimedTnt {
     entity.rotation = base.rotation;
     entity.velocity = base.velocity;
     entity.on_ground = base.on_ground;
-    let saved = SavedFields::read(nbt, &["fuse"], None);
+    entity.fall = fall_distance(nbt);
+    let saved = SavedFields::read(nbt, &["fuse", "fall_distance"], None);
     let floats = saved.no_gravity;
     entity.extra = saved.with_fire();
     if floats {
@@ -1173,6 +1184,7 @@ fn write_tnt(entity: PrimedTnt) -> Compound {
         },
     );
     nbt.remove("Health");
+    nbt.insert("fall_distance", entity.fall);
     nbt.insert("fuse", entity.fuse);
     if !nbt.contains("block_state") {
         nbt.insert("block_state", tnt::NAME);

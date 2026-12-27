@@ -27,6 +27,7 @@ pub struct PrimedTnt {
     pub cause_id: Option<std::num::NonZeroI32>,
     pub fuse: i16,
     pub on_ground: bool,
+    pub fall: f64,
     pub removed: bool,
     pub sync: MotionSync,
     pub extra: Option<Arc<Compound>>,
@@ -44,6 +45,7 @@ impl PrimedTnt {
             cause_id: None,
             fuse,
             on_ground: false,
+            fall: 0.,
             removed: false,
             sync: MotionSync {
                 base: pos,
@@ -108,7 +110,13 @@ impl PrimedTnt {
         }));
         self.velocity[0] *= grip;
         self.velocity[2] *= grip;
-        Immersion::of(terrain, bounds).carry(&mut self.velocity);
+        let immersion = Immersion::of(terrain, bounds);
+        immersion.carry(&mut self.velocity);
+        self.fall = physics::fall_after(
+            self.fall,
+            moved.delta[1],
+            self.on_ground || immersion.water().is_some(),
+        );
         self.fuse -= 1;
         self.fuse <= 0
     }

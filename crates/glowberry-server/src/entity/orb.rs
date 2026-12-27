@@ -15,5 +15,6 @@ pub struct Orb {
     pub ticks: u16,
     pub target: Option<i32>,
     pub on_ground: bool,
+    pub fall: f64,
     pub saved: SavedFields,
 }

@@ -1531,6 +1531,28 @@ impl Entities {
         })
     }
 
+    /// Projectiles and stationary entities keep non-zero falls with their other saved fields.
+    pub(crate) fn update_saved_fall(&mut self, slot: Slot, update: impl FnOnce(&mut f64)) {
+        let extra = self.extra_mut(slot);
+        let old = extra
+            .as_ref()
+            .and_then(|nbt| nbt.double("fall_distance"))
+            .unwrap_or(0.);
+        let mut fall = old;
+        update(&mut fall);
+        if fall == old {
+            return;
+        }
+        if fall == 0. {
+            if let Some(data) = extra {
+                Arc::make_mut(data).remove("fall_distance");
+                extra.take_if(|data| data.is_empty());
+            }
+        } else {
+            Arc::make_mut(extra.get_or_insert_default()).insert("fall_distance", fall);
+        }
+    }
+
     /// Runs an entity's upward speed and the distance it has fallen through
     /// `rule`, for a force that acts on all of them alike.
     pub(crate) fn lift(&mut self, slot: Slot, rule: impl FnOnce(&mut f64, &mut f64)) {
@@ -1544,25 +1566,15 @@ impl Entities {
         };
         let mut up = before;
         match slot.pool() {
+            ITEMS => rule(&mut up, &mut self.item_mut(slot).fall),
+            ORBS => rule(&mut up, &mut self.orb_mut(slot).fall),
+            TNT => rule(&mut up, &mut self.tnt_mut(slot).fall),
             FALLING_BLOCKS => rule(&mut up, &mut self.falling_block_mut(slot).fall_distance),
             CARTS => rule(&mut up, &mut self.cart_mut(slot).fall),
             BOATS => rule(&mut up, &mut self.boat_mut(slot).fall),
             STANDS => rule(&mut up, &mut self.stand_mut(slot).fall),
             _ if slot.is_mob() => rule(&mut up, &mut self.mob_mut(slot).fall),
-            _ => {
-                // A non-zero distance from a save or command lives in the extra fields.
-                let extra = self.extra_mut(slot);
-                let old = extra
-                    .as_ref()
-                    .and_then(|nbt| nbt.double("fall_distance"))
-                    .unwrap_or(0.);
-                let mut fall = old;
-                rule(&mut up, &mut fall);
-                if fall != old {
-                    std::sync::Arc::make_mut(extra.get_or_insert_default())
-                        .insert("fall_distance", fall);
-                }
-            }
+            _ => self.update_saved_fall(slot, |fall| rule(&mut up, fall)),
         }
         if up != before {
             if slot.pool() == EYES {

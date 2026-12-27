@@ -40,6 +40,7 @@ pub struct DroppedItem {
     pub age: i16,
     pub pickup_delay: i16,
     pub on_ground: bool,
+    pub fall: f64,
     /// Ticks since it was added to the world, as vanilla counts them.
     pub ticks: u32,
     pub thrower: Option<u128>,
@@ -90,6 +91,7 @@ impl DroppedItem {
             age: 0,
             pickup_delay: 0,
             on_ground: false,
+            fall: 0.,
             ticks: 0,
             thrower: None,
             owner: None,
@@ -191,6 +193,11 @@ impl DroppedItem {
             afloat.after(terrain, self.bbox())
         };
         afloat.carry(&mut self.vel);
+        self.fall = physics::fall_after(
+            self.fall,
+            self.pos[1] - old_pos[1],
+            self.on_ground || afloat.water().is_some(),
+        );
         // Viewers hear of every bob, but nothing once it lies still.
         self.sync.urgent |= afloat.water().is_some() || afloat.lava().is_some();
 
