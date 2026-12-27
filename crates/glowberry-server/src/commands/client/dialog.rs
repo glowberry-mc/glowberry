@@ -1,6 +1,7 @@
 //! Only send fields we can validate. A malformed inline dialog disconnects the client.
 use super::*;
 use glowberry_nbt::Compound;
+use glowberry_protocol::item::ComponentType;
 
 pub(super) struct Inline<'a>(pub &'a [u8]);
 
@@ -18,25 +19,29 @@ type Checked<T> = Result<T, &'static str>;
 fn text(fields: &Compound, key: &str) -> Checked<Tag> {
     let mut value = fields.get(key).ok_or("Missing text component")?.clone();
     writing::command_text(&mut value).map_err(|_| "Invalid text component")?;
-    check_clicks(&value)?;
+    check_clicks(&mut value)?;
     Ok(value)
 }
 
 // Text components may carry actions in a child, a separator or hover text.
-fn check_clicks(value: &Tag) -> Checked<()> {
+fn check_clicks(value: &mut Tag) -> Checked<()> {
     match value {
-        Tag::List(parts) => parts.iter().try_for_each(check_clicks),
+        Tag::List(parts) => parts.iter_mut().try_for_each(check_clicks),
         Tag::Compound(fields) => {
-            if let Some(event) = fields.compound("click_event") {
+            if let Some(event) = fields.compound_mut("click_event") {
                 match event.str("action") {
                     Some("show_dialog") => {
-                        registered(event.get("dialog").ok_or("Missing dialog")?)?;
+                        let dialog = event.get_mut("dialog").ok_or("Missing dialog")?;
+                        *dialog = holder(dialog)?;
                     }
                     Some("open_url") => web_link(event.str("url").ok_or("Missing URL")?)?,
                     _ => {}
                 }
             }
-            fields.iter().try_for_each(|(_, child)| check_clicks(child))
+            fields
+                .iter_mut()
+                .filter(|(key, _)| *key != "click_event")
+                .try_for_each(|(_, child)| check_clicks(child))
         }
         _ => Ok(()),
     }
@@ -128,7 +133,7 @@ fn click(action: &Compound) -> Checked<Compound> {
         "minecraft:show_dialog" => {
             out.insert(
                 "dialog",
-                registered(action.get("dialog").ok_or("Missing dialog")?)?,
+                holder(action.get("dialog").ok_or("Missing dialog")?)?,
             );
         }
         "minecraft:custom" | "minecraft:dynamic/custom" => {
@@ -138,10 +143,17 @@ fn click(action: &Compound) -> Checked<Compound> {
             {
                 return Err("Invalid action id");
             }
-            out.insert("id", normalise_id(raw).into_owned());
-            if action.contains("payload") || action.contains("additions") {
-                return Err("Unsupported custom payload");
+            if id == "minecraft:custom" {
+                if let Some(payload) = action.get("payload") {
+                    out.insert("payload", payload.clone());
+                }
+            } else if let Some(additions) = action.get("additions") {
+                out.insert(
+                    "additions",
+                    additions.as_compound().ok_or("Invalid additions")?.clone(),
+                );
             }
+            out.insert("id", normalise_id(raw).into_owned());
         }
         "minecraft:dynamic/run_command" => {
             out.insert(
@@ -187,8 +199,19 @@ fn input(value: &Tag) -> Checked<Tag> {
             if let Some(initial) = fields.str("initial").filter(|v| !v.is_empty()) {
                 out.insert("initial", initial);
             }
-            if fields.contains("multiline") {
-                return Err("Unsupported multiline input");
+            if let Some(value) = fields.get("multiline") {
+                let options = value.as_compound().ok_or("Invalid multiline input")?;
+                let mut lines = Compound::new();
+                for (key, max) in [("max_lines", i32::MAX), ("height", 512)] {
+                    if let Some(field) = options.get(key) {
+                        let n = field
+                            .as_int()
+                            .filter(|v| (1..=max).contains(v))
+                            .ok_or("Invalid multiline size")?;
+                        lines.insert(key, n);
+                    }
+                }
+                out.insert("multiline", lines);
             }
         }
         "minecraft:boolean" => {
@@ -281,6 +304,45 @@ fn input(value: &Tag) -> Checked<Tag> {
     Ok(Tag::compound(out))
 }
 
+fn components(value: &Tag) -> Checked<Compound> {
+    let fields = value.as_compound().ok_or("Invalid components")?;
+    let mut checked = Compound::new();
+    for (key, tag) in fields.iter() {
+        let name = key.strip_prefix('!').unwrap_or(key);
+        let ty = ComponentType::from_name(&normalise_id(name)).ok_or("Unknown component")?;
+        let name = ty.name();
+        let removed = format!("!{name}");
+        if checked.contains(name) || checked.contains(&removed) {
+            return Err("Duplicate component");
+        }
+        if key.starts_with('!') {
+            if !tag.as_compound().is_some_and(Compound::is_empty) {
+                return Err("Invalid component removal");
+            }
+            checked.insert(removed, Compound::new());
+            continue;
+        }
+        let mut tag = ty.canonical_nbt(tag).ok_or("Invalid component")?;
+        let validate = |part: &mut Tag| {
+            writing::command_text(part).map_err(|_| "Invalid item text")?;
+            check_clicks(part)
+        };
+        match (name, &mut tag) {
+            ("minecraft:custom_name" | "minecraft:item_name", part) => validate(part)?,
+            ("minecraft:lore", Tag::List(lines)) => lines.iter_mut().try_for_each(validate)?,
+            _ => {}
+        }
+        checked.insert(name, tag);
+    }
+    let mut entries: Vec<_> = checked.iter().collect();
+    writing::hash_order(&mut entries);
+    let mut out = Compound::new();
+    for (name, tag) in entries {
+        out.insert(name, tag.clone());
+    }
+    Ok(out)
+}
+
 fn message(value: &Tag) -> Checked<Tag> {
     let fields = value.as_compound().ok_or("Invalid dialog body")?;
     if kind(fields)? == "minecraft:item" {
@@ -289,13 +351,16 @@ fn message(value: &Tag) -> Checked<Tag> {
             .and_then(Tag::as_compound)
             .ok_or("Missing item")?;
         let id = normalise_id(item.str("id").ok_or("Missing item id")?);
-        if glowberry_data::ItemId::from_name(&id).is_none()
-            || id == "minecraft:air"
-            || item.contains("components")
-        {
+        if glowberry_data::ItemId::from_name(&id).is_none() || id == "minecraft:air" {
             return Err("Invalid or unsupported item");
         }
-        let mut stack = Compound::new().with("id", id.as_ref());
+        let mut stack = Compound::new();
+        if let Some(patch) = item.get("components") {
+            let patch = components(patch)?;
+            if !patch.is_empty() {
+                stack.insert("components", patch);
+            }
+        }
         if item.contains("count") {
             let count = item
                 .int("count")
@@ -307,7 +372,7 @@ fn message(value: &Tag) -> Checked<Tag> {
         }
         return Ok(Tag::compound(
             Compound::new()
-                .with("item", stack)
+                .with("item", stack.with("id", id.as_ref()))
                 .with("type", "minecraft:item"),
         ));
     }
@@ -331,7 +396,10 @@ fn one_or_many(value: &Tag, check: fn(&Tag) -> Checked<Tag>) -> Checked<Tag> {
     }
 }
 
-fn registered(value: &Tag) -> Checked<Tag> {
+fn holder(value: &Tag) -> Checked<Tag> {
+    if let Some(fields) = value.as_compound() {
+        return dialog(fields);
+    }
     let id = normalise_id(value.as_str().ok_or("Expected a dialog name")?);
     SyncedRegistry::get(DIALOGS)
         .and_then(|dialogs| dialogs.id_of(&id))
@@ -339,7 +407,7 @@ fn registered(value: &Tag) -> Checked<Tag> {
     Ok(Tag::string(id.into_owned()))
 }
 
-pub(super) fn inline(fields: &Compound) -> Checked<Box<[u8]>> {
+fn dialog(fields: &Compound) -> Checked<Tag> {
     let id = kind(fields)?;
     let mut out = Compound::new();
     if fields.contains("external_title") {
@@ -426,13 +494,30 @@ pub(super) fn inline(fields: &Compound) -> Checked<Box<[u8]>> {
     }
     if id == "minecraft:dialog_list" {
         let dialogs = fields.get("dialogs").ok_or("Missing dialogs")?;
-        out.insert("dialogs", one_or_many(dialogs, registered)?);
+        out.insert("dialogs", one_or_many(dialogs, holder)?);
     }
     if !pause {
         out.insert("pause", false);
     }
+    Ok(Tag::compound(out))
+}
+
+pub(super) fn inline(fields: &Compound) -> Checked<Box<[u8]>> {
+    // Nested buttons, lists and text clicks can all lead to another dialog.
+    // Bound them together before recursing into any of the codecs.
+    fn fits(tag: &Tag, depth: u8) -> bool {
+        depth > 0
+            && match tag {
+                Tag::Compound(fields) => fields.iter().all(|(_, child)| fits(child, depth - 1)),
+                Tag::List(parts) => parts.iter().all(|child| fits(child, depth - 1)),
+                _ => true,
+            }
+    }
+    if !fields.iter().all(|(_, tag)| fits(tag, 64)) {
+        return Err("Dialog too deep");
+    }
     let bytes =
-        glowberry_nbt::to_network_bytes(&Tag::compound(out)).map_err(|_| "Invalid dialog NBT")?;
+        glowberry_nbt::to_network_bytes(&dialog(fields)?).map_err(|_| "Invalid dialog NBT")?;
     // Apply the client's allocation quota as well as the wire length limit.
     let limits = glowberry_nbt::Limits::network();
     if bytes.len() as u64 > limits.max_bytes

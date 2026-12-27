@@ -5,6 +5,8 @@ mod budget;
 mod nbt;
 mod style;
 
+pub(super) use nbt::hash_order;
+
 use std::collections::{HashMap, hash_map::Entry};
 
 use glowberry_nbt::{Compound, Tag};
