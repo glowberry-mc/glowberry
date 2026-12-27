@@ -21,6 +21,7 @@ final class RaidLife extends RaidProbe {
         force(world, 6);
         visibility();
         wandering();
+        interruptedWalk();
         poses();
         bells();
         gifts();
@@ -91,6 +92,30 @@ final class RaidLife extends RaidProbe {
         }
     }
 
+    /** A bell reaches a villager already out walking, with no bed in range. */
+    static void interruptedWalk() throws Exception {
+        for (int d : new int[]{4, 20}) {
+            for (int trial = 0; trial < 24; trial++) {
+                reset();
+                site("bell", HOME, false);
+                var v = add(EntityTypes.VILLAGER, 8.5 + d, -60, 8.5);
+                v.getRandom().setSeed(2137L * trial);
+                for (int t = 0; t < 150 && v.getNavigation().isDone(); t++) step();
+                var start = v.position();
+                boolean walking = !v.getNavigation().isDone();
+                site("redstone_block", HOME.south(), false);
+                double far = 0;
+                for (int t = 0; t < 300; t++) {
+                    step();
+                    far = Math.max(far, start.distanceTo(v.position()));
+                }
+                dump.printf("walk %d %b %.3f%n", d, walking, far);
+                clear(HOME.south());
+                clear(HOME);
+            }
+        }
+    }
+
     static void poses() throws Exception {
         var hero = open(0);
         hero.player.setGameMode(GameType.CREATIVE);
@@ -104,6 +129,7 @@ final class RaidLife extends RaidProbe {
         var target = add(EntityTypes.VILLAGER, 12.5, -60, 10.5);
         target.setNoAi(true);
         witch.setHealth(4);
+        witch.getRandom().setSeed(234567);
         for (var r : group) {
             r.setNoAi(false);
             r.setTarget(target);
@@ -115,7 +141,7 @@ final class RaidLife extends RaidProbe {
                 axe.setPos(6.5, -60, 10.5);
                 target.setHealth(20);
             }
-            if (loss == 0 && !witch.getMainHandItem().isEmpty() && t >= 8) {
+            if (loss == 0 && !witch.getMainHandItem().isEmpty() && axe.isAggressive() && t >= 8) {
                 loss = t;
                 target.discard();
                 clear(HOME);
@@ -334,32 +360,41 @@ final class RaidLife extends RaidProbe {
             }
             dump.printf("medic %d %d %d%n", d, targets, shots);
         }
-        // Obstruct sight as soon as the witch has chosen its patient.
-        for (int t = 0; t < 200 && witch.getTarget() != ally; t++) step();
-        for (int y = 0; y <= 3; y++) site("stone", HOME.offset(5, y, 0), false);
-        int held = 0;
-        for (int t = 1; t <= 200; t++) {
-            witch.setPos(11.5, -60, 8.5);
-            witch.setDeltaMovement(Vec3.ZERO);
-            step();
-            if (witch.getTarget() == ally) held = t;
-        }
-        dump.printf("behind %d%n", held);
-        for (int y = 0; y <= 3; y++) clear(HOME.offset(5, y, 0));
-        // A second witch, then an outsider who cannot join, at the same distance.
-        ally.discard();
-        for (var type : List.of(EntityTypes.WITCH, EntityTypes.PILLAGER)) {
-            var neighbour = (Raider)add(type, 15.5, -60, 8.5);
-            neighbour.setCanJoinRaid(false);
-            neighbour.setNoAi(true);
-            int targets = 0;
-            for (int t = 1; t <= 300; t++) {
+        // Obstruct sight on both phases of the two tick goal update.
+        for (int phase = 0; phase <= 1; phase++) {
+            for (int t = 0; t < 200 && witch.getTarget() != ally; t++) step();
+            if (witch.getTarget() != ally) throw new IllegalStateException("Missing patient");
+            if (((witch.getId() + witch.tickCount) & 1) != phase) step();
+            for (int y = 0; y <= 3; y++) site("stone", HOME.offset(5, y, 0), false);
+            int held = 0;
+            for (int t = 1; t <= 200; t++) {
                 witch.setPos(11.5, -60, 8.5);
+                witch.setDeltaMovement(Vec3.ZERO);
                 step();
-                if (witch.getTarget() == neighbour) targets++;
+                if (witch.getTarget() == ally) held = t;
             }
-            dump.printf("outsider %s %d%n", kind(neighbour), targets);
-            neighbour.discard();
+            dump.printf("behind %d %d%n", phase, held);
+            for (int y = 0; y <= 3; y++) clear(HOME.offset(5, y, 0));
+        }
+        ally.discard();
+        // An outsider may arrive partway through the witch's attack cycle.
+        for (int trial = 0; trial < 12; trial++) {
+            witch.getRandom().setSeed(10007L * trial);
+            for (var type : List.of(EntityTypes.WITCH, EntityTypes.PILLAGER)) {
+                var neighbour = (Raider)add(type, 15.5, -60, 8.5);
+                neighbour.setCanJoinRaid(false);
+                neighbour.setNoAi(true);
+                int targets = 0;
+                for (int t = 1; t <= 300; t++) {
+                    witch.setPos(11.5, -60, 8.5);
+                    witch.setDeltaMovement(Vec3.ZERO);
+                    neighbour.setPos(15.5, -60, 8.5);
+                    step();
+                    if (witch.getTarget() == neighbour) targets++;
+                }
+                dump.printf("outsider %s %d%n", kind(neighbour), targets);
+                neighbour.discard();
+            }
         }
         clear(HOME);
         dump.flush();

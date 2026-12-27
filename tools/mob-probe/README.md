@@ -1254,8 +1254,10 @@ enchanted weapon turns up over 150 of its own.
 witches and celebrations in a separate world. Replay with
 `tools/replays.sh run "$ref" raid-life`. The bell plots include a late arrival
 and a second strike. The gift plots hold the donor still and include a player
-who gains Hero after 900 ticks. Compare the mean delays, jumps and sounds
-across trials, since the mobs choose when to act.
+who gains Hero after 900 ticks, a reloaded donor and sneaking and invisible
+Heroes. The witch plots include an outsider, a wall and the throws during
+the celebration. Compare mean delays, distances walked without shelter,
+jumps and sounds across trials, since the mobs choose when to act.
 
 Pass a scene after `raids` to record it alone. These are for reading rather
 than replaying. Run each in a fresh directory:
