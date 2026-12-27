@@ -422,6 +422,14 @@ fn the_time_goes_out_between_tick_and_scheduled_functions() {
             assert_eq!(sent, [None, None]);
         }
     }
+    // The functions stop for a freeze. The time doesn't.
+    console(&mut game, "tick freeze");
+    let held = game.world.game_time();
+    for _ in 0..20 {
+        let sent = kinds(&mut game);
+        let due = game.ticks.is_multiple_of(20);
+        assert_eq!(sent, due.then_some(Some(held)).as_slice());
+    }
     game.shutdown();
 }
 
