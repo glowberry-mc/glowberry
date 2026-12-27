@@ -673,6 +673,23 @@ fn replay(name: &str, text: &str) -> Vec<String> {
 }
 
 #[test]
+fn mansion_wall_replaces_the_litter_support_across_a_template_edge() {
+    use glowberry_features::block::Direction;
+    let mut world = Layered::new("air", "minecraft:dark_forest", 7);
+    let pos = [-3392, 108, -2513];
+    for (floor, expected) in [
+        (block::STONE, block::LEAF_LITTER),
+        (block::COBBLESTONE_WALL, block::AIR),
+    ] {
+        world.set_block(pos[0], pos[1] - 1, pos[2], floor);
+        assert_eq!(
+            world.reshape(pos, block::LEAF_LITTER, Direction::Down, floor),
+            expected
+        );
+    }
+}
+
+#[test]
 fn places_match_vanilla() {
     let Some(dir) = std::env::var_os("GLOWBERRY_STRUCTURE_PROBE") else {
         eprintln!("GLOWBERRY_STRUCTURE_PROBE unset: structure placement not checked");

@@ -169,7 +169,14 @@ pub fn updated(
         {
             return block::AIR;
         }
-    } else if block == block::BROWN_MUSHROOM.block() || block == block::RED_MUSHROOM.block() {
+    } else if [
+        block::BROWN_MUSHROOM,
+        block::RED_MUSHROOM,
+        block::LEAF_LITTER,
+    ]
+    .iter()
+    .any(|plant| block == plant.block())
+    {
         if !glowberry_features::survives(state, world, pos) {
             return block::AIR;
         }
