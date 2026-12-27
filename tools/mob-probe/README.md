@@ -2589,9 +2589,10 @@ tries what is easily sent once too often, too early or out of turn. `rare`
 repeats what only happens now and then.
 
 A plot marked `chance` only compares which events came at all, against
-everything any recording heard. The events in `DELIBERATE`, such as `teleport`
-and `equip`, have to come from the same plot. Matrix rows with several outcomes
-have to give no outcome vanilla didn't.
+everything any recording heard. The directory can hold several recordings of a
+script under different names, which leaves less to chance. The events in
+`DELIBERATE`, such as `teleport` and `equip`, have to come from the same plot.
+Matrix rows with several outcomes have to give no outcome vanilla didn't.
 
 Every event is compared but those in `UNCHECKED` in the test, each with the
 place it still differs. They are block breaking and placing, fluids poured and
@@ -2617,9 +2618,9 @@ What `quiet` showed:
   last one eaten.
   What counts is the slot at the last bite, whatever was in it at the first.
 - A mob that raises a bow, a crossbow or a trident sends `item_interact_start`,
-  then `item_interact_finish` as it lets go, before the shot or when the weapon
-  is taken away. A drowned keeps its trident up from one throw to the next.
-  Spears and potions send neither.
+  then `item_interact_finish` as it lets go, before the shot, or when it
+  dies or loses the weapon. A drowned keeps its trident up from one throw to the
+  next. Spears and potions send neither.
 - A minecart put down by hand ignores the water it starts in. One from a command
   or a save splashes, which no other vehicle, shot or mob does.
 - A bird counts its strides through any block, but only flaps in air.

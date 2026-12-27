@@ -127,7 +127,22 @@ const FISH: &str = "pufferfish_bucket salmon_bucket cod_bucket tropical_fish_buc
                     tropical_fish pufferfish cooked_cod cooked_salmon";
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 41] = [
+const GAPS: [(&str, &str, &str); 44] = [
+    (
+        "8.5 80 8.5 {Tame:1b,NoAI:0b} ; cmd ride Alice mount @e[type=camel",
+        "",
+        "a camel never sits down under a rider without a saddle",
+    ),
+    (
+        "put bat 8.5 85 8.5",
+        "",
+        "a bat never brushes the floor, where vanilla's does once in a while",
+    ),
+    (
+        "put dolphin 8.5 83 8.5",
+        "",
+        "a dolphin hardly ever touches the bottom, where vanilla's steps now and then",
+    ),
     (
         "slot_1_occupied=true",
         "",
@@ -542,6 +557,10 @@ impl Replay {
                 }
                 let effects = level.effects;
                 self.game.apply_effects(effects);
+                // The game melts this one itself.
+                if kind == "B" && state.block() == glowberry_data::block::FROSTED_ICE.block() {
+                    self.game.thaw_frost(AT, state);
+                }
             }
         }
         self.listen().join(" + ")
@@ -898,8 +917,8 @@ fn is_deliberate(row: &str) -> bool {
     DELIBERATE.contains(&row.split(' ').next().unwrap())
 }
 
-/// `known` is everything vanilla was ever heard to do.
-fn plots(text: &str, known: &BTreeSet<String>, faults: &mut Faults) -> usize {
+/// The plots of a recording, with what was heard at each step.
+fn recorded(text: &str) -> Vec<Vec<Step<'_>>> {
     let mut steps: Vec<Vec<Step>> = Vec::new();
     let mut now = 0;
     for line in text.lines() {
@@ -921,22 +940,28 @@ fn plots(text: &str, known: &BTreeSet<String>, faults: &mut Faults) -> usize {
             step.rows.push((tick, dampened(row)));
         }
     }
+    steps
+}
+
+fn script(plot: &[Step]) -> String {
+    let lines: Vec<_> = plot.iter().map(|step| step.line).collect();
+    lines.join(" ; ")
+}
+
+/// `known` is everything vanilla was ever heard to do and `own` what it did in
+/// each plot, over all the recordings of it.
+fn plots(
+    text: &str,
+    known: &BTreeSet<String>,
+    own: &HashMap<String, BTreeSet<String>>,
+    faults: &mut Faults,
+) -> usize {
+    let steps = recorded(text);
     let mut replay = Replay::new();
     let heard = |rows: &[(usize, String)]| -> Vec<(usize, String)> {
         let heard = |row: &&(usize, String)| in_earshot(&row.1) && !listed(&row.1).is_empty();
         rows.iter().filter(heard).cloned().collect()
     };
-    let script = |plot: &[Step]| {
-        let lines: Vec<_> = plot.iter().map(|step| step.line).collect();
-        lines.join(" ; ")
-    };
-    // A plot may be there several times over.
-    let mut own: HashMap<String, BTreeSet<String>> = HashMap::new();
-    for plot in &steps {
-        let rows = plot.iter().flat_map(|step| &step.rows);
-        let gists = rows.map(|(_, row)| gist(row));
-        own.entry(script(plot)).or_default().extend(gists);
-    }
     let mut count = 0;
     for plot in &steps {
         let said = script(plot);
@@ -1166,10 +1191,24 @@ fn mobs_are_heard_to_raise_their_weapons() {
     }
 }
 
-/// One whose weapon is taken away as it aims stops aiming.
+/// One whose weapon is taken away as it aims stops aiming, and so does a dead one.
 #[test]
-fn mobs_let_go_of_a_weapon_that_is_taken_away() {
-    for (kind, item) in [("skeleton", "bow"), ("pillager", "crossbow")] {
+fn mobs_let_go_of_a_weapon_they_cannot_use() {
+    let tries = [
+        (
+            "skeleton",
+            "bow",
+            "item replace entity @e[type=skeleton] weapon.mainhand with stick",
+        ),
+        ("skeleton", "bow", "kill @e[type=skeleton]"),
+        (
+            "pillager",
+            "crossbow",
+            "item replace entity @e[type=pillager] weapon.mainhand with stick",
+        ),
+        ("pillager", "crossbow", "kill @e[type=pillager]"),
+    ];
+    for (kind, item, end) in tries {
         let mut replay = Replay::new();
         for step in [
             "plot",
@@ -1197,12 +1236,10 @@ fn mobs_let_go_of_a_weapon_that_is_taken_away() {
         }
         assert_eq!(heard(&replay, "item_interact_start"), 1, "{kind}");
         replay.said.clear();
-        replay.step(&format!(
-            "cmd item replace entity @e[type={kind}] weapon.mainhand with stick"
-        ));
+        replay.step(&format!("cmd {end}"));
         replay.step("tick 30");
-        assert_eq!(heard(&replay, "item_interact_finish"), 1, "{kind}");
-        assert_eq!(heard(&replay, "item_interact_start"), 0, "{kind}");
+        assert_eq!(heard(&replay, "item_interact_finish"), 1, "{end}");
+        assert_eq!(heard(&replay, "item_interact_start"), 0, "{end}");
     }
 }
 
@@ -1304,6 +1341,10 @@ fn a_shot_presses_a_plate_before_it_is_turned_back() {
     }
 }
 
+fn is_matrix(text: &str) -> bool {
+    text.starts_with("> matrix")
+}
+
 /// `GLOWBERRY_EVENT_TRACE` is a directory of recordings.
 #[test]
 fn game_events_match_vanilla() {
@@ -1321,20 +1362,41 @@ fn game_events_match_vanilla() {
         .map(|path| std::fs::read_to_string(path).unwrap())
         .collect();
     let mut known = BTreeSet::new();
-    for line in texts.iter().flat_map(|text| text.lines()) {
-        if let Some((_, row)) = line.strip_prefix("V ").and_then(|row| row.split_once(' ')) {
-            known.insert(gist(&dampened(row)));
+    let mut own: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for text in texts.iter().filter(|text| !is_matrix(text)) {
+        for plot in recorded(text) {
+            let rows = plot.iter().flat_map(|step| &step.rows);
+            let gists: Vec<_> = rows.map(|(_, row)| gist(row)).collect();
+            known.extend(gists.iter().cloned());
+            own.entry(script(&plot)).or_default().extend(gists);
         }
     }
+    // Each recording has a world of its own.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || {
+        let mut faults = Faults::default();
+        let mut steps = 0;
+        while let Some(text) = texts.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            steps += if is_matrix(text) {
+                matrix(text, &mut faults)
+            } else {
+                plots(text, &known, &own, &mut faults)
+            };
+        }
+        (faults, steps)
+    };
     let mut faults = Faults::default();
     let mut steps = 0;
-    for text in &texts {
-        steps += if text.starts_with("> matrix") {
-            matrix(text, &mut faults)
-        } else {
-            plots(text, &known, &mut faults)
-        };
-    }
+    std::thread::scope(|scope| {
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(6));
+        let workers: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
+        for worker in workers {
+            let (found, tried) = worker.join().unwrap();
+            faults.wrong.extend(found.wrong);
+            faults.asides.extend(found.asides);
+            steps += tried;
+        }
+    });
     assert!(steps > 0);
     let Faults { wrong, asides } = faults;
     if let Some(out) = std::env::var_os("GLOWBERRY_EVENT_FAULTS") {
