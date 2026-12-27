@@ -8,6 +8,11 @@ The normal world uses vanilla's generator with structures disabled.
 Run `cargo xtask datagen` first. Use a fresh directory under `/tmp` for each
 run. The dump is `mobs.txt` inside that directory.
 
+`placement-clicks` tries every shelf against four walls at eight yaw
+angles. It also places a light in water, reads a fresh vault and listens
+to a powder snow bucket from a second player. Replay with
+`GLOWBERRY_PLACEMENT_CLICKS` pointing at `mobs.txt`.
+
 `egg-use` records the remaining count from two eggs of every kind on
 Peaceful and Normal, in order on stone, water, a matching adult and in
 a dispenser. It also feeds two wild wolves and checks the pack after

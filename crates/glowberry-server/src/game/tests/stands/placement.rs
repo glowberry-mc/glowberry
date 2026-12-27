@@ -815,3 +815,84 @@ fn shelf_output_tracks_occupied_slots() {
         5,
     );
 }
+
+#[test]
+fn placement_clicks_match_vanilla() {
+    use crate::block::DirectionExt;
+    let Some(path) = std::env::var_os("GLOWBERRY_PLACEMENT_CLICKS") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let mut r = plot();
+    let mut pitch = None;
+    let mut expected_pitch = None;
+    for line in trace.lines() {
+        if let Some(expected) = line.strip_prefix("vault ") {
+            let mut actual = r.game.world.block_entity(AT).unwrap().data.view_nbt(AT, 0);
+            for key in ["x", "y", "z", "id"] {
+                actual.remove(key);
+            }
+            assert_eq!(actual, probe_tag(expected));
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("pitch ") {
+            expected_pitch = Some(value.parse::<f32>().unwrap());
+            continue;
+        }
+        let mut fields = line.split_whitespace();
+        assert_eq!(fields.next(), Some("place"));
+        let name = fields.next().unwrap();
+        let face = DIRECTIONS_3D[fields.next().unwrap().parse::<usize>().unwrap()];
+        let base = crate::block::relative(AT, face.opposite());
+        r.game.players[0].yaw = fields.next().unwrap().parse().unwrap();
+        r.game.world.set_block(base, glowberry_data::block::STONE);
+        r.game.world.set_block(
+            AT,
+            if name == "light" {
+                glowberry_data::block::WATER
+            } else {
+                glowberry_data::block::AIR
+            },
+        );
+        r.game.players[0]
+            .inventory
+            .set_slot(HOTBAR.start, crate::loot::farm_stack(name, 1));
+        r.game.use_item_on(
+            0,
+            UseItemOn {
+                hand: Hand::Main,
+                sequence: 1,
+                hit: BlockHit {
+                    pos: base,
+                    face,
+                    cursor: [0.5; 3],
+                    inside: false,
+                    world_border: false,
+                },
+            },
+        );
+        assert_eq!(
+            r.game.world.block(AT).0,
+            fields.next().unwrap().parse::<u16>().unwrap(),
+            "{line}"
+        );
+        r.game.world.set_block(base, glowberry_data::block::AIR);
+        while let Ok(body) = r.clients[1].packets.try_recv() {
+            let mut reader = Reader::new(&body);
+            if reader.varint().unwrap() == clientbound::SOUND {
+                let id = reader.varint().unwrap();
+                if id > 0
+                    && StaticRegistry::get("minecraft:sound_event")
+                        .unwrap()
+                        .entries[id as usize - 1]
+                        == "minecraft:item.bucket.empty_powder_snow"
+                {
+                    pitch = Some(f32::from_be_bytes(
+                        body[body.len() - 12..body.len() - 8].try_into().unwrap(),
+                    ));
+                }
+            }
+        }
+    }
+    assert_eq!(pitch, Some(expected_pitch.unwrap()));
+}

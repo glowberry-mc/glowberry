@@ -194,24 +194,7 @@ impl Placement {
                     mob.insert("id", normalise_id(id).into_owned());
                 }
             }
-            Self::Vault => {
-                if nbt.compound("config").is_none() {
-                    nbt.insert(
-                        "config",
-                        Compound::new().with(
-                            "key_item",
-                            Compound::new()
-                                .with("id", "minecraft:trial_key")
-                                .with("count", 1),
-                        ),
-                    );
-                }
-                for key in ["server_data", "shared_data"] {
-                    if nbt.compound(key).is_none() {
-                        nbt.insert(key, Compound::new());
-                    }
-                }
-            }
+            Self::Vault => vault_defaults(&mut nbt),
             Self::Sign => {
                 if parts.remove("minecraft:waxed").is_some() {
                     nbt.insert("is_waxed", true);
@@ -331,6 +314,25 @@ impl Placement {
             nbt = public_data(nbt).into_compound()?;
         }
         Some(BlockEntityData::from_nbt(Box::new(nbt)))
+    }
+}
+
+pub(crate) fn vault_defaults(nbt: &mut Compound) {
+    if nbt.compound("config").is_none() {
+        nbt.insert(
+            "config",
+            Compound::new().with(
+                "key_item",
+                Compound::new()
+                    .with("id", "minecraft:trial_key")
+                    .with("count", 1),
+            ),
+        );
+    }
+    for key in ["server_data", "shared_data"] {
+        if nbt.compound(key).is_none() {
+            nbt.insert(key, Compound::new());
+        }
     }
 }
 

@@ -436,11 +436,7 @@ pub static SHELF: Behaviour = Behaviour {
     },
     interact_item: click,
     placement: |p, id| {
-        let face = if p.face().is_horizontal() {
-            p.face()
-        } else {
-            p.look_horizontal().opposite()
-        };
+        let face = p.look_horizontal().opposite();
         Some(set(
             set(
                 set(id.default_state(), FACING, face),

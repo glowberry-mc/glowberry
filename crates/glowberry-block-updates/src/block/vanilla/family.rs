@@ -419,6 +419,8 @@ pub fn family(name: &str, block: BlockId) -> Option<Family> {
         _ if state.get(FACE).is_some() => return None,
         _ if state.with(FACING, Direction::Up).is_some() => Family::LookingAway,
         _ if state.get(FACING).is_some() => Family::HorizontalAway,
+        // Light can hold water, but placing it displaces the source.
+        "light" => return None,
         _ if state.get(WATERLOGGED).is_some() => Family::Waterloggable,
         _ => return None,
     })
