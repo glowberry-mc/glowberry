@@ -2597,8 +2597,9 @@ Every event is compared but those in `UNCHECKED` in the test, each with the
 place it still differs. They are block breaking and placing, fluids poured and
 scooped, containers opening and closing, `block_activate`, damage and death.
 The probe only hears what happens within eight blocks of its ears, between
-y 80 and 96, so the replay leaves out the rest. `GAPS` lists tries that come out differently for a reason that
-has nothing to do with events, and leaves them out.
+y 80 and 96, so the replay leaves out the rest. `GAPS` lists tries that come out
+differently for a reason that has nothing to do with events, and leaves them
+out.
 `GLOWBERRY_EVENT_FAULTS` names a file for the differences that fail the test. It
 also gets those of the matrices that are only in unchecked events, marked
 `aside:`. It says nothing of the gaps.
@@ -2614,6 +2615,9 @@ What `quiet` showed:
 - An item in use sends `item_interact_finish` when it is let go of, swapped or
   used up to its limit, unless none of it is left: thrown away, cleared or the
   last one eaten.
+- A mob that raises a bow, a crossbow or a trident sends `item_interact_start`,
+  then `item_interact_finish` as it lets go, before the shot. A drowned keeps its
+  trident up from one throw to the next. Spears and potions send neither.
 - A minecart put down by hand ignores the water it starts in. One from a command
   or a save splashes, which no other vehicle, shot or mob does.
 - A dispenser's shears take a lead off, but never gear.

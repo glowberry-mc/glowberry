@@ -150,6 +150,8 @@ Alice at 8.5 80 3.5
 cmd effect give @a resistance 1000 4
 cmd summon armor_stand 8.5 80 9.5 {Marker:1b,Passengers:[{id:ghast}]}
 tick 400
+# Whoever raises a weapon is heard to raise it and to let it go.
+each skeleton{attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:bow}}} stray{attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:bow}}} bogged{attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:bow}}} parched{attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:bow}}} illusioner{attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:bow}}} drowned{attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:trident}}} pillager{attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:crossbow}}} piglin{IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:crossbow}}} zombie{attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:iron_spear}}} husk{attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:iron_spear}}} zombified_piglin{angry_at:[I;0,0,0,1],anger_end_time:999999L,attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:golden_spear}}} piglin{IsImmuneToZombification:1b,attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:golden_spear}}} | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 8.5 80 3.5 ; cmd effect give Alice resistance 1000 4 ; put $ 8.5 80 8.5 ; tick 200
 # A ghast that touches down has feet too.
 plot
 chance
