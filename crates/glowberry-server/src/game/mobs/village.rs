@@ -708,6 +708,27 @@ impl Game {
         }
     }
 
+    /// Even a villager that cannot summon notices golems through walls.
+    pub(in crate::game) fn notice_golem(&mut self, slot: Slot) {
+        let bounds = self.entities.mob(slot).bbox();
+        let area = Aabb {
+            min: bounds.min.map(|x| x - 16.),
+            max: bounds.max.map(|x| x + 16.),
+        };
+        let mut found = false;
+        self.entities.visit_sections(&area, |other| {
+            if !found && Entities::is_mob(other) {
+                let mob = self.entities.mob(other);
+                found = mob.type_id.name() == IRON
+                    && mob.health > 0.
+                    && crate::entity::intersects(&area, &mob.bbox());
+            }
+        });
+        if found {
+            self.entities.mob_mut(slot).remember_golem(600);
+        }
+    }
+
     pub(in crate::game) fn summon_defender(&mut self, slot: Slot, needed: usize) {
         let now = self.world.game_time();
         let centre = self.entities.mob(slot).pos;

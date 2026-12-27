@@ -358,6 +358,35 @@ fn entity_tick(game: &mut Game) {
     game.sync_entities();
 }
 
+#[test]
+fn a_lone_villager_refreshes_golem_memory_until_the_golem_leaves() {
+    let (_dir, mut game) = village();
+    let _rx = observe(&mut game);
+    let villager = summon(&mut game, FIRST, 0);
+    let golem = game
+        .summon(
+            "minecraft:iron_golem",
+            [12., -60., 6.5],
+            Compound::new().with("NoAI", 1i8),
+        )
+        .unwrap();
+    game.world.set_block(JOB_SITE, block::STONE);
+    for _ in 0..400 {
+        entity_tick(&mut game);
+    }
+    let remaining = game.entities.mob(villager).golem_memory();
+    assert!((401..=600).contains(&remaining));
+    for _ in 0..200 {
+        entity_tick(&mut game);
+    }
+    assert_eq!(game.entities.mob(villager).golem_memory(), remaining);
+    game.entities.discard(golem);
+    for _ in 0..remaining {
+        entity_tick(&mut game);
+    }
+    assert_eq!(game.entities.mob(villager).golem_memory(), 0);
+}
+
 fn parents(game: &mut Game) -> [Slot; 2] {
     let first = summon(game, FIRST, 3);
     let second = summon(game, SECOND, 3);
