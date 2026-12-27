@@ -152,13 +152,19 @@ async fn check(bot: &Client, visit: Visit) -> Result<()> {
                 == Some(BlockKind::Stone))
         })
         .await?;
-        bot.look_at(BOX.center());
-        ensure!(
-            bot.open_container_at_with_timeout_ticks(BOX, Some(15))
-                .await?
-                .is_none(),
-            "blocked shulker opened"
-        );
+        bot.write_packet(ServerboundUseItemOn {
+            hand: InteractionHand::MainHand,
+            block_hit: BlockHit {
+                block_pos: BOX,
+                direction: Direction::West,
+                location: BOX.center(),
+                inside: false,
+                world_border: false,
+            },
+            seq: 2,
+        });
+        super::input_barrier(bot).await?;
+        ensure!(bot.get_inventory()?.id() == 0, "blocked shulker opened");
         bot.write_command_packet("setblock 42 -59 40 air");
         wait_for(bot, "lid obstruction still present", || {
             Ok(bot
@@ -174,8 +180,8 @@ async fn check(bot: &Client, visit: Visit) -> Result<()> {
         select(bot, "minecraft:diamond_pickaxe").await?;
         bot.look_at(BOX.center());
         for (seq, action) in [
-            (2, Action::StartDestroyBlock),
-            (3, Action::StopDestroyBlock),
+            (3, Action::StartDestroyBlock),
+            (4, Action::StopDestroyBlock),
         ] {
             bot.write_packet(ServerboundPlayerAction {
                 action,
@@ -213,7 +219,7 @@ async fn check(bot: &Client, visit: Visit) -> Result<()> {
             Ok(bot.position()?.x < 41.0)
         })
         .await?;
-        place(bot, 4).await?;
+        place(bot, 5).await?;
         let menu = open(bot, BOX).await?;
         ensure!(
             menu.slots()

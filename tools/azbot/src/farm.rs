@@ -144,8 +144,9 @@ async fn transform(bot: &Client) -> eyre::Result<()> {
             && world.read().get_block_state(cover).map(BlockKind::from) == Some(BlockKind::Stone))
     })
     .await?;
-    // A block update after each click confirms the server has processed it.
+    // Wait for the rejected clicks before changing their surroundings.
     click(bot, pos, Direction::East, 2);
+    super::input_barrier(bot).await?;
     bot.write_command_packet("setblock 41 -59 42 air");
     wait_for(bot, "Cover still present", || {
         Ok(world.read().get_block_state(cover).map(BlockKind::from) == Some(BlockKind::Air))
@@ -153,6 +154,7 @@ async fn transform(bot: &Client) -> eyre::Result<()> {
     .await?;
     eyre::ensure!(kind() == Some(BlockKind::Dirt), "Tilled covered dirt");
     click(bot, pos, Direction::Down, 3);
+    super::input_barrier(bot).await?;
     bot.write_command_packet("setblock 42 -60 42 stone");
     wait_for(bot, "Side block missing", || {
         Ok(world
@@ -452,6 +454,10 @@ async fn farm(bot: &Client) -> eyre::Result<()> {
     .await?;
     let before = count("minecraft:bone_meal")?;
     use_on(bin, sequence.next().unwrap());
+    wait_for(bot, "Composter did not empty", || {
+        Ok(property(bin, "level") == Some(0))
+    })
+    .await?;
     bot.write_command_packet("tp @s 41.5 -59 41.5");
     wait_for(bot, "Composter did not yield bone meal", || {
         Ok(property(bin, "level") == Some(0) && count("minecraft:bone_meal")? == before + 1)

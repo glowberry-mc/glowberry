@@ -4,6 +4,8 @@
 //! changed, then turns the pack off and finds them gone.
 use azalea::{
     BlockPos,
+    ecs::query::With,
+    entity::metadata::{Item, ItemItem},
     prelude::*,
     protocol::packets::game::ClientboundGamePacket as Packet,
     registry::{
@@ -167,7 +169,16 @@ async fn dig(bot: &Client, drop: ItemKind) -> eyre::Result<()> {
     })
     .await?;
     bot.mine(pos).await;
-    bot.wait_ticks(5).await;
+    // Azalea predicts the break locally. The drop confirms the server saw it.
+    wait_for(bot, "sand did not drop the expected item", || {
+        Ok(has(bot, drop)?
+            || bot
+                .nearest_entity_by::<&ItemItem, With<Item>>(|item: &ItemItem| {
+                    item.0.kind() == drop
+                })?
+                .is_some())
+    })
+    .await?;
     bot.write_command_packet("tp @e[type=item] @s");
     holds(bot, drop).await
 }

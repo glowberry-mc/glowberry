@@ -89,7 +89,14 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     })
     .await?;
     bot.block_interact(NOTE_BLOCK);
-    bot.wait_ticks(20).await;
+    wait_for(bot, "note block did not play", || {
+        Ok(bot
+            .world()?
+            .read()
+            .get_block_state(NOTE_BLOCK)
+            .is_some_and(|s| s.to_trait().get_property("note") == Some("1")))
+    })
+    .await?;
     bot.write_command_packet("clear @s diamond");
     bot.write_command_packet("summon item 99.5 -60 48.5 {Item:{id:'minecraft:diamond',count:2}}");
     errand(bot, "Nothing arrived at the note block", || {
@@ -240,7 +247,10 @@ async fn sniffers(bot: &Client) -> eyre::Result<()> {
 
 async fn interact_with(bot: &Client, sniffer: &EntityRef) -> eyre::Result<()> {
     select(bot, "minecraft:torchflower_seeds").await?;
+    let before = carried(bot, ItemKind::TorchflowerSeeds)?;
     interact(bot, sniffer)?;
-    bot.wait_ticks(5).await;
-    Ok(())
+    wait_for(bot, "sniffer did not eat a seed", || {
+        Ok(carried(bot, ItemKind::TorchflowerSeeds)? == before - 1)
+    })
+    .await
 }
