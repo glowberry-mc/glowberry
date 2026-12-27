@@ -324,8 +324,12 @@ pub fn environment_colour(
     biome: Option<u16>,
     time: i64,
 ) -> Option<[f32; 4]> {
-    let data = crate::bake::section(|root| root.spawning.colours);
-    let row = data.slice(*data).iter().find(|p| data.str(p.key) == name)?;
+    static DATA: OnceLock<glowberry_bake::View<Span<Palette>>> = OnceLock::new();
+    let data = DATA.get_or_init(|| crate::bake::section(|root| root.spawning.colours));
+    let row = data
+        .slice(**data)
+        .iter()
+        .find(|p| data.str(p.key) == name)?;
     let channels = |v: u32| v.to_be_bytes().map(|byte| f32::from(byte) / 255.);
     let mut base = *row.base.get(dimension)?;
     if let Some(index) = biome {

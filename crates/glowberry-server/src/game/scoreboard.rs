@@ -210,12 +210,19 @@ impl Player {
         } else {
             "minecraft:waypoint_receive_range"
         };
-        range(
-            self.attributes.as_deref(),
-            key,
-            60_000_000.,
-            self.equipment(),
-        )
+        let usual = || {
+            range(
+                self.attributes.as_deref(),
+                key,
+                60_000_000.,
+                self.equipment(),
+            )
+        };
+        if self.effects.gear_removed(key, None) {
+            self.combat_attribute(key, usual)
+        } else {
+            usual()
+        }
     }
 }
 

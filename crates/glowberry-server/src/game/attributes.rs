@@ -173,17 +173,28 @@ impl Player {
 
     /// Taking an item off also removes a replacement modifier with the
     /// same id that a command added while the item was still equipped.
-    pub(super) fn gear_changed(&mut self, slot: usize) {
+    /// Tells the player, and returns the packets for whoever sees them.
+    pub(super) fn gear_changed(&mut self, slot: usize) -> SmallVec<[bytes::Bytes; 1]> {
+        let mut changed = SmallVec::<[&'static str; 1]>::new();
         if let Some(list) = &mut self.attributes {
             for (name, id) in self.effects.removed_in_slot(slot) {
                 let base = attributes::player_base(name).unwrap_or_default();
                 attributes::change(list, name, base, Change::Remove(id));
+                changed.push(name);
             }
             if list.is_empty() {
                 self.attributes = None;
             }
         }
         self.effects.gear_changed(slot);
+        let bodies: SmallVec<[bytes::Bytes; 1]> = changed
+            .iter()
+            .filter_map(|name| self.attribute_packet(name))
+            .collect();
+        for body in &bodies {
+            self.send_bytes(body.clone());
+        }
+        bodies
     }
 
     /// `usual` works out an attribute that nothing has changed, which is

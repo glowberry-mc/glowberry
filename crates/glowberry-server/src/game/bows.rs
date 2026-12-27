@@ -813,6 +813,7 @@ impl Game {
     fn sync_hands(&mut self, index: usize) {
         let player = &mut self.players[index];
         let mut equipment = smallvec::SmallVec::<[_; 6]>::new();
+        let mut retuned = smallvec::SmallVec::<[bytes::Bytes; 1]>::new();
         for (slot, stack) in player.equipment() {
             let previous = &player.sent_equipment[usize::from(slot)];
             if !same_stack(&stack, previous) {
@@ -837,7 +838,7 @@ impl Game {
                     player.boots_changed = true;
                 }
                 player.sync_enchantment_attributes(slot, previous, &stack);
-                player.gear_changed(usize::from(slot));
+                retuned.extend(player.gear_changed(usize::from(slot)));
                 player.statistics.scores_changed = true;
                 player.sent_equipment[usize::from(slot)] = stack.clone();
                 player.beacon.ranges = None;
@@ -855,6 +856,9 @@ impl Game {
         });
         for observer in self.players.iter().filter(|p| p.peers.contains(&entity_id)) {
             observer.send_bytes(body.clone());
+            for body in &retuned {
+                observer.send_bytes(body.clone());
+            }
         }
     }
 

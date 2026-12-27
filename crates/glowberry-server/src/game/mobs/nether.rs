@@ -250,6 +250,7 @@ impl Game {
         replacement.set_aggressive(false);
         replacement.player_damage_ticks = mob.player_damage_ticks;
         replacement.effects = std::mem::take(&mut mob.effects);
+        replacement.effects.leave_body();
         if nausea {
             replacement.effects.add(
                 replacement.id,
