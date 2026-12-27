@@ -490,7 +490,7 @@ impl Game {
                 return;
             }
             let d = distance_squared(mob.pos, prey.pos);
-            if d < best && (!snow || hostile::sees(mob, hostile::mob_eyes(prey), &self.world)) {
+            if d < best && hostile::sees(mob, hostile::mob_eyes(prey), &self.world) {
                 best = d;
                 victim = Some(Living::Mob(other));
             }
@@ -995,6 +995,38 @@ pub(super) mod tests {
                     trace.lines().any(|line| line == expected)
                 }));
             }
+        }
+    }
+
+    #[test]
+    fn iron_golem_only_starts_chasing_after_the_wall_opens() {
+        let (_dir, mut game) = setup();
+        let _rx = join_probe(&mut game, [8.5, -60., 2.5]);
+        let golem = game
+            .summon(IRON, [4.5, -60., 8.5], Compound::new())
+            .unwrap();
+        let zombie = game
+            .summon(
+                "minecraft:zombie",
+                [11.5, -60., 8.5],
+                Compound::new().with("NoAI", 1i8),
+            )
+            .unwrap();
+        for state in [block::GLASS, block::AIR] {
+            for y in -60..=-57 {
+                for z in 1..15 {
+                    game.world.set_block(BlockPos::new(8, y, z), state);
+                }
+            }
+            for _ in 0..20 {
+                game.tick_entities();
+            }
+            let target = if state == block::AIR {
+                game.entities.mob(zombie).id
+            } else {
+                0
+            };
+            assert_eq!(game.entities.mob(golem).goal_target, target);
         }
     }
 
