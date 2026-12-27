@@ -1150,6 +1150,32 @@ fn waterlogged_roots_and_last_lichen_face_leave_a_source() {
     assert_eq!(level.block(lichen), block::WATER);
 }
 
+fn place_rose(soil: &str) -> bool {
+    let base = at(0, 0, 0);
+    let mut store = world(&[(base, soil)]);
+    let placed = LOOKING_SOUTH.click(&mut store, "wither_rose", base, Direction::Up, TOP);
+    placed == UseResult::Placed(at(0, 1, 0)) && store.block(at(0, 1, 0)) == block::WITHER_ROSE
+}
+
+#[test]
+fn wither_roses_take_root_on_soul_sand() {
+    assert!(place_rose("soul_sand"));
+    assert!(!place_rose("stone"));
+}
+
+#[test]
+fn wither_soils_match_vanilla() {
+    let Ok(file) = std::env::var("GLOWBERRY_WITHER_OUTCOMES") else {
+        return;
+    };
+    for line in fs::read_to_string(file).unwrap().lines() {
+        if let Some(row) = line.strip_prefix("soil ") {
+            let (soil, planted) = row.split_once(' ').unwrap();
+            assert_eq!(place_rose(soil), planted.parse::<bool>().unwrap(), "{soil}");
+        }
+    }
+}
+
 #[test]
 fn plant_placement_checks_soil_and_water() {
     let bare = at(0, 0, 0);

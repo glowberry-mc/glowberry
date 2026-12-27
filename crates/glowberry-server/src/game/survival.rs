@@ -2005,6 +2005,7 @@ impl Game {
             }
         }
         let position = player.position;
+        self.mob_kill_hook(mob, position);
         let keep_inventory = self.keeps_inventory(index);
         if fed.is_none() {
             self.spawn_experience(position, self.dropped_experience(index));

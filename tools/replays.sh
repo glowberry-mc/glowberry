@@ -180,6 +180,7 @@ mob egg-use GLOWBERRY_EGG_USE egg_use_matches_vanilla
 mob paintings GLOWBERRY_PAINTING_TRACE paintings_match_vanilla
 mob wither GLOWBERRY_WITHER_TRACE wither_matches_vanilla
 mob wither-fight GLOWBERRY_WITHER_FIGHT 'wither_fight_matches_vanilla wither_idle_matches_vanilla'
+mob wither-outcomes GLOWBERRY_WITHER_OUTCOMES "wither_outcomes_match_vanilla wither_soils_match_vanilla" "wither-fight outcomes"
 mob guardians GLOWBERRY_GUARDIAN_TRACE guardian_attacks_match_vanilla
 mob guardian-review GLOWBERRY_GUARDIAN_REVIEW_TRACE guardian_review
 mob guardian-boxed GLOWBERRY_GUARDIAN_BOXED_TRACE guardian_boxed_matches_vanilla

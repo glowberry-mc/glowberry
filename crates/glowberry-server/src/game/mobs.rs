@@ -1003,6 +1003,12 @@ impl Game {
         hurt
     }
 
+    pub(super) fn mob_kill_hook(&mut self, killer: Option<Slot>, pos: [f64; 3]) {
+        if let Some(on_kill) = killer.and_then(|s| self.entities.mob(s).ty.hooks.on_kill) {
+            on_kill(self, pos);
+        }
+    }
+
     pub(super) fn hurt_mob_from(
         &mut self,
         slot: Slot,
@@ -1548,14 +1554,20 @@ impl Game {
                     self.spawn_experience(pos, points);
                 }
             }
-            if let Some(on_kill) = attack
-                .cause
-                .and_then(|(id, _)| self.entities.by_id(id))
-                .filter(|s| s.is_mob())
-                .and_then(|s| self.entities.mob(s).ty.hooks.on_kill)
-            {
-                on_kill(self, pos);
-            }
+            let killer = attack.cause.map(|(id, _)| id).or_else(|| {
+                // Effects run before the victim's clock advances. A difference
+                // of 100 already puts this hit on the 101st tick.
+                let &(attacker, tick) = self.entities.attackers.get(&id)?;
+                (kind != DamageKind::GenericKill
+                    && self.entities.mob(slot).ticks.wrapping_sub(tick) < 100)
+                    .then_some(attacker)
+            });
+            self.mob_kill_hook(
+                killer
+                    .and_then(|id| self.entities.by_id(id))
+                    .filter(|s| s.is_mob()),
+                pos,
+            );
         }
         if let Some(index) = attack.cause.and_then(|(attacker, _)| {
             self.players
