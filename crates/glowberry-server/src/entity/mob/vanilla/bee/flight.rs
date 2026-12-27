@@ -137,8 +137,10 @@ impl Navigation for Air {
         if let Some(plant) = remembered {
             forward = [f64::from(plant.x - start.x), f64::from(plant.z - start.z)];
         }
-        let mut fallback = None;
-        let mut near_surface = None;
+        let worker = mob.ty.hooks.flight == Some(FlightGoal::Pollinate);
+        let depth = if worker { 4 } else { 5 };
+        let mut first = None;
+        let mut landing = None;
         for _ in 0..10 {
             let dx = rng.between(-8, 7) as i32;
             let dz = rng.between(-8, 7) as i32;
@@ -173,14 +175,19 @@ impl Navigation for Air {
             if raised {
                 return smallvec![at];
             }
-            fallback.get_or_insert(at);
-            if near_surface.is_none()
-                && (1..=5).any(|depth| !open(view, BlockPos::new(at.x, at.y - depth, at.z)))
-            {
-                near_surface = Some(at);
+            // At five blocks above grass, about one worker in five
+            // chooses open sky. Prefer a low landing on the first two
+            // candidates, without forcing a descent from a high nest.
+            if landing.is_none() {
+                if (1..=depth).any(|dy| !open(view, BlockPos::new(at.x, at.y - dy, at.z))) {
+                    landing = Some(at);
+                } else if worker {
+                    landing = first;
+                }
+                first.get_or_insert(at);
             }
         }
-        near_surface.or(fallback).into_iter().collect()
+        landing.or(first).into_iter().collect()
     }
 
     fn step_height(&self) -> f64 {
