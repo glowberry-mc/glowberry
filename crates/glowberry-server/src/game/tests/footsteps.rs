@@ -542,6 +542,43 @@ impl Replay {
 }
 
 #[test]
+fn loud_mobs_reach_distant_listeners() {
+    let Some(trace) = traces("loud.txt") else {
+        return;
+    };
+    // No close listener to turn on sound for everybody else.
+    let mut replay = Replay::new(&[("walker", [0.5, 100., 40.5]), ("far", [0.5, 100., 16.6])]);
+    for case in trace.trim().split("\n\n") {
+        let game = &mut replay.game;
+        game.entities.remove_where(|_, _| true);
+        for cmd in case.lines().filter_map(|line| line.strip_prefix("cmd ")) {
+            console(game, cmd);
+            game.tick_entities();
+        }
+        for (who, rx) in &mut replay.ears {
+            let mut heard = Vec::new();
+            while let Ok(body) = rx.try_recv() {
+                if let Some((name, source, _, [volume, _])) = read_sound(&body)
+                    && name.ends_with(".hurt")
+                {
+                    heard.push(format!("{name} {source} {volume:.1}"));
+                }
+            }
+            let prefix = format!("sound {who} ");
+            let expected: Vec<_> = case
+                .lines()
+                .filter_map(|line| {
+                    let f: Vec<_> = line.strip_prefix(&prefix)?.split_whitespace().collect();
+                    Some(format!("minecraft:{} {} {}", f[0], f[1], f[5]))
+                })
+                .collect();
+            assert_eq!(heard, expected, "{who}: {case}");
+        }
+    }
+    replay.game.world.shutdown();
+}
+
+#[test]
 fn landing_dust_and_sounds_match_vanilla() {
     use glowberry_protocol::{encode, packets::play::BlockParticles};
     let Some(trace) = traces("impacts.txt") else {
