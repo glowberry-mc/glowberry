@@ -114,7 +114,12 @@ const FISH: &str = "pufferfish_bucket salmon_bucket cod_bucket tropical_fish_buc
                     tropical_fish pufferfish cooked_cod cooked_salmon";
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 40] = [
+const GAPS: [(&str, &str, &str); 41] = [
+    (
+        "put dolphin 8.5 83 8.5",
+        "",
+        "a dolphin hardly ever touches the bottom, where vanilla's steps now and then",
+    ),
     (
         "slot_1_occupied=true",
         "",
@@ -922,7 +927,7 @@ fn plots(
 
     let steps = recorded(text);
     let mut replay = Replay::new();
-    // Keep different recordings independent and a failed plot reproducible.
+    // Give each recording its own repeatable stream of gameplay draws.
     let mut seed = DefaultHasher::new();
     seed.write(text.as_bytes());
     replay.game.rng = crate::rng::Rng::seeded(seed.finish());
