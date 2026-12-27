@@ -222,6 +222,7 @@ pub(crate) fn schedule_data() -> &'static Schedule {
 
 pub(in crate::bake) fn bake_trades(
     source: &dyn Source,
+    capture: &dyn Source,
     out: &mut Writer,
     values: &mut Writer,
     index: &mut HashMap<String, u32>,
@@ -256,10 +257,10 @@ pub(in crate::bake) fn bake_trades(
                 format!("level_{}", level + 1)
             };
             let file = File::resource("trade_set", &format!("{profession}/{suffix}"));
-            let doc = file.read(source)?;
+            let doc = file.read(capture)?;
             let tag = tag_name(&file, &doc["trades"], "trades")?;
             let mut members = Vec::new();
-            for name in tags.entries(source, "villager_trade", tag)? {
+            for name in tags.entries(capture, "villager_trade", tag)? {
                 let id = match index.entry(name.clone()) {
                     std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
                     std::collections::hash_map::Entry::Vacant(entry) => {

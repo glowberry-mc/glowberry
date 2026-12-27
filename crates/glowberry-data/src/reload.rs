@@ -1184,7 +1184,10 @@ fn resolve_ids(
                             work = work.checked_sub(ids.len()).ok_or_else(|| {
                                 Error::new(format!(
                                     "{}: too many nested tag entries",
-                                    bake::tag_dir(registry) + "/" + names[tag]
+                                    glowberry_bake::resource_path(
+                                        &bake::tag_dir(registry),
+                                        names[tag]
+                                    )
                                 ))
                             })?;
                             for &id in ids {
@@ -1439,6 +1442,13 @@ mod tests {
         let advancement = r#"{"parent": "t:gone",
             "criteria": {"a": {"trigger": "minecraft:impossible"}}}"#;
         refuse(pack(ADVANCEMENT, advancement), "t:kept");
+        let set = "data/minecraft/trade_set/farmer/level_1.json";
+        refuse(pack(set, r#"{"amount":33,"trades":[]}"#), set);
+        let many = vec!["farmer/1/wheat_emerald"; 257];
+        let large = serde_json::json!({"amount":1, "trades": many});
+        refuse(pack(set, &large.to_string()), "too many trades");
+        let trade = "data/t/villager_trade/large.json";
+        refuse(pack(trade, &" ".repeat(65537)), trade);
         let refused = prepare(good(), 0, || Err::<(), _>(Error::new("no")));
         assert_eq!(refused.err().unwrap().to_string(), "no");
         assert_eq!(holding(), before);

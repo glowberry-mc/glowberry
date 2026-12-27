@@ -352,7 +352,7 @@ impl Game {
         traded.uses += 1;
         let (xp, reward) = (traded.xp, traded.reward_exp);
         if !wandering {
-            villager.xp += xp;
+            villager.xp = villager.xp.wrapping_add(xp);
             villager.traded_with = Some(uuid);
         }
         let levelled =

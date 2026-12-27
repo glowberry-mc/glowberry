@@ -5,7 +5,7 @@ use glowberry_data::{
     ItemId, StaticRegistry,
     enchantments::definition,
     tags,
-    villagers::{Candidate, Cost, MapTarget, Modifier, Pool, Trade, pool},
+    villagers::{Candidate, Cost, MapTarget, Modifier, Pool, Trade, needs_subject, pool},
 };
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::item::{Enchantment, ItemStack};
@@ -45,7 +45,6 @@ pub(crate) struct Draw {
     level: i32,
     set: Pool,
     sequence: Option<Xoroshiro>,
-    left: Vec<usize>,
     stopped: bool,
     offers: Vec<Offer>,
     waiting: Option<(&'static Trade, MapSearch)>,
@@ -62,8 +61,8 @@ impl Mob {
             return None;
         }
         let level = v.level.checked_sub(i32::from(v.offers.is_none()))?;
-        let set = pool(v.profession_name(), usize::try_from(level).ok()?)?;
-        set.changed().then(|| Box::new(self.save_snapshot()))
+        needs_subject(v.profession_name(), usize::try_from(level).ok()?)
+            .then(|| Box::new(self.save_snapshot()))
     }
 }
 
@@ -78,7 +77,6 @@ impl Villager {
             kind: self.kind_name(),
             origin,
             level,
-            left: (0..set.candidates()).collect(),
             stopped: false,
             set,
             sequence: None,
@@ -96,7 +94,11 @@ impl Villager {
             if !draw.advance(world, Some(mob)) || draw.stopped {
                 return;
             }
-            offers.append(&mut draw.offers);
+            if offers.is_empty() {
+                offers = draw.offers;
+            } else {
+                offers.append(&mut draw.offers);
+            }
         }
         self.offers = Some(offers);
     }
@@ -133,7 +135,7 @@ impl Villager {
 
 impl Draw {
     pub fn blocks(&self, next: &Self) -> bool {
-        self.set.sequence.is_some() && self.set.sequence == next.set.sequence
+        self.set.sequence().is_some() && self.set.sequence() == next.set.sequence()
     }
 
     pub fn load_view(&self) -> Option<View> {
@@ -178,7 +180,7 @@ impl Draw {
         };
         self.waiting = None;
         let maps = world.searches_maps();
-        let next = if let Some(id) = self.set.sequence {
+        let next = if let Some(id) = self.set.sequence() {
             // Only publish a completed draw. A save, unload or job change
             // during the search leaves the next trader at the same roll. So
             // does a `/random` meanwhile, which the draw must not undo.
@@ -227,12 +229,12 @@ impl Draw {
             {
                 self.offers.push(offer);
             }
-            while self.offers.len() < usize::from(self.set.amount) && !self.left.is_empty() {
+            while self.offers.len() < self.set.amount() && self.set.remaining() > 0 {
                 if changed {
                     tables::spend(20)?;
                 }
-                let at = self.left.remove(rng.below(self.left.len() as u32) as usize);
-                let trade = match self.set.candidate(at) {
+                let at = rng.below(self.set.remaining() as u32) as usize;
+                let trade = match self.set.take(at) {
                     Candidate::Stock(trade) => trade,
                     Candidate::Pack { path, text } => {
                         if let Some(offer) = tables::trades::offer(

@@ -355,9 +355,9 @@ Being stopped never costs anybody anything. A modifier leaves the item as it was
 
 **Merchant trades.** On [vanilla 26.4](../tools/datapack-probe/README.md#merchant-trades), `villager_trade` and `trade_set` entries load at startup. A set can list trade ids or name a tag. To extend a level, add ids to its `tags/villager_trade` file. To empty it, replace the tag with an empty list. These tags reload. If a set's tag disappears on reload it keeps the last list. A villager keeps the offers it has already rolled, even after a restart without the pack. Only future rolls see a change.
 
-A changed set refers to the same baked offers as before wherever it can. A pack's own offers use the loot evaluator for inline predicates, item modifiers and number providers. Vanilla cannot look up a named item modifier while reading a trade. Glowberry rejects named loot definitions in trades, new sets that no merchant uses, and unsupported fields with the file name. Existing map trades still search on a worker. A pack cannot yet define its own map search or apply extra enchantment costs.
+A changed set refers to the same baked offers as before wherever it can. A pack's own offers use the loot evaluator for inline predicates, item modifiers and number providers. Vanilla cannot look up a named item modifier while reading a trade. Glowberry rejects named loot definitions in trades, new sets that no merchant uses, and unsupported fields with the file name. Villagers can still draw baked map trades and search on a worker. Wandering traders cannot wait for a map search. A pack cannot yet define its own map search or apply extra enchantment costs.
 
-Trade and set files together have a limit of 4,096 entries and 8 MiB. Trade tags have 4 MiB and 65,536 nested member visits. Each file has 64 KiB, with 32 levels of nesting for a trade. Each set can offer up to 32 trades from 256 candidates. Changed sets share the loot step limits. A stopped draw leaves existing offers alone and can be tried again.
+Trade and set files together have a limit of 4,096 entries and 8 MiB. Trade tags have 4,096 files, 4 MiB and 65,536 nested member visits. Each file has 64 KiB and a path of up to 512 bytes, with 32 levels of nesting for a trade. Each set can offer up to 32 trades from 256 candidates. Items with components in one offer can take up to 8 KiB together after modifiers. Changed sets share the loot step limits. A stopped draw leaves existing offers alone and can be tried again.
 
 **What a pack may change, and what happens otherwise.** A pack cannot add blocks, items or entity types. Glowberry reports pack content as follows.
 
@@ -374,6 +374,7 @@ Trade and set files together have a limit of 4,096 entries and 8 MiB. Trade tags
 | Loot tables, predicates, item modifiers and number providers | Applied in pack order. One that doesn't load, or asks for what isn't supported, is an error that names it |
 | `villager_trade` and `trade_set` | Applied at startup in pack order, including the three wandering trader sets. Changing entries needs a restart |
 | `tags/villager_trade` | Applied at startup and on reload. A required reference that cannot resolve is an error |
+| `tags/trade_set` | Warning per file. Merchants choose a set by name |
 | Other changes to vanilla resources that Glowberry cannot apply yet | Warning per file, or once for an unsupported filter section |
 | New resources of a kind Glowberry doesn't load yet | One line per pack with counts per kind |
 | `data/minecraft/block_transformer/` | Applied at startup only |

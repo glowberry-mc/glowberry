@@ -58,11 +58,17 @@ impl StackSpec {
                     .ok_or_else(|| format!("invalid {key} component"))?;
                 patch.insert(kind.name(), value);
             }
+            if super::fields(&patch) > 8192 {
+                return Err("trade components exceed 8 KiB".into());
+            }
             let data = Compound::new()
                 .with("id", id.name())
                 .with("count", 1)
                 .with("components", patch);
             one = ItemStack::from_nbt(&data).map_err(|e| e.to_string())?;
+            if one.patch().is_some_and(|patch| !patch.kept().is_empty()) {
+                return Err(unsupported("saved-only trade components"));
+            }
             if one.max_stack_size() == 0 {
                 return Err("empty item stack".into());
             }
@@ -174,18 +180,20 @@ pub(crate) fn offer(
 ) -> Ran<Option<Offer>> {
     let trade = CACHE.with_borrow_mut(|cache| {
         cache.renew();
-        if let Some(trade) = cache.trades.get(path) {
-            return Ok(trade.clone());
-        }
+        cache.trades.get(path).cloned()
+    });
+    let trade = if let Some(known) = trade {
+        known
+    } else {
         super::spend(1 + text.len() as u32)?;
         let trade = read(text).map_err(|why| {
             tracing::error!(path, why, "couldn't read a loaded trade");
             super::Stopped
         })?;
         let trade = Rc::new(trade);
-        cache.trades.insert(path, trade.clone());
-        Ok(trade)
-    })?;
+        CACHE.with_borrow_mut(|cache| cache.trades.insert(path, trade.clone()));
+        trade
+    };
     let scene = Scene::new(world, Cast::default().by(Who::Mob(mob)), mob.pos);
     scene.join(rng, |roll| {
         if !super::conditions::clear(&trade.predicate, roll)? {
@@ -204,6 +212,21 @@ pub(crate) fn offer(
         if sell.is_empty() || buy.is_empty() || (trade.second.is_some() && buy_b.is_empty()) {
             return Ok(None);
         }
+        // A villager can retain five levels of offers. Keep even a
+        // full menu inside the packet budget after modifiers run.
+        let mut size = 0;
+        for stack in [&buy, &buy_b, &sell] {
+            if stack.patch().is_some()
+                && let Some(saved) = stack.to_nbt(|_| {})
+            {
+                size += super::fields(&saved);
+            }
+        }
+        if size > 8192 {
+            tracing::warn!(path, "trade components exceed 8 KiB");
+            return Err(super::Stopped);
+        }
+        super::spend(size as u32)?;
         super::spend_stack()?;
         Ok(Some(Offer {
             buy,
@@ -213,9 +236,9 @@ pub(crate) fn offer(
             reward_exp: true,
             demand: 0,
             special_price: 0,
-            max_uses: trade.uses.or_zero(roll)?.clamp(1, 65535),
-            xp: trade.xp.or_zero(roll)?.clamp(0, 32767),
-            price_multiplier: trade.discount.or_zero(roll)?.clamp(0.0, 1.0),
+            max_uses: trade.uses.or_zero(roll)?.max(1),
+            xp: trade.xp.or_zero(roll)?.max(0),
+            price_multiplier: trade.discount.or_zero(roll)?.max(0.0),
         }))
     })
 }

@@ -27,6 +27,7 @@ pub const UNAPPLIED_OVERRIDE: Verdict = Verdict::Warn;
 /// a built-in pack has a file of the same name.
 pub fn verdict(kind: Kind<'_>, namespace: &str, baked: bool) -> Verdict {
     match kind {
+        Kind::Tags("trade_set") => Verdict::Warn,
         Kind::Tags(kind)
             if !changes_world_generation(kind, namespace)
                 && !(baked && matches!(kind, "block" | "fluid")) =>
