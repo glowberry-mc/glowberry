@@ -142,6 +142,7 @@ impl Game {
     }
 
     pub(super) fn open_vehicle(&mut self, index: usize, slot: Slot) {
+        let spectator = self.players[index].game_mode == super::GameMode::Spectator;
         if let Some(table) = self
             .entities
             .cargo(slot)
@@ -149,6 +150,9 @@ impl Game {
             .and_then(|nbt| nbt.str("LootTable"))
             .map(str::to_owned)
         {
+            if spectator {
+                return;
+            }
             self.trigger(
                 index,
                 "minecraft:player_generates_container_loot",
@@ -181,7 +185,9 @@ impl Game {
             cargo,
             &mut Player::sink(&player.out),
         ));
-        self.anger_piglins_near_player(index, true);
+        if !spectator {
+            self.anger_piglins_near_player(index, true);
+        }
     }
 
     pub(super) fn container_vehicles(&self, at: BlockPos) -> SmallVec<[Slot; 2]> {

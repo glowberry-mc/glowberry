@@ -620,7 +620,10 @@ impl Game {
 
     pub(super) fn move_player(&mut self, index: usize, movement: MovePlayer) {
         let player = &mut self.players[index];
-        if player.awaiting_teleport.is_some() || player.sleep.bed.is_some() {
+        if player.camera.is_some()
+            || player.awaiting_teleport.is_some()
+            || player.sleep.bed.is_some()
+        {
             return;
         }
         if movement

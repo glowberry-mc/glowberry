@@ -245,6 +245,9 @@ impl Game {
             return false;
         }
         if previous == GameMode::Spectator || mode == GameMode::Spectator {
+            self.release_camera(index);
+            self.views_changed = true;
+            self.cancel_bow(index);
             self.close_open_container(index, true);
         }
         if mode == GameMode::Spectator {
@@ -269,7 +272,10 @@ impl Game {
         });
         player.send(&player.abilities());
         let uuid = player.uuid;
-        if crouching != player.crouching() {
+        if crouching != player.crouching()
+            || previous == GameMode::Spectator
+            || mode == GameMode::Spectator
+        {
             self.fit_stance(index);
             self.sync_player_use(index);
         }

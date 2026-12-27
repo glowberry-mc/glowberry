@@ -8,7 +8,7 @@ use glowberry_protocol::{
     item::{Component, ComponentType, ComponentValue, ItemStack},
     packets::{
         block::BlockPos,
-        play::{self, EntityData, GameMode},
+        play::{self, EntityData},
     },
 };
 
@@ -239,7 +239,7 @@ impl Game {
 
     pub(super) fn tick_player_contact(&mut self, index: usize) {
         let player = &self.players[index];
-        if player.vitals.is_dead() || player.game_mode == GameMode::Spectator {
+        if player.vitals.is_dead() {
             return;
         }
         let burning = player.projectile_fire > 0;

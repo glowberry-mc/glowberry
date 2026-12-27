@@ -147,7 +147,6 @@ impl Game {
             || self.entities.removed(slot)
             || !player.tracking.contains(&id)
             || player.vitals.is_dead()
-            || player.game_mode == GameMode::Spectator
         {
             return None;
         }

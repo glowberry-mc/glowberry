@@ -37,7 +37,8 @@ def number(stream):
 
 
 class Client:
-    def __init__(self, port, trace):
+    def __init__(self, port, trace, username="Alice"):
+        self.port = port
         self.trace = trace
         self.socket = socket.create_connection(("127.0.0.1", port), timeout=30)
         self.reader = self.socket.makefile("rb")
@@ -45,7 +46,7 @@ class Client:
         self.send("intention", var(version["protocol_version"]) + string("localhost")
                   + struct.pack(">HB", port, 2))
         self.phase = "login"
-        self.send("hello", string("Alice") + bytes(16))
+        self.send("hello", string(username) + bytes(16))
         self.until("login_finished")
         self.send("login_acknowledged")
         self.phase = "configuration"
@@ -56,6 +57,9 @@ class Client:
         self.phase = "play"
         self.until("player_position")
         self.send("player_loaded")
+
+    def observe(self, name, body):
+        pass
 
     def barrier(self):
         # Console commands use a separate queue. Wait for the game thread to
@@ -79,6 +83,7 @@ class Client:
             name = next(k.split(":")[1] for k, v in packets[self.phase]["clientbound"].items()
                         if v["protocol_id"] == pid)
             body = buf.getvalue()[buf.tell():]
+            self.observe(name, body)
             if name == "keep_alive":
                 self.send(name, body)
             elif name == "player_position":
@@ -90,7 +95,7 @@ class Client:
                 raise RuntimeError(body)
             elif name in ("login", "respawn"):
                 if name == "login":
-                    buf.read(4)
+                    self.login_id = buf.read(4)
                     hardcore = number(buf)
                     for _ in range(number(buf)):
                         buf.read(number(buf))
@@ -370,7 +375,7 @@ def adventure(client, sync, reconnect):
             sync(f"kill @e[type={entity}]")
 
 
-def run(work, forced, server):
+def run(work, forced, server, plot=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -431,6 +436,10 @@ force-gamemode={str(forced).lower()}
                 raise TimeoutError("startup")
             # Slimes spawn near here by day and can hit Alice off the ground.
             sync("op Alice", "defaultgamemode adventure", "gamerule spawn_mobs false")
+            if plot:
+                plot(client, sync)
+                client.close()
+                return trace
             if forced:
                 adventure(client, sync, reconnect)
             client.send("lock_difficulty", b"\1")

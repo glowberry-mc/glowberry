@@ -404,8 +404,47 @@ impl Game {
         keep_velocity: bool,
     ) -> usize {
         let from = self.dimension();
+        let index =
+            self.transfer_player(index, dimension, position, rotation.into(), keep_velocity);
+        self.transfer_observers(from);
+        index
+    }
+
+    /// After a player or passenger tree crosses, move their viewers to
+    /// the destination and put each viewer back on their own camera.
+    pub(super) fn transfer_observers(&mut self, from: Dimension) {
+        let to = self.dimension();
+        let Some(source) = self.parked.iter().find(|d| d.world.dimension() == from) else {
+            return;
+        };
+        let observers: smallvec::SmallVec<[_; 2]> = source
+            .players
+            .iter()
+            .filter_map(|p| Some((p.conn, self.camera_pose(p.camera?)?)))
+            .collect();
+        for (conn, (pos, rot)) in observers {
+            self.enter(from);
+            if let Some(viewer) = self.players.iter().position(|p| p.conn == conn) {
+                let viewer = self.transfer_player(viewer, to, pos, Some(rot), false);
+                self.restore_camera(viewer);
+            } else {
+                self.enter(to);
+            }
+        }
+    }
+
+    fn transfer_player(
+        &mut self,
+        index: usize,
+        dimension: Dimension,
+        position: [f64; 3],
+        rotation: Option<[f32; 2]>,
+        keep_velocity: bool,
+    ) -> usize {
+        let from = self.dimension();
         let origin = self.players[index].position;
         let mut player = self.take_player(index, dimension);
+        player.camera = None;
         player.credits_pending = false;
         let level = self.commands.permission(&self.shared, player.uuid);
         player.send(&play::Respawn {
@@ -439,7 +478,7 @@ impl Game {
         } else {
             0
         };
-        let angles = if let Some(rotation) = rotation.into() {
+        let angles = if let Some(rotation) = rotation {
             [player.yaw, player.pitch] = rotation;
             rotation
         } else {
@@ -688,6 +727,9 @@ impl Game {
                         viewer.send_bytes(packet.clone());
                     }
                     super::leads::pair_links(&self.entities, viewer, id);
+                    if viewer.camera == Some(id) {
+                        viewer.send(&play::SetCamera(id));
+                    }
                 } else if !moved {
                     continue;
                 }

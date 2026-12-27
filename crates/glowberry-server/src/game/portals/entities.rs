@@ -501,6 +501,7 @@ impl Game {
                 self.entities.mount(mount, slot);
             }
         }
+        self.transfer_observers(from);
         for (id, parent) in players {
             self.enter(from);
             let Some(index) = self.players.iter().position(|p| p.entity_id == id) else {
