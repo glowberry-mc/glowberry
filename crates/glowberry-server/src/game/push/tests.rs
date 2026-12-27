@@ -2954,6 +2954,64 @@ fn rider_physics_matches_vanilla_when_a_horse_bucks() {
 }
 
 #[test]
+fn rider_physics_matches_vanilla_in_liquids() {
+    let Some(path) = std::env::var_os("GLOWBERRY_RIDER_PHYSICS") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game) = fresh_game();
+    game.rng = crate::rng::Rng::seeded(42);
+    for (name, fluid) in [("pig", "water"), ("strider", "lava")] {
+        crate::game::commands::console(
+            &mut game,
+            &format!("fill 4 100 4 12 102 12 {fluid} strict"),
+        );
+        for still in [true, false] {
+            let mut sums = [[0.; 2]; 5];
+            let prefix = format!("drift {name} {still} ");
+            let mut pair = None;
+            let mut count = 0;
+            for row in trace.lines().filter(|line| line.starts_with(&prefix)) {
+                let f: Vec<_> = row.split_whitespace().collect();
+                let tick = f[4].parse::<usize>().unwrap() - 1;
+                if tick == 0 {
+                    count += 1;
+                    clear_entities(&mut game);
+                    pair = Some([8., 8.6].map(|x| {
+                        let slot =
+                            spawn_mob(&mut game, name, [x, 100., 8.], still, false, false, false);
+                        game.entities
+                            .mob_mut(slot)
+                            .set_attribute("minecraft:movement_speed", 0.);
+                        slot
+                    }));
+                }
+                game.tick_entities();
+                for (i, slot) in pair.unwrap().into_iter().enumerate() {
+                    let mob = game.entities.mob(slot);
+                    let pos = parse_vec(f[5 + i * 2]);
+                    let vel = parse_vec(f[6 + i * 2]);
+                    assert_xz_close(mob.pos, pos, 1e-6, row);
+                    assert_xz_close(mob.vel, vel, 1e-6, row);
+                    if still {
+                        assert_vec_close(mob.vel, vel, 1e-6, row);
+                    }
+                    sums[tick][0] += mob.vel[1];
+                    sums[tick][1] += vel[1];
+                }
+            }
+            assert_eq!(count, 256);
+            for [ours, vanilla] in sums {
+                let [a, b] = [ours, vanilla].map(|v| v / 512.);
+                eprintln!("{prefix}vertical speed {a:.6} vanilla {b:.6}");
+                assert!((a - b).abs() < 0.005);
+            }
+        }
+    }
+    game.world.shutdown();
+}
+
+#[test]
 fn no_ai_motion_matches_vanilla() {
     use std::fmt::Write;
     let (_dir, mut game) = fresh_game();

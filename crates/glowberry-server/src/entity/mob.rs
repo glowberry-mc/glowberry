@@ -1850,6 +1850,7 @@ pub struct MobTick {
     pub bounced: bool,
     pub landing: Option<crate::vitals::Landing>,
     pub growth_particle: bool,
+    pub rise_in_lava: bool,
     pub bubble_surfaces: BubbleSurfaces,
 }
 
@@ -2451,7 +2452,11 @@ impl Mob {
         step: Option<navigation::Step>,
         rng: &mut Rng,
     ) -> MobTick {
-        self.tick_motion(terrain, target, step, None, rng)
+        let tick = self.tick_motion(terrain, target, step, None, rng);
+        if tick.rise_in_lava {
+            self.rise_in_lava();
+        }
+        tick
     }
 
     /// A controlling client supplies the displacement in place of a physics
@@ -2721,7 +2726,8 @@ impl Mob {
                     }
                 }
                 let in_lava = self.ty.hooks.lava_walker && around.lava().is_some();
-                self.keep_up(in_lava && !self.treads_lava(terrain));
+                result.rise_in_lava = in_lava && !self.treads_lava(terrain);
+                self.flutter();
             }
         }
         let reported = matches!(drive, Some(super::riding::Drive::Reported));
@@ -3142,7 +3148,8 @@ impl Mob {
             }
             result.bubble_surfaces = contact.surfaces;
         }
-        self.keep_up(was_in_lava && !on_lava);
+        result.rise_in_lava = was_in_lava && !on_lava;
+        self.flutter();
         if result.damage.is_none() {
             self.advance_life(rng, &mut result);
         }
@@ -3158,13 +3165,13 @@ impl Mob {
             && !physics::is_lava(terrain.block(above))
     }
 
-    /// What a mob's body does to stay up, with or without a will: rising
-    /// through lava it walks on, or fluttering down.
-    fn keep_up(&mut self, sunk_in_lava: bool) {
-        if sunk_in_lava {
-            self.vel = self.vel.map(|v| v * 0.5);
-            self.vel[1] += 0.05;
-        }
+    /// Lava damps even the impulse from this mob's own push, with or without AI.
+    pub fn rise_in_lava(&mut self) {
+        self.vel = self.vel.map(|v| v * 0.5);
+        self.vel[1] += 0.05;
+    }
+
+    fn flutter(&mut self) {
         if let Some(scale) = self.ty.descent_scale
             && !self.on_ground
             && self.vel[1] < 0.0
