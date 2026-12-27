@@ -311,6 +311,8 @@ mod tests {
             TestWorld(std::env::temp_dir().join(format!("glowberry-pickup-{}", Uuid::new_v4())));
         let mut game = open_game(&dir.0);
         game.world.set_difficulty(Difficulty::Normal);
+        game.world
+            .set_game_rule(find_rule("spawn_mobs").unwrap(), RuleValue::Bool(false));
         game.world.set_day_time(18_000);
         load(&mut game, ChunkPos { x: 0, z: 0 });
         for x in 0..=15 {
@@ -1080,7 +1082,7 @@ mod tests {
                         let item_slot = game
                             .summon(
                                 "minecraft:item",
-                                [8.5, 80.6, 8.5],
+                                [8.5, 80.0, 8.5],
                                 Compound::new()
                                     .with("NoGravity", true)
                                     .with("Item", item_nbt("minecraft:iron_sword", 1)),
@@ -1271,7 +1273,8 @@ mod tests {
         );
         game.entities.remove_where(|_, _| true);
 
-        // 3. Baby zombie passenger picks up equipment via tick_entities.
+        // The first pickup uses the summon position. On the next turn
+        // the rider is too high to reach a second item on the floor.
         let passenger_nbt = Compound::new()
             .with("id", "minecraft:zombie")
             .with("IsBaby", true)
@@ -1292,7 +1295,7 @@ mod tests {
         let rider = game.entities.by_id(rider_id).unwrap();
         game.summon(
             "minecraft:item",
-            [8.5, 80.6, 8.5],
+            [8.5, 80.0, 8.5],
             Compound::new()
                 .with("NoGravity", true)
                 .with("Item", item_nbt("minecraft:iron_sword", 1)),
@@ -1304,6 +1307,17 @@ mod tests {
             game.entities.mob(rider).equipment("mainhand").item().name(),
             "minecraft:iron_sword"
         );
+        assert!((game.entities.mob(rider).pos[1] - 80.5125).abs() < 1e-6);
+        let helmet = game
+            .summon(
+                "minecraft:item",
+                [8.5, 80., 8.5],
+                Compound::new().with("Item", item_nbt("minecraft:iron_helmet", 1)),
+            )
+            .unwrap();
+        game.tick_entities();
+        assert!(!game.entities.item(helmet).removed);
+        assert!(game.entities.mob(rider).equipment("head").is_empty());
         game.entities.remove_where(|_, _| true);
 
         // 4. Dead zombie does not pick up equipment via tick_entities.
