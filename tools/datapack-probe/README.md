@@ -193,7 +193,8 @@ GLOWBERRY_ENTITY_COMMAND_TRACE="$ref" \
 | `attribute_sent`, `attribute_clients`, `attribute_lives` | What clients are told, and what lasts through a relog, a death and the End |
 | `damage`, `damage_kinds*`, `damage_types*`, `damage_rules` | Every damage type on everything that can or can't be hurt, by difficulty and game rule |
 | `damage_players`, `deaths`, `deadly` | Shields, totems, death messages and deaths in the middle of a function or a selector's list |
-| `ride`, `ride_kinds*` | Every kind of vehicle, stacks, loops, dead, distant and spectating riders |
+| `ride`, `ride_kinds*` | Vehicle seats, including projectiles, loose items, orbs, TNT, crystals and frames, stacks, loops and distant riders |
+| `environment` | Scalar values, colours, moon phases and adult and baby villager schedules at fixed times |
 | `stacks*` | How many can sit on one another, joined, summoned and with a player on top, over a restart |
 | `lowered*` | Health and absorption over a maximum lowered in the same tick, through hits, healing and effects |
 | `ride_turns`, `ride_facing`, `rotate`, `swing_turns` | Which way things face, before and after a tick |

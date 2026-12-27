@@ -251,6 +251,11 @@ impl Game {
         let mut entry = entry;
         match &mut entry {
             StoredEntity::Mob(mob) => {
+                if roll {
+                    let mut random =
+                        glowberry_features::random::FeatureRandom::new(mob.uuid.as_u128() as i64);
+                    mob.roll_spawn_traits(&mut random);
+                }
                 self.prepare_summon(mob, &nbt, literal, roll);
                 if roll && mob.ty.appearance.is_some() {
                     self.world.with_spot(pos.map(|v| v.floor() as i32), |spot| {
@@ -506,6 +511,9 @@ impl Game {
             && self.entities.parent(slot) == Some(parent_id)
         {
             self.entities.position_rider(vehicle, slot, false);
+        }
+        if !self.entities.links.any_riders() {
+            return;
         }
         let Some(vehicle) = Vehicle::of(slot) else {
             return;

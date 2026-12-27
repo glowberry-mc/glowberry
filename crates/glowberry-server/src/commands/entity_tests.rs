@@ -397,7 +397,7 @@ fn a_hit_leaves_no_more_than_a_lowered_maximum() {
 
 /// Most entities never meet a command, so asking about one costs nothing.
 #[test]
-fn an_attribute_only_takes_room_once_changed() {
+fn an_attribute_is_listed_from_its_first_write() {
     let mut replay = open(&[]);
     replay.run("summon minecraft:cow 3.5 -60 3.5 {NoAI:1b}");
     let extra = |replay: &Replay| {
@@ -407,13 +407,129 @@ fn an_attribute_only_takes_room_once_changed() {
     let before = extra(&replay);
     let cow = "attribute @e[type=cow,limit=1] max_health";
     assert_eq!(result(&mut replay, &format!("{cow} get")), 10);
-    assert!(succeeds(&mut replay, &format!("{cow} base set 10")));
     assert_eq!(extra(&replay), before);
+    assert!(succeeds(&mut replay, &format!("{cow} base set 10")));
+    let listed =
+        "if data entity @e[type=cow,limit=1] attributes[{id:'minecraft:max_health',base:10d}]";
+    assert!(replay.test(listed));
     assert!(succeeds(&mut replay, &format!("{cow} base set 11")));
     assert!(extra(&replay));
     assert!(succeeds(&mut replay, &format!("{cow} base reset")));
-    assert_eq!(extra(&replay), before);
+    assert!(replay.test(listed));
     assert!(replay.game.players[0].attributes.is_none());
+}
+
+#[test]
+fn a_changed_follow_range_still_has_a_removable_spawn_bonus() {
+    let mut replay = open(&[]);
+    replay.run("summon cow 3.5 -60 3.5");
+    let range = "attribute @e[type=cow,limit=1] follow_range";
+    assert!(succeeds(&mut replay, &format!("{range} base set 17")));
+    let remove = format!("{range} modifier remove minecraft:random_spawn_bonus");
+    assert!(succeeds(&mut replay, &remove));
+    assert!(!succeeds(&mut replay, &remove));
+    assert_eq!(result(&mut replay, &format!("{range} get")), 17);
+}
+
+#[test]
+fn taking_off_armour_removes_a_replacement_with_the_same_id() {
+    let mut replay = open(&[]);
+    for kind in ["pig", "armor_stand"] {
+        replay.run(&format!("summon {kind} 3.5 -60 3.5 {{NoAI:1b}}"));
+        let who = format!("@e[type={kind},limit=1]");
+        let equip = format!("item replace entity {who} armor.chest with");
+        let armour = format!("attribute {who} armor");
+        replay.run(&format!("{equip} diamond_chestplate"));
+        replay.tick();
+        for edit in [
+            "remove minecraft:armor.chestplate",
+            "add minecraft:armor.chestplate 3 add_value",
+        ] {
+            assert!(
+                succeeds(&mut replay, &format!("{armour} modifier {edit}")),
+                "{kind} {edit}"
+            );
+        }
+        assert_eq!(result(&mut replay, &format!("{armour} get")), 3);
+        replay.run(&format!("{equip} air"));
+        replay.tick();
+        assert_eq!(result(&mut replay, &format!("{armour} get")), 0, "{kind}");
+    }
+}
+
+#[test]
+fn a_falling_chicken_flaps_after_the_changed_gravity() {
+    let mut replay = open(&[]);
+    replay.frozen = true;
+    replay.run("summon chicken 3.5 90 3.5 {Tags:[bird]}");
+    replay.run("attribute @e[tag=bird,limit=1] gravity base set 0.2");
+    let bird = replay.tagged("bird");
+    for speed in [
+        -0.11760000228881837,
+        -0.18674880498046878,
+        -0.2274083017545045,
+    ] {
+        replay.tick();
+        assert!((replay.game.entities.mob(bird).vel[1] - speed).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn command_riders_move_with_an_object_and_save_with_it() {
+    let mut replay = open(&[]);
+    for (i, (kind, extra, height)) in [
+        ("arrow", "", 0.5),
+        ("snowball", "", 0.25),
+        ("fireball", "", 1.),
+        (
+            "item",
+            ",Item:{id:'minecraft:stone'},PickupDelay:32767s",
+            0.25,
+        ),
+        ("experience_orb", ",Value:1", 0.5),
+        ("end_crystal", "", 2.),
+        ("item_frame", ",Facing:1b,block_pos:[I;2,-60,9]", 0.5),
+        ("tnt", ",fuse:100", f64::from(0.98_f32)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        replay.frozen = true;
+        let tag = format!("v{i}");
+        let rider = format!("a{i}");
+        replay.run(&format!(
+            "summon {kind} 2.5 -60 9.5 {{NoGravity:1b,Tags:[{tag}]{extra}}}"
+        ));
+        replay.run(&format!(
+            "summon pig 3.5 -60 3.5 {{NoAI:1b,Tags:[{rider}]}}"
+        ));
+        assert!(mount(&mut replay, &rider, &tag), "{kind}");
+        replay.tick();
+        let entities = &replay.game.entities;
+        let vehicle = replay.tagged(&tag);
+        let mut expected = entities.identity(vehicle).2;
+        expected[1] += height;
+        let actual = entities.mob(replay.tagged(&rider)).pos;
+        assert!(
+            actual
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 1e-6),
+            "{kind} {actual:?} {expected:?}"
+        );
+        let saved = entities.snapshot(vehicle).unwrap().into_nbt().unwrap();
+        let tree =
+            crate::entity::saved::EntityTree::read(&saved, replay.game.world.mob_registry(), 0)
+                .unwrap();
+        assert_eq!(tree.passengers.len(), 1, "{kind}");
+        assert_eq!(
+            tree.passengers[0].entity.uuid(),
+            Some(entities.identity(replay.tagged(&rider)).1)
+        );
+        replay.frozen = false;
+        replay.run("kill @e[type=!player]");
+        replay.wait(1.1);
+    }
 }
 
 /// Setting the block that is already there changes only its data, which a

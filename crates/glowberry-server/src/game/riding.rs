@@ -1061,9 +1061,9 @@ impl Game {
                 let [x, _, z] = prop.pos;
                 [x, prop.bounds().max[1], z]
             }
-            Vehicle::Tnt(slot) => {
-                let tnt = self.entities.tnt(slot);
-                [tnt.pos[0], tnt.bounds().max[1], tnt.pos[2]]
+            Vehicle::Root(slot) => {
+                let [x, y, z] = self.entities.identity(slot).2;
+                [x, self.entities.bounds(slot).map_or(y, |b| b.max[1]), z]
             }
             Vehicle::Cushion(slot) => {
                 let cushion = self.entities.cushion(slot);
@@ -1105,7 +1105,7 @@ impl Game {
             return true;
         }
         let Some(slot) = self.entities.by_id(id).filter(|&slot| {
-            Vehicle::of(slot).is_some_and(|v| !matches!(v, Vehicle::Tnt(_)))
+            Vehicle::of(slot).is_some_and(|v| !matches!(v, Vehicle::Root(_)))
                 && self.entities.stacks(mount, slot)
         }) else {
             return false;
@@ -1116,7 +1116,11 @@ impl Game {
             self.wake_villager(slot, self.world.game_time());
         }
         // It takes its seat on its next turn.
-        let pos = self.entities.identity(mount).2;
+        let mut pos = self.entities.identity(mount).2;
+        if matches!(Vehicle::of(mount), Some(Vehicle::Root(_))) {
+            // Until the next turn the rider still has its own height.
+            pos[1] = self.entities.identity(slot).2[1];
+        }
         self.entities.put(slot, pos);
         self.entities.link_rider(mount, slot);
         self.manned(mount, true);

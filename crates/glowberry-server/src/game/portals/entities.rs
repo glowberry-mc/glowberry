@@ -322,7 +322,9 @@ impl Game {
                 Ok(Some(other)) => other,
             };
             let mut standing = gate.standing(pos, width, height);
-            if Vehicle::of(root).is_some() {
+            if Vehicle::of(root)
+                .is_some_and(|v| !matches!(v, Vehicle::Root(_)) || root.pool() == entity::TNT)
+            {
                 standing[2] = 0.;
             }
             (

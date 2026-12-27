@@ -995,6 +995,11 @@ def environment(p):
             number("gameplay/" + name)
         for name in ("sky_light_factor", "sun_angle", "moon_angle", "star_brightness"):
             number("visual/" + name)
+        for phase in ("full_moon", "waning_gibbous", "new_moon"):
+            check("visual/moon_phase", phase)
+        for activity in ("idle", "work", "play", "meet", "rest"):
+            check("gameplay/villager_activity", activity)
+            check("gameplay/baby_villager_activity", activity)
         for name in ("bees_stay_in_hive", "creaking_active", "eyeblossom_open", "monsters_burn"):
             check("gameplay/" + name, "true")
     for context in ("entity Alice", "block 1 -60 1"):

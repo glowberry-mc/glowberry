@@ -371,6 +371,32 @@ impl Game {
                 }
             }
         }
+        // A collected mount drops its player at its last position, even
+        // when the seat was below it. Send the seats before the removal.
+        if self.entities.links.any_riders() {
+            for index in 0..self.players.len() {
+                let vehicle = self.players[index].controls.vehicle;
+                if vehicle != 0
+                    && let Some(slot) = self.entities.by_id(vehicle)
+                    && matches!(slot.pool(), ITEMS | ORBS)
+                    && self.entities.removed(slot)
+                {
+                    let pos = self.entities.identity(slot).2;
+                    self.unseat(self.players[index].entity_id);
+                    let player = &mut self.players[index];
+                    if !player.tracking.contains(&vehicle) {
+                        let riders: smallvec::SmallVec<[_; 4]> =
+                            self.entities.links.riders(vehicle).collect();
+                        player.send(&play::SetPassengers {
+                            vehicle,
+                            passengers: &riders,
+                        });
+                    }
+                    player.position = pos;
+                    player.send_teleport(pos, [0.; 2], super::riding::KEEP_ALL);
+                }
+            }
+        }
         let gone = self.entities.sweep();
         self.untrack_entities(&gone);
         for mut piece in pieces {

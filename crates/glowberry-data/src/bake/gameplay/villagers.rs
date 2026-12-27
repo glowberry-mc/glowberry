@@ -86,7 +86,7 @@ struct Frame {
     activity: u32,
 }
 
-const ACTIVITIES: [(&str, Activity); 5] = [
+pub(crate) const ACTIVITIES: [(&str, Activity); 5] = [
     ("minecraft:idle", Activity::Idle),
     ("minecraft:work", Activity::Work),
     ("minecraft:meet", Activity::Meet),

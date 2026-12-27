@@ -18,21 +18,13 @@ use super::{
 };
 
 /// What `/ride` can neither seat nor seat anything on here.
-const UNSEATED: [&str; 14] = [
+const UNSEATED: [&str; 6] = [
     "area_effect_cloud",
-    "arrow",
-    "end_crystal",
     "evoker_fangs",
-    "experience_orb",
     "eye_of_ender",
     "falling_block",
-    "fireball",
-    "item",
-    "item_frame",
     "lightning_bolt",
     "painting",
-    "snowball",
-    "tnt",
 ];
 
 /// Ticks a player gets between two commands. The probe leaves them longer

@@ -158,9 +158,27 @@ pub fn star_brightness() -> &'static [(i64, f32)] {
     crate::bake::gameplay::spawning::visual_track(true)
 }
 
+fn lunar_day(day_time: i64) -> usize {
+    day_time.div_euclid(24_000).rem_euclid(8) as usize
+}
+
+pub const MOON_PHASES: [&str; 8] = [
+    "full_moon",
+    "new_moon",
+    "first_quarter",
+    "third_quarter",
+    "waning_crescent",
+    "waning_gibbous",
+    "waxing_crescent",
+    "waxing_gibbous",
+];
+
+pub fn moon_phase(day_time: i64) -> &'static str {
+    MOON_PHASES[usize::from(light_data().phases[lunar_day(day_time)])]
+}
+
 pub fn surface_slime_chance(day_time: i64) -> f32 {
-    let phases = &light_data().surface_slime;
-    phases[day_time.div_euclid(24_000).rem_euclid(phases.len() as i64) as usize]
+    light_data().surface_slime[lunar_day(day_time)]
 }
 
 /// The structures a fed dolphin leads the way to.

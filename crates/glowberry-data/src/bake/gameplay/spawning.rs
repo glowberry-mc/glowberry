@@ -130,6 +130,7 @@ struct LightRoot {
     sky_factor: Span<SkyFrame>,
     stars: Span<SkyFrame>,
     surface_slime: [f32; 8],
+    phases: [u8; 8],
     monster: [[u8; 3]; 3],
     padding: [u8; 3],
 }
@@ -174,6 +175,7 @@ pub(crate) struct Light {
     pub patrol_start: i32,
     pub sky: &'static [(i64, f32)],
     pub surface_slime: [f32; 8],
+    pub phases: [u8; 8],
     pub monster: [[u8; 3]; 3],
 }
 
@@ -468,6 +470,7 @@ pub(crate) fn light_data() -> &'static Light {
                 .collect::<Vec<_>>()
                 .leak(),
             surface_slime: root.surface_slime,
+            phases: root.phases,
             monster: root.monster,
         }
     })
@@ -823,6 +826,23 @@ fn light(source: &dyn Source, out: &mut Writer) -> Result<LightRoot, Error> {
         }
         surface_slime[day] = file.float(&frame["value"], "surface slime chance")?;
     }
+    let track = &doc["tracks"]["minecraft:visual/moon_phase"];
+    let frames = file.array(&track["keyframes"], "moon phases")?;
+    let mut phases = [0; 8];
+    if frames.len() != phases.len() {
+        return Err(file.invalid("expected eight moon phases"));
+    }
+    for (day, frame) in frames.iter().enumerate() {
+        if frame["ticks"] != day * 24_000 {
+            return Err(file.invalid("expected daily moon phases"));
+        }
+        let name = file.text(&frame["value"], "moon phase")?;
+        phases[day] = crate::spawns::MOON_PHASES
+            .iter()
+            .position(|&id| id == name)
+            .ok_or_else(|| file.invalid(format!("unknown moon phase {name}")))?
+            as u8;
+    }
     let file = File::resource("timeline", "early_game");
     let doc = file.read(source)?;
     let frames = file.array(&doc["tracks"][PATROLS]["keyframes"], "patrol keyframes")?;
@@ -838,6 +858,7 @@ fn light(source: &dyn Source, out: &mut Writer) -> Result<LightRoot, Error> {
         sky_factor,
         stars,
         surface_slime,
+        phases,
         monster,
         padding: [0; 3],
     })

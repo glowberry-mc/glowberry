@@ -116,17 +116,34 @@ impl Entities {
             let pos = nbt.list("Pos").unwrap_or_default();
             pos.iter().any(|n| n.as_double().is_some_and(f64::is_nan))
         };
-        if nowhere(&edited) {
-            // Vanilla has taken in some of the edit by now. Anything that can
-            // move is left alone instead.
+        let lost = nowhere(&edited);
+        if lost {
             if slot.pool() == PROPS {
                 let prop = self.prop(slot);
                 let place = prop.pos;
                 let read = saved::read_prop(&edited, prop.velocity(), prop.rotation)?;
                 self.prop_mut(slot).become_lost(read);
                 self.refile(slot, place);
+                return Some(Edited::Lost);
             }
-            return Some(Edited::Lost);
+            // A failed load has already read these fields. Keep a finite
+            // position for movement, chunk lookup and outgoing packets.
+            let mut partial = before.clone();
+            for key in [
+                "Motion",
+                "Rotation",
+                "Air",
+                "Fire",
+                "fall_distance",
+                "OnGround",
+                "PortalCooldown",
+                "Invulnerable",
+            ] {
+                if let Some(value) = edited.remove(key) {
+                    partial.insert(key, value);
+                }
+            }
+            edited = partial;
         }
         if nowhere(&before)
             && let Some(pos) = edited.get("Pos")
@@ -156,7 +173,11 @@ impl Entities {
             hook.apply_data(edited)?;
             let moved = hook.pos != place || hook.rotation() != facing;
             self.refile(slot, place);
-            return Some(Edited::Kept { moved, lead });
+            return Some(if lost {
+                Edited::Lost
+            } else {
+                Edited::Kept { moved, lead }
+            });
         }
         let old = StoredEntity::read_edited(&before, mobs)?;
         if let StoredEntity::Item(_) = old
@@ -179,7 +200,11 @@ impl Entities {
         self.adopt(slot, old, new, changed, now);
         self.refile(slot, place);
         let moved = self.identity(slot).2 != place || self.rotation(slot) != facing;
-        Some(Edited::Kept { moved, lead })
+        Some(if lost {
+            Edited::Lost
+        } else {
+            Edited::Kept { moved, lead }
+        })
     }
 
     /// Whether it was told to ignore gravity.
@@ -479,7 +504,7 @@ fn adopt_mob(live: &mut Mob, mut old: Mob, mut new: Mob, attributes: bool, now: 
     if live.effects.has_removed_gear() {
         for (slot, name, stack) in old.equipped() {
             if !crate::inventory::same_stack(&stack, &new.equipment(name)) {
-                live.effects.gear_changed(usize::from(slot));
+                live.gear_changed(usize::from(slot));
             }
         }
     }

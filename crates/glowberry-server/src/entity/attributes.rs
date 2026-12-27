@@ -148,10 +148,17 @@ pub enum Change<'a> {
     Remove(&'a str),
 }
 
-/// Changes an entry. `base` is what the entity has without one, and an entry
-/// that is back to it goes. The caller has checked that a modifier to add is
-/// new.
+/// Player defaults and scaled mob attributes are already listed on save.
+pub fn change_implicit(nbt: &mut Compound, name: &str, base: f64, change: Change<'_>) {
+    edit(nbt, name, base, change, false);
+}
+
+/// A mob or stand keeps an attribute a command touched, even at its default.
 pub fn change(nbt: &mut Compound, name: &str, base: f64, change: Change<'_>) {
+    edit(nbt, name, base, change, true);
+}
+
+fn edit(nbt: &mut Compound, name: &str, base: f64, change: Change<'_>, keep_default: bool) {
     let mut list = nbt.list(LIST).map(<[Tag]>::to_vec).unwrap_or_default();
     let at = list
         .iter()
@@ -178,7 +185,7 @@ pub fn change(nbt: &mut Compound, name: &str, base: f64, change: Change<'_>) {
             kept.retain(|tag| tag.as_compound().and_then(|entry| entry.str("id")) != Some(id));
         }
     }
-    let usual = kept.is_empty() && entry.double("base") == Some(base);
+    let usual = !keep_default && kept.is_empty() && entry.double("base") == Some(base);
     if kept.is_empty() {
         entry.remove("modifiers");
     } else {

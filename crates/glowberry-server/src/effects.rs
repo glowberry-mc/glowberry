@@ -348,10 +348,10 @@ struct Active {
 }
 
 #[derive(Clone, Debug)]
-struct Removed {
+pub(crate) struct Removed {
     slot: usize,
-    attribute: &'static str,
-    id: Box<str>,
+    pub attribute: &'static str,
+    pub id: Box<str>,
 }
 
 impl Effects {
@@ -690,28 +690,28 @@ impl Effects {
             })
     }
 
-    pub fn removed_in_slot(&self, slot: usize) -> impl Iterator<Item = (&'static str, &str)> {
-        self.0
-            .as_ref()
-            .and_then(|a| a.removed.as_ref())
-            .into_iter()
-            .flat_map(|items| items.iter())
-            .filter(move |m| m.slot == slot)
-            .map(|m| (m.attribute, m.id.as_ref()))
-    }
-
-    pub fn gear_changed(&mut self, slot: usize) {
+    /// Unequipping also takes off any command replacement with the same id.
+    pub(crate) fn gear_changed(&mut self, slot: usize) -> SmallVec<[Removed; 1]> {
+        let mut taken = SmallVec::new();
         let Some(active) = self.0.as_mut() else {
-            return;
+            return taken;
         };
         let Some(list) = active.removed.as_mut() else {
-            return;
+            return taken;
         };
-        list.retain(|m| m.slot != slot);
+        let mut i = 0;
+        while i < list.len() {
+            if list[i].slot == slot {
+                taken.push(list.remove(i));
+            } else {
+                i += 1;
+            }
+        }
         if list.is_empty() {
             active.removed = None;
             self.trim();
         }
+        taken
     }
 
     pub fn modifiers<'a>(
