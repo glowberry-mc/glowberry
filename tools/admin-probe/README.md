@@ -14,6 +14,13 @@ Run `python3 tools/admin-probe/lists.py "$ref"` with a fresh absolute directory 
 
 Vanilla silently drops an entry with no name or a bad UUID. Any other bad entry stops the read there and loses the rest of the list. A stock server then refuses to start if it was reading a ban list, but carries on with what it has for the other two and writes over the file on the next change. If a file can't be opened, it starts with an empty list even for bans. Glowberry's own rules are in [Console and operators](../../docs/running.md#console-and-operators). It also takes a comma after the last entry.
 
+## Other players
+
+Run `tools/replays.sh record "$ref" peers` and `tools/replays.sh run "$ref" peers`.
+Alice sprints, takes damage and gains Speed while Bob watches. Carol joins partway
+through. All three record health, speed modifiers, equipment and entity events
+in order through two hand swaps, healing and death.
+
 ## Join announcements and difficulty
 
 Run `tools/replays.sh record "$ref" joins` and `tools/replays.sh run "$ref" joins`.
