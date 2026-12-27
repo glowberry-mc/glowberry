@@ -228,7 +228,7 @@ riders. Five outlying ruins left 15 of the 24 layers at y 90 in the
 start record. Their origins and bounding boxes now start at y 47.
 The 81 chunks match on blocks, light and block entities. Three block
 tick lists and three fluid tick lists still differ around water and
-bubble columns. These are tracked separately in #12.
+bubble columns. These are tracked in #488.
 
 The abandoned bamboo jungle camp at `(-56, -125)` on seed 7 and the forest
 camp at `(-103, 16)` on seed 42 match all 1,012 and 812 blocks inside their
