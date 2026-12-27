@@ -258,6 +258,30 @@ public final class MobProbe {
         }
     }
 
+    static void noAiMotion(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
+        forceArea(world, 1);
+        pushFloor(world, false);
+        var src = server.createCommandSourceStack();
+        server.getCommands().performPrefixedCommand(src, "setblock 7 100 8 piston[facing=east]");
+        server.getCommands().performPrefixedCommand(src, "setblock 7 100 12 water");
+        server.getCommands().performPrefixedCommand(src, "setblock 8 100 12 water[level=1]");
+        var air = pushSpawn(world, EntityTypes.PIG, 8.5, 104, 2.5, true, false, false, false, 1, 9001);
+        air.setOnGround(false);
+        var hit = pushSpawn(world, EntityTypes.PIG, 8.5, 100, 5.5, true, false, false, false, 2, 9002);
+        hit.knockback(0.4, -1, 0, world.damageSources().generic(), 1);
+        var piston = pushSpawn(world, EntityTypes.PIG, 8.5, 100, 8.5, true, false, false, false, 3, 9003);
+        var stream = pushSpawn(world, EntityTypes.PIG, 8.5, 100, 12.5, true, false, false, false, 4, 9004);
+        world.setBlockAndUpdate(new BlockPos(6, 100, 8), Blocks.REDSTONE_BLOCK.defaultBlockState());
+        for (int tick = 1; tick <= 4; tick++) {
+            world.tick(() -> true);
+            for (var mob : List.of(air, hit, piston, stream)) {
+                dump.printf("%d %s %s%n", tick, vec12(mob.position()), vec12(mob.getDeltaMovement()));
+            }
+        }
+    }
+
     static void noAiPush(ServerLevel world) throws Exception {
         world.getGameRules().set(GameRules.SPAWN_MOBS, false, world.getServer());
         forceArea(world, 1);
@@ -2137,7 +2161,7 @@ public final class MobProbe {
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
             boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
-                "chase", "shulkers", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
+                "noai-motion", "chase", "shulkers", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
             boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider", "falls", "falls-pack").contains(args[0]);
@@ -2161,6 +2185,7 @@ public final class MobProbe {
                     case "script" -> StandProbe.run(server.overworld(), List.of(args).subList(1, args.length));
                     case "push" -> push(server.overworld());
                     case "chase" -> chase(server.overworld());
+                    case "noai-motion" -> noAiMotion(server.overworld());
                     case "noai-push" -> noAiPush(server.overworld());
                     case "paintings" -> paintings(server.overworld());
                     case "portal-blocks" -> portalBlocks(server.overworld());
