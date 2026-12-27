@@ -673,10 +673,7 @@ mod tests {
                         )
                         .unwrap();
                     let before_count = game.entities.item(item_slot).stack.count();
-                    if kind == "minecraft:piglin" {
-                        game.piglin_items(mob_slot, true);
-                    }
-                    game.pick_up_equipment(mob_slot);
+                    game.tick_entities();
                     let item = game.entities.item(item_slot);
                     let rem = if item.removed { 0 } else { item.stack.count() };
                     let picked = item.removed || rem < before_count;
@@ -686,14 +683,12 @@ mod tests {
                     assert_eq!(short_item(&mob.equipment(slot_name)), kv("slot"), "{line}");
                     assert_eq!(short_item(&mob.equipment("mainhand")), kv("main"), "{line}");
                     assert_eq!(short_item(&mob.equipment("offhand")), kv("off"), "{line}");
-                    if kind != "minecraft:piglin" {
-                        let saved = StoredEntity::Mob(mob.clone()).into_nbt().unwrap();
-                        assert_eq!(
-                            saved.bool("PersistenceRequired") == Some(true),
-                            kv("persist") == "true",
-                            "{line}"
-                        );
-                    }
+                    let saved = StoredEntity::Mob(mob.clone()).into_nbt().unwrap();
+                    assert_eq!(
+                        saved.bool("PersistenceRequired") == Some(true),
+                        kv("persist") == "true",
+                        "{line}"
+                    );
                     game.world.shutdown();
                     checked += 1;
                 }
@@ -1212,6 +1207,36 @@ mod tests {
             checked >= 162,
             "expected >= 162 pickup probe checks, ran {checked}"
         );
+    }
+
+    #[test]
+    fn a_piglin_keeps_its_place_when_it_picks_up_gold() {
+        let (_dir, mut game) = setup();
+        let pos = [8.5, 80., 8.5];
+        let piglin = game
+            .summon(
+                "minecraft:piglin",
+                pos,
+                Compound::new().with("CanPickUpLoot", true),
+            )
+            .unwrap();
+        assert!(!game.entities.excluded_from_spawn_caps(piglin));
+        game.summon(
+            "minecraft:item",
+            pos,
+            Compound::new().with("Item", item_nbt("minecraft:golden_spear", 1)),
+        )
+        .unwrap();
+        game.tick_entities();
+        let mob = game.entities.mob(piglin);
+        assert_eq!(
+            mob.equipment("offhand").item().name(),
+            "minecraft:golden_spear"
+        );
+        assert!(game.entities.excluded_from_spawn_caps(piglin));
+        let saved = StoredEntity::Mob(mob.clone()).into_nbt().unwrap();
+        assert_eq!(saved.bool("PersistenceRequired"), Some(true));
+        game.world.shutdown();
     }
 
     #[test]

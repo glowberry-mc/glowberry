@@ -787,6 +787,7 @@ impl Game {
                 },
             );
         }
+        self.entities.mob_mut(slot).persist();
         self.admire_piglin_item(slot, taken);
         Some(Target {
             feet: self.entities.mob(slot).pos,
