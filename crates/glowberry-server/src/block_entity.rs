@@ -1225,10 +1225,10 @@ mod tests {
                 .with("LootTable", "minecraft:chests/woodland_mansion"),
         ));
         assert!(!chest.save_nbt(at, 0).contains("Items"));
-        chest
-            .as_storage_mut()
-            .unwrap()
-            .store_rolled_loot(Default::default());
+        let BlockEntityData::Storage(storage) = &mut chest else {
+            panic!("expected a chest");
+        };
+        storage.store_rolled_loot([const { ItemStack::EMPTY }; STORAGE_SLOTS]);
         let saved = chest.save_nbt(at, 0);
         assert_eq!(saved.list("Items"), Some([].as_slice()));
         let loaded = BlockEntityData::from_nbt(Box::new(saved.clone()));
