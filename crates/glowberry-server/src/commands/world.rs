@@ -44,8 +44,8 @@ pub(super) fn register(commands: &mut Dispatcher, has_feature: &dyn Fn(&str) -> 
 
     let weather_branch = |name: &'static str| {
         literal(name)
-            .executes_world(weather)
-            .then(argument("duration", CommandArgument::Time { min: 1 }).executes_world(weather))
+            .executes(weather)
+            .then(argument("duration", CommandArgument::Time { min: 1 }).executes(weather))
     };
     commands.register(
         literal("weather")
@@ -71,7 +71,7 @@ pub(super) fn register(commands: &mut Dispatcher, has_feature: &dyn Fn(&str) -> 
             gamerule_root = gamerule_root.then(
                 literal(name)
                     .executes(gamerule_query)
-                    .then(argument("value", value_arg).executes_world(gamerule_set)),
+                    .then(argument("value", value_arg).executes(gamerule_set)),
             );
         }
     }
@@ -95,17 +95,16 @@ fn register_time(commands: &mut Dispatcher) {
         }
         [
             literal("set")
-                .then(argument("time", CommandArgument::Time { min: 0 }).executes_world(time_set))
+                .then(argument("time", CommandArgument::Time { min: 0 }).executes(time_set))
                 .then(
                     argument("timemarker", CommandArgument::ResourceId)
                         .suggests(suggest_time_markers)
-                        .executes_world(time_set),
+                        .executes(time_set),
                 ),
-            literal("add").then(
-                argument("time", CommandArgument::Time { min: i32::MIN }).executes_world(time_add),
-            ),
-            literal("pause").executes_world(time_pause),
-            literal("resume").executes_world(time_resume),
+            literal("add")
+                .then(argument("time", CommandArgument::Time { min: i32::MIN }).executes(time_add)),
+            literal("pause").executes(time_pause),
+            literal("resume").executes(time_resume),
             literal("rate").then(
                 argument(
                     "rate",
@@ -114,7 +113,7 @@ fn register_time(commands: &mut Dispatcher) {
                         max: Some(1000.0),
                     },
                 )
-                .executes_world(time_rate),
+                .executes(time_rate),
             ),
             query,
         ]

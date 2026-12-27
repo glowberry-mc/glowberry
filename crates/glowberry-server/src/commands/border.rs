@@ -14,8 +14,8 @@ pub(super) fn register(commands: &mut Dispatcher) {
                     max: MAX_SIZE,
                 },
             )
-            .executes_world(size)
-            .then(arg("time", time).executes_world(size)),
+            .executes(size)
+            .then(arg("time", time).executes(size)),
         )
     };
     let nonnegative = CommandArgument::Float {
@@ -27,16 +27,13 @@ pub(super) fn register(commands: &mut Dispatcher) {
             .requires(2)
             .then(resize("add"))
             .then(resize("set"))
-            .then(lit("center").then(arg("pos", CommandArgument::Vec2).executes_world(center)))
+            .then(lit("center").then(arg("pos", CommandArgument::Vec2).executes(center)))
             .then(
                 lit("damage")
-                    .then(
-                        lit("amount")
-                            .then(arg("damagePerBlock", nonnegative).executes_world(damage)),
-                    )
-                    .then(lit("buffer").then(arg("distance", nonnegative).executes_world(damage))),
+                    .then(lit("amount").then(arg("damagePerBlock", nonnegative).executes(damage)))
+                    .then(lit("buffer").then(arg("distance", nonnegative).executes(damage))),
             )
-            .then(lit("get").executes_world(get))
+            .then(lit("get").executes(get))
             .then(
                 lit("warning")
                     .then(
@@ -48,10 +45,10 @@ pub(super) fn register(commands: &mut Dispatcher) {
                                     max: None,
                                 },
                             )
-                            .executes_world(warning),
+                            .executes(warning),
                         ),
                     )
-                    .then(lit("time").then(arg("time", time).executes_world(warning))),
+                    .then(lit("time").then(arg("time", time).executes(warning))),
             ),
     );
 }

@@ -12,19 +12,19 @@ pub(super) fn register(commands: &mut Dispatcher) {
     let area = |name| {
         lit(name).then(
             column("from")
-                .executes_world(change)
-                .then(column("to").executes_world(change)),
+                .executes(change)
+                .then(column("to").executes(change)),
         )
     };
     commands.register(
         lit("forceload")
             .requires(2)
             .then(area("add"))
-            .then(area("remove").then(lit("all").executes_world(clear)))
+            .then(area("remove").then(lit("all").executes(clear)))
             .then(
                 lit("query")
-                    .executes_world(list)
-                    .then(column("pos").executes_world(query)),
+                    .executes(list)
+                    .then(column("pos").executes(query)),
             ),
     );
 }

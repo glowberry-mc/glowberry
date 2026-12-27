@@ -36,7 +36,7 @@ const CURSOR: usize = 499;
 /// The small crafting grid, and what is in a donkey's chest.
 const PACK: usize = 500;
 
-const RANGES: [(&str, usize, usize); 9] = [
+const RANGES: [(&str, usize, usize); 8] = [
     ("container.", 0, 54),
     ("hotbar.", 0, 9),
     ("inventory.", 9, 27),
@@ -45,7 +45,6 @@ const RANGES: [(&str, usize, usize); 9] = [
     ("horse.", PACK, 15),
     ("player.crafting.", PACK, 4),
     ("weapon.", MAIN_HAND, 2),
-    ("armor.", FEET, 6),
 ];
 
 /// The slots a name covers, in the order they are used.

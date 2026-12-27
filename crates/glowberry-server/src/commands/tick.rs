@@ -13,31 +13,29 @@ pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(
         lit("tick")
             .requires(3)
-            .then(lit("query").executes_world(query))
+            .then(lit("query").executes(query))
             .then(
                 lit("rate").then(
                     Builder::argument("rate", rate)
                         .hints(&(&["20"] as &[_]))
-                        .executes_world(set_rate),
+                        .executes(set_rate),
                 ),
             )
             .then(
                 lit("step")
-                    .executes_world(step)
-                    .then(lit("stop").executes_world(stop_step))
-                    .then(time().hints(&(&["1t", "1s"] as &[_])).executes_world(step)),
+                    .executes(step)
+                    .then(lit("stop").executes(stop_step))
+                    .then(time().hints(&(&["1t", "1s"] as &[_])).executes(step)),
             )
             .then(
-                lit("sprint")
-                    .then(lit("stop").executes_world(stop_sprint))
-                    .then(
-                        time()
-                            .hints(&(&["60s", "1d", "3d"] as &[_]))
-                            .executes_world(sprint),
-                    ),
+                lit("sprint").then(lit("stop").executes(stop_sprint)).then(
+                    time()
+                        .hints(&(&["60s", "1d", "3d"] as &[_]))
+                        .executes(sprint),
+                ),
             )
-            .then(lit("unfreeze").executes_world(unfreeze))
-            .then(lit("freeze").executes_world(freeze)),
+            .then(lit("unfreeze").executes(unfreeze))
+            .then(lit("freeze").executes(freeze)),
     );
 }
 

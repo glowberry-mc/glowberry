@@ -39,11 +39,11 @@ pub(super) fn register(commands: &mut Dispatcher) {
         literal("setblock").requires(2).then(
             argument("pos", CommandArgument::BlockPos).then(
                 argument("block", CommandArgument::BlockState)
-                    .executes_world(setblock)
-                    .then(literal("destroy").executes_world(setblock))
-                    .then(literal("keep").executes_world(setblock))
-                    .then(literal("replace").executes_world(setblock))
-                    .then(literal("strict").executes_world(setblock)),
+                    .executes(setblock)
+                    .then(literal("destroy").executes(setblock))
+                    .then(literal("keep").executes(setblock))
+                    .then(literal("replace").executes(setblock))
+                    .then(literal("strict").executes(setblock)),
             ),
         ),
     );
@@ -51,8 +51,8 @@ pub(super) fn register(commands: &mut Dispatcher) {
     let modes = |branch: Builder| {
         ["outline", "hollow", "destroy", "strict"]
             .into_iter()
-            .fold(branch.executes_world(fill), |branch, mode| {
-                branch.then(literal(mode).executes_world(fill))
+            .fold(branch.executes(fill), |branch, mode| {
+                branch.then(literal(mode).executes(fill))
             })
     };
     commands.register(
@@ -62,10 +62,10 @@ pub(super) fn register(commands: &mut Dispatcher) {
                     modes(argument("block", CommandArgument::BlockState))
                         .then(
                             literal("replace")
-                                .executes_world(fill)
+                                .executes(fill)
                                 .then(modes(argument("filter", CommandArgument::BlockPredicate))),
                         )
-                        .then(literal("keep").executes_world(fill)),
+                        .then(literal("keep").executes(fill)),
                 ),
             ),
         ),
@@ -74,13 +74,13 @@ pub(super) fn register(commands: &mut Dispatcher) {
     let moves = |branch: Builder| {
         ["force", "move", "normal"]
             .into_iter()
-            .fold(branch.executes_world(clone), |branch, mode| {
-                branch.then(literal(mode).executes_world(clone))
+            .fold(branch.executes(clone), |branch, mode| {
+                branch.then(literal(mode).executes(clone))
             })
     };
     let picks = |branch: Builder| {
         branch
-            .executes_world(clone)
+            .executes(clone)
             .then(moves(literal("replace")))
             .then(moves(literal("masked")))
             .then(

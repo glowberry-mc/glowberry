@@ -36,7 +36,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
                     players_only: false,
                 },
             )
-            .executes_world(start),
+            .executes(start),
         )
     };
     let height = CommandArgument::Integer {

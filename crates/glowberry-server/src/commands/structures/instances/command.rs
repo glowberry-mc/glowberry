@@ -19,15 +19,15 @@ pub(in crate::game::commands) fn register(commands: &mut Dispatcher) {
                 max: None,
             },
         )
-        .executes_world(command)
+        .executes(command)
     };
     let tests = || {
         arg("tests", ResourceSelector(REGISTRY))
             .suggests(suggest)
-            .executes_world(command)
+            .executes(command)
     };
     let repeats = |full| {
-        let mut until = arg("untilFailed", Bool).executes_world(command);
+        let mut until = arg("untilFailed", Bool).executes(command);
         if full {
             until = until.then(
                 arg(
@@ -37,7 +37,7 @@ pub(in crate::game::commands) fn register(commands: &mut Dispatcher) {
                         max: Some(3),
                     },
                 )
-                .executes_world(command)
+                .executes(command)
                 .then(int("testsPerRow")),
             );
         }
@@ -48,10 +48,10 @@ pub(in crate::game::commands) fn register(commands: &mut Dispatcher) {
                 max: None,
             },
         )
-        .executes_world(command)
+        .executes(command)
         .then(until)
     };
-    let run = |name| lit(name).executes_world(command);
+    let run = |name| lit(name).executes(command);
     let mut root = lit("test")
         .requires(2)
         .then(lit("run").then(tests().then(repeats(true))))
@@ -64,7 +64,7 @@ pub(in crate::game::commands) fn register(commands: &mut Dispatcher) {
             run("runfailed")
                 .then(
                     arg("onlyRequiredTests", Bool)
-                        .executes_world(command)
+                        .executes(command)
                         .then(repeats(true)),
                 )
                 .then(repeats(true)),
@@ -83,10 +83,10 @@ pub(in crate::game::commands) fn register(commands: &mut Dispatcher) {
     commands.register(
         root.then(run("clearall").then(int("radius")))
             .then(run("stop"))
-            .then(run("pos").then(arg("var", Word).executes_world(command)))
+            .then(run("pos").then(arg("var", Word).executes(command)))
             .then(
                 lit("create").then(
-                    arg("id", ResourceId).executes_world(command).then(
+                    arg("id", ResourceId).executes(command).then(
                         int("width").then(
                             arg(
                                 "height",
