@@ -7,7 +7,10 @@ use std::sync::OnceLock;
 
 use glowberry_data::{
     BlockState,
-    block::{AIR, CAVE_AIR, CHEST, COBBLESTONE, MOSSY_COBBLESTONE, SCULK_VEIN, SPAWNER, WATER},
+    block::{
+        AIR, CAVE_AIR, CHEST, COBBLESTONE, MOSSY_COBBLESTONE, SCULK, SCULK_CATALYST, SCULK_VEIN,
+        SPAWNER, WATER,
+    },
     property::WATERLOGGED,
 };
 use glowberry_nbt::{Compound, Tag};
@@ -306,7 +309,11 @@ fn can_host_vein(state: BlockState) -> bool {
 fn can_attach_vein(level: &impl FeatureWorld, pos: [i32; 3], face: Direction) -> bool {
     let support_pos = add(pos, face.offset());
     let support = level.block(support_pos[0], support_pos[1], support_pos[2]);
-    block::supports_on(support, face.opposite())
+    // Spreading can leave the initial rock palette, but still skips
+    // sculk and catalysts. Another direction may wrap around the corner.
+    support.block() != SCULK.block()
+        && support.block() != SCULK_CATALYST.block()
+        && block::supports_on(support, face.opposite())
 }
 
 fn try_place_vein_face(level: &mut impl FeatureWorld, pos: [i32; 3], face: Direction) -> bool {

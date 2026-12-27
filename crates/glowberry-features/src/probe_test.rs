@@ -444,6 +444,32 @@ fn placed_blocks(
     found
 }
 
+#[test]
+fn sculk_vein_spreads_around_a_corner_instead_of_onto_sculk() {
+    for support in ["sculk", "sculk_catalyst", "deepslate"] {
+        let plot =
+            format!("air / -1..-1 0..0 : air*64,deepslate / -1..-1 -1..-1 : air*64,{support}");
+        let faces = placed_blocks(
+            &plot,
+            "minecraft:sculk_vein",
+            5,
+            [0, 0, 0],
+            "minecraft:sculk_vein",
+        );
+        let (pos, face) = if support == "deepslate" {
+            ([0, 0, -1], "west")
+        } else {
+            ([-1, 1, 0], "down")
+        };
+        assert_eq!(faces.len(), 2);
+        assert!(
+            faces
+                .iter()
+                .any(|&(at, state)| at == pos && state.get_str(face) == Some("true"))
+        );
+    }
+}
+
 const FOREST_FLOOR: &str = "bedrock,stone*124,dirt*3,grass_block";
 
 /// A dry chunk at (0, 0), where local and world coordinates coincide.
