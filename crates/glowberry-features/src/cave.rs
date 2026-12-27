@@ -5,6 +5,8 @@ mod dripstone;
 mod growth;
 mod vegetation;
 
+pub(crate) use vegetation::Patch;
+
 use std::sync::OnceLock;
 
 use glowberry_data::{BlockState, block::WATER};

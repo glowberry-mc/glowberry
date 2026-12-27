@@ -18,6 +18,7 @@ use std::collections::HashMap;
 
 use glowberry_data::{BlockId, BlockState, FluidId, SyncedRegistry};
 use glowberry_nbt::Compound;
+use glowberry_terrain::random::{Legacy, Rng};
 use serde_json::Value;
 
 pub use crate::tree::TreeFootprint;
@@ -79,6 +80,15 @@ pub trait FeatureWorld {
     /// Says how the blocks a feature is about to set reach a running world.
     /// Decoration tells nobody.
     fn stir(&mut self, _: Stir) {}
+    /// Some plants draw from the level independently of feature placement.
+    /// Standalone plots supply a fresh source for each call, as in the probe.
+    fn with_level_random<T>(&mut self, draw: impl FnOnce(&mut dyn Rng) -> T) -> T
+    where
+        Self: Sized,
+    {
+        draw(&mut Legacy::new(0))
+    }
+
     /// Decoration can leave entities in a partially generated chunk.
     /// Live growth and other worlds without entity storage ignore them.
     fn spawn_crystal(&mut self, _at: [f64; 3], _yaw: f32) {}
@@ -201,6 +211,9 @@ impl<L: FeatureWorld> FeatureWorld for Seeded<'_, L> {
     }
     fn set_block_entity(&mut self, pos: [i32; 3], id: &str, data: Compound) {
         self.0.set_block_entity(pos, id, data);
+    }
+    fn with_level_random<T>(&mut self, draw: impl FnOnce(&mut dyn Rng) -> T) -> T {
+        self.0.with_level_random(draw)
     }
     fn spawn_crystal(&mut self, at: [f64; 3], yaw: f32) {
         self.0.spawn_crystal(at, yaw);

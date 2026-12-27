@@ -324,6 +324,32 @@ fn single_block_features_require_support() {
 }
 
 #[test]
+fn pale_carpet_climbs_individual_sides_without_spending_feature_draws() {
+    let mut level = Layered::new("bedrock,stone*63", "minecraft:pale_garden");
+    for (x, z) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
+        for y in 0..=1 {
+            level.set_block(x, y, z, glowberry_data::block::STONE);
+        }
+    }
+    let carpet = Feature::SimpleBlock {
+        provider: StateProvider::Simple(glowberry_data::block::PALE_MOSS_CARPET),
+        schedule_tick: false,
+    };
+    let mut random = FeatureRandom::new(1);
+    assert!(carpet.place(&mut level, &mut random, [0, 0, 0], &|_, _| true));
+    for side in ["north", "east", "south", "west"] {
+        let (base, top) = if side == "south" {
+            ("low", "none")
+        } else {
+            ("tall", "low")
+        };
+        assert_eq!(level.block(0, 0, 0).get_str(side), Some(base));
+        assert_eq!(level.block(0, 1, 0).get_str(side), Some(top));
+    }
+    assert_eq!(random.next_i64(), -1_033_667_707_451_936_253);
+}
+
+#[test]
 fn small_mushrooms_survive_on_sturdy_ground_in_bright_light() {
     for block in ["brown_mushroom", "red_mushroom"] {
         let mushroom = Feature::SimpleBlock {

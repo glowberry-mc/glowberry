@@ -2320,6 +2320,13 @@ impl glowberry_structures::World for Region<'_> {
 }
 
 impl FeatureWorld for Region<'_> {
+    fn with_level_random<T>(
+        &mut self,
+        draw: impl FnOnce(&mut dyn glowberry_terrain::random::Rng) -> T,
+    ) -> T {
+        draw(&mut self.random)
+    }
+
     fn spawn_crystal(&mut self, at: [f64; 3], yaw: f32) {
         // add_entity assigns the UUID. Include zero motion so even a saved
         // partial chunk can enter the usual live entity loader on promotion.
