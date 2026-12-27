@@ -224,8 +224,10 @@ impl Offer {
     /// The first cost's count after demand and any special price.
     pub fn cost_a(&self) -> i32 {
         let base = self.buy.count();
-        let demand = ((base * self.demand) as f32 * self.price_multiplier).floor() as i32;
-        (base + demand.max(0) + self.special_price).clamp(1, i32::from(self.buy.max_stack_size()))
+        let demand = (base.wrapping_mul(self.demand) as f32 * self.price_multiplier).floor() as i32;
+        base.wrapping_add(demand.max(0))
+            .wrapping_add(self.special_price)
+            .clamp(1, i32::from(self.buy.max_stack_size()))
     }
 
     pub fn out_of_stock(&self) -> bool {
@@ -676,11 +678,12 @@ impl Villager {
         for offer in self.offers.iter_mut().flatten() {
             offer.special_price = 0;
             if reputation != 0 {
-                offer.special_price -= (reputation as f32 * offer.price_multiplier).floor() as i32;
+                offer.special_price =
+                    ((reputation as f32 * offer.price_multiplier).floor() as i32).wrapping_neg();
             }
             if hero > 0.0 {
                 let cut = (hero * f64::from(offer.buy.count())).floor() as i32;
-                offer.special_price -= cut.max(1);
+                offer.special_price = offer.special_price.wrapping_sub(cut.max(1));
             }
         }
     }

@@ -269,7 +269,7 @@ pub fn find(folders: &Folders, saved: Saved, look: Look<'_>) -> Result<Selection
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub struct Loaded {
-    /// Tags, recipes and advancements, lowest pack first.
+    /// Reloadable content and trade registries, lowest pack first.
     pub layers: Vec<Layer>,
     /// How many of the layers sit below vanilla's own data.
     pub below: usize,

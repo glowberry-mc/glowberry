@@ -63,6 +63,10 @@ pub(super) fn prepare(
         .keys()
         .filter(|p| registry(p) && !files.contains_key(p.as_str()))
     {
+        size += path.len();
+        if changes.len() >= MAX_FILES || size > 8 << 20 {
+            return Err(Error::new(format!("{path}: too many filtered trades")));
+        }
         changes.push(File {
             path: path.as_str().into(),
             text: None,
@@ -129,7 +133,9 @@ pub(super) fn prepare(
     let mut changed = Vec::new();
     for (path, data) in sets {
         let id = name(path, "trade_set/").expect("baked set name");
-        let (profession, suffix) = id.rsplit_once('/').expect("baked set path");
+        let (profession, suffix) = id
+            .rsplit_once('/')
+            .ok_or_else(|| Error::new(format!("{path}: unknown level")))?;
         let level = WANDERING_SETS
             .iter()
             .position(|&s| s == suffix)
@@ -215,6 +221,18 @@ pub(super) fn prepare(
         if selected.len() > MAX_MEMBERS {
             return Err(fail("too many trades"));
         }
+        // Wandering traders build all three sets synchronously. They
+        // have no pending level on which to resume a map search.
+        if WANDERING_SETS.contains(&suffix)
+            && selected.iter().any(|index| {
+                matches!(index, Index::Stock(id) if matches!(
+                    crate::bake::gameplay::villagers::trade_data().1[usize::from(*id)].modifier,
+                    crate::villagers::Modifier::ExplorationMap(_)
+                ))
+            })
+        {
+            return Err(fail("wandering traders cannot search for maps"));
+        }
         changed.push(Changed {
             profession: profession.into(),
             level,
@@ -259,6 +277,7 @@ fn tags(
 ) -> Result<BTreeMap<String, Vec<Index>>, Error> {
     let mut stack: BTreeMap<String, Vec<Entry<'_>>> = BTreeMap::new();
     let mut total = 0;
+    let mut count = 0;
     for layer in below
         .iter()
         .map(Some)
@@ -275,7 +294,8 @@ fn tags(
         for (path, data) in files {
             let Some(id) = name(path, TAGS) else { continue };
             total += data.len() + path.len();
-            if stack.len() >= MAX_FILES || data.len() > 65536 || total > 4 << 20 {
+            count += 1;
+            if count > MAX_FILES || data.len() > 65536 || total > 4 << 20 || path.len() > 512 {
                 return Err(Error::new(format!(
                     "{path}: trade tags exceed the size or count limit"
                 )));

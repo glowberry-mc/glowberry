@@ -184,7 +184,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let definitions = out.try_section(|out| definitions::bake(source, out))?;
     let (trades, trade_values) = out.try_section_pair(|records, values| {
         Ok((
-            gameplay::villagers::bake_trades(source, records, values, &mut trade_index)?,
+            gameplay::villagers::bake_trades(source, &capture, records, values, &mut trade_index)?,
             0,
         ))
     })?;
@@ -266,11 +266,6 @@ fn bake_sources(
             for file in files.iter().filter(|file| file.ends_with(".json")) {
                 capture.read(&format!("{dir}/{file}")).map_err(failed)?;
             }
-        }
-    }
-    for dir in ["trade_set", "tags/villager_trade"] {
-        for file in capture.resources(dir)? {
-            capture.read(&file.path).map_err(failed)?;
         }
     }
     // Trade tags can refer to any stock offer. Keep just its index into

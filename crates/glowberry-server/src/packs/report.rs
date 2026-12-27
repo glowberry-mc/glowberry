@@ -98,7 +98,7 @@ pub struct Report {
     /// Function files by id.
     pub functions: BTreeMap<String, Vec<u8>>,
     pub function_tags: BTreeMap<String, Vec<u8>>,
-    /// Tags, recipes and advancements in the same layout as the server jar.
+    /// Reloadable content and trade registries in the same layout as the server jar.
     pub files: BTreeMap<String, Vec<u8>>,
     /// Entries of the registries a client is sent, which only a start applies.
     pub registries: BTreeMap<String, Vec<u8>>,

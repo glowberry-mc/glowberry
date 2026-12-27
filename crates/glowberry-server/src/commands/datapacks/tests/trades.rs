@@ -145,7 +145,7 @@ fn trade_rolls_retry_and_bad_tags_leave_the_whole_generation_alone() {
     assert!(!has("t:unseen", "minecraft:apple"));
     run(
         &mut replay,
-        "summon villager 1 -60 0.5 {NoAI:1b,Tags:[first],VillagerData:{profession:farmer,level:1,type:plains}}",
+        r#"summon villager 1 -60 0.5 {NoAI:1b,Tags:[first],VillagerData:{profession:"minecraft:farmer",level:1,type:"minecraft:plains"}}"#,
     );
     watch::leave(0);
     assert!(menu(&mut replay, "existing").is_empty());
