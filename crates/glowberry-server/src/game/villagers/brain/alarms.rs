@@ -70,6 +70,14 @@ impl Game {
     /// villagers without a meeting point run from place to place.
     fn alert_walk(&mut self, slot: Slot, warning: bool) -> Option<Target> {
         let mob = self.entities.mob(slot);
+        // Changing the goal to Visit would discard an existing stroll.
+        if mob.strolling() {
+            return Some(Target {
+                feet: mob.pos,
+                eyes: None,
+                pursuit: None,
+            });
+        }
         let destination = match mob.path_target() {
             Some(pos) => Some(pos),
             None if warning && mob.goal_update() => self.stroll_place(slot, [10, 7]),

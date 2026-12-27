@@ -736,6 +736,12 @@ impl Mob {
         self.path.is_some()
     }
 
+    pub(crate) fn strolling(&self) -> bool {
+        self.path
+            .as_ref()
+            .is_some_and(|path| path.goal == Intent::Stroll)
+    }
+
     /// Counts the current route as one to `target` without replanning it,
     /// so a later request for `target` keeps following the old nodes.
     pub fn retarget_path(&mut self, target: BlockPos) {
