@@ -1,4 +1,4 @@
-//! Compact outer-face sky-light and occlusion snapshots for finished chunks.
+//! Compact outer-face light and occlusion snapshots for finished chunks.
 //!
 //! A finished chunk leaves the generation pipeline's partial slots once it is
 //! handed to the game thread, while diagonal neighbours may still be sampled
@@ -41,7 +41,7 @@ pub(crate) enum FaceSection {
     },
 }
 
-/// The four horizontal outer faces of one chunk's isolated sky light.
+/// The four outer faces of the light used for animal placement.
 #[derive(Clone, Debug)]
 pub struct BorderFaces {
     height: Height,
@@ -51,6 +51,17 @@ pub struct BorderFaces {
 impl BorderFaces {
     /// Extracts the four horizontal sky-light faces of `chunk`.
     pub fn extract<C: LitChunk>(chunk: &C, height: Height) -> Self {
+        Self::collect::<false, _>(chunk, height)
+    }
+
+    /// For an unloaded neighbour the game thread cannot supply block light
+    /// either. Both channels lose the same amount crossing the border, and
+    /// animal placement only samples their maximum. Keep one nibble as usual.
+    pub fn saved<C: LitChunk>(chunk: &C, height: Height) -> Self {
+        Self::collect::<true, _>(chunk, height)
+    }
+
+    fn collect<const BOTH: bool, C: LitChunk>(chunk: &C, height: Height) -> Self {
         let light = chunk.light();
         let min_light_y = height.min_light_y();
         let sections = height.light_sections();
@@ -68,6 +79,11 @@ impl BorderFaces {
                                 .is_some_and(|st| !occlusion::has_geometry(st))
                     });
                     if no_occluders
+                        && (!BOTH
+                            || matches!(
+                                light.layer(Channel::Block, index),
+                                SectionLight::Uniform(0)
+                            ))
                         && let SectionLight::Uniform(sky) = light.layer(Channel::Sky, index)
                     {
                         return FaceSection::Uniform(*sky);
@@ -81,7 +97,11 @@ impl BorderFaces {
                         let y = bottom + ly as i32;
                         for along in 0..16usize {
                             let (lx, lz) = dir.face_column(along);
-                            let sky = light.get(Channel::Sky, index, local_index(lx, y, lz));
+                            let cell = local_index(lx, y, lz);
+                            let mut sky = light.get(Channel::Sky, index, cell);
+                            if BOTH {
+                                sky = sky.max(light.get(Channel::Block, index, cell));
+                            }
                             let i = (ly << 4) | along;
                             if i == 0 {
                                 first = sky;
