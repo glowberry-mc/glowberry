@@ -2349,6 +2349,15 @@ that a failed forced stroll is dropped after one search attempt.
 Use `tools/azbot/run-e2e.sh guardian <server> <bot>` for a live pool test
 covering the beam, thorns, kill and elder Mining Fatigue.
 
+## Motion with AI disabled
+
+`noai-motion` follows four pigs for four ticks. One stays in mid-air.
+One keeps its horizontal and vertical knockback without moving. A piston
+moves the third on both halves of its stroke. The last picks up 0.014
+blocks per tick of speed in a current without changing position. Run
+`tools/replays.sh record "$ref" noai-motion noai-push` and replay both
+with `tools/replays.sh run "$ref" noai-motion noai-push`.
+
 ## Chase and melee timing
 
 `chase` starts a wolf, an iron golem or a zombie eight blocks from its

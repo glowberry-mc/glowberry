@@ -189,6 +189,7 @@ mob zombie-doors GLOWBERRY_ZOMBIE_DOORS_TRACE zombie_doors_match_vanilla_probe
 mob mob-pickup GLOWBERRY_MOB_PICKUP_TRACE mob_pickup_matches_vanilla_probe
 mob creeper-drops GLOWBERRY_CREEPER_DROPS_TRACE creeper_drops_match_vanilla_probe
 mob push GLOWBERRY_PUSH_TRACE replay_vanilla_push
+mob noai-motion GLOWBERRY_NOAI_MOTION_TRACE no_ai_motion_matches_vanilla
 mob noai-push GLOWBERRY_NOAI_PUSH_TRACE no_ai_pushes
 add raids 'tools/mob-probe/run.sh $D raids' 'GLOWBERRY_RAID_TRACE=$D' game::raids
 add raid-life 'tools/mob-probe/run.sh $D raids life' 'GLOWBERRY_RAID_LIFE=$D/life/life.txt' raid_life

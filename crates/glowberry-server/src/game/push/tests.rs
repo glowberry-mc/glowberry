@@ -2839,6 +2839,71 @@ fn replay_vanilla_push() {
 }
 
 #[test]
+fn no_ai_motion_matches_vanilla() {
+    use std::fmt::Write;
+    let (_dir, mut game) = fresh_game();
+    for (x, z, block) in [
+        (7, 8, "piston[facing=east]"),
+        (7, 12, "water"),
+        (8, 12, "water[level=1]"),
+    ] {
+        game.world.set_block(BlockPos::new(x, 100, z), state(block));
+    }
+    let pigs = [
+        [8.5, 104., 2.5],
+        [8.5, 100., 5.5],
+        [8.5, 100., 8.5],
+        [8.5, 100., 12.5],
+    ]
+    .map(|pos| spawn_mob(&mut game, "pig", pos, true, false, false, false));
+    let [air, hit, piston, stream] = pigs;
+    game.entities.mob_mut(air).on_ground = false;
+    game.entities
+        .mob_mut(hit)
+        .knockback([1., 0.], 0.4, &mut game.rng);
+    let mut level = blocks!(game);
+    level.set_block(
+        BlockPos::new(6, 100, 8),
+        block::REDSTONE_BLOCK,
+        crate::block::flags::DEFAULT,
+    );
+    let effects = level.effects;
+    game.apply_effects(effects);
+    let mut actual = String::new();
+    for tick in 1..=4 {
+        game.world.tick();
+        game.run_block_events();
+        game.tick_entities();
+        game.tick_moving_blocks();
+        for pig in pigs {
+            let mob = game.entities.mob(pig);
+            let [x, y, z] = mob.pos;
+            let [u, v, w] = mob.vel;
+            writeln!(
+                actual,
+                "{tick} {x:.12},{y:.12},{z:.12} {u:.12},{v:.12},{w:.12}"
+            )
+            .unwrap();
+        }
+        assert_eq!(game.entities.mob(air).pos[1], 104.);
+        assert_eq!(game.entities.mob(hit).pos, [8.5, 100., 5.5]);
+        assert_eq!(game.entities.mob(hit).vel, [0.4, 0.4, 0.]);
+        assert_eq!(game.entities.mob(stream).pos[0], 8.5);
+        assert!((game.entities.mob(stream).vel[0] - f64::from(tick) * 0.014).abs() < 1e-10);
+        let end = if tick == 1 {
+            8.959999988079
+        } else {
+            9.459999988079
+        };
+        assert!((game.entities.mob(piston).pos[0] - end).abs() < 1e-10);
+    }
+    if let Some(path) = std::env::var_os("GLOWBERRY_NOAI_MOTION_TRACE") {
+        assert_eq!(actual, std::fs::read_to_string(path).unwrap());
+    }
+    game.world.shutdown();
+}
+
+#[test]
 fn no_ai_pushes_move_the_mob_only_when_ai_resumes() {
     let (_dir, mut game) = fresh_game();
     let at = [8., 100., 8.];
