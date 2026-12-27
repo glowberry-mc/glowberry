@@ -562,6 +562,8 @@ pub(crate) struct Player {
     /// doesn't model. `None` if their file couldn't be read: it is left
     /// alone until someone repairs it.
     data: Option<PlayerData>,
+    /// Only used when the saved file could not be read.
+    session_effects: Option<Box<glowberry_nbt::Tag>>,
     /// Holding the sneak key.
     sneaking: bool,
     step_distance: f32,
@@ -1388,6 +1390,7 @@ impl Game {
             creative_drop_spam: 0,
             inventory,
             data,
+            session_effects: None,
             sneaking: false,
             step_distance: 0.,
             controls: Default::default(),
@@ -1509,6 +1512,7 @@ impl Game {
             pitch: player.pitch,
             relative_flags: 0,
         });
+        player.restore_post_effects();
         player.send_post_effects();
         let entries: Vec<_> = self.all_players().map(Player::list_entry).collect();
         player.send(&play::PlayerInfoAdd(&entries));

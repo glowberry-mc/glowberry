@@ -318,6 +318,18 @@ def record(Server, together, work, binary):
 
 def client_commands(Server, work, binary):
     """Collect complete post effect lists, inline dialogs and command results."""
+    class Traveller(Joining):
+        def next(self):
+            kind, body = super().next()
+            if kind == "player_position":
+                packet = io.BytesIO(body)
+                ident = number(packet)
+                pos = packet.read(24)
+                packet.read(24)  # velocity
+                self.send("accept_teleportation", var(ident) + pos + packet.read(8))
+                self.send("player_loaded")
+            return kind, body
+
     with Server(work / "client-commands", binary, resource_pack=PACK, resource_pack_sha1=SHA1) as server:
         rcon = Rcon(server.rcon)
         clients = {name: Joining(server.port, name).join() for name in ("Alice", "Bob")}
@@ -394,8 +406,15 @@ def client_commands(Server, work, binary):
             trace[f"{len(trace)} {command}"] = [reply, result, score, collect(changes.get(command, ()))]
         clients["Alice"].close()
         rcon.run("save-all flush")
-        clients["Alice"] = Joining(server.port, "Alice").join()
+        clients["Alice"] = Traveller(server.port, "Alice").join()
         trace["reconnect"] = [rcon.run("posteffect list Alice"), collect(["Alice"])]
+        rcon.run("kill Alice")
+        clients["Alice"].play("player_combat_kill")
+        trace["death"] = [rcon.run("posteffect list Alice"), collect()]
+        clients["Alice"].send("client_command", var(0))
+        trace["respawn"] = [collect(["Alice"]), rcon.run("posteffect list Alice")]
+        rcon.run("execute in minecraft:the_nether run tp Alice 0 90 0")
+        trace["dimension"] = [collect(["Alice"]), rcon.run("posteffect list Alice")]
         properties = server.work / "server.properties"
         for name, address in [("replace", PACK + ".new"), ("remove", "")]:
             lines = properties.read_text().splitlines(keepends=True)

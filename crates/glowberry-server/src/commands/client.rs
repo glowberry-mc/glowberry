@@ -206,20 +206,43 @@ impl Clientbound for PostEffects<'_> {
 }
 
 impl Player {
+    pub(in crate::game) fn restore_post_effects(&mut self) {
+        let Some(Tag::List(ids)) = self
+            .data
+            .as_mut()
+            .and_then(|file| file.data.get_mut("post_effects"))
+        else {
+            return;
+        };
+        for value in ids {
+            if let Some(id) = value.as_str()
+                && id.len() <= 32767
+                && let Cow::Owned(full) = normalise_id(id)
+                && full.len() <= 32767
+            {
+                *value = Tag::string(full);
+            }
+        }
+    }
+
     // Keep the ordered list in the player file, including across dimension changes.
     fn post_effects(&self) -> Vec<&str> {
         let Some(ids) = self
             .data
             .as_ref()
-            .and_then(|file| file.data.string_list("post_effects"))
+            .and_then(|file| file.data.get("post_effects"))
+            .or(self.session_effects.as_deref())
+            .and_then(Tag::as_list)
         else {
             return Vec::new();
         };
         let mut effects = Vec::new();
         let mut room = u16::MAX as usize;
-        for id in ids {
+        for id in ids.iter().filter_map(Tag::as_str) {
             let mut reader = Cursor::new(id, 0);
-            if id.len() > 32767
+            if !id.contains(':')
+                || id.starts_with(':')
+                || id.len() > 32767
                 || arguments::parse_resource_location(&mut reader).is_err()
                 || !reader.rest().is_empty()
             {
@@ -310,13 +333,14 @@ fn change_effects(
             _ => continue,
         }
         let list: Vec<_> = effects.iter().copied().map(Tag::string).collect();
-        let Some(file) = player.data.as_mut() else {
-            continue;
-        };
-        if list.is_empty() {
-            file.data.remove("post_effects");
+        if let Some(file) = player.data.as_mut() {
+            if list.is_empty() {
+                file.data.remove("post_effects");
+            } else {
+                file.data.insert("post_effects", Tag::list(list));
+            }
         } else {
-            file.data.insert("post_effects", Tag::list(list));
+            player.session_effects = (!list.is_empty()).then(|| Box::new(Tag::list(list)));
         }
         player.send_post_effects();
         count += 1;
@@ -374,6 +398,35 @@ mod tests {
         assert_eq!(game.players[0].post_effects(), ["custom:a"]);
         execute(&mut game, 0, "posteffect clear @s");
         assert!(game.players[0].post_effects().is_empty());
+    }
+
+    #[test]
+    fn saved_effects_use_full_ids_and_an_unreadable_file_stays_untouched() {
+        let (_dir, mut game, mut reader) = crate::game::tests::joined_game();
+        let player = &mut game.players[0];
+        player
+            .data
+            .as_mut()
+            .unwrap()
+            .data
+            .insert("post_effects", Tag::list([Tag::string("keep")]));
+        player.restore_post_effects();
+        assert_eq!(player.post_effects(), ["minecraft:keep"]);
+        player.data = None;
+        game.shared
+            .admin
+            .write()
+            .unwrap()
+            .op(player.uuid, "alice".into());
+        execute(&mut game, 0, "posteffect add @s keep");
+        assert!(game.players[0].data.is_none());
+        assert_eq!(game.players[0].post_effects(), ["minecraft:keep"]);
+        while reader.try_recv().is_ok() {}
+        game.send_level_info(&game.players[0]);
+        assert_eq!(
+            reader.try_recv().unwrap(),
+            encode(&PostEffects(&["minecraft:keep"]))
+        );
     }
 
     #[test]
