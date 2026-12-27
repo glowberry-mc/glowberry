@@ -699,6 +699,24 @@ exclude the game and IO threads.
 | 1 | 385 | 21.9 | 20.9 | 168 | 87 to 305 |
 | 5 | 1,267 | 36.2 | 29.2 | 264 | 259 to 585 |
 
+### Population light
+
+A release server on Linux generated a fresh normal world with seed 42,
+structures off, one creative player at (0.5, 320, 0.5) and view and
+simulation distances of 10. Each run kept 385 chunks loaded and sampled
+`/proc/<pid>/smaps_rollup` at least 45 seconds after the last chunk batch.
+The table gives medians of three runs in KiB.
+
+| Build | Settled RSS | Anonymous | RSS less anonymous |
+| --- | ---: | ---: | ---: |
+| Before (`ad1924f8d`) | 55,116 | 30,312 | 24,752 |
+| Centre first, skip unreachable neighbours | 56,228 | 30,284 | 25,864 |
+| Including live diagonal faces and holding cardinal neighbours (`e3186059c`) | 56,952 | 30,532 | 26,356 |
+
+Each column takes its median independently. The last column accounts for
+most of the RSS difference. These runs do not show a saving in settled
+memory or establish how much the allocator retains for lighting.
+
 ### Earlier allocator measurements
 
 The earlier terrain crate kept a 2.65 MiB scratch warm per worker. The figures that follow were measured with it. On normal terrain with seed 42 (median of three runs) the trims took an idle server from 12.1 to 8.4 MiB and a settled one-bot server with 385 chunks from 29.9 to 20.0 MiB, or from 47.6 to 30.8 KiB per chunk above idle. `cargo xtask ram --level normal --seed 42` reports both the reading as chunks settle and the settled one after the trims.

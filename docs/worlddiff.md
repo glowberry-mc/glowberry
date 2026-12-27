@@ -209,17 +209,26 @@ clipped mineshaft's centre towards zero moved a biome check from x 903 to
 902. Placing the missing tunnel changed where sculk spread. Two remaining
 vein faces came from spreading onto sculk.
 
-Both squares now match light, structure starts and references. Inside
-the structures, entity types and positions, block entity types and loot
-also match. Raw block entity tags still
-differ on 29 empty chests (no `Items` list) and two comparators (no empty
-`components`). Saved block tick lists differ in six mansion chunks and
-42 city chunks.
+Both squares match light, structure starts and references. The raw block
+entity tags match too. Empty chests keep an empty `Items` list once they
+have no loot table, and comparators keep an empty `components` compound.
+The formerly missing fields affected 29 chests and two comparators.
+The 32 mansion mobs agree in position, equipment, handedness and follow
+range. Two independent vanilla saves agreed on both tick queues and all
+block entity tags in each square.
+
+Tree edges queue gravity checks and checks of paths covered by the tree
+at delay zero. Marked sand and gravel wait two ticks, including gravel
+above a magma vent at (823, 36, -901). The two passes account for the
+missing block ticks in six mansion chunks and 42 ancient city chunks.
 
 On seed 42 at (31, -79), radius 4, the cold ocean ruin already matched
 all 6,154 blocks in its pieces, 68 block entities and 21 drowned and
 riders. Five outlying ruins left 15 of the 24 layers at y 90 in the
 start record. Their origins and bounding boxes now start at y 47.
+The 81 chunks match on blocks, light and block entities. Three block
+tick lists and three fluid tick lists still differ around water and
+bubble columns. These are tracked separately in #12.
 
 The abandoned bamboo jungle camp at `(-56, -125)` on seed 7 and the forest
 camp at `(-103, 16)` on seed 42 match all 1,012 and 812 blocks inside their
@@ -329,19 +338,23 @@ light pass takes the brighter channel at each border cell within reach.
 On seed 42 with structures, loading the 17 rows from z -8 to 8 around
 the origin and saving after row 0 used to cause 38 extra border reads
 (37 for light and one for growth). All the chunks were still loaded.
-The game settles light and checks growth directly against loaded
-cardinal neighbours. Ten reads remain, all for light from diagonals
+Settling light and checking growth directly against loaded
+cardinal neighbours left ten reads, all for light from diagonals
 in row 0 reaching shaded corners in row 1 through a neighbour still
-in generation. If a cardinal neighbour unloads between the worker
-checking it and the centre arriving, the centre can miss its light or
-a support answer that was not already recorded.
+in generation. A loaded cardinal neighbour stays until the game takes
+the reply, so it can supply both light and support.
 
-The temporary light pass uses a cached diagonal face when available,
-then a queued full save, then the last full save on disk. Edits since
-that snapshot are invisible to this pass. A fresh diagonal without a
-cached face or a queued save has no light to contribute through a
-partial neighbour. This can affect initial animal placement. The game
-settles permanent light from the loaded blocks.
+A load request carries the current light of unsaved diagonals that can
+reach the centre through an unfinished side. This replaces older cached
+faces. A full save invalidates the cache so the worker uses the queued
+copy, then the disk copy. Edits after the request do not revise a
+population check already in flight. Permanent lighting uses live blocks.
+
+Native workers light the centre first. They light a neighbour only if
+its light could reach a dark spawn check, including the inset for wide
+animals at both surface heights. The order of chunk loans and promotion
+stays the same. This skips work on open ground but did not reduce
+settled RSS in the one-bot check (see [memory measurements](memory.md#population-light)).
 
 With seed 42 and structures off, loading (3, -1),
 saving and reopening just (4, -1) used to leave six of 256 surface checks
@@ -579,10 +592,12 @@ The fresh sweep found a cave vine whose tip lava removes during
 post-processing at `(3021,-24,-570)`. Vanilla turns the body above it into
 a new tip. The original save has age 22 and a replay with the same
 decoration order has age 19. In 26.4 the same plot had air above the
-lava on both servers. The `cave-vines` replay puts marked lava beside
+lava on both servers. All 7,962,624 blocks, both light channels and
+both tick queues match in that square. The `cave-vines` replay puts marked lava beside
 two tips, one below a stem with berries. Both become level 2 lava and
-both stems become tips, keeping their berries. Vanilla rolled ages 1 and
-10 in one run and 2 and 7 in another. Glowberry chooses an age from 0
+both stems become tips, keeping their berries. Five vanilla runs gave ages
+0, 1, 10, 10 and 16 at the bare tip and 9, 2, 20, 4 and 4 at the other.
+Glowberry chooses an age from 0
 to 24 using the world seed and position so it stays stable across workers.
 
 The fresh cave-vine sample also had 189 block light differences. A
