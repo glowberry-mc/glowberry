@@ -322,13 +322,7 @@ pub(super) fn tool(
             } else {
                 horizontal_facing(actor.yaw).opposite()
             };
-            level.play_sound(
-                Some(actor.entity_id),
-                pos,
-                "minecraft:block.pumpkin.carve",
-                1.0,
-                1.0,
-            );
+            level.play_sound(None, pos, "minecraft:block.pumpkin.carve", 1.0, 1.0);
             harvest(
                 level,
                 pos,
