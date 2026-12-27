@@ -188,9 +188,15 @@ impl Game {
     fn finish_draw(&mut self, index: usize, slot: Slot) {
         let draw = self.trade_draws.remove(index).unwrap();
         let waiting = draw.customer;
+        let stopped = draw.stopped();
         let mob = self.entities.mob_mut(slot);
         let villager = mob.data_mut::<Villager>().unwrap();
         draw.finish(villager);
+        if stopped {
+            // Opening the menu here would start the same draw over, again
+            // and again. The next click tries it once.
+            return;
+        }
         let customer = villager.customer;
         mob.sync.dirty = true;
         if let Some(id) = customer {
@@ -357,6 +363,9 @@ impl Game {
         }
         let levelled =
             villager.can_level_up() && !self.trade_draws.iter().any(|draw| draw.trader == trader);
+        // A level still pending has had its reward already.
+        let rewarded = levelled && !villager.pending_level;
+        let level = villager.level;
         if levelled {
             let subject = mob.trade_subject(true);
             let villager = mob.data_mut::<Villager>().expect("villager data");
@@ -368,12 +377,15 @@ impl Game {
                 villager.level + 1,
                 subject.as_deref(),
             );
-            orb += 5;
         }
+        let advanced = mob.data::<Villager>().is_some_and(|v| v.level > level);
         mob.sync.dirty = true;
-        if levelled {
+        if rewarded {
+            orb += 5;
             let regeneration = EffectId::named("minecraft:regeneration").expect("regeneration");
             self.add_effect(Living::Mob(slot), Effect::new(regeneration, 200, 0, true));
+        }
+        if rewarded || advanced {
             self.reprice_for(index, slot);
         }
         if reward {
