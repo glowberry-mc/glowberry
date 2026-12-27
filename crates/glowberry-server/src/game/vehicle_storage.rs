@@ -7,7 +7,7 @@ use crate::{
     entity::{BOATS, CARTS, Slot, intersects, mob::block_at, riding::Cargo},
 };
 use crate::{
-    block_entity::transfer::Container,
+    block_entity::{StorageKind, transfer::Container},
     container::{BlockEntityStore, OpenContainer, StorageSource},
     inventory::{max_size, same_kind},
     loot,
@@ -186,8 +186,7 @@ impl Game {
             cargo,
             &mut Player::sink(&player.out),
         ));
-        if slot.pool() == CARTS && self.entities.cart(slot).kind == crate::entity::cart::Kind::Chest
-        {
+        if cargo.kind == Some(StorageKind::Chest) {
             self.world.caused_event(
                 &self.rules,
                 glowberry_data::game_event::CONTAINER_OPEN,
@@ -198,6 +197,21 @@ impl Game {
         }
         if !spectator {
             self.anger_piglins_near_player(index, true);
+        }
+    }
+
+    pub(super) fn close_vehicle_chest(&mut self, index: usize, id: i32) {
+        if let Some(slot) = self.entities.by_id(id)
+            && matches!(slot.pool(), BOATS | CARTS)
+            && self.entities.cargo(slot).kind == Some(StorageKind::Chest)
+        {
+            self.world.caused_event(
+                &self.rules,
+                glowberry_data::game_event::CONTAINER_CLOSE,
+                self.entities.identity(slot).2,
+                false,
+                self.players[index].cause(),
+            );
         }
     }
 

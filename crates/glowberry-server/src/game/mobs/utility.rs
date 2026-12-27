@@ -196,7 +196,7 @@ impl Game {
         face: Option<Direction>,
         state: glowberry_data::BlockState,
     ) -> bool {
-        let Some((kind, mut data)) = egg_data(held) else {
+        let Some((kind, data)) = egg_data(held) else {
             return false;
         };
         let Some(ty) = self.world.mob_registry().get(kind) else {
@@ -245,6 +245,46 @@ impl Game {
             at[1] += 1. + physics::collide(&self.world, &bounds, [0., drop, 0.]).delta[1];
         }
 
+        let Some(slot) = self.hatch_egg(held, ty, data, at) else {
+            return false;
+        };
+        // From the middle of the block, whatever stands in it.
+        let heard = self.entities.mob(slot).pos.map(|axis| axis.floor() + 0.5);
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::ENTITY_PLACE,
+            heard,
+            false,
+            None,
+        );
+        self.mob_sound(slot, MobSound::Ambient, 1.);
+        true
+    }
+
+    pub(in crate::game) fn dispense_egg(&mut self, at: [f64; 3], stack: &ItemStack) -> bool {
+        let Some((kind, data)) = egg_data(stack) else {
+            return false;
+        };
+        let Some(ty) = self.world.mob_registry().get(kind) else {
+            return false;
+        };
+        if !ty.can_hatch(self.world.difficulty()) {
+            return false;
+        }
+        let Some(slot) = self.hatch_egg(stack, ty, data, at) else {
+            return false;
+        };
+        self.mob_sound(slot, MobSound::Ambient, 1.);
+        true
+    }
+
+    fn hatch_egg(
+        &mut self,
+        held: &ItemStack,
+        ty: crate::entity::mob::RegisteredMob,
+        mut data: Compound,
+        at: [f64; 3],
+    ) -> Option<Slot> {
         if let Some(key) = ty.hooks().egg_colour
             && let Some(Some(Component::Other(ComponentValue::VarInt(colour)))) =
                 enchanting::component(held, key)
@@ -261,25 +301,12 @@ impl Game {
             if ty.hooks().anchored.is_none() && !data.contains("Rotation") {
                 data.insert("Rotation", vec![Tag::Float(yaw), Tag::Float(0.)]);
             }
-            let Ok(slot) = self.summon(kind.name(), at, data) else {
-                return false;
-            };
-            slot
+            self.summon(ty.id().name(), at, data).ok()?
         };
-        // From the middle of the block, whatever stands in it.
-        let heard = self.entities.mob(slot).pos.map(|axis| axis.floor() + 0.5);
-        self.world.game_event(
-            &self.rules,
-            glowberry_data::game_event::ENTITY_PLACE,
-            heard,
-            false,
-            None,
-        );
         if !named && let Some(text) = name(held) {
             rename(self.entities.mob_mut(slot), text, false);
         }
-        self.mob_sound(slot, MobSound::Ambient, 1.);
-        true
+        Some(slot)
     }
 }
 

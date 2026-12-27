@@ -33,15 +33,6 @@ fn attach(game: &Game, at: BlockPos) -> Option<u8> {
     (0..6).find(|&d| can_attach(game, at, d))
 }
 
-fn close(game: &mut Game, slot: Slot) {
-    let mob = game.entities.mob_mut(slot);
-    mob.goal_target = 0;
-    mob.state[4] = 0;
-    shulker::peek(mob, 0);
-    let pos = mob.pos;
-    game.mob_event(slot, game_event::CONTAINER_CLOSE, pos);
-}
-
 fn relocate(game: &mut Game, slot: Slot) -> bool {
     let mob = game.entities.mob(slot);
     if mob.no_ai || mob.health <= 0. || mob.vehicle != 0 {
@@ -82,7 +73,13 @@ fn relocate(game: &mut Game, slot: Slot) -> bool {
         let mob = game.entities.mob_mut(slot);
         mob.pos = shulker::snap(min);
         shulker::attach(mob, side);
-        close(game, slot);
+        // The lid snaps shut now. The interrupted goal reports its close
+        // two turns later, at the new support.
+        mob.goal_target = 0;
+        if mob.state[1] != 0 {
+            shulker::peek(mob, 0);
+            mob.state[4] = 2;
+        }
         game.entities.refile(slot, before);
         game.world.set_solid(id, Some(body));
         if loud {
@@ -135,7 +132,9 @@ pub(crate) fn watch(game: &mut Game, slot: Slot, _: Option<Target>) -> Option<Ta
         return None;
     }
     let previous = mob.goal_target;
-    let prey = if game.world.difficulty() != Difficulty::Peaceful
+    let closing = mob.state[1] == 0 && mob.state[4] != 0;
+    let prey = if !closing
+        && game.world.difficulty() != Difficulty::Peaceful
         && (previous != 0 || mob.goal_update() && game.rng.below(5) == 0)
     {
         target(game, slot)
@@ -166,7 +165,10 @@ pub(crate) fn watch(game: &mut Game, slot: Slot, _: Option<Target>) -> Option<Ta
             sound = Some("minecraft:entity.shulker.shoot");
         }
     } else if previous != 0 || mob.state[4] == 1 {
-        close(game, slot);
+        mob.goal_target = 0;
+        mob.state[4] = 0;
+        shulker::peek(mob, 0);
+        event = Some(game_event::CONTAINER_CLOSE);
         sound = Some("minecraft:entity.shulker.close");
     } else if mob.state[4] != 0 {
         mob.state[4] -= 1;

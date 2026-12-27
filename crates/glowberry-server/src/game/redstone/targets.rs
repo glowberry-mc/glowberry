@@ -5,7 +5,6 @@ use crate::{
     block::dispenser::Target,
     entity::{
         STANDS, Slot, intersects,
-        mob::MobSound,
         riding::{Steering, put_on_saddle},
     },
     game::{Game, GameMode},
@@ -14,7 +13,7 @@ use crate::{
 use glowberry_data::{Aabb, EquipmentSlot, SoundEventId};
 use glowberry_protocol::{
     encode,
-    item::{Component, ItemStack},
+    item::ItemStack,
     packets::{
         block::{BlockPos, Sound},
         play::SetEquipment,
@@ -176,39 +175,6 @@ impl Game {
             return true;
         }
         false
-    }
-
-    fn dispense_egg(&mut self, pos: [f64; 3], stack: &ItemStack) -> bool {
-        let Some((kind, mut data)) = super::super::mobs::utility::egg_data(stack) else {
-            return false;
-        };
-        if self
-            .world
-            .mob_registry()
-            .get(kind)
-            .is_none_or(|ty| !ty.can_hatch(self.world.difficulty()))
-        {
-            return false;
-        }
-        if let Some(Some(Component::Text(name))) =
-            crate::enchantments::component(stack, "minecraft:custom_name")
-        {
-            data.insert("CustomName", name.clone());
-        }
-        let Ok(slot) = self.summon(kind.name(), pos, data) else {
-            return false;
-        };
-        self.world.game_event(
-            &self.rules,
-            glowberry_data::game_event::ENTITY_PLACE,
-            pos,
-            false,
-            None,
-        );
-        if let Some((name, volume, pitch, source)) = self.mob_voice(slot, MobSound::Ambient, 1.) {
-            self.entity_sound_from(name, pos, volume, pitch, source);
-        }
-        true
     }
 
     pub(in crate::game) fn dispenser_sound(
