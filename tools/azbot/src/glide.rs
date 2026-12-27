@@ -178,7 +178,7 @@ async fn launch(bot: &Client, seq: u32) -> Result<()> {
         data: 0,
     });
     wait_for(bot, "gliding flag", || Ok(bot.component::<FallFlying>()?.0)).await?;
-    bot.wait_ticks(8).await;
+    // Fire on the gliding flag, before the pilot can coast into the wall.
     let before = bot.component::<Physics>()?.velocity.z;
     bot.write_packet(ServerboundUseItem {
         hand: InteractionHand::MainHand,
