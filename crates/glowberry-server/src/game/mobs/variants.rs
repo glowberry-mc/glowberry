@@ -1,6 +1,9 @@
 use super::*;
 use crate::{
-    entity::{ARROWS, mob::test_type},
+    entity::{
+        ARROWS,
+        mob::{block_at, test_type},
+    },
     game::entity_chunks::tests::{TestWorld, join_probe, load, open_game},
 };
 use glowberry_anvil::Difficulty;
@@ -68,6 +71,38 @@ fn zombie_variants_keep_their_name_and_gear_through_both_water_conversions() {
         assert_eq!(mob.equipment("mainhand").item().name(), "minecraft:trident");
         assert_eq!(mob.extra.as_ref().unwrap().str("CustomName"), Some("Reef"));
     }
+    game.world.shutdown();
+}
+
+#[test]
+fn zombie_variants_drowned_burn_on_land_and_go_out_in_water() {
+    let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+    let mut game = open_game(&dir.0);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    game.world.set_day_time(6000);
+    game.world.set_difficulty(Difficulty::Normal);
+    game.rng = crate::rng::Rng::seeded(42);
+    for x in 0..16 {
+        for z in 0..16 {
+            game.world.set_block(BlockPos::new(x, 109, z), block::STONE);
+        }
+    }
+    let slot = game
+        .summon("minecraft:drowned", [8.5, 110., 8.5], Compound::new())
+        .unwrap();
+    assert!((0..640).any(|_| {
+        game.world.tick();
+        game.tick_entities();
+        game.entities.mob(slot).fire > 0
+    }));
+    let feet = block_at(game.entities.mob(slot).pos);
+    for y in feet.y..=feet.y + 1 {
+        game.world
+            .set_block(BlockPos::new(feet.x, y, feet.z), block::WATER);
+    }
+    game.world.tick();
+    game.tick_entities();
+    assert!(game.entities.mob(slot).fire <= 0);
     game.world.shutdown();
 }
 
