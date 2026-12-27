@@ -19,12 +19,118 @@ import net.minecraft.world.phys.Vec3;
 final class RaidLife extends RaidProbe {
     static void record() throws Exception {
         force(world, 6);
+        visibility();
+        wandering();
+        poses();
         bells();
         gifts();
         delayedHero();
+        reloadedHero();
         shelter();
         aid();
         defeat();
+    }
+
+    static void visibility() throws Exception {
+        for (String mode : List.of("sneak", "invisible")) {
+            reset();
+            var hero = new Client("Quiet").join(world, 10.5, -60, 8.5);
+            omen(hero, MobEffects.HERO_OF_THE_VILLAGE, 30000, 0);
+            if (mode.equals("invisible")) omen(hero, MobEffects.INVISIBILITY, 30000, 0);
+            for (double d : new double[]{1, 2, 2.5, 3, 4, 12, 12.8, 13, 15}) {
+                travel(hero, 8.5 + d, 8.5);
+                var v = donor("none");
+                boolean seen = false, gift = false;
+                for (int t = 1; t <= 700; t++) {
+                    hero.player.setShiftKeyDown(mode.equals("sneak"));
+                    v.setPos(8.5, -60, 8.5);
+                    v.setDeltaMovement(Vec3.ZERO);
+                    step();
+                    seen |= v.getBrain().getMemory(MemoryModuleType.NEAREST_VISIBLE_PLAYER).orElse(null) == hero.player;
+                    for (var e : world.getAllEntities()) if (e instanceof ItemEntity item && item.isAlive()) {
+                        gift = true;
+                        item.discard();
+                    }
+                }
+                dump.printf("sight %s %s %b %b%n", mode, d, seen, gift);
+                v.discard();
+            }
+        }
+    }
+
+    static void wandering() throws Exception {
+        for (String plot : List.of("alarm", "warn", "raid")) {
+            for (int trial = 0; trial < 24; trial++) {
+                world.getRandom().setSeed(4001L * trial);
+                if (plot.equals("alarm")) {
+                    reset();
+                    site("bell", HOME, false);
+                } else {
+                    var hero = open(0);
+                    hero.player.setGameMode(GameType.CREATIVE);
+                    site("composter", HOME.south(2), true);
+                    clear(HOME);
+                    if (plot.equals("raid")) wave();
+                }
+                var v = donor("none");
+                v.getRandom().setSeed(2137L * trial);
+                v.setPos(12.5, -60, 8.5);
+                v.setPermanentlyInvulnerable(true);
+                if (plot.equals("alarm")) site("redstone_block", HOME.south(), false);
+                double far = 0;
+                for (int t = 1; t <= 200; t++) {
+                    step();
+                    for (var r : raiders()) r.setNoAi(true);
+                    far = Math.max(far, Math.hypot(v.getX() - 12.5, v.getZ() - 8.5));
+                }
+                dump.printf("wander %s %d %.3f %s%n", plot, trial, far, v.getBrain().getActiveNonCoreActivity());
+                clear(HOME);
+                clear(HOME.south());
+                clear(HOME.south(2));
+            }
+        }
+    }
+
+    static void poses() throws Exception {
+        var hero = open(0);
+        hero.player.setGameMode(GameType.CREATIVE);
+        wave();
+        reserve();
+        var witch = (Raider) volunteer(EntityTypes.WITCH, 8.5, 8.5);
+        var mage = (Raider) volunteer(EntityTypes.EVOKER, 5.5, 8.5);
+        var axe = (Raider) volunteer(EntityTypes.VINDICATOR, 6.5, 10.5);
+        run(25);
+        var group = List.of(witch, mage, axe);
+        var target = add(EntityTypes.VILLAGER, 12.5, -60, 10.5);
+        target.setNoAi(true);
+        witch.setHealth(4);
+        for (var r : group) {
+            r.setNoAi(false);
+            r.setTarget(target);
+        }
+        int loss = 0;
+        for (int t = 1; t <= 300; t++) {
+            step();
+            if (loss == 0) {
+                axe.setPos(6.5, -60, 10.5);
+                target.setHealth(20);
+            }
+            if (loss == 0 && !witch.getMainHandItem().isEmpty() && t >= 8) {
+                loss = t;
+                target.discard();
+                clear(HOME);
+            }
+            if (loss != 0 && t - loss <= 120) {
+                for (var r : group) {
+                    var data = r.getEntityData().getNonDefaultValues();
+                    String fields = "";
+                    if (data != null) for (var f : data) if (f.id() >= 15) fields += " " + f.id() + "=" + f.value();
+                    dump.printf("pose %s %d %b %b %s%s%n", kind(r), t - loss, r.isCelebrating(),
+                        r.isAggressive(), r.getMainHandItem(), fields);
+                }
+            }
+        }
+        clear(HOME);
     }
 
     static void bells() throws Exception {
@@ -135,6 +241,31 @@ final class RaidLife extends RaidProbe {
         throw new IllegalStateException("No gift");
     }
 
+    static void reloadedHero() throws Exception {
+        reset();
+        var hero = new Client("Return").join(world, 10.5, -60, 8.5);
+        omen(hero, MobEffects.HERO_OF_THE_VILLAGE, 3000, 0);
+        var v = donor("none");
+        for (int t = 1; t <= 1300; t++) {
+            if (t == 501) {
+                var saved = save(v);
+                v.discard();
+                step();
+                v = EntityTypes.VILLAGER.create(world, EntitySpawnReason.COMMAND);
+                v.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), saved));
+                if (!world.addFreshEntity(v)) throw new IllegalStateException("Could not reload donor");
+            }
+            v.setPos(8.5, -60, 8.5);
+            v.setDeltaMovement(Vec3.ZERO);
+            step();
+            for (var e : world.getAllEntities()) if (e instanceof ItemEntity item && item.isAlive()) {
+                dump.printf("reloaded %d %s%n", t - 500, item.getItem());
+                return;
+            }
+        }
+        throw new IllegalStateException("No gift after reload");
+    }
+
     static void shelter() throws Exception {
         for (int trial = 0; trial < 32; trial++) {
             world.getRandom().setSeed(10007L * trial);
@@ -203,6 +334,18 @@ final class RaidLife extends RaidProbe {
             }
             dump.printf("medic %d %d %d%n", d, targets, shots);
         }
+        // Obstruct sight as soon as the witch has chosen its patient.
+        for (int t = 0; t < 200 && witch.getTarget() != ally; t++) step();
+        for (int y = 0; y <= 3; y++) site("stone", HOME.offset(5, y, 0), false);
+        int held = 0;
+        for (int t = 1; t <= 200; t++) {
+            witch.setPos(11.5, -60, 8.5);
+            witch.setDeltaMovement(Vec3.ZERO);
+            step();
+            if (witch.getTarget() == ally) held = t;
+        }
+        dump.printf("behind %d%n", held);
+        for (int y = 0; y <= 3; y++) clear(HOME.offset(5, y, 0));
         // A second witch, then an outsider who cannot join, at the same distance.
         ally.discard();
         for (var type : List.of(EntityTypes.WITCH, EntityTypes.PILLAGER)) {
@@ -240,9 +383,12 @@ final class RaidLife extends RaidProbe {
             loud = true;
             quiet();
             clear(HOME);
+            int patients = 0, potions = 0;
             int[] first = new int[5], last = new int[5], jumps = new int[5], sounds = new int[5];
             for (int t = 1; t <= 620; t++) {
                 step();
+                if (group.getLast().getTarget() instanceof Raider) patients++;
+                for (var e : world.getAllEntities()) if (e instanceof Projectile p && e.tickCount == 0) potions++;
                 for (int i = 0; i < group.size(); i++) {
                     var r = group.get(i);
                     if (r.isCelebrating()) {
@@ -262,6 +408,7 @@ final class RaidLife extends RaidProbe {
             }
             for (int i = 0; i < group.size(); i++)
                 dump.printf("loss %s %d %d %d %d%n", kind(group.get(i)), first[i], last[i], jumps[i], sounds[i]);
+            dump.printf("lost-aid %d %d %d%n", trial, patients, potions);
             loud = false;
             dump.flush();
         }
