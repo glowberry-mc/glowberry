@@ -879,6 +879,32 @@ fn commands_change_the_block_seen_by_both_viewers() {
     assert_eq!(expected.next(), None);
 }
 
+#[test]
+fn a_spear_launches_a_rolling_cube_along_the_thrust() {
+    let mut replay = Replay::new();
+    for step in [
+        "plot charge",
+        "Bob at 1 80 1",
+        "Alice at 8.5 80 5.5 0 10",
+        r#"cmd summon sulfur_cube 9.0 80 8.5 {Size:2,equipment:{body:{id:"minecraft:dirt",count:1}}}"#,
+        "tick 3",
+        "cmd item replace entity Alice weapon.mainhand with iron_spear",
+        "tick 35",
+        "Alice air",
+        "tick 12",
+        "cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0d,0d,0.2d]}",
+        "Alice move 8.5 80 5.8",
+        "tick 1",
+    ] {
+        replay.step(step);
+    }
+    let cube = replay.game.entities.mob(replay.cubes()[0]);
+    assert_eq!(cube.health, 12.);
+    for (actual, expected) in cube.vel.into_iter().zip([0.218056, 0.262171, 0.952781]) {
+        assert!((actual - expected).abs() < DRIFT, "{:?}", cube.vel);
+    }
+}
+
 /// `GLOWBERRY_CUBE_TRACE` is a directory of recordings.
 #[test]
 fn cubes_match_vanilla() {

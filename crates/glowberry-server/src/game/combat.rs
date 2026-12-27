@@ -130,14 +130,6 @@ impl Living {
         }
     }
 
-    pub(super) fn velocity(self, game: &Game) -> [f64; 3] {
-        match self {
-            Self::Mob(slot) => game.entities.mob(slot).vel,
-            Self::Stand(slot) => game.entities.stand(slot).vel,
-            Self::Player(index) => game.players[index].known_movement,
-        }
-    }
-
     pub(super) fn resistance_scale(self, game: &Game) -> f64 {
         match self {
             Self::Mob(slot) => game.entities.mob(slot).knockback_scale(),
@@ -621,10 +613,16 @@ impl Game {
                     && let Some(facing) = hit.thrust
                 {
                     let strength = hit.melee_knockback * target.resistance_scale(self);
+                    // When damage supplies no impulse, this is the whole
+                    // blow along the thrust, not a second, weaker push.
+                    let primary = kind.has(tags::damage_type::NO_KNOCKBACK);
                     let blow = Blow {
-                        source: hit,
+                        source: HitSource {
+                            direction: Some(facing),
+                            ..hit
+                        },
                         damage,
-                        extra: hit.melee_knockback,
+                        extra: if primary { 0. } else { hit.melee_knockback },
                     };
                     if strength > 0. && !self.launch_mob(slot, &blow) {
                         self.entities
