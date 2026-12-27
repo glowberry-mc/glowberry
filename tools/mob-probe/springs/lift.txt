@@ -1,0 +1,15 @@
+# Falling entities above the spout.
+each eye_of_ender tnt item_display marker snowball egg | plot distance_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 79 8 potent_sulfur ; cmd setblock 8 78 8 lava ; cmd setblock 8 80 8 water ; cmd fill 7 81 7 9 90 9 air ; cmd summon $ 8.5 82.5 8.5 {fall_distance:9d,Motion:[0d,-0.3d,0d]} ; trace 3
+plot orb
+watch 8 77 8 8 90 8
+Alice at 0.5 80 0.5
+Bob at 0.5 80 0.5
+cmd fill 7 78 7 9 90 9 stone
+cmd fill 8 80 8 8 90 8 air
+cmd setblock 8 79 8 potent_sulfur
+cmd setblock 8 78 8 lava
+cmd setblock 8 80 8 water
+cmd fill 7 81 7 9 90 9 air
+cmd summon experience_orb 8.5 82.5 8.5 {fall_distance:9d,Motion:[0d,-0.3d,0d]}
+trace 3
+each 0 10 | plot up_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 79 8 potent_sulfur ; cmd setblock 8 78 8 lava ; cmd setblock 8 80 8 water ; cmd fill 7 81 7 9 90 9 air ; cmd summon pig 8.5 82.5 8.5 {Health:$f,NoGravity:1b,NoAI:1b,fall_distance:9d} ; trace 3

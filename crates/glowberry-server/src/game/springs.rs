@@ -134,11 +134,12 @@ impl Game {
     fn within(&self, area: &Aabb) -> SmallVec<[Slot; 8]> {
         let mut found = SmallVec::new();
         self.entities.visit_sections(area, |slot| {
-            if self
-                .entities
-                .bounds(slot)
-                .is_some_and(|bounds| intersects(area, &bounds))
-            {
+            let bounds = if slot.pool() == entity::EYES {
+                Some(self.entities.eye(slot).bounds())
+            } else {
+                self.entities.bounds(slot)
+            };
+            if bounds.is_some_and(|bounds| intersects(area, &bounds)) {
                 found.push(slot);
             }
         });
