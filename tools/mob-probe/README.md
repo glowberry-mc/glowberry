@@ -1180,6 +1180,8 @@ same Rust test command for each.
   Glowberry uses distinct home memories on loaded villagers. A claim held
   only by an unloaded villager is invisible to this check.
 * `tamePack` checks which wolves retaliate when a stranger hits a tame or wild wolf.
+  Restore the stranger's health and position before each hit so one pack
+  cannot kill the target of the next.
 * `skelFamily` checks hunting and flight for all five skeleton types.
 
 The gift replay checks the table separately from the wake-up chance. Exact

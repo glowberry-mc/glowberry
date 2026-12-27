@@ -11438,6 +11438,9 @@ public final class MobProbe {
         String own = ownerNbt(player);
         for (int trial = 0; trial < 3; trial++) {
             clearMobs(world);
+            // Keep the attacker alive and in range for each independent pack.
+            other.setHealth(other.getMaxHealth());
+            other.teleportTo(10.5, 80, 8.5);
             cmd(world, "summon wolf 6.5 80 8.5 {" + own + ",Tags:[\"a\"]}");
             cmd(world, "summon wolf 4.5 80 8.5 {" + own + ",Tags:[\"b\"]}");
             cmd(world, "summon wolf 2.5 80 8.5 {Tags:[\"c\"]}");
@@ -11455,6 +11458,8 @@ public final class MobProbe {
             dump.println("tamepack sibling " + tb + " wild " + tc + " angerB " + saveMob(world, b).getLongOr("anger_end_time", -1));
             // A stranger hits the wild wolf: does a tame wolf join?
             clearMobs(world);
+            other.setHealth(other.getMaxHealth());
+            other.teleportTo(10.5, 80, 8.5);
             cmd(world, "summon wolf 6.5 80 8.5 {Tags:[\"c\"]}");
             cmd(world, "summon wolf 4.5 80 8.5 {" + own + ",Tags:[\"b\"]}");
             cmd(world, "summon wolf 2.5 80 8.5 {Tags:[\"d\"]}");
