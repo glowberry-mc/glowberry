@@ -1796,12 +1796,7 @@ impl World {
                             }
                         }
                     }
-                    storage::finish_generating(self.chunks.get_mut(&pos).unwrap());
-                    if self.dimension == Dimension::Overworld
-                        && self.state().bonus_chest == Some(pos)
-                    {
-                        self.place_bonus_chest(pos);
-                    }
+                    self.finish_generated_chunk(pos);
                 }
                 if let Some(entities) = entities.transpose() {
                     self.entities_read.push((pos, entities));
@@ -1816,6 +1811,13 @@ impl World {
     #[cfg(test)]
     pub(super) fn population_surface_lit(&self, pos: ChunkPos) -> Option<&[bool; 256]> {
         self.population_surface_lit.get(&pos)
+    }
+
+    fn finish_generated_chunk(&mut self, pos: ChunkPos) {
+        storage::finish_generating(self.chunks.get_mut(&pos).unwrap());
+        if self.dimension == Dimension::Overworld && self.state().bonus_chest == Some(pos) {
+            self.place_bonus_chest(pos);
+        }
     }
 
     fn generated_mobs(&self, pos: ChunkPos) -> Vec<crate::entity::saved::StoredEntity> {

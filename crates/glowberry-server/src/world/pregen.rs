@@ -218,8 +218,10 @@ fn generate_in_order(
         if !entries.is_empty() {
             save_entities(world, pos, entries, None);
         }
-        storage::finish_generating(world.chunks.get_mut(&pos).unwrap());
+        world.finish_generated_chunk(pos);
     }
+    // There is no next tick to settle light from the bonus chest's torches.
+    world.light.drain(&mut Loaded(&mut world.chunks));
     Ok(())
 }
 
@@ -764,6 +766,31 @@ fn take_ordered(ready: &mut HashMap<ChunkPos, io::Loaded>, at: ChunkPos) -> Opti
 mod tests {
     use super::*;
     use glowberry_block_updates::scheduled::TickStorage;
+
+    #[test]
+    fn ordered_spawn_has_a_lit_bonus_chest() {
+        use glowberry_data::block;
+
+        let root = tempfile::tempdir().unwrap();
+        let mut world = World::open(&Config {
+            world: root.path().to_owned(),
+            seed: Some(42),
+            level_type: LevelType::Flat,
+            generate_structures: true,
+            bonus_chest: true,
+            inline_io: true,
+            ..Config::default()
+        })
+        .unwrap();
+        let pos = world.state().bonus_chest.unwrap();
+        generate_in_order(&mut world, std::iter::once(pos), around(pos, 1).collect()).unwrap();
+        let chunk = &world.chunks[&pos];
+        let mut chests = Vec::new();
+        chunk.block_positions(pos, block::CHEST.block(), |at| chests.push(at));
+        assert_eq!(chests.len(), 1);
+        assert_eq!(world.block_light(chests[0]), 13);
+        world.shutdown();
+    }
 
     #[test]
     fn generated_tick_queues_match_vanilla() {
