@@ -270,10 +270,6 @@ pub(crate) fn after_move(game: &mut Game, slot: Slot) {
             }
         }
     }
-    let mob = game.entities.mob(slot);
-    if kind.frost > 0. && mob.on_ground && mob.vehicle == 0 {
-        game.frost_walk(mob.pos, kind.frost);
-    }
     game.shove_cube(slot);
 }
 

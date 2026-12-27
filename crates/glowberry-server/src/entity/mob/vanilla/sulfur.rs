@@ -28,6 +28,7 @@ pub struct Cargo {
     /// Ticks until a shove makes a sound again.
     pub hushed: u8,
     pub from_bucket: bool,
+    freeze: bool,
 }
 
 const EMPTY: Cargo = Cargo {
@@ -39,6 +40,7 @@ const EMPTY: Cargo = Cargo {
     sated: 0,
     hushed: 0,
     from_bucket: false,
+    freeze: false,
 };
 
 const HOP: Hop = Hop {
@@ -169,6 +171,7 @@ pub(super) const CUBE: MobType = MobType {
                 buoyant: kind.is_some_and(|kind| kind.buoyant),
             })
         }),
+        frost: Some(frost),
         shrugs_off: Some(|mob, kind| {
             laden(mob) && kind.has(tags::damage_type::SULFUR_CUBE_WITH_BLOCK_IMMUNE_TO)
         }),
@@ -250,6 +253,25 @@ pub fn change(mob: &mut Mob, edit: impl FnOnce(&mut Cargo)) {
     }
 }
 
+// Crossing on the ground freezes water on the following tick. A cube
+// that crosses in the air can slide straight off the edge instead.
+fn frost(mob: &mut Mob, before: [f64; 3]) -> f32 {
+    let next = mob.health > 0.
+        && mob.vehicle == 0
+        && mob.on_ground
+        && block_at(before) != block_at(mob.pos);
+    let Some(load) = mob.data_mut::<Cargo>() else {
+        return 0.;
+    };
+    let radius = load.archetype.map_or(0., |kind| kind.frost);
+    let due = std::mem::replace(&mut load.freeze, next && radius > 0.);
+    if due && mob.health > 0. && mob.vehicle == 0 {
+        radius
+    } else {
+        0.
+    }
+}
+
 pub fn laden(mob: &Mob) -> bool {
     cargo(mob).item != EMPTY.item
 }
@@ -324,6 +346,7 @@ fn dressed(mob: &mut Mob) {
     }
     change(mob, |cargo| {
         cargo.item = item;
+        cargo.freeze = false;
         cargo.unsettled = true;
     });
     // A full cube leaves whatever lies on the ground.
