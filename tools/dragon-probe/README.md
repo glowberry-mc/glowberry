@@ -23,7 +23,8 @@ GLOWBERRY_FIGHT_TRACE=<directory>/fight cargo test -p glowberry-server --lib -- 
 
 `tools/replays.sh` has both, as `dragon-flight` and `dragon-fight`. Its separate
 `dragon-impacts` replay runs `impacts` and sets `GLOWBERRY_IMPACT_TRACE` to
-the resulting `impacts.txt`.
+the resulting `impacts.txt`. The `dragon-ceiling` replay checks the exit at the
+build limit against `GLOWBERRY_CEILING_TRACE` from `ceiling.txt`.
 
 ## What has to match
 

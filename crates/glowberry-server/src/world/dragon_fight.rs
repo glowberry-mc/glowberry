@@ -179,9 +179,10 @@ impl Record {
                 center: ChunkPos::of_block(at),
                 radius: 1,
             };
+            // Only the anchor has to fit. The podium can extend above
+            // the ceiling or below an existing portal on the bottom layer.
             if !exit.chunks().all(|pos| ARENA_VIEW.contains(pos))
-                || at.y <= height.min_y
-                || at.y >= height.min_y + height.height - 4
+                || !(height.min_y..height.min_y + height.height).contains(&at.y)
             {
                 return false;
             }
