@@ -258,6 +258,10 @@ impl Game {
         let kinds = [self.item_entity_type, self.orb_entity_type];
         let seen = self.players.iter().any(|p| p.tracking.contains(&id));
         let before = seen.then(|| Look::of(&self.entities, slot, kinds));
+        let tracked_motion = before
+            .as_ref()
+            .is_some_and(|look| look.velocity.is_none())
+            .then(|| self.entities.velocity(slot));
         let frame = (slot.pool() == FRAMES).then(|| self.entities.frame(slot).clone());
         let homes = self.entities.villager_places(slot);
         let listed = |entities: &Entities| {
@@ -272,7 +276,27 @@ impl Game {
             return false;
         };
         let Edited::Kept { moved, lead } = edited else {
-            return matches!(edited, Edited::Gone);
+            if matches!(edited, Edited::Gone) {
+                return true;
+            }
+            // A failed position read still applies motion and metadata. Keep
+            // the last finite position as the viewer's movement base.
+            if let Some(before) = before {
+                if let Some(previous) = tracked_motion {
+                    let velocity = self.entities.velocity(slot);
+                    if velocity != previous {
+                        self.broadcast_entity(
+                            id,
+                            encode(&play::SetEntityMotion {
+                                entity_id: id,
+                                velocity,
+                            }),
+                        );
+                    }
+                }
+                self.show_edit(slot, before, kinds);
+            }
+            return false;
         };
         if let Some(target) = lead {
             self.retie(slot, target);
