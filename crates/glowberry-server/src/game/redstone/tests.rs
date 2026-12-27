@@ -1065,7 +1065,6 @@ fn run(layouts: &[Layout<'_>]) -> String {
             load(&mut game, ChunkPos { x, z });
         }
     }
-    game.rng = Rng::seeded(42);
     let mut out = String::new();
     for layout in layouts {
         let [min_x, min_z, max_x, max_z] = layout.bounds;
@@ -1086,6 +1085,8 @@ fn run(layouts: &[Layout<'_>]) -> String {
         while game.world.game_time() % 20 != 0 {
             step(&mut game);
         }
+        // A pig must get the same draws here as when replaying this layout alone.
+        game.rng = Rng::seeded(42);
         for tick in 0..=layout.ticks {
             let prefix = format!("{} {tick} ", layout.name);
             let mut loaded = false;
@@ -1103,6 +1104,7 @@ fn run(layouts: &[Layout<'_>]) -> String {
                         game.save_and_flush();
                         drop(game);
                         game = open_game(&dir.0);
+                        game.rng = Rng::seeded(42);
                         previous.clear();
                         for x in target.x - 1..=target.x + 1 {
                             for z in target.z - 1..=target.z + 1 {
