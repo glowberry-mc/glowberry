@@ -453,6 +453,28 @@ fn placed_blocks(
 }
 
 #[test]
+fn pale_carpet_climbs_two_layers_of_leaves() {
+    use glowberry_data::block::PALE_MOSS_CARPET;
+
+    let mut level = Layered::new(
+        "bedrock,stone*63 / 1..1 0..0 : bedrock,stone*63,oak_leaves*2",
+        "minecraft:pale_garden",
+    );
+    let carpet = Feature::SimpleBlock {
+        provider: StateProvider::Simple(PALE_MOSS_CARPET),
+        schedule_tick: false,
+    };
+    assert!(carpet.place(
+        &mut level,
+        &mut FeatureRandom::new(1),
+        [0, 0, 0],
+        &|_, _| true
+    ));
+    assert_eq!(level.block(0, 0, 0).get_str("east"), Some("tall"));
+    assert_eq!(level.block(0, 1, 0).get_str("east"), Some("low"));
+}
+
+#[test]
 fn tree_growing_beside_pale_carpet_adds_a_low_side() {
     let carpet = placed_blocks(
         "bedrock,stone*124,dirt*3,grass_block / 1..1 0..0 : bedrock,stone*124,dirt*3,grass_block,pale_moss_carpet",
