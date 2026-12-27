@@ -54,7 +54,9 @@ impl Player {
             return;
         }
         self.location_groups = groups;
-        self.send_effect_attributes(super::effects::AttributeUpdate::Movement);
+        if let Some(body) = self.attribute_packet("minecraft:movement_speed") {
+            self.send_bytes(body);
+        }
         let modifiers: SmallVec<[_; 2]> = self
             .location_modifiers("minecraft:movement_efficiency")
             .collect();

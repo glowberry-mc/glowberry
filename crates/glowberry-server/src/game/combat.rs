@@ -263,6 +263,7 @@ impl Game {
         if self.players[index].sprinting != sprinting {
             self.players[index].sprinting = sprinting;
             self.sync_player_use(index);
+            self.send_attribute(Living::Player(index), "minecraft:movement_speed");
         }
     }
 
