@@ -63,6 +63,7 @@ pub(super) static GHAST: MobType = MobType {
     },
     hooks: MobHooks {
         comfort: Some(Comfort::Anywhere),
+        voice_volume: 5.,
         cluster_limit: 1,
         metadata: Some(|mob, values| {
             values.push((16, EntityData::Bool(charge(mob) > 10)));

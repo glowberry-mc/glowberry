@@ -2462,6 +2462,10 @@ distance in three dimensions. All four reach sculk, but only a parrot sends
 a sound packet. In `players.txt` a stride due on first finding ground while
 already in water sends a swim. Later grounded strides send steps.
 
+In `loud.txt`, the distant observers hear a ghast at volume 5 and a
+large slime at volume 2. The replay leaves the nearest listener out to
+check that a louder mob can be heard without anybody within 16 blocks.
+
 In `impacts.txt`, a mob with a measured fall distance touches down on its
 first turn. Compare the floor state, particle count, recipients and sounds.
 Hay, slime, silent mobs and chickens separate the dust from the damage.

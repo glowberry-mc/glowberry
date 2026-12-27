@@ -1,0 +1,7 @@
+case ghast
+cmd summon ghast 0.5 100 0.5 {NoAI:1b}
+cmd damage @e[type=ghast,limit=1] 1
+
+case slime
+cmd summon slime 0.5 100 0.5 {NoAI:1b,Size:4}
+cmd damage @e[type=slime,limit=1] 1

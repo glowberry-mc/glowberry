@@ -1865,7 +1865,7 @@ impl Game {
         let range = mob
             .pack_voice(action.key())
             .and_then(|sound| sound.range)
-            .map_or_else(|| earshot(volume * voice(mob).0), f64::from);
+            .map_or_else(|| earshot(voice(mob, action, volume).0), f64::from);
         if mob.flags.silent()
             || !self
                 .players
@@ -1895,15 +1895,10 @@ impl Game {
             return None;
         }
         let source = mob.sound_source();
-        let (loudness, base) = voice(mob);
         if matches!(action, MobSound::Step) {
             return Some((sound, volume, 1., source));
         }
-        let volume = if matches!(mob.ty.hooks.attack, Some(AttackGoal::Hop(_))) {
-            0.4 * cubes::size(mob) as f32
-        } else {
-            volume * loudness
-        };
+        let (volume, base) = voice(mob, action, volume);
         let pitch = (self.rng.next_f32() - self.rng.next_f32()) * 0.2 + base;
         Some((sound, volume, pitch, source))
     }
@@ -2160,13 +2155,22 @@ pub(super) fn custom_name(mob: &Mob) -> Option<Text> {
 }
 
 /// How loud it is and the pitch its voice varies around.
-fn voice(mob: &Mob) -> (f32, f32) {
+fn voice(mob: &Mob, action: MobSound, volume: f32) -> (f32, f32) {
+    if matches!(action, MobSound::Step) {
+        return (volume, 1.);
+    }
     let hooks = &mob.ty.hooks;
-    if mob.age < 0 {
+    let (scale, pitch) = if mob.age < 0 {
         hooks.young_voice.unwrap_or((hooks.voice_volume, 1.5))
     } else {
         (hooks.voice_volume, 1.)
-    }
+    };
+    let volume = if matches!(hooks.attack, Some(AttackGoal::Hop(_))) {
+        0.4 * cubes::size(mob) as f32
+    } else {
+        volume * scale
+    };
+    (volume, pitch)
 }
 
 fn metadata(mob: &Mob, full: bool) -> Bytes {
