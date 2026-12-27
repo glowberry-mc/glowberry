@@ -1106,6 +1106,12 @@ impl Game {
                         rest.push(block::Effect::Event { except, event });
                     }
                 }
+                block::Effect::BlockEvent(ref event) => {
+                    if event.kind == 1 && self.is_bell(event.pos) {
+                        self.hear_bell(event.pos);
+                    }
+                    rest.push(effect);
+                }
                 other => rest.push(other),
             }
         }

@@ -26,6 +26,9 @@ use crate::{
     world::{Dimension, chunk::ChunkPos},
 };
 
+mod alarms;
+mod gifts;
+
 /// How far a villager looks for a bed, job site or bell.
 const SCAN_RANGE: i32 = 48;
 /// Its walking speed, as a share of its movement speed.
@@ -168,6 +171,10 @@ impl Game {
             self.wake_villager(slot, now);
             return None;
         }
+        if let Some(target) = self.shelter_goal(slot, here, now) {
+            return Some(target);
+        }
+        let villager = self.entities.mob(slot).villager()?;
         if let Some(bed) = villager.sleeping {
             let state = self.world.block(bed);
             let resting = activity == Activity::Rest && Kind::Bed.matches(state);
@@ -193,6 +200,11 @@ impl Game {
             Activity::Meet if villager.memories.meeting_point.is_none() => Activity::Idle,
             activity => activity,
         };
+        if self.world.raids.has_hero
+            && let Some(target) = self.gift_goal(slot)
+        {
+            return Some(target);
+        }
         if let Some(target) = self.villager_social_goal(slot, activity, now) {
             return Some(target);
         }

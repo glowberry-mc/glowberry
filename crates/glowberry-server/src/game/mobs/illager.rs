@@ -73,7 +73,19 @@ impl Game {
                 pursuit: Some(Pursuit::Hold),
             });
         }
-        let raiding = victim.is_none() && self.raiding(slot);
+        let raid = victim.is_none().then(|| self.raid_of(slot)).flatten();
+        let raiding = raid.is_some();
+        let won = raid
+            .is_some_and(|i| self.world.raids.list[i].status == crate::world::raids::Status::Loss);
+        let mob = self.entities.mob_mut(slot);
+        if won || illager::celebrating(mob) {
+            if mob.goal_update() || !won {
+                illager::celebrate(mob, won);
+            }
+            if illager::celebrating(mob) {
+                return Some(self.celebrate_raid(slot, attack));
+            }
+        }
         if attack == AttackGoal::Witch {
             let goal = self.witch_goal(slot, victim);
             return goal.or_else(|| raiding.then(|| self.raid_goal(slot))?);
@@ -106,6 +118,34 @@ impl Game {
         }
         let melee = hostile.melee.as_ref()?;
         Some(self.melee_goal(slot, victim, melee, mob.goals.hostile(), None))
+    }
+
+    fn celebrate_raid(&mut self, slot: Slot, attack: AttackGoal) -> Target {
+        let mob = self.entities.mob_mut(slot);
+        let feet = mob.pos;
+        if mob.goal_update() {
+            if mob.on_ground && mob.vehicle == 0 && self.rng.below(20) == 0 {
+                mob.vel[1] = 0.42_f32 as f64;
+            }
+            if !mob.flags.silent() && self.rng.below(50) == 0 {
+                let sound = match attack {
+                    AttackGoal::Raider(Role::Pillager) => "minecraft:entity.pillager.celebrate",
+                    AttackGoal::Raider(Role::Vindicator) => "minecraft:entity.vindicator.celebrate",
+                    AttackGoal::Raider(Role::Evoker) => "minecraft:entity.evoker.celebrate",
+                    AttackGoal::Raider(Role::Ravager) => "minecraft:entity.ravager.celebrate",
+                    AttackGoal::Raider(Role::Illusioner) => "minecraft:entity.illusioner.ambient",
+                    AttackGoal::Witch => "minecraft:entity.witch.celebrate",
+                    _ => unreachable!(),
+                };
+                let pitch = 1. + (self.rng.next_f32() - self.rng.next_f32()) * 0.2;
+                self.entity_sound_from(sound, feet, 1., pitch, play::SoundSource::Hostile as i32);
+            }
+        }
+        Target {
+            feet,
+            eyes: None,
+            pursuit: Some(Pursuit::Hold),
+        }
     }
 
     pub(super) fn tick_vex_life(&mut self, slot: Slot) {

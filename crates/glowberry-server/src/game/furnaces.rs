@@ -46,6 +46,7 @@ impl Game {
     }
 
     pub(super) fn tick_block_entities(&mut self) {
+        self.tick_bells();
         self.tick_moving_blocks();
         self.tick_shulker_lids();
         self.world.sweep_solid_bodies();

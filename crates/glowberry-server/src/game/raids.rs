@@ -40,6 +40,8 @@ use crate::{
     },
 };
 
+mod bells;
+
 const RAID_OMEN: &str = "minecraft:raid_omen";
 const BAD_OMEN: &str = "minecraft:bad_omen";
 const OMEN_POSITION: &str = "raid_omen_position";
@@ -793,7 +795,7 @@ impl Game {
     }
 
     /// The raid a raider is fighting in, if it is still being fought.
-    fn raid_of(&self, slot: Slot) -> Option<usize> {
+    pub(super) fn raid_of(&self, slot: Slot) -> Option<usize> {
         let raids = &self.world.raids.list;
         if raids.is_empty() {
             return None;

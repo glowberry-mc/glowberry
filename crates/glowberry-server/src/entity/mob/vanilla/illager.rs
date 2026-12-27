@@ -52,7 +52,33 @@ const fn melee(damage: f32, speed: f64) -> Melee {
     }
 }
 
+// Raiders have no breeding goal. Its bytes are free alongside the hostile goal.
+pub fn celebrating(mob: &Mob) -> bool {
+    mob.goals.1[0] != 0
+}
+
+pub fn celebrate(mob: &mut Mob, on: bool) {
+    if celebrating(mob) != on {
+        mob.goals.1[0] = u8::from(on);
+        mob.sync.dirty = true;
+        mob.reset_navigation();
+    }
+}
+
+fn raider_metadata(mob: &Mob, values: &mut Metadata<'_>) {
+    values.push((16, EntityData::Bool(celebrating(mob))));
+    match mob.ty.hooks.attack {
+        Some(AttackGoal::Raider(Role::Pillager)) => {
+            values.push((17, EntityData::Bool(mob.state[3] != 0)))
+        }
+        Some(AttackGoal::Raider(Role::Evoker)) => values.push((17, EntityData::Byte(mob.state[1]))),
+        Some(AttackGoal::Witch) => values.push((17, EntityData::Bool(mob.state[0] != 0))),
+        _ => {}
+    }
+}
+
 pub(super) const RAIDER: MobHooks = MobHooks {
+    metadata: Some(raider_metadata),
     persistent: Some(|mob| raid(mob).is_some()),
     spawn_gear: Some(|mob, _| equip(mob)),
     read_field: Some(|mob, key, value| {
@@ -159,7 +185,6 @@ const ARCHER: MobType = MobType {
                 banner(mob);
             }
         }),
-        metadata: Some(|mob, values| values.push((17, EntityData::Bool(mob.state[3] != 0)))),
         ..RAIDER
     },
     ..VINDICATOR
@@ -176,7 +201,6 @@ const EVOKER: MobType = MobType {
     sounds: &sounds!("evoker", BLOCK),
     hooks: MobHooks {
         attack: Some(AttackGoal::Raider(Role::Evoker)),
-        metadata: Some(|mob, values| values.push((17, EntityData::Byte(mob.state[1])))),
         ..RAIDER
     },
     ..VINDICATOR
@@ -472,6 +496,7 @@ pub fn join_raid(mob: &mut Mob, raid: i32, wave: i32) {
 
 /// The wave it came with stays on its record.
 pub fn leave_raid(mob: &mut Mob) {
+    celebrate(mob, false);
     if raid(mob).is_some() {
         Arc::make_mut(mob.extra.as_mut().unwrap()).remove("RaidId");
     }

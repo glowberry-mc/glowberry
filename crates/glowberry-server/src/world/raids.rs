@@ -320,8 +320,19 @@ impl Raid {
     }
 }
 
+/// Only a swinging bell keeps a list of the raiders that heard it.
+#[derive(Debug)]
+pub(crate) struct Bell {
+    pub pos: BlockPos,
+    pub ticks: u8,
+    pub resonate: Option<u8>,
+    pub raiders: Vec<i32>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Raids {
+    pub bells: Vec<Bell>,
+    pub has_hero: bool,
     pub list: Vec<Raid>,
     /// The last id given out. Vanilla starts from 2.
     last_id: i32,
@@ -342,7 +353,7 @@ impl Raids {
                 .collect(),
             last_id: data.int("next_id").unwrap_or(1),
             clock: data.int("tick").unwrap_or_default(),
-            dirty: false,
+            ..Self::default()
         }
     }
 

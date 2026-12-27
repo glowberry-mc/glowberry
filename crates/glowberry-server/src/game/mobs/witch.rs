@@ -15,6 +15,61 @@ pub(super) fn bottle(item: &str, contents: &str) -> ItemStack {
 }
 
 impl Game {
+    /// A witch in a raid can support even an unaffiliated raider. The
+    /// hundred tick interval starts when it chooses one, before the throw.
+    pub(super) fn witch_patient(&mut self, slot: Slot) -> Option<Slot> {
+        if !self.raiding(slot) {
+            return None;
+        }
+        let witch = self.entities.mob_mut(slot);
+        witch.state[3] = witch.state[3].saturating_sub(1);
+        let witch = self.entities.mob(slot);
+        let reach = witch.follow_range();
+        let candidate = |other: Slot| {
+            if !other.is_mob() {
+                return None;
+            }
+            let patient = self.entities.mob(other);
+            let distance = distance_squared(witch.pos, patient.pos);
+            (patient.health > 0.
+                && distance <= reach * reach
+                && tags::entity_type::RAIDERS.contains(patient.type_id.0)
+                && patient.ty.hooks.attack != Some(AttackGoal::Witch))
+            .then_some(distance)
+        };
+        if let Some(other) = self.entities.by_id(witch.goal_target)
+            && candidate(other).is_some()
+        {
+            return Some(other);
+        }
+        if witch.state[3] != 0 || !witch.goal_update() || self.rng.below(2) != 0 {
+            return None;
+        }
+        let mut best = f64::INFINITY;
+        let mut nearest = None;
+        let area = Aabb {
+            min: witch.pos.map(|n| n - reach),
+            max: witch.pos.map(|n| n + reach),
+        };
+        self.entities.visit_sections(&area, |other| {
+            if let Some(distance) = candidate(other)
+                && distance < best
+                && super::hostile::sees(
+                    witch,
+                    super::hostile::mob_eyes(self.entities.mob(other)),
+                    &self.world,
+                )
+            {
+                best = distance;
+                nearest = Some(other);
+            }
+        });
+        if nearest.is_some() {
+            self.entities.mob_mut(slot).state[3] = 100;
+        }
+        nearest
+    }
+
     pub(super) fn witch_goal(&mut self, slot: Slot, victim: Option<Living>) -> Option<Target> {
         let mob = self.entities.mob_mut(slot);
         let [x, y, z] = mob.pos;
@@ -60,6 +115,7 @@ impl Game {
             }
         }
         let victim = victim?;
+        let helping = matches!(victim, Living::Mob(s) if tags::entity_type::RAIDERS.contains(self.entities.mob(s).type_id.0));
         let (mut target, to, _) = self.melee_target(victim);
         let visible = !Ray::between(eyes, to).hits_collision(&self.world);
         let mob = self.entities.mob_mut(slot);
@@ -75,7 +131,10 @@ impl Game {
             Pursuit::Walk { speed: 1. }
         });
         let mut state = mob.goals.hostile();
-        let fire = state.attack_cooldown == 1 && visible && distance <= 100. && mob.state[0] == 0;
+        let fire = state.attack_cooldown == 1
+            && visible
+            && (helping || distance <= 100.)
+            && mob.state[0] == 0;
         state.attack_cooldown = if state.attack_cooldown <= 1 {
             60
         } else {
@@ -93,7 +152,13 @@ impl Game {
             let dx = tx + vx - x;
             let dz = tz + vz - z;
             let range = dx.hypot(dz);
-            let name = if range >= 8. && effects.level("minecraft:slowness") == 0 {
+            let name = if helping {
+                if victim.health(self) <= 4. {
+                    "minecraft:healing"
+                } else {
+                    "minecraft:regeneration"
+                }
+            } else if range >= 8. && effects.level("minecraft:slowness") == 0 {
                 "minecraft:slowness"
             } else if victim.health(self) >= 8. && effects.level("minecraft:poison") == 0 {
                 "minecraft:poison"
@@ -123,6 +188,9 @@ impl Game {
                     weapon: ItemStack::default(),
                 },
             );
+            if helping {
+                self.entities.mob_mut(slot).goal_target = 0;
+            }
             if !silent {
                 let pitch = 0.8 + self.rng.next_f32() * 0.4;
                 self.entity_sound("minecraft:entity.witch.throw", [x, y, z], 1., pitch);

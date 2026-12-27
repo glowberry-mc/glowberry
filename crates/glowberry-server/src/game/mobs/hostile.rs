@@ -173,6 +173,22 @@ impl Game {
             return self.enderman_goal(slot, hostile);
         }
         let mob = self.entities.mob(slot);
+        if mob.ty.hooks.attack == Some(AttackGoal::Witch)
+            && !self.world.raids.list.is_empty()
+            && let Some(patient) = self.witch_patient(slot)
+        {
+            let id = self.entities.mob(patient).id;
+            let mob = self.entities.mob_mut(slot);
+            if mob.goal_target != id {
+                mob.goal_target = id;
+                let mut state = mob.goals.hostile();
+                state.attack_cooldown = 0;
+                mob.goals.set_hostile(state);
+                mob.reset_navigation();
+            }
+            return self.raider_goal(slot, Some(Living::Mob(patient)), hostile);
+        }
+        let mob = self.entities.mob(slot);
         let update = mob.goal_update();
         let mut state = mob.goals.hostile();
         let range = mob.follow_range();
