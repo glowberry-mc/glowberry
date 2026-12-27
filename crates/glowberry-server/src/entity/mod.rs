@@ -347,6 +347,7 @@ pub struct Entities {
     pub(crate) guide_view: Option<crate::world::View>,
     pub(crate) waypoints: Vec<(i32, u128, crate::game::scoreboard::Beacon)>,
     pub portal_exits: Vec<(ChunkPos, u64)>,
+    pub(crate) pearl_holds: Vec<(ChunkPos, i64)>,
     order: Vec<Slot>,
     pass: Option<Pass>,
     /// Slots to free once the pass is over. Whoever has one can still look.

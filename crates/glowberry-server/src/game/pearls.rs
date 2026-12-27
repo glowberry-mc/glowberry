@@ -1,5 +1,5 @@
-//! A player owns their pearls across dimensions. The entity pool is also
-//! the ticket list, so a discarded pearl cannot leave chunks pinned.
+//! A player owns their pearls across dimensions. Live tickets follow the
+//! entity. A kill during a freeze can leave a ticket until game time advances.
 
 use glowberry_anvil::PlayerData;
 use glowberry_nbt::{Compound, Tag};
@@ -76,15 +76,41 @@ impl Ticket {
 
 impl Entities {
     pub(super) fn held_by_pearl(&self, pos: ChunkPos) -> bool {
-        self.player_pearls().any(|pearl| {
-            let ticket = Ticket::new(pearl);
-            let [xs, zs] = ticket.path();
-            ticket.square().contains(pos) || (xs.contains(&pos.x) && zs.contains(&pos.z))
-        })
+        self.pearl_holds.iter().any(|&(center, _)| center == pos)
+            || self.player_pearls().any(|pearl| {
+                let ticket = Ticket::new(pearl);
+                let [xs, zs] = ticket.path();
+                ticket.square().contains(pos) || (xs.contains(&pos.x) && zs.contains(&pos.z))
+            })
     }
 }
 
 impl Game {
+    pub(super) fn retire_pearl(&mut self, slot: crate::entity::Slot) {
+        self.views_changed = true;
+        let pearl = self.entities.fireball(slot);
+        if !self.pace.frozen() || !pearl.player_pearl || pearl.flight_ticks == 0 {
+            return;
+        }
+        // After a five-tick throw and /kill, vanilla still reports the
+        // centre loaded on step 41 and releases it on step 42. Estimate
+        // renewals from flight age, which saturates on very long flights.
+        let center = Ticket::new(pearl).start;
+        let expires = self
+            .world
+            .game_time()
+            .saturating_add(41 - i64::from((pearl.flight_ticks - 1) % 40));
+        let holds = &mut self.entities.pearl_holds;
+        if let Some((_, end)) = holds.iter_mut().find(|(pos, _)| *pos == center) {
+            *end = (*end).max(expires);
+        } else {
+            if holds.len() == 64 {
+                holds.remove(0);
+            }
+            holds.push((center, expires));
+        }
+    }
+
     pub(super) fn land_pearl(&mut self, owner: u128, pos: [f64; 3]) {
         let here = self.dimension();
         let Some((conn, from)) = self

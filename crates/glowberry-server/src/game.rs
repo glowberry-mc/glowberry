@@ -3502,6 +3502,13 @@ impl Game {
         self.entities
             .portal_exits
             .retain(|&(_, expires)| expires > self.ticks);
+        let held = self.entities.pearl_holds.len();
+        if held != 0 {
+            let now = self.world.game_time();
+            self.entities
+                .pearl_holds
+                .retain(|&(_, expires)| expires > now);
+        }
         let fight = self.fight_view();
         // Only one dolphin's search is out at a time.
         let guide = self.entities.guides.values().find_map(Guide::load_view);
@@ -3588,7 +3595,7 @@ impl Game {
             self.leave(conn, Some(kick(reason)));
         }
 
-        if self.ticks.is_multiple_of(20) {
+        if held != self.entities.pearl_holds.len() || self.ticks.is_multiple_of(20) {
             self.unload_chunks();
         }
         self.world.continue_save();
