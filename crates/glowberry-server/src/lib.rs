@@ -316,7 +316,11 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     // A guest owns thread-local state. Wait for that thread to finish
     // initialisation before accepting connections to a modded server.
     let (started, ready) = std::sync::mpsc::sync_channel(1);
-    let (failure, mut failed) = tokio::sync::watch::channel(false);
+    let failure = world.homes().failure.clone();
+    let mut failed = failure.subscribe();
+    if *failed.borrow() {
+        return ExitCode::FAILURE;
+    }
     let game_failure = failure.clone();
     let game = std::thread::Builder::new()
         .name("game".into())
@@ -377,7 +381,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     // event senders, which tells the game thread to save and stop.
     drop(runtime);
     drop(bell);
-    if game.join().is_err() {
+    if game.join().is_err() || *failure.borrow() {
         // The panic hook already reported the cause and location.
         return ExitCode::FAILURE;
     }

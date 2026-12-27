@@ -23,6 +23,11 @@ impl Drop for ServerProcess {
 }
 
 #[test]
+fn stopped_io_stops_server() {
+    check_shutdown("test-io", "chunk IO thread stopped unexpectedly");
+}
+
+#[test]
 fn injected_panic_stops_server() {
     check_shutdown("test-panic", "injected game panic");
 }

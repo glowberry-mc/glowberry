@@ -2013,6 +2013,11 @@ impl World {
         result
     }
 
+    #[cfg(test)]
+    pub fn crash_io(&self) {
+        self.io.send(Request::Crash);
+    }
+
     /// Holds the IO thread up until the returned sender is dropped.
     #[cfg(test)]
     pub fn pause_io(&self) -> std::sync::mpsc::Sender<()> {
