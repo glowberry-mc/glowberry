@@ -1166,3 +1166,33 @@ pub(crate) fn status(game: &Game) -> Value {
     }
     status
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_read_back_live_changes() {
+        let (_dir, mut game, _reader) = crate::game::tests::joined_game();
+        let mut call = |name: &str, value: Value| {
+            let method = METHODS.iter().find(|m| m.name == name).unwrap();
+            let Action::Call(run) = method.action else {
+                panic!("expected a setting method: {name}");
+            };
+            run(&mut game, &value).unwrap()
+        };
+        for (name, changed) in [
+            ("accept_transfers", json!(true)),
+            ("entity_broadcast_range", json!(75)),
+            ("hide_online_players", json!(true)),
+            ("pause_when_empty_seconds", json!(30)),
+            ("player_idle_timeout", json!(5)),
+            ("status_replies", json!(false)),
+        ] {
+            let get = format!("serversettings/{name}");
+            assert_ne!(call(&get, Value::Null), changed);
+            assert_eq!(call(&format!("{get}/set"), changed.clone()), changed);
+            assert_eq!(call(&get, Value::Null), changed);
+        }
+    }
+}
