@@ -1559,15 +1559,23 @@ impl Worker {
                     if region[index].is_some() || borders[index].is_some() {
                         continue;
                     }
-                    let centre = region[4].as_mut().unwrap();
-                    let queued = pending.get(&wall).filter(|entry| entry.stage.is_none());
-                    if pipeline.handed_off(wall) {
-                        continue;
-                    }
                     let dx = wall.x - pos.x;
                     let dz = wall.z - pos.z;
-                    let light = super::population::PopulationLight::needs_border(centre, dx, dz);
                     let cardinal = dx == 0 || dz == 0;
+                    if cardinal {
+                        // A loaded wall settles directly before population.
+                        if pipeline.handed_off(wall) {
+                            continue;
+                        }
+                    } else if region[3 + index % 3].is_none() && region[1 + index / 3 * 3].is_none()
+                    {
+                        // A diagonal can only reach the centre through a
+                        // partial in its row or column during pre-lighting.
+                        continue;
+                    }
+                    let centre = region[4].as_mut().unwrap();
+                    let light = super::population::PopulationLight::needs_border(centre, dx, dz);
+                    let queued = pending.get(&wall).filter(|entry| entry.stage.is_none());
                     if let Some(entry) = queued {
                         if cardinal {
                             centre.remember_support(pos, |other| {
@@ -2802,6 +2810,56 @@ mod tests {
             }) if pos == second
         ));
         assert!(inbox.try_recv().is_err());
+    }
+
+    #[test]
+    fn population_uses_loaded_diagonal_through_partial_neighbours() {
+        check_diagonal_light(false);
+    }
+
+    #[test]
+    fn population_prefers_queued_diagonal_to_disk() {
+        check_diagonal_light(true);
+    }
+
+    fn check_diagonal_light(queued: bool) {
+        let world = TestWorld::new();
+        let (mut worker, requests, inbox) = world.worker();
+        let corner = ChunkPos { x: -1, z: -1 };
+        let mut shade = Chunk::empty();
+        for x in 0..16 {
+            for z in 0..16 {
+                shade.set_block(x, 63, z, block::GRASS_BLOCK);
+                for y in 65..=72 {
+                    shade.set_block(x, y, z, block::OAK_LEAVES);
+                }
+            }
+        }
+        shade.freeze_worldgen_heightmaps();
+        for pos in crate::world::pipeline::around(ORIGIN, 1) {
+            if pos == corner {
+                let mut open = storage::save(pos, &Chunk::empty(), 0);
+                open.light_on = !queued;
+                write_chunk(&mut worker.storage, open);
+            } else {
+                write_chunk(
+                    &mut worker.storage,
+                    storage::save_generating(pos, &shade, Stage::Decorated, 0),
+                );
+            }
+        }
+        assert!(matches!(worker.load(corner), Some(Loaded::Chunk { .. })));
+        if queued {
+            let mut open = Chunk::empty();
+            glowberry_light::Relighter::new(Height::OVERWORLD).prelight(&mut open);
+            let copy = worker.copies.reserve(open.heap_bytes());
+            worker.queue_write(corner, Box::new(open), 1, None, Some(copy));
+        }
+        generate(&mut worker, &requests, ORIGIN);
+        let Loaded::Chunk { chunk, .. } = inbox.try_recv().unwrap() else {
+            panic!("expected the shaded centre");
+        };
+        assert!(chunk.population_light_allows(3, 0, 0, 0, 0));
     }
 
     #[test]
