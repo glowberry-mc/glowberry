@@ -562,6 +562,7 @@ impl Game {
                 !matches!(data, BlockEntityData::Storage(held) if held.kind == StorageKind::ShulkerBox)
             });
         level.break_unsupported(pos);
+        level.emit_game_event(pos, glowberry_data::game_event::BLOCK_DESTROY, state);
         let mut effects = level.effects;
         effects
             .retain(|effect| !matches!(effect, block::Effect::Drops { pos: at, .. } if *at == pos));

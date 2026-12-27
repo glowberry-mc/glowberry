@@ -673,7 +673,16 @@ pub(super) fn stop_server(game: &mut Game) {
 }
 
 /// Shows a player the commands they can use now.
-pub(super) fn permissions_changed(game: &Game, player: Uuid) {
+pub(super) fn permissions_changed(game: &mut Game, player: Uuid) {
+    if game.tick_chart.is_some() && !game.shared.admin.read().unwrap().is_operator(player) {
+        let conn = game
+            .all_players()
+            .find(|p| p.uuid == player)
+            .map(|p| p.conn);
+        if let Some(conn) = conn {
+            game.unsubscribe_chart(conn);
+        }
+    }
     if let Some(player) = game.all_players().find(|p| p.uuid == player) {
         game.commands.send_tree(&game.shared, player);
         if game.commands.permission(&game.shared, player.uuid) >= 2 {
