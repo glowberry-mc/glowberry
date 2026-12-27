@@ -53,13 +53,13 @@ impl Game {
 
     pub(super) fn select_beacon(&mut self, index: usize, powers: [Option<i32>; 2]) {
         let player = &mut self.players[index];
+        if !player.menu_valid(&self.world) {
+            return;
+        }
         let Some(container) = &mut player.open_container else {
             return;
         };
-        if player.vitals.is_dead()
-            || player.game_mode == GameMode::Spectator
-            || !container.still_valid(player.position, &self.world)
-        {
+        if player.vitals.is_dead() || player.game_mode == GameMode::Spectator {
             return;
         }
         let ContainerKind::Workstation(station) = &mut container.kind else {

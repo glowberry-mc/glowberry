@@ -301,7 +301,7 @@ impl Game {
             || player.vitals.is_dead()
             || player.game_mode == GameMode::Spectator
             || !(0..9).contains(&slot)
-            || !menu.still_valid(player.position, &self.world)
+            || !menu.still_valid(&player.actor(), &self.world)
         {
             return;
         }
