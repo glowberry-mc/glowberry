@@ -477,7 +477,8 @@ jockey frequencies.
 ## Path recomputation
 
 `tools/mob-probe/run.sh <directory> path` sends a pig across a stone platform
-with its goals cleared so only navigation runs, then edits blocks on, beside
+with its goals cleared and its facing and random seed reset after the warmup.
+It then edits blocks on, beside
 and far from its route: walls placed early and late, a removed floor, doors
 closed and opened, a shortcut opened in a wall, cosmetic edits with the same
 collision shape and surface class, distant solid edits, and fire, water, lava
@@ -898,6 +899,25 @@ Lid durations and transfers must match exactly.
 Each lightning plot uses a fresh golem and ticks one bolt twice. The
 replay compares health, stage and the saved weathering deadline for all
 four stages with wax, without wax and with a running clock.
+
+## Swimming routes
+
+Run `tools/mob-probe/run.sh <directory> swimming` and set
+`GLOWBERRY_SWIMMING_TRACE` to its `mobs.txt` for the server tests matching
+`swimming_routes_match_vanilla`. The `swimming` replay runs both tests.
+
+The open pool records the first route over 256 seeds per species. The replay
+asks cod to reach the recorded targets and counts diagonal steps and routes
+ending more than one block short. It also compares how soon tadpoles and
+axolotls set off. For movement after that first decision see the aquatic
+recording below.
+
+The bank trials give each drowned 400 ticks to reach land from 3.5 or 9.5
+blocks away. They record crossings and the median arrival tick over 64 seeds
+per case, with a spectator or a player on land, at noon, at midnight and in
+a thunderstorm. The water is three blocks deep, then one. The probe also
+checks a drowned's first tick on land and a horse stepping onto a slab with
+a higher block just beyond it.
 
 ## Aquatic mobs
 
