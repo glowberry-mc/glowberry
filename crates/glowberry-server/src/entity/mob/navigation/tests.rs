@@ -298,10 +298,9 @@ fn swimming_routes_match_vanilla() {
         paths += 1;
     }
     assert!(paths >= 200);
-    let [ours, theirs] = [0, 1].map(|i| f64::from(turns[i]) / f64::from(steps[i]));
-    eprintln!("cod: diagonal fractions {ours} {theirs}, short {short:?} of {paths}");
-    assert!((ours - theirs).abs() < 0.03);
-    assert!((short[0] - short[1]).abs() <= 5);
+    assert_eq!(steps[0], steps[1]);
+    assert_eq!(turns[0], turns[1]);
+    assert_eq!(short[0], short[1]);
     assert!(finder.most_expanded < 256);
     for name in ["tadpole", "axolotl"] {
         let prefix = format!("idle {name} ");
@@ -335,6 +334,11 @@ fn swimming_routes_match_vanilla() {
         recorded.sort_unstable();
         actual.sort_unstable();
         assert_eq!(actual[128], recorded[128], "{name}");
+        let second_tick = |times: &[u32]| times.iter().filter(|&&t| t == 2).count();
+        assert!(
+            second_tick(&actual).abs_diff(second_tick(&recorded)) <= 16,
+            "{name}"
+        );
     }
 }
 
