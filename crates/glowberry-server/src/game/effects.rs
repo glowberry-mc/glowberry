@@ -615,12 +615,23 @@ impl Game {
         self.refit_health(target, self.players[index].entity_id);
         let powder = in_powder_snow(&self.world, self.players[index].hitbox());
         self.tick_freezing(target, powder, self.ticks);
+        let player = &self.players[index];
+        let eye = player.actor().eye_position();
+        let wet = physics::eyes_in_water(&self.world, eye);
+        if !wet
+            && self.rules.item_action(player.inventory.slot(5).item())
+                == Some(crate::block::ItemAction::StoreBreath)
+        {
+            self.add_effect(
+                target,
+                Effect::icon_only("minecraft:water_breathing", 200, 0),
+            );
+        }
         let player = &mut self.players[index];
         if player.vitals.is_dead() || player.game_mode.is_invulnerable() {
             return;
         }
-        let eye = player.actor().eye_position();
-        let submerged = physics::eyes_in_water(&self.world, eye)
+        let submerged = wet
             && crate::block::bubble::drag(self.world.block(crate::entity::mob::block_at(eye)))
                 .is_none();
         let old_air = player.air;

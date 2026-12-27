@@ -1,0 +1,1 @@
+each creative spectator survival | plot hat_$ ; watch 8 77 8 8 90 8 ; cmd gamemode $ Alice ; Alice at 8.5 80 8.5 ; cmd item replace entity Alice armor.head with turtle_helmet ; trace 3 ; cmd fill 7 80 7 9 83 9 water ; trace 2 ; cmd fill 7 80 7 9 83 9 air ; trace 1

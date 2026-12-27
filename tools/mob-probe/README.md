@@ -1985,6 +1985,7 @@ the full list of differences.
 | --- | --- |
 | `states` | What the blocks above and below make of a spring, and changes to them |
 | `rhythm` | How long springs wait and erupt, by depth and position, and what pauses them |
+| `helmets` | Turtle helmet refresh packets above water, submerged and back in air in three game modes |
 | `lift` | Fall distance and upward speed for eyes of ender, thrown items, orbs, TNT, displays, markers and pigs at zero or full health |
 | `plume` | How far an eruption reaches, what stops it and what it lifts |
 | `gas` | Where the gas gets to, through what, and to whom |
