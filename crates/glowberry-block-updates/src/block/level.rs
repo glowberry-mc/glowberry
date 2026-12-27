@@ -489,7 +489,7 @@ pub struct BlockWorld<'a, W: Host> {
     generating: bool,
     pub dispensing_meal: bool,
     source: BlockId,
-    entities: Option<W::Entities<'a>>,
+    pub(super) entities: Option<W::Entities<'a>>,
     pub effects: Vec<Effect<W::Dispense>>,
 }
 

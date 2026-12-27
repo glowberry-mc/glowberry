@@ -1846,6 +1846,53 @@ fn a_player_at_protected_spawn_lights_ore_but_cannot_crack_ice() {
     assert_eq!(game.world.block(pos), glowberry_data::block::BRITTLE_ICE);
 }
 
+fn container_trace(name: &str) -> String {
+    let layouts = parse(include_str!(
+        "../../../../../tools/redstone-probe/containers.txt"
+    ));
+    run(&[layouts.into_iter().find(|l| l.name == name).unwrap()])
+}
+
+fn comparator_changes(trace: &str) -> Vec<(i32, &str, bool)> {
+    trace
+        .lines()
+        .filter_map(|line| {
+            let (_, rest) = line.split_once(' ')?;
+            let (tick, change) = rest.split_once(" s ")?;
+            let (pos, id) = change.split_once('=')?;
+            let state = BlockState(id.parse().unwrap());
+            (state.block() == glowberry_data::block::COMPARATOR.block()).then(|| {
+                (
+                    tick.parse().unwrap(),
+                    pos,
+                    state.get(glowberry_data::property::POWERED).unwrap(),
+                )
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn blocked_chests_wait_for_a_comparator_update() {
+    assert_eq!(
+        comparator_changes(&container_trace("chest_lids")),
+        [
+            (1, "9,0,8", false),
+            (1, "9,0,11", false),
+            (3, "3,0,2", true),
+            (3, "3,0,8", true),
+            (3, "3,0,11", true),
+            (3, "3,0,14", true),
+            (3, "9,0,2", true),
+            (3, "9,0,11", true),
+            (9, "3,0,2", false),
+            (10, "7,0,5", true),
+            (11, "10,0,5", true),
+            (17, "3,0,2", true),
+        ]
+    );
+}
+
 #[test]
 fn a_gate_opens_away_from_the_player() {
     let trace = run(&parse(

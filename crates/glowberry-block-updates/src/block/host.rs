@@ -20,7 +20,15 @@ pub trait BlockEntities {
     /// Persist a changed output through the save barrier. Do not notify neighbours here.
     fn set_comparator(&mut self, pos: BlockPos, signal: u8);
     /// Read fullness across the whole container without opening it or generating loot. Empty by default.
-    fn inventory_signal(&self, _pos: BlockPos, _state: BlockState) -> u8 {
+    fn inventory_signal(
+        &self,
+        _pos: BlockPos,
+        _state: BlockState,
+        _entities: Option<&Self::Entities<'_>>,
+    ) -> u8
+    where
+        Self: Host,
+    {
         0
     }
     /// Current lid viewer count capped at 255. Trapped chests clamp this to signal strength. Defaults to zero.

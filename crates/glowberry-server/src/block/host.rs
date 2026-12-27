@@ -4,7 +4,11 @@ use crate::{
         BlockEntityData, StorageKind,
         furnace::{Furnace, FurnaceKind},
     },
-    container::resolve_chest_pair,
+    container::{is_chest_blocked_by, resolve_chest_pair},
+    entity::{
+        Entities, intersects,
+        mob::vanilla::companions::{self, Companion},
+    },
     world::World,
 };
 use engine::{
@@ -204,7 +208,12 @@ impl BlockEntities for World {
     fn remove_moving(&mut self, pos: BlockPos) {
         self.remove_block_entity(pos);
     }
-    fn inventory_signal(&self, pos: BlockPos, state: BlockState) -> u8 {
+    fn inventory_signal(
+        &self,
+        pos: BlockPos,
+        state: BlockState,
+        entities: Option<&crate::game::Present<'_>>,
+    ) -> u8 {
         let world = self;
         if state
             .get(glowberry_data::property::SCULK_SENSOR_PHASE)
@@ -251,15 +260,42 @@ impl BlockEntities for World {
                 fill.add([], slots);
             }
         };
-        // Both halves of a double chest count.
-        let (first, second) = resolve_chest_pair(pos, |at| self.block(at));
-        add(first);
-        if let Some(second) = second {
-            add(second);
+        if state.get(glowberry_data::property::CHEST_TYPE).is_some() {
+            let (first, second) = resolve_chest_pair(pos, |at| self.block(at));
+            for half in std::iter::once(first).chain(second) {
+                let above = relative(half, Direction::Up);
+                if is_chest_blocked_by(self.block(above))
+                    || entities.is_some_and(|view| sitting_cat(view.entities, above))
+                {
+                    return 0;
+                }
+                add(half);
+            }
+        } else {
+            add(pos);
         }
         fill.signal()
     }
 }
+
+fn sitting_cat(entities: &Entities, above: BlockPos) -> bool {
+    let min = [above.x, above.y, above.z].map(f64::from);
+    let area = glowberry_data::Aabb {
+        min,
+        max: min.map(|v| v + 1.),
+    };
+    let mut found = false;
+    entities.visit_sections(&area, |slot| {
+        if !found && slot.is_mob() {
+            let mob = entities.mob(slot);
+            found = mob.ty.hooks.companion() == Some(Companion::Cat)
+                && companions::sitting(mob)
+                && intersects(&area, &mob.bbox());
+        }
+    });
+    found
+}
+
 impl Host for World {
     fn block_event_source(&mut self, rules: &Rules, pos: BlockPos, event: u16, state: BlockState) {
         self.game_event(
