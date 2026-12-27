@@ -145,7 +145,7 @@ JSON
     }
     # Protect the bot during setup, including the fortress trip, until it can set the game rules.
     case "$mode" in
-        special-mobs|maps|village|villager|villager-breed|village-mobs|fortress|spider|brew|smelt|ghast|zombie|skeleton|redstone|sculk|warden|enderman|locations|allay-sniffer|happy-ghast) echo 'difficulty=peaceful' > server.properties ;;
+        special-mobs|maps|village|villager|villager-breed|village-mobs|fortress|hopper|illagers|glide|wither|spider|brew|smelt|ghast|zombie|skeleton|redstone|sculk|warden|enderman|locations|allay-sniffer|happy-ghast) echo 'difficulty=peaceful' > server.properties ;;
         admin)
             printf "enforce-whitelist=true\nop-permission-level=2\n" > server.properties
             printf '%s\n' '[{"uuid":"40f5db53-a47a-33ee-b1f6-db0e20deded4","name":"alice"}]' > whitelist.json
@@ -259,6 +259,10 @@ PYTHON
     run_visit "${args[@]}"
     if [[ ( $mode == border || $mode == locations || $mode == scoreboard || $mode == advancements || $mode == loot || $mode == armour-stands || $mode == displays || $mode == mannequin || $mode == decor || $mode == cushions || $mode == bundles || $mode == functions || $mode == datapacks || $mode == data || $mode == storage || $mode == village || $mode == raid || $mode == wither || $mode == boat || $mode == mounts || $mode == goat-fox || $mode == happy-ghast || $mode == far-mobs || $mode == structure-blocks || $mode == warden || $mode == dragon ) && $status == 0 ]]; then
         mv server.log first-server.log
+        if [[ $mode == wither ]]; then
+            # Keep the difficulty chosen by the bot so the boss survives the restart.
+            echo "difficulty=normal" > server.properties
+        fi
         if [[ $mode == warden ]]; then
             # Three more shrieks and their rests would take most of a minute.
             python3 - world/players/data/40f5db53-a47a-33ee-b1f6-db0e20deded4.dat <<'PYTHON'
