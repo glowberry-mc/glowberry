@@ -305,7 +305,9 @@ fn tidy(lines: Vec<String>) -> Vec<String> {
 
 fn replay(mode: &str) {
     let packed = matches!(mode, "damage_new" | "damage_changed");
-    let variable = if packed {
+    let variable = if mode == "absorption" {
+        "GLOWBERRY_ABSORPTION_TRACE"
+    } else if packed {
         "GLOWBERRY_REGISTRY_TRACE"
     } else {
         "GLOWBERRY_ENTITY_COMMAND_TRACE"
@@ -646,7 +648,6 @@ fn known(mode: &str, layout: &str, command: &str, what: &str) -> bool {
         }
         "damage_players" => {
             packet.starts_with("system_chat Your game mode")
-                || packet.starts_with("update_attributes Bob 22 ")
                 || layout.starts_with("totem")
                     && !packet.starts_with("damage_event ")
                     && !what.starts_with("vanilla [")
@@ -693,12 +694,11 @@ fn known(mode: &str, layout: &str, command: &str, what: &str) -> bool {
                 || command == "rotate @e 0 0"
                 || packet.starts_with("player_look_at 0 0.06")
         }
-        // Only the player hears of their absorption here, and what an effect
-        // brings can't be taken away by a command.
+        // Effect modifiers still cannot be removed with an attribute command.
         "lowered0" | "lowered1" | "lowered2" => {
-            packet.starts_with("update_attributes ") && packet.split(' ').nth(2) == Some("22")
-                || layout.ends_with(" less absorption")
-                    && (command.starts_with("data get storage ") || field("AbsorptionAmount"))
+            layout.ends_with(" less absorption")
+                && (command.starts_with("data get storage ") || field("AbsorptionAmount")
+                    || packet.starts_with("update_attributes ") && packet.split(' ').nth(2) == Some("22"))
         }
         // Vanilla's trip back takes longer to be seen.
         "attribute_lives" => {
@@ -754,7 +754,7 @@ macro_rules! replays {
 }
 
 replays! {
-    attribute_sent attribute_clients attribute_lives
+    attribute_sent attribute_clients attribute_lives absorption
     damage damage_kinds0 damage_kinds1 damage_kinds2 damage_types0 damage_types1 damage_types2
     damage_players damage_rules deaths deadly damage_new damage_changed
     lowered0 lowered1 lowered2

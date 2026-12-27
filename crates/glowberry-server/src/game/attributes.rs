@@ -530,7 +530,7 @@ impl Game {
         }
     }
 
-    fn send_attribute(&self, target: Living, name: &str) {
+    pub(super) fn send_attribute(&self, target: Living, name: &str) {
         let Some(base) = target.attribute_base(self, name) else {
             return;
         };

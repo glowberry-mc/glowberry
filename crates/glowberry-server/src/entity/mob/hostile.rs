@@ -242,6 +242,9 @@ impl Mob {
         }
         attributes::change(nbt, name, base, change);
         self.extra = (!extra.is_empty()).then_some(extra);
+        if name == "minecraft:scale" {
+            self.effects.set_body_scale(self.attribute(name, 1.) as f32);
+        }
         self.wake();
     }
 }

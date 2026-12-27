@@ -328,14 +328,22 @@ impl Game {
             Change::Updated(packet) => Some(EffectId(packet.effect_id as u8)),
             Change::Removed(id) => Some(*id),
         };
-        if let (Living::Mob(slot), Some(id)) = (target, changed) {
+        let absorption = changed.is_some_and(|id| id.name() == "minecraft:absorption");
+        if absorption {
+            self.send_attribute(target, "minecraft:max_absorption");
+        }
+        if let (Living::Mob(slot), Some(id)) = (target, changed)
+            && !absorption
+        {
             let mob = self.entities.mob(slot);
             mob.effect_attributes(AttributeUpdate::Effect(id), |body| {
                 self.broadcast_entity(mob.id, body)
             });
         } else if let Living::Player(index) = target {
             let player = &self.players[index];
-            if let Some(id) = changed {
+            if let Some(id) = changed
+                && !absorption
+            {
                 player.send_effect_attributes(AttributeUpdate::Effect(id));
             }
             match change {

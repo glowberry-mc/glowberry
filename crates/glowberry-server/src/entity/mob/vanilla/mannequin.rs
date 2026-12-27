@@ -387,7 +387,6 @@ pub(super) static MANNEQUIN: MobType = MobType {
     hooks: MobHooks {
         lifeless: true,
         dimensions: Some(dimensions),
-        scale: Some(|mob| mob.attribute("minecraft:scale", 1.).clamp(0.0625, 16.) as f32),
         sync_every: 2,
         initial_metadata: Some(metadata),
         metadata: Some(changed),

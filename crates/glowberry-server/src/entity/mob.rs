@@ -2080,9 +2080,11 @@ impl Mob {
         } else {
             [ty.width * 0.5, ty.height * 0.5, ty.eye_height * 0.5]
         };
-        match ty.hooks.scale {
-            Some(scale) => base.map(|axis| f64::from(axis as f32 * scale(self))),
-            None => base,
+        let scale = ty.hooks.scale.map_or(1., |size| size(self)) * self.effects.body_scale();
+        if scale == 1. {
+            base
+        } else {
+            base.map(|axis| f64::from(axis as f32 * scale))
         }
     }
 
@@ -2798,7 +2800,7 @@ impl Mob {
         if soars {
             [self.vel[0], self.vel[2]] = glided;
         }
-        let gravity = match self.ty.hooks.lifeless {
+        let gravity = match handling.is_some() {
             true => self.attribute("minecraft:gravity", 0.08),
             false => 0.08,
         };
@@ -2894,7 +2896,11 @@ impl Mob {
                 && !around.water().is_some_and(|depth| self.afloat(depth))
                 && step.is_some_and(|step| self.must_climb(&step))
             {
-                self.vel[1] = 0.42 + 0.1 * f64::from(self.effects.level("minecraft:jump_boost"));
+                let jump = self
+                    .registered_attribute("minecraft:jump_strength")
+                    .unwrap_or(0.) as f32;
+                self.vel[1] =
+                    f64::from(jump + 0.1 * f32::from(self.effects.level("minecraft:jump_boost")));
                 moved = collide(terrain, &b, self.vel);
             }
         }
@@ -3023,7 +3029,7 @@ impl Mob {
             let friction = if wet && self.effects.level("minecraft:dolphins_grace") > 0 {
                 f64::from(0.96_f32)
             } else if wet {
-                f64::from(self.ty.hooks.water_drag)
+                f64::from(self.water_motion(self.ty.hooks.water_drag, 0.546_000_06, on_ground))
             } else if result.flop {
                 0.91
             } else if let Some(handling) = &handling {
@@ -3232,6 +3238,22 @@ impl Mob {
             && dx * dx + dz * dz < self.dimensions()[0].max(1.)
     }
 
+    // In water, both acceleration and drag approach their land values.
+    // Use the footing at the start of the move, before any collision.
+    fn water_motion(&self, water: f32, land: f32, grounded: bool) -> f32 {
+        if self.extra.is_none() {
+            return water;
+        }
+        let efficiency = self.attribute("minecraft:water_movement_efficiency", 0.) as f32;
+        water
+            + (land - water)
+                * if grounded {
+                    efficiency
+                } else {
+                    efficiency * 0.5
+                }
+    }
+
     /// Returns whether the mob paddled upwards.
     fn steer(
         &mut self,
@@ -3342,9 +3364,13 @@ impl Mob {
                 let acceleration = if wet && self.ty.hooks.aquatic_hunter && self.state[1] > 0 {
                     step.speed * 0.042 * f64::from(self.state[1]) / 30.0
                 } else {
-                    let scale = ground_friction.map_or(0.02, |friction| {
-                        speed * (0.216_000_02 / (friction * friction * friction))
-                    });
+                    let scale = if wet {
+                        self.water_motion(0.02, speed, self.on_ground)
+                    } else {
+                        ground_friction.map_or(0.02, |friction| {
+                            speed * (0.216_000_02 / (friction * friction * friction))
+                        })
+                    };
                     input * f64::from(scale)
                 };
                 self.vel[0] += x * acceleration;

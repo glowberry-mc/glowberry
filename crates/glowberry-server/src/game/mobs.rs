@@ -58,6 +58,8 @@ mod sniffer;
 mod special_tests;
 mod spider;
 pub(crate) mod sulfur;
+#[cfg(test)]
+mod tuning;
 mod turtle;
 #[cfg(test)]
 mod variants;
@@ -2299,13 +2301,18 @@ fn find_target(mob: &Mob, players: &[Player]) -> Option<Target> {
         .filter(|p| !p.vitals.is_dead() && p.game_mode != GameMode::Spectator)
         .filter_map(|p| {
             let distance = distance_squared(mob.pos, p.position);
-            if distance > 100.0 {
+            if distance > 100.0 && mob.extra.is_none() {
                 return None;
             }
             let tempted = mob.can_tempt()
                 && [p.inventory.main_hand(), p.inventory.off_hand()]
                     .into_iter()
-                    .any(|stack| !stack.is_empty() && mob.ty.tempts(stack.item()));
+                    .any(|stack| !stack.is_empty() && mob.ty.tempts(stack.item()))
+                && distance
+                    <= mob
+                        .registered_attribute("minecraft:tempt_range")
+                        .unwrap_or(10.)
+                        .powi(2);
             (tempted || distance <= 36.0).then(|| {
                 (
                     Target {

@@ -2028,6 +2028,7 @@ public final class MobProbe {
                     case "grudges" -> grudges(server.overworld());
                     case "effects" -> effects(server.overworld());
                     case "effects-reactions" -> effectReactions(server.overworld());
+                    case "tuning" -> tuning(server.overworld());
                     case "attributes" -> attributes(server.overworld());
                     case "damage" -> damage(server.overworld());
                     case "falls", "falls-pack" -> falls(server.overworld());
@@ -2687,6 +2688,86 @@ public final class MobProbe {
     }
 
     // Record command creation before random spawn bonuses or equipment modifiers.
+    /** One controlled move per measurement, with no random movement goals. */
+    static void tuning(ServerLevel world) throws Exception {
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, world.getServer());
+        forceArea(world, 0);
+        pushFloor(world, false);
+        var pig = pushSpawn(world, EntityTypes.PIG, 8.5, 100, 8.5, false, false, false, false, 1, 1);
+        var goals = Mob.class.getDeclaredField("goalSelector");
+        goals.setAccessible(true);
+        var selector = (net.minecraft.world.entity.ai.goal.GoalSelector) goals.get(pig);
+        var player = new CombatClient().join(world, "Alice");
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.CARROT));
+        // Pigs have separate goals for food and for the steering item.
+        var tempt = selector.getAvailableGoals().stream().map(g -> g.getGoal())
+            .filter(g -> g instanceof net.minecraft.world.entity.ai.goal.TemptGoal).toList();
+        for (double range : new double[]{3, 12}) {
+            pig.getAttribute(Attributes.TEMPT_RANGE).setBaseValue(range);
+            for (double offset : new double[]{-0.25, 0, 0.25}) {
+                player.setPos(8.5 + range + offset, 100, 8.5);
+                dump.println("tempt " + range + " " + (range + offset) + " " + tempt.stream().anyMatch(g -> g.canUse()));
+            }
+        }
+        world.getServer().getPlayerList().remove(player);
+        selector.removeAllGoals(g -> true);
+        for (double scale : new double[]{0.25, 1.5, 2, 1}) {
+            pig.getAttribute(Attributes.SCALE).setBaseValue(scale);
+            pig.refreshDimensions();
+            dump.println("scale " + scale + " " + pig.getBbWidth() + " " + pig.getBbHeight() + " " + pig.getEyeHeight());
+        }
+        for (double gravity : new double[]{0, -0.1, 0.3, 0.08}) {
+            pig.getAttribute(Attributes.GRAVITY).setBaseValue(gravity);
+            pig.setPos(8.5, 104, 8.5);
+            pig.setOnGround(false);
+            pig.setDeltaMovement(Vec3.ZERO);
+            pig.travel(Vec3.ZERO);
+            dump.println("gravity " + gravity + " " + pig.getDeltaMovement().y);
+        }
+        var jump = net.minecraft.world.entity.LivingEntity.class.getDeclaredMethod("jumpFromGround");
+        jump.setAccessible(true);
+        for (double strength : new double[]{0, 0.2, 0.7, 1.2}) {
+            pig.getAttribute(Attributes.JUMP_STRENGTH).setBaseValue(strength);
+            pig.setPos(8.5, 100, 8.5);
+            pig.setOnGround(true);
+            pig.setDeltaMovement(Vec3.ZERO);
+            jump.invoke(pig);
+            dump.println("jump " + strength + " " + pig.getDeltaMovement().y);
+        }
+        var edge = new BlockPos(9, 100, 8);
+        world.setBlock(edge, Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS);
+        for (double step : new double[]{0, 0.75, 1, 1.5}) {
+            pig.getAttribute(Attributes.STEP_HEIGHT).setBaseValue(step);
+            pig.setPos(8.5, 100, 8.5);
+            pig.setOnGround(true);
+            pig.setDeltaMovement(0.4, 0, 0);
+            pig.travel(Vec3.ZERO);
+            dump.println("step " + step + " " + pig.getX() + " " + pig.getY());
+        }
+        for (int x = 7; x <= 10; x++) for (int z = 7; z <= 10; z++)
+            world.setBlock(new BlockPos(x, 100, z), Blocks.WATER.defaultBlockState(), Block.UPDATE_CLIENTS);
+        for (boolean ground : List.of(true, false)) {
+            for (double efficiency : new double[]{0, 0.5, 1}) {
+                pig.getAttribute(Attributes.WATER_MOVEMENT_EFFICIENCY).setBaseValue(efficiency);
+                pig.setPos(8.5, 100, 8.5);
+                pig.setDeltaMovement(Vec3.ZERO);
+                pig.tick();
+                pig.setPos(8.5, 100, 8.5);
+                pig.setOnGround(ground);
+                pig.setDeltaMovement(0.25, 0, 0);
+                pig.travel(Vec3.ZERO);
+                double coast = pig.getDeltaMovement().x;
+                pig.setPos(8.5, 100, 8.5);
+                pig.setOnGround(ground);
+                pig.setYRot(0);
+                pig.setSpeed(0.25f);
+                pig.setDeltaMovement(Vec3.ZERO);
+                pig.travel(new Vec3(0, 0, 0.25));
+                dump.println("water " + efficiency + " " + ground + " " + coast + " " + (pig.getZ() - 8.5));
+            }
+        }
+    }
+
     static void attributes(ServerLevel world) {
         var attributes = BuiltInRegistries.ATTRIBUTE.listElements().toList();
         for (var type : BuiltInRegistries.ENTITY_TYPE) {

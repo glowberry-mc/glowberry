@@ -26,7 +26,7 @@ impl Mob {
             "minecraft:camera_distance" => {
                 ty.attribute_base(Attribute::CameraDistance).unwrap_or(4.)
             }
-            "minecraft:step_height" => self.step_height(),
+            "minecraft:step_height" => self.base_step_height(),
             "minecraft:jump_strength" => mount.map_or(0.42_f32 as f64, mounts::Kind::jump),
             "minecraft:fall_damage_multiplier" => {
                 if mount.is_some() {
@@ -63,6 +63,10 @@ impl Mob {
     }
 
     pub(crate) fn step_height(&self) -> f64 {
+        self.attribute("minecraft:step_height", self.base_step_height())
+    }
+
+    fn base_step_height(&self) -> f64 {
         if let Some(height) = self.ty.attribute_base(Attribute::StepHeight) {
             return height;
         }

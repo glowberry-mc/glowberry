@@ -464,6 +464,10 @@ fn adopt_mob(live: &mut Mob, mut old: Mob, mut new: Mob, attributes: bool, now: 
     }
     let cooldown = [old.portal_cooldown(), new.portal_cooldown()];
     merge(&mut live.extra, &old.extra, &new.extra);
+    if attributes {
+        live.effects
+            .set_body_scale(live.attribute("minecraft:scale", 1.) as f32);
+    }
     live.dressed();
     live.wake();
     if cooldown[0] != cooldown[1] {
