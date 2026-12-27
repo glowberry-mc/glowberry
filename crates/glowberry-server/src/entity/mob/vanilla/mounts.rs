@@ -455,30 +455,52 @@ macro_rules! pads {
 }
 pub(super) use pads;
 
-// For horses byte 1 counts the turns of a rear. Llamas use it for strength.
+// Byte 1 counts completed turns of a rear. Byte 3 remembers the seat
+// when a second hit interrupts the four settling turns.
+const STARTING: u8 = 25;
+
 fn rearing(mob: &Mob) -> bool {
-    matches!(mob.state[1], 1..=19)
+    matches!(mob.state[1], STARTING | 1..=19)
 }
 
-pub fn rear(mob: &mut Mob, rng: &mut Rng) {
-    let was_up = rearing(mob);
-    mob.state[1] = if mob.hurt_ticks == 10 && mob.on_ground && rng.below(3) == 0 {
-        if was_up { mob.state[1].min(6) } else { 1 }
-    } else {
-        match mob.state[1] {
-            t @ 1..=23 => t + 1,
-            _ => 0,
-        }
-    };
-    if rearing(mob) != was_up {
+pub fn rear(mob: &mut Mob) {
+    if mob.state[1] != STARTING {
+        mob.state[3] = mob.state[1];
+        mob.state[1] = STARTING;
         mob.sync.dirty = true;
     }
 }
 
-/// Fraction of the full seat displacement measured on each turn.
-/// The seat trails the flag by one tick and settles over four more.
+pub fn advance_rear(mob: &mut Mob) {
+    mob.state[1] = match mob.state[1] {
+        STARTING => 1,
+        t @ 1..=23 => t + 1,
+        _ => 0,
+    };
+    if mob.state[1] == 20 {
+        mob.sync.dirty = true;
+    }
+}
+
+/// The seat trails the flag by one tick, even when rising again.
 fn lift(mob: &Mob) -> f64 {
-    match mob.state[1] {
+    let turn = mob.state[1];
+    let previous = mob.state[3];
+    if turn == STARTING {
+        return height(previous);
+    }
+    if previous != 0 && (1..=5).contains(&turn) {
+        let mut lift = height(previous + 1);
+        for _ in 1..turn {
+            lift = (lift * 0.6 + 0.45).min(1.);
+        }
+        return lift;
+    }
+    height(turn)
+}
+
+fn height(turn: u8) -> f64 {
+    match turn {
         2 => 0.45,
         3 => 0.72,
         4 => 0.882,
@@ -509,7 +531,15 @@ const HORSE: MobType = MobType {
         noises: |_| &NOISES,
         ..sounds!("horse", OWN)
     },
-    hooks: hooks(Horse),
+    hooks: MobHooks {
+        on_hurt: Some(|mob, rng| {
+            if mob.on_ground && rng.below(3) == 0 {
+                rear(mob);
+            }
+        }),
+        after_move: Some(crate::game::Game::advance_rear),
+        ..hooks(Horse)
+    },
     ..storm::SKELETON_HORSE
 };
 const DONKEY: MobType = MobType {

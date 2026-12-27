@@ -64,7 +64,7 @@ const fn guardian(elder: bool, sounds: &'static MobSounds) -> MobType {
             persistent: if elder { Some(|_| true) } else { None },
             swimmer: Some(swim),
             retaliation: Some(retaliation),
-            on_hurt: Some(trigger_stroll),
+            on_hurt: Some(|mob, _| trigger_stroll(mob)),
             forced_stroll: Some(take_forced_stroll),
             metadata: Some(|mob, values| {
                 values.push((16, EntityData::Bool(moving(mob))));

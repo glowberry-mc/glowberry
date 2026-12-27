@@ -173,6 +173,10 @@ impl Game {
         true
     }
 
+    pub(crate) fn advance_rear(&mut self, slot: Slot) {
+        mounts::advance_rear(self.entities.mob_mut(slot));
+    }
+
     pub(in crate::game) fn tick_mount(&mut self, slot: Slot, kind: Kind) {
         let mob = self.entities.mob(slot);
         if mob.health <= 0. {
@@ -212,9 +216,6 @@ impl Game {
         if kind.llama() && !mob.no_ai {
             self.tick_spit(slot);
         }
-        if kind == Kind::Horse {
-            mounts::rear(self.entities.mob_mut(slot), &mut self.rng);
-        }
         let mob = self.entities.mob(slot);
         if mounts::tame(mob) || kind == Kind::Skeleton {
             return;
@@ -233,9 +234,8 @@ impl Game {
             }
             mob.state[2] += 1;
             if (turn == 0 || mob.goal_update()) && self.rng.below(50) == 0 {
-                mob.state[1] = 1;
+                mounts::rear(mob);
                 mob.state[2] = 0;
-                mob.sync.dirty = true;
                 self.get_off(rider);
                 self.broadcast_entity(
                     id,
@@ -301,6 +301,9 @@ impl Game {
                 );
             } else {
                 mob.state[0] = (mob.state[0] + 5).min(kind.max_temper() as u8);
+                if kind == Kind::Horse {
+                    mounts::rear(mob);
+                }
                 self.dismount(index);
             }
             self.broadcast_entity(

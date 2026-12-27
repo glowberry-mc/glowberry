@@ -1023,7 +1023,7 @@ pub struct MobHooks {
     /// Damage dealt back to a direct melee attacker as thorns, or zero.
     pub retaliation: Option<fn(&Mob, &str, bool) -> f32>,
     /// Runs after the mob survives damage.
-    pub on_hurt: Option<fn(&mut Mob)>,
+    pub on_hurt: Option<fn(&mut Mob, &mut Rng)>,
     /// Consumes a pending forced idle stroll on the next route search attempt.
     pub forced_stroll: Option<fn(&mut Mob) -> bool>,
     /// Replaces the ordinary melee or ranged goal.

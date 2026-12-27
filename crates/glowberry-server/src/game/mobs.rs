@@ -1420,7 +1420,7 @@ impl Game {
         if !hurt.killed
             && let Some(on_hurt) = self.entities.mob(slot).ty.hooks.on_hurt
         {
-            on_hurt(self.entities.mob_mut(slot));
+            on_hurt(self.entities.mob_mut(slot), &mut self.rng);
         }
         let mut shed = SmallVec::<[u8; 8]>::new();
         if hurt.killed {
