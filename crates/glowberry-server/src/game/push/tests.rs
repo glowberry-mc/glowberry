@@ -1255,6 +1255,8 @@ fn replay_vanilla_push() {
                         false,
                         false,
                     );
+                    // One pig dying before the other takes a hit ends the crowding.
+                    game.rng = crate::rng::Rng::seeded(42);
                     for _ in 0..40 {
                         game.tick_entities();
                     }
@@ -2328,6 +2330,7 @@ fn replay_vanilla_push() {
                         false,
                         false,
                     );
+                    game.rng = crate::rng::Rng::seeded(42);
                     for _ in 0..40 {
                         game.tick_entities();
                         game.tick_vitals(0);
@@ -3563,6 +3566,7 @@ fn cramming_rate_passenger_exclusion_and_sleeping_mob_mutants() {
             )
         })
         .collect();
+    game.rng = crate::rng::Rng::seeded(42);
     game.tick_entities();
     let hurt = pigs
         .iter()
