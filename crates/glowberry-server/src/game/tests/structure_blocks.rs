@@ -653,7 +653,7 @@ fn instance_packet(action: u8, size: [i32; 3], turn: u8) -> play::Serverbound {
 
 #[test]
 fn instance_edits_and_waiting_resets_require_a_builder() {
-    let (_dir, mut game, mut packets) = joined_game();
+    let (dir, mut game, mut packets) = joined_game();
     near(&mut game);
     board(&mut game, "setblock 2 -60 2 test_instance_block");
     for (level, mode) in [(1, GameMode::Creative), (2, GameMode::Survival)] {
@@ -665,7 +665,7 @@ fn instance_edits_and_waiting_resets_require_a_builder() {
         assert_eq!(game.world.instance(POS).unwrap().test, None);
     }
     stand(&mut game, 2, GameMode::Creative);
-    for size in [[-1, 1, 1], [i32::MAX; 3], [49, 1, 1]] {
+    for size in [[-1, 1, 1], [i32::MAX; 3], [256, 1, 1], [49, 48, 48]] {
         game.handle_packet(0, instance_packet(4, size, 0));
         assert!(game.later.is_empty());
         assert_eq!(game.world.instance(POS).unwrap().test, None);
@@ -677,6 +677,17 @@ fn instance_edits_and_waiting_resets_require_a_builder() {
     settle(&mut game);
     assert_eq!(game.world.block(POS.offset([0, 1, 1])), block::GOLD_BLOCK);
     assert!(!told(&mut packets, "reset_success"));
+
+    // The vanilla editor saves the pack probe's wide, shallow template.
+    stand(&mut game, 2, GameMode::Creative);
+    game.handle_packet(0, instance_packet(4, [49, 1, 1], 0));
+    settle(&mut game);
+    assert_eq!(game.world.instance(POS).unwrap().size, [49, 1, 1]);
+    assert!(
+        dir.0
+            .join("generated/minecraft/structure/empty.nbt")
+            .is_file()
+    );
 }
 
 #[test]
