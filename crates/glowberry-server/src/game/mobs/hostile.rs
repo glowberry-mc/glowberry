@@ -370,11 +370,17 @@ impl Game {
                 &mut self.rng,
             );
         }
+        // Finding prey and setting off after it are independent. Until a
+        // melee goal starts, its unused attack clock times the next check.
+        let interval = mob.ty.hooks.melee_check_interval;
+        let waiting = interval != 0 && state.melee_ticks == 0;
         if mob.goal_target != id {
             mob.goal_target = id;
             state.unseen = 0;
             state.melee_ticks = 0;
-            state.attack_cooldown = 0;
+            if !waiting {
+                state.attack_cooldown = 0;
+            }
             // A breeze finishes its stroll. Finding prey on land does not
             // interrupt a walk to the bank either.
             if mob.ty.hooks.attack != Some(AttackGoal::Gusts) && !mob.ty.hooks.seeks_shore {
@@ -385,6 +391,16 @@ impl Game {
             }
             if hostile.ranged.is_some() {
                 super::ranged::clear(mob);
+            }
+        }
+        if waiting {
+            state.attack_cooldown = state.attack_cooldown.saturating_sub(1);
+            if update && state.attack_cooldown == 0 && id == 0 {
+                state.attack_cooldown = interval;
+            }
+            if id != 0 && (!update || state.attack_cooldown > 0) {
+                mob.goals.set_hostile(state);
+                return None;
             }
         }
         if let Some(AttackGoal::Beam { elder }) = mob.ty.hooks.attack {

@@ -2349,6 +2349,22 @@ that a failed forced stroll is dropped after one search attempt.
 Use `tools/azbot/run-e2e.sh guardian <server> <bot>` for a live pool test
 covering the beam, thorns, kill and elder Mining Fatigue.
 
+## Chase and melee timing
+
+`chase` starts a wolf, an iron golem or a zombie eight blocks from its
+target, with the attacker yet to settle on the stone floor. Each of 64
+seeds records the goal update phase, target, first step, first two hits
+and the victim's final x. A villager with AI disabled stays put. In
+`shove` it has AI but no walking speed, so a hit can move it. In
+`recovery` the attacker takes a 0.6 knockback after its first hit.
+`player` leaves the zombie to find a survival player over 512 seeds.
+
+Wolves and zombies usually start on tick 21 or 22. Golems can start
+walking more slowly in the meantime. Finding the player takes about
+nine ticks on average, moving towards them about 23. Run
+`tools/replays.sh record "$ref" chase` and `tools/replays.sh run "$ref" chase`
+to compare the means.
+
 ## Zombie doors, item pickup and creeper drops
 
 Run each mode in a fresh directory outside the checkout:
@@ -2370,8 +2386,8 @@ GLOWBERRY_CREEPER_DROPS_TRACE="$ref/creeper/mobs.txt" \
   the 2-block threshold from the upper door centre, killing mid-break, and
   all six zombie variants (adults and babies) plus vindicators. A spectator
   observer records every `BlockDestruction` stage (0 through 10 and `-1` on
-  abort) and level event (`1019`, `1021`, `2001`), and the replay checks
-  both first crack and break ticks.
+  abort or three ticks after a completed break) and level event (`1019`, `1021`, `2001`), and the replay checks
+  the first crack, break and clearance ticks.
 * `mob-pickup` checks reach boundaries, `NoAI`, passengers, pickup delay,
   `mob_griefing`, per-species eligibility (including villager, piglin,
   piglin brute, pillager and wither skeleton), weapon and armour attribute

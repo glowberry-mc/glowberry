@@ -563,6 +563,21 @@ impl Game {
             close: 0.5,
         });
         let mob = self.entities.mob_mut(slot);
+        if mob.ty.hooks.companion() == Some(Wolf) {
+            // The bite clock is free during a leap. A landing starts a
+            // fresh attack on the next goal update.
+            if mob.state[3] == u8::MAX {
+                if !mob.on_ground || !mob.goal_update() {
+                    return hold(mob.pos);
+                }
+                mob.state[3] = 0;
+            } else if mob.goal_update() && spider::hop(mob, target.feet, 0.4, &mut self.rng) {
+                mob.state[3] = u8::MAX;
+                mob.reset_navigation();
+                return hold(mob.pos);
+            }
+            target.pursuit = Some(Pursuit::Chase { speed: 1. });
+        }
         mob.state[3] = mob.state[3].saturating_sub(1);
         if mob.state[3] == 0 && hostile::melee_reach(mob.bbox(), bounds, 0.8) {
             mob.state[3] = 20;

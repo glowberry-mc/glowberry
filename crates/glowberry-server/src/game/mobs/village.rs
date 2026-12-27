@@ -396,6 +396,9 @@ impl Game {
             return None;
         }
         mob.state[1] = mob.state[1].saturating_sub(1);
+        if !snow {
+            mob.state[2] = mob.state[2].saturating_sub(1);
+        }
         let id = mob.goal_target;
         let current = (id != 0)
             .then(|| {
@@ -502,7 +505,7 @@ impl Game {
         snow: bool,
         best: f64,
     ) -> Option<Target> {
-        let (mut target, eyes, _) = self.melee_target(victim);
+        let (mut target, eyes, bounds) = self.melee_target(victim);
         let id = victim.id(self);
         if let Living::Player(i) = victim
             && self.entities.mob(slot).goal_target != id
@@ -514,12 +517,41 @@ impl Game {
             mob.state[1] = 20;
         }
         mob.goal_target = id;
-        let reach = if snow { 10. } else { 2. };
-        target.pursuit = Some(Pursuit::Visit {
-            speed: 1.,
-            close: reach * 0.8,
-        });
-        if best > f64::from(reach * reach) || mob.state[1] > 0 {
+        let close = if snow {
+            target.pursuit = Some(Pursuit::Visit {
+                speed: 1.,
+                close: 8.,
+            });
+            best <= 100.
+        } else {
+            let close = hostile::melee_reach(mob.bbox(), bounds, 0.8);
+            // The iron golem also walks towards its enemy at a slower
+            // pace while waiting to retry a melee start from the ground.
+            let update = mob.goal_update();
+            if mob.state[2] == 0
+                && update
+                && !close
+                && !mob.has_path()
+                && !mob.ty.navigation.can_plan(&self.world, mob)
+            {
+                mob.state[2] = 20;
+            }
+            if mob.state[2] > 0 {
+                // About three in four set off in the nine goal updates
+                // before the retry, roughly one chance in seven per update.
+                target.pursuit = Some(
+                    if mob.has_path() || (update && mob.on_ground && self.rng.below(7) == 0) {
+                        Pursuit::Walk { speed: 0.9 }
+                    } else {
+                        Pursuit::Hold
+                    },
+                );
+                return Some(target);
+            }
+            target.pursuit = Some(Pursuit::Chase { speed: 1. });
+            close
+        };
+        if !close || mob.state[1] > 0 {
             return Some(target);
         }
         mob.state[1] = 20;
