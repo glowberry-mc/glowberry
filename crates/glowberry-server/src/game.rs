@@ -525,6 +525,8 @@ pub(crate) struct Player {
     /// Moved since the last tick, so others need an update.
     moved: bool,
     idle_report: bool,
+    /// Packed angles before the first turn this tick, for observers.
+    turn_from: Option<[u8; 2]>,
     last_idle: Option<movement::IdleSync>,
     /// True for play-time teleports, whose accept clears `on_ground` (unlike the
     /// initial login sync, which keeps the saved flag).
@@ -660,6 +662,7 @@ impl Player {
             pitch,
             relative_flags,
         });
+        self.turn_from = None;
         self.last_idle = None;
         self.awaiting_teleport = Some(self.last_teleport_id);
         self.teleport_clears_ground = true;
@@ -1370,6 +1373,7 @@ impl Game {
                 .unwrap_or(false),
             moved: false,
             idle_report: false,
+            turn_from: None,
             last_idle: None,
             teleport_clears_ground: false,
             view,

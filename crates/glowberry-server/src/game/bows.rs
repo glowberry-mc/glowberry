@@ -300,8 +300,16 @@ impl Game {
             self.acknowledge(index, packet.sequence);
             return;
         }
-        let player = &self.players[index];
+        let player = &mut self.players[index];
         let slot = hand_slot(player, packet.hand);
+        // The client's aim can change between movement reports, even if use does nothing.
+        if !player.inventory.slot(slot).is_empty()
+            && player.awaiting_teleport.is_none()
+            && packet.yaw.is_finite()
+            && packet.pitch.is_finite()
+        {
+            player.turn(packet.yaw % 360., packet.pitch);
+        }
         let bow = player.inventory.slot(slot);
         if player.game_mode == GameMode::Spectator || player.cooldowns.blocks(bow) {
             self.acknowledge(index, packet.sequence);
@@ -329,8 +337,6 @@ impl Game {
             self.acknowledge(index, packet.sequence);
             let player = &mut self.players[index];
             if player.gliding() && packet.yaw.is_finite() && packet.pitch.is_finite() {
-                player.yaw = packet.yaw % 360.;
-                player.pitch = packet.pitch.clamp(-90., 90.);
                 self.use_rocket(index, packet.hand, None);
             }
             return;
@@ -472,8 +478,6 @@ impl Game {
         {
             return;
         }
-        player.yaw = packet.yaw % 360.0;
-        player.pitch = packet.pitch.clamp(-90.0, 90.0);
         if loaded {
             self.fire_crossbow(index, packet.hand, slot);
             return;
