@@ -1081,6 +1081,39 @@ mod tests {
     /// Enough light keeps a monster away, unless the spawner
     /// has light rules of its own, and a wolf off the grass wants the light.
     #[test]
+    fn endermen_accept_open_end_sky_but_still_need_dark_blocks() {
+        use crate::game::{
+            commands::probe_tag,
+            dragon_fight::tests::{stand, test_world, visit},
+            entity_chunks::tests::load,
+        };
+        let dir = test_world();
+        let (mut game, _rx) = visit(&dir, 3);
+        game.enter(crate::world::Dimension::End);
+        stand(&mut game, [512.5, 70., 3.5]);
+        load(&mut game, ChunkPos { x: 32, z: 0 });
+        game.world
+            .set_difficulty(glowberry_anvil::Difficulty::Normal);
+        let pos = BlockPos::new(514, 70, 3);
+        game.world
+            .set_block(BlockPos::new(517, 69, 3), block::STONE);
+        for (light, count) in [(block::SEA_LANTERN, 0), (block::AIR, 1)] {
+            game.world.set_block(BlockPos::new(517, 74, 3), light);
+            game.world.set_block(pos, block::SPAWNER);
+            let tag = probe_tag(
+                "{id:'minecraft:mob_spawner',Delay:0s,SpawnCount:64s,SpawnData:{entity:{id:'minecraft:enderman',Pos:[517.5d,70d,3.5d],NoAI:1b}}}",
+            );
+            game.world.set_block_entity(
+                pos,
+                crate::block_entity::BlockEntityData::from_nbt(Box::new(tag)),
+            );
+            game.world.settle_test_light();
+            game.tick_spawners();
+            assert_eq!(game.entities.mob_slots().count(), count);
+        }
+    }
+
+    #[test]
     fn a_spawner_minds_the_light_its_mob_likes() {
         use crate::{
             block_entity::BlockEntityData,

@@ -69,6 +69,8 @@ pub(super) static ENDERMAN: MobType = MobType {
         ..MobSounds::BLOCK
     },
     hooks: MobHooks {
+        // The dimension's monster light rule suffices, even under open End sky.
+        comfort: Some(Comfort::Anywhere),
         suffer: Some(crate::game::Game::hurt_enderman),
         neutral: Some(NeutralAnger {
             on_clear: Some(|mob| {
