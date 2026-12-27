@@ -31,6 +31,28 @@ fn world() -> TestWorld {
 }
 
 #[test]
+fn a_dragon_carries_passengers_below_its_back() {
+    let dir = world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, WEST);
+    let rider = Compound::new()
+        .with("id", "minecraft:pig")
+        .with("NoAI", true);
+    let data = Compound::new()
+        .with("NoAI", true)
+        .with("NoGravity", true)
+        .with("Passengers", vec![Tag::compound(rider)]);
+    let dragon = game
+        .summon("minecraft:ender_dragon", [8.5, 100., 8.5], data)
+        .unwrap();
+    game.tick_entities();
+    let mount = game.entities.mob(dragon);
+    let rider = game.entities.links.riders(mount.id).next().unwrap();
+    let pig = game.entities.mob(game.entities.by_id(rider).unwrap());
+    assert_eq!(pig.pos[1] - mount.pos[1], 3.);
+}
+
+#[test]
 fn camel_seats_shift_for_animals_only_when_full() {
     let dir = world();
     let mut game = open_game(&dir.0);

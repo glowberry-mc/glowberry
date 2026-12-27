@@ -671,7 +671,10 @@ fn mind(mob: &Mob) -> &Dragon {
 
 pub(super) static DRAGON: MobType = MobType {
     attributes: &[(Attribute::CameraDistance, 16.)],
-    riding: &Riding::DEFAULT,
+    riding: &Riding {
+        height: |_| 3.,
+        ..Riding::DEFAULT
+    },
     translation: "entity.minecraft.ender_dragon",
     max_health: 200.,
     width: 16.,
