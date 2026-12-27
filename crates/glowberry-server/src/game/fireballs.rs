@@ -135,7 +135,6 @@ impl Game {
         }
         let stack = player.inventory.slot(slot).clone();
         let (group, ticks) = super::cooldowns::settings(&stack);
-        player.start_cooldown(group, ticks);
         player.yaw = packet.yaw % 360.0;
         player.pitch = packet.pitch.clamp(-90.0, 90.0);
         let (sy, cy) = player.yaw.to_radians().sin_cos();
@@ -192,8 +191,13 @@ impl Game {
             Thrown::Gust => unreachable!("only a breeze shoots its charges"),
             Thrown::Rocket { .. } => unreachable!("rockets are not thrown by hand"),
         };
-        self.entity_sound_from(sound, origin, 0.5, pitch, 7);
+        let source = match kind {
+            Thrown::Ice | Thrown::Egg(_) | Thrown::Splash => play::SoundSource::Players,
+            _ => play::SoundSource::Neutral,
+        };
+        self.entity_sound_from(sound, origin, 0.5, pitch, source as i32);
         self.launch_projectile(kind.projectile(), shot);
+        self.players[index].start_cooldown(group, ticks);
     }
 
     /// Whether shots bounce off `victim`, at half their speed.
