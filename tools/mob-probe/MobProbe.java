@@ -1524,6 +1524,44 @@ public final class MobProbe {
         }
     }
 
+    static void placementClicks(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        var p = anchor(world, 1, 8.5, 80, 5.5, false);
+        var listener = new CombatClient() {
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet,
+                    io.netty.channel.ChannelFutureListener listener, boolean flush) {
+                if (packet instanceof ClientboundSoundPacket sound &&
+                        sound.getSound().value().location().getPath().equals("item.bucket.empty_powder_snow"))
+                    dump.printf("pitch %s%n", sound.getPitch());
+            }
+        }.join(world, "Listener");
+        listener.setPos(8.5, 80, 4.5);
+        var pos = new BlockPos(8, 80, 8);
+        var hand = InteractionHand.MAIN_HAND;
+        for (var item : BuiltInRegistries.ITEM) {
+            var name = BuiltInRegistries.ITEM.getKey(item).getPath();
+            boolean shelf = name.endsWith("_shelf");
+            if (!shelf && item != Items.LIGHT && item != Items.VAULT && item != Items.POWDER_SNOW_BUCKET) continue;
+            for (var face : net.minecraft.core.Direction.values()) {
+                if (shelf != face.getAxis().isHorizontal() || !shelf && face != net.minecraft.core.Direction.UP) continue;
+                var base = pos.relative(face.getOpposite());
+                world.setBlockAndUpdate(base, Blocks.STONE.defaultBlockState());
+                for (int yaw = 0; yaw < (shelf ? 360 : 1); yaw += 45) {
+                    world.setBlockAndUpdate(pos, (item == Items.LIGHT ? Blocks.WATER : Blocks.AIR).defaultBlockState());
+                    p.setYRot(yaw);
+                    p.setItemInHand(hand, new ItemStack(item));
+                    var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(base), face, base, false);
+                    p.gameMode.useItemOn(p, world, p.getItemInHand(hand), hand, hit);
+                    dump.printf("place %s %d %d %d%n", name, face.ordinal(), yaw, Block.getId(world.getBlockState(pos)));
+                    if (item == Items.VAULT) dump.println("vault " + world.getBlockEntity(pos).saveWithoutMetadata(world.registryAccess()));
+                }
+                world.setBlockAndUpdate(base, Blocks.AIR.defaultBlockState());
+                world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+            }
+        }
+        world.getServer().getPlayerList().remove(listener);
+    }
+
     static void eggUse(ServerLevel world) throws Exception {
         forceArea(world, 0);
         var p = anchor(world, 1, 8.5, 82, 8.5, false);
@@ -2041,7 +2079,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "egg-use", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
+            boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither", "paintings", "placement-clicks", "egg-use", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
                 "shulkers", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -2068,6 +2106,7 @@ public final class MobProbe {
                     case "noai-push" -> noAiPush(server.overworld());
                     case "paintings" -> paintings(server.overworld());
                     case "portal-blocks" -> portalBlocks(server.overworld());
+                    case "placement-clicks" -> placementClicks(server.overworld());
                     case "egg-use" -> eggUse(server.overworld());
                     case "utility", "egg-spawners" -> utility(server.overworld(), args[0].equals("egg-spawners"));
                     case "portal-spawns" -> portalSpawns(server.overworld());

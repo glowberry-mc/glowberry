@@ -174,6 +174,7 @@ mob rabbit-gardens GLOWBERRY_RABBIT_GARDENS rabbit_gardens_match_vanilla
 add rabbit-farms 'for m in spectator creative; do tools/mob-probe/run.sh $D/$m rabbit-gardens $m; done' 'GLOWBERRY_RABBIT_FARMS=$D' rabbit_farms_match_vanilla
 mob attributes GLOWBERRY_MOB_BASES mob_bases_match_vanilla
 mob utility GLOWBERRY_UTILITY_TRACE utility_matches_vanilla
+mob placement-clicks GLOWBERRY_PLACEMENT_CLICKS placement_clicks_match_vanilla
 mob egg-use GLOWBERRY_EGG_USE egg_use_matches_vanilla
 mob paintings GLOWBERRY_PAINTING_TRACE paintings_match_vanilla
 mob wither GLOWBERRY_WITHER_TRACE wither_matches_vanilla

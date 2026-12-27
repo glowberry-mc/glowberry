@@ -57,6 +57,14 @@ impl Game {
             .copied()
             .flatten();
         if stack.is_none()
+            && matches!(rule, Some(crate::block::placed::Placement::Vault))
+            && let Some(BlockEntityData::Unmodelled(nbt)) =
+                self.world.block_entity_mut(pos).map(|e| &mut e.data)
+        {
+            crate::block::placed::vault_defaults(nbt);
+            return;
+        }
+        if stack.is_none()
             && matches!(rule, Some(crate::block::placed::Placement::Pot))
             && let Some(sides) = block
                 .as_item()

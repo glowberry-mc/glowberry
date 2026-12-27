@@ -2772,7 +2772,7 @@ impl Game {
                         at,
                         "minecraft:item.bucket.empty_powder_snow",
                         1.0,
-                        1.0,
+                        0.8,
                     );
                 }
             }
