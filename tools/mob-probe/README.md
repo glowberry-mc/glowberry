@@ -2613,6 +2613,9 @@ everything any recording heard. The directory can hold several recordings of a
 script under different names, which leaves less to chance. The events in
 `DELIBERATE`, such as `teleport` and `equip`, have to come from the same plot.
 Matrix rows with several outcomes have to give no outcome vanilla didn't.
+The two tick matrices record a set of individual events. For example, the
+upper and lower halves of a pitcher crop can break in the same tick. The
+other matrices record whole sequences in order.
 
 Every event is compared but those in `UNCHECKED` in the test, each with the
 place it still differs. Damage and death still depend on when hunger, sunlight
@@ -2631,8 +2634,7 @@ switched on or a button pressed by a wind charge, with no source in either
 case. Flint and steel sends `block_place` at the block clicked, a fire charge
 at the new fire. A normal click on a light block does nothing.
 
-A bottle taking water
-from a cauldron sends `block_change` before `fluid_pickup`. Emptying one
+A bottle taking water from a cauldron sends `block_change` before `fluid_pickup`. Emptying one
 into the cauldron sends only `fluid_place`. None of these names a player.
 A shulker opens and closes at its feet, while a chest cart names the player
 opening it. A snow golem can place snow before it hits the ground.

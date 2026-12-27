@@ -610,7 +610,13 @@ fn matrix(text: &str, faults: &mut Faults) -> usize {
             for _ in 0..if chance { 40 } else { 1 } {
                 let said = replay.attempt(kind, what, with);
                 let said = said.split(" + ").filter(|row| in_earshot(row));
-                seen.insert(said.collect::<Vec<_>>().join(" + "));
+                // The tick probe records individual events in a set. In particular
+                // both halves of an unsupported pitcher crop can break in one tick.
+                if matches!(kind, "G" | "B") {
+                    seen.extend(said.map(str::to_owned));
+                } else {
+                    seen.insert(said.collect::<Vec<_>>().join(" + "));
+                }
                 tries += 1;
             }
             // A vanilla tick can bring one of several events, or none.
