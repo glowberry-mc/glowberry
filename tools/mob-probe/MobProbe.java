@@ -4351,10 +4351,10 @@ public final class MobProbe {
         server.setDifficulty(Difficulty.NORMAL, true);
         var player = new CombatClient().join(world, "Hitter");
         player.setGameMode(GameType.SURVIVAL);
-        for (String surface : List.of("air", "white_carpet", "stone_slab")) {
+        for (String surface : List.of("air", "white_carpet", "stone_slab", "moss_carpet", "pale_moss_carpet")) {
             cmd(world, "setblock 8 80 8 " + surface);
             double top = switch (surface) {
-                case "white_carpet" -> 80.0625;
+                case "white_carpet", "moss_carpet", "pale_moss_carpet" -> 80.0625;
                 case "stone_slab" -> 80.5;
                 default -> 80;
             };
