@@ -412,6 +412,55 @@ impl Container {
         (self.rules.can_pull)(face, slot, stack)
     }
 
+    /// Loot checks the slot itself, without a hopper's face restrictions.
+    pub fn accepts_loot(self, world: &World, slot: usize, incoming: &ItemStack) -> bool {
+        let current = self.get(world, slot);
+        if std::ptr::eq(self.rules, &CRAFTER)
+            && let Some(storage) = world.block_entity(self.first).and_then(|e| e.as_storage())
+            && let super::StorageItems::Crafter {
+                slots, disabled, ..
+            } = &*storage.items
+        {
+            let enabled = |i: usize| disabled & (1 << i) == 0;
+            return enabled(slot)
+                && (current.is_empty()
+                    || current.count() < max_size(current)
+                        && !slots.iter().enumerate().any(|(i, other)| {
+                            enabled(i)
+                                && (other.is_empty()
+                                    || same_kind(other, incoming)
+                                        && other.count() < current.count())
+                        }));
+        }
+        (self.rules.accepts)(Direction::Up, slot, current, incoming)
+    }
+
+    /// A compatible stack counts as a successful merge even if it was full.
+    pub fn insert_loot(self, world: &mut World, incoming: &ItemStack) -> bool {
+        let mut left = incoming.count();
+        let mut accepted = false;
+        for slot in 0..self.rules.slot_count {
+            if !self.accepts_loot(world, slot, incoming) {
+                continue;
+            }
+            let current = self.get(world, slot);
+            if !current.is_empty() && !same_kind(current, incoming) {
+                continue;
+            }
+            let limit = max_size(incoming).min((self.rules.limit)(slot));
+            let count = current.count();
+            let added = left.min((limit - count).max(0));
+            if added == 0 || self.set(world, slot, incoming.with_count(count + added)) {
+                accepted = true;
+                left -= added;
+                if left == 0 {
+                    break;
+                }
+            }
+        }
+        accepted
+    }
+
     /// Inserts in slot order, returning the number of items accepted.
     pub fn insert(
         self,
