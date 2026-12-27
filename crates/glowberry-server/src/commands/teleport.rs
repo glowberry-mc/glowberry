@@ -14,6 +14,17 @@ mod tests;
 pub(super) fn register(commands: &mut Dispatcher) {
     let literal = Builder::literal;
     let argument = Builder::argument;
+    let player = CommandArgument::Entity {
+        single: true,
+        players_only: true,
+    };
+    commands.register(
+        literal("spectate").requires(2).executes(spectate).then(
+            argument("target", ENTITY)
+                .executes(spectate)
+                .then(argument("player", player).executes(spectate)),
+        ),
+    );
     let teleport_node = commands.register(
         literal("teleport")
             .requires(2)
@@ -58,6 +69,64 @@ pub(super) fn register(commands: &mut Dispatcher) {
             ),
     );
     commands.register(literal("tp").requires(2).redirect(teleport_node));
+}
+
+fn spectate(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+    let source = Source::new(game, sender);
+    let viewer = match context.get("player") {
+        Some(arg) => pick(game, source, Some(arg))?[0],
+        None => source
+            .actor
+            .ok_or_else(|| CommandError::new("permissions.requires.player"))?,
+    };
+    let target = context
+        .get("target")
+        .map(|arg| pick(game, source, Some(arg)).map(|ids| ids[0]))
+        .transpose()?;
+    if target == Some(viewer) {
+        return Err(CommandError::new("commands.spectate.self"));
+    }
+    let Some((dim, index, mode)) = game.entity_sets().find_map(|(dim, players, _)| {
+        let index = players.iter().position(|p| p.entity_id == viewer)?;
+        Some((dim, index, players[index].game_mode))
+    }) else {
+        return Err(CommandError::new("permissions.requires.player"));
+    };
+    if mode != play::GameMode::Spectator {
+        return Err(CommandError::with_args(
+            "commands.spectate.not_spectator",
+            [name_of(game, viewer).into()],
+            None,
+        ));
+    }
+    game.enter(dim);
+    let result = if let Some(id) = target {
+        let name = name_of(game, id);
+        let index = match Body::find(game, id) {
+            Some(body) if body.dim != dim => {
+                game.change_dimension(index, body.dim, body.pos, body.rot, false)
+            }
+            _ => index,
+        };
+        if game.attach_camera(index, id) {
+            Ok(Text::translate(
+                "commands.spectate.success.started",
+                [name.into()],
+            ))
+        } else {
+            Err(CommandError::with_args(
+                "commands.spectate.cannot_spectate",
+                [name.into()],
+                None,
+            ))
+        }
+    } else {
+        game.release_camera(index);
+        Ok(Text::translate("commands.spectate.success.stopped", []))
+    };
+    game.enter(source.dimension());
+    feedback(game, Sender::Branch(source), result?);
+    Ok(())
 }
 
 /// The ids of what an argument selects, players included. They outlast the

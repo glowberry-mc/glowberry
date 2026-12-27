@@ -28,6 +28,16 @@ use crate::{
 
 pub use crate::packets::{entity::*, survival::*};
 
+pub struct SetCamera(pub i32);
+
+impl Clientbound for SetCamera {
+    const ID: i32 = clientbound::SET_CAMERA;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0);
+    }
+}
+
 #[derive(Debug)]
 pub enum Serverbound {
     AcceptTeleportation(i32),
@@ -106,6 +116,8 @@ pub enum Serverbound {
     UseItem(UseItem),
     PickItemFromBlock(PickItemFromBlock),
     PickItemFromEntity(PickItemFromEntity),
+    SpectatorAction(Option<i32>),
+    TeleportToEntity(Uuid),
     Attack(i32),
     Punch,
     Interact {
@@ -349,6 +361,11 @@ impl Serverbound {
                 Self::PickItemFromEntity(PickItemFromEntity::read(&mut r)?)
             }
             serverbound::PUNCH => Self::Punch,
+            serverbound::SPECTATOR_ACTION => Self::SpectatorAction(match r.varint()? {
+                0 => None,
+                encoded => Some(encoded.wrapping_sub(1)),
+            }),
+            serverbound::TELEPORT_TO_ENTITY => Self::TeleportToEntity(r.uuid()?),
             serverbound::ATTACK => Self::Attack(r.varint()?),
             serverbound::INTERACT => {
                 let entity_id = r.varint()?;

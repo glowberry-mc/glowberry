@@ -1682,7 +1682,11 @@ impl Game {
 
     pub(super) fn interact_mob(&mut self, index: usize, id: i32, hand: Hand) {
         if let Some(slot) = self.reachable_vehicle(index, id) {
-            if slot.pool() == crate::entity::BOATS {
+            if self.players[index].game_mode == GameMode::Spectator {
+                if self.entities.cargo(slot).kind.is_some() {
+                    self.open_vehicle(index, slot);
+                }
+            } else if slot.pool() == crate::entity::BOATS {
                 self.interact_boat(index, slot, hand);
             } else {
                 self.interact_cart(index, slot, hand);

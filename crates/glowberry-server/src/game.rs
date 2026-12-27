@@ -155,6 +155,7 @@ mod sleep;
 mod spawners;
 pub(crate) use spawners::{placed_spawner, spawner_defaults};
 mod spawning;
+mod spectator;
 mod springs;
 mod stands;
 mod statistics;
@@ -600,6 +601,7 @@ pub(crate) struct Player {
     /// Ticks left in which a newly spawned player can't be hurt.
     spawn_protection: u32,
     digging: survival::Digging,
+    camera: Option<i32>,
     /// Players are outside the entity pool and have their own visibility pass.
     peers: FastSet<i32>,
     tracking: FastSet<i32>,
@@ -1366,6 +1368,7 @@ impl Game {
             sent_vitals: None,
             spawn_protection: 60,
             digging: survival::Digging::default(),
+            camera: None,
             peers: FastSet::default(),
             tracking: FastSet::default(),
             bossbars: Vec::new(),
@@ -2024,6 +2027,12 @@ impl Game {
         self.notices
             .send_with("gamerules/updated", || management::game_rule(rule, value));
         match (rule.name, value) {
+            ("spectators_generate_chunks", _) => {
+                self.views_changed = true;
+                for parked in &mut self.parked {
+                    parked.views_changed = true;
+                }
+            }
             ("advance_time", _) => self.broadcast_time(),
             ("reduced_debug_info", glowberry_anvil::RuleValue::Bool(reduced)) => {
                 let event = if reduced { 22 } else { 23 };
@@ -2298,6 +2307,14 @@ impl Game {
                     player.inventory.sync.select_bundle(slot, index);
                 }
             }
+            play::Serverbound::ContainerClick(_) if player.game_mode == GameMode::Spectator => {
+                let mut send = Player::sink(&player.out);
+                if let Some(container) = &mut player.open_container {
+                    container.send_all(&player.inventory, &self.world, &mut send);
+                } else {
+                    player.inventory.send_all(&mut send);
+                }
+            }
             play::Serverbound::ContainerClick(click) => {
                 let trader_ok = self.trader_in_reach(index);
                 let vehicle = self.menu_vehicle(index);
@@ -2315,7 +2332,6 @@ impl Game {
                         | ContainerKind::Storage { .. }
                         | ContainerKind::Furnace { .. } => {
                             !player.vitals.is_dead()
-                                && player.game_mode != GameMode::Spectator
                                 && (container.vehicle_id().is_none() || vehicle.is_some())
                                 && container.still_valid(player.position, &self.world)
                         }
@@ -2444,6 +2460,12 @@ impl Game {
             }
             play::Serverbound::PlayerAction(action) => self.player_action(index, action),
             play::Serverbound::UseItemOn(packet) => self.use_item_on(index, packet),
+            play::Serverbound::SpectatorAction(target) => {
+                if let Some(id) = target {
+                    self.aim_camera(index, id);
+                }
+            }
+            play::Serverbound::TeleportToEntity(uuid) => self.spectator_jump(index, uuid),
             play::Serverbound::Attack(id) => {
                 if !self.use_knot(index, id, true) {
                     self.attack(index, id);
@@ -2478,6 +2500,7 @@ impl Game {
                 player.controls.input = input;
                 self.set_sneaking(index, input.shift());
                 if input.shift() {
+                    self.release_camera(index);
                     self.dismount(index);
                 }
             }
@@ -2693,11 +2716,7 @@ impl Game {
         }
         let can_use = messages.is_empty() && self.world.border().contains(pos);
         if can_use && player.game_mode == GameMode::Spectator {
-            let block = self.world.block(pos).block();
-            if crate::block_entity::StorageKind::for_block(block).is_some()
-                || crate::block_entity::furnace::FurnaceKind::from_id(block.name()).is_some()
-                || block.name() == "minecraft:beacon"
-            {
+            if self.world.command_block(pos).is_none() {
                 self.open_menu(index, pos);
             }
             self.show_clicked(index, pos, hit.face);
@@ -3232,7 +3251,13 @@ impl Game {
             self.tick_vitals(i);
             self.tick_player_use(i);
             self.tick_player_projectiles(i);
-            self.tick_player_contact(i);
+            if self.players[i].game_mode == GameMode::Spectator {
+                if self.players[i].camera.is_some() {
+                    self.follow_camera(i);
+                }
+            } else {
+                self.tick_player_contact(i);
+            }
             self.push_player_entities(i);
             self.tick_player_footing(i);
             self.tick_player_bubbles(i);
@@ -3345,6 +3370,7 @@ impl Game {
             let views = self
                 .players
                 .iter()
+                .filter(|player| player.loads_chunks(&self.world))
                 .map(|player| player.view)
                 .chain(pearls)
                 .chain(self.entities.exit_views())
@@ -3502,20 +3528,26 @@ impl Game {
     fn send_chunks(&mut self, index: usize, shared: &mut Vec<(ChunkPos, Bytes)>) {
         let more_players = index + 1 < self.players.len();
         let player = &mut self.players[index];
-        let Player { chunks, out, .. } = player;
-        if chunks.pending.is_empty()
-            || chunks.batches_in_flight >= MAX_BATCHES_IN_FLIGHT
-            || !out.can_send_bulk()
+        if player.chunks.pending.is_empty()
+            || player.chunks.batches_in_flight >= MAX_BATCHES_IN_FLIGHT
+            || !player.out.can_send_bulk()
         {
             return;
         }
+        let load = player.loads_chunks(&self.world);
+        let Player { chunks, out, .. } = player;
         let count = (chunks.chunks_per_tick.floor() as i32).max(1);
         let mut batch_size = 0;
         let mut i = chunks.pending.len();
         while i > 0 && batch_size < count && out.can_send_bulk() {
             i -= 1;
             let pos = chunks.pending[i];
-            if let Some(chunk) = self.world.chunk(pos) {
+            let chunk = if load {
+                self.world.chunk(pos)
+            } else {
+                self.world.loaded(pos)
+            };
+            if let Some(chunk) = chunk {
                 if batch_size == 0 {
                     out.send(encode(&play::ChunkBatchStart));
                 }
@@ -3534,8 +3566,10 @@ impl Game {
             }
         }
         // Ask for the rest too, so the IO thread can work ahead.
-        for &pos in &chunks.pending[..i] {
-            self.world.chunk(pos);
+        if load {
+            for &pos in &chunks.pending[..i] {
+                self.world.chunk(pos);
+            }
         }
         if batch_size != 0 {
             chunks.batches_in_flight += 1;
@@ -3790,7 +3824,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn join_reader(game: &mut Game, conn: ConnId, name: &str) -> OutboundReceiver {
+    pub(super) fn join_reader(game: &mut Game, conn: ConnId, name: &str) -> OutboundReceiver {
         let (out, reader) = play_channel();
         game.join(
             Joining {

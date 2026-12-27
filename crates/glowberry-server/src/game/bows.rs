@@ -264,6 +264,7 @@ impl Player {
             | (u8::from(self.sprinting) << 3)
             | (u8::from(self.motion.swimming()) << 4)
             | (u8::from(self.gliding()) << 7)
+            | (u8::from(self.game_mode == play::GameMode::Spectator) << 5)
             | self.effects.shared_flags()
     }
 
@@ -301,7 +302,7 @@ impl Game {
         let player = &self.players[index];
         let slot = hand_slot(player, packet.hand);
         let bow = player.inventory.slot(slot);
-        if player.cooldowns.blocks(bow) {
+        if player.game_mode == GameMode::Spectator || player.cooldowns.blocks(bow) {
             self.acknowledge(index, packet.sequence);
             return;
         }
