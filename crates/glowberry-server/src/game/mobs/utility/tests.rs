@@ -594,3 +594,65 @@ fn wild_wolves() -> String {
     }
     trace
 }
+
+#[test]
+fn configured_egg_keeps_mob_fields_but_not_identity_or_passengers() {
+    let (_dir, mut game) = fixture();
+    crate::game::commands::console(&mut game, "gamerule spawn_mobs false");
+    let pos = BlockPos::new(8, 80, 8);
+    game.world.set_block(pos, blocks::STONE);
+    let egg = probe_item(
+        "pig_spawn_egg[entity_data={id:'minecraft:pig',NoAI:1b,UUID:[I;1,2,3,4],Passengers:[{id:'minecraft:chicken'}]}]",
+    );
+    game.players[0].game_mode = GameMode::Survival;
+    game.players[0].inventory.set_slot(36, egg);
+    game.use_egg(0, Hand::Main, pos, Some(Direction::Up));
+    assert_eq!(game.entities.len(), 1);
+    let slot = game.entities.at(0);
+    assert_ne!(
+        game.entities.mob(slot).uuid.as_u128(),
+        0x00000001_00000002_00000003_00000004
+    );
+    assert!(
+        game.entities
+            .snapshot(slot)
+            .unwrap()
+            .into_nbt()
+            .unwrap()
+            .bool("NoAI")
+            .unwrap()
+    );
+}
+
+#[test]
+fn trial_egg_replaces_both_pools_and_spends_the_offhand() {
+    let (_dir, mut game) = fixture();
+    let pos = BlockPos::new(8, 80, 8);
+    crate::game::commands::console(&mut game, "setblock 8 80 8 trial_spawner");
+    game.players[0].game_mode = GameMode::Survival;
+    let slot = hand_slot(&game.players[0], Hand::Off);
+    game.players[0]
+        .inventory
+        .set_slot(slot, probe_item("cow_spawn_egg"));
+    game.use_egg(0, Hand::Off, pos, Some(Direction::Up));
+    assert!(game.players[0].inventory.off_hand().is_empty());
+    let data = game
+        .world
+        .ticker_nbt(pos, crate::block_entity::TickerKind::TrialSpawner)
+        .unwrap();
+    for key in ["normal_config", "ominous_config"] {
+        let entry = &data
+            .compound(key)
+            .unwrap()
+            .list("spawn_potentials")
+            .unwrap()[0];
+        let entity = entry
+            .as_compound()
+            .unwrap()
+            .compound("data")
+            .unwrap()
+            .compound("entity")
+            .unwrap();
+        assert_eq!(entity.str("id"), Some("minecraft:cow"));
+    }
+}

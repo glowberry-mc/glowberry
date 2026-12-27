@@ -29,6 +29,14 @@ The client records the hardcore and death screen flags, current and previous mod
 
 CI records both worlds and replays them against the integration test binary.
 
+## Spectators and held items
+
+Run `tools/replays.sh record "$ref" spectator held-items` in a fresh directory outside the checkout, then `tools/replays.sh run "$ref" spectator held-items`. Both use temporary offline servers on loopback. The clients acknowledge teleports and send the play packets directly.
+
+The spectator plot records menu access, camera switches between a pig and a player, death, sneaking, mode changes, a dimension change, logout and chunk generation with the rule off. An ordinary attack and the dedicated spectator action are separate packets. When the target crosses dimensions the observer arrives there on their own camera.
+
+The held item plot checks knowledge books in both hands, debug stick selection and reverse cycling, horn listeners inside and at the range limit, spyglass use, configured spawn eggs and trial spawners. A survival book is spent even if a recipe is missing. No part of that list is granted. The egg plot checks whether the resulting pig has the supplied UUID and whether a chicken passenger appears.
+
 ## Game rules
 
 Run `python3 tools/admin-probe/gamerules.py "$ref"` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for two temporary offline servers on loopback: a stock world (58 active rules) and a world with `minecraft:minecart_improvements` enabled (all 59 rules). Set `GLOWBERRY_SERVER_JAR` to select another bundled jar. Replay both recordings with `GLOWBERRY_GAMERULE_TRACE="$ref" python3 tools/admin-probe/gamerules.py target/debug/glowberry`.

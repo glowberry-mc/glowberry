@@ -132,7 +132,7 @@ impl Game {
                 }
                 self.add_bred_mob(child);
             }
-            Some(ItemAction::Hang | ItemAction::Cushion | ItemAction::Crystal) | None => {
+            _ => {
                 return false;
             }
         }

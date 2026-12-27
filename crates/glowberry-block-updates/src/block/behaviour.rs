@@ -231,6 +231,10 @@ pub fn default_replaceable<W: Host>(context: &Placing<'_, '_, W>, state: BlockSt
 /// Targeted actions handled by the game thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemAction {
+    KnowledgeBook,
+    DebugStick,
+    Horn,
+    Spyglass,
     SpawnEgg,
     /// Applies the stack’s custom name to a mob.
     NameTag,

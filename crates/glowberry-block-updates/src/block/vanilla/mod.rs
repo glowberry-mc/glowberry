@@ -671,6 +671,10 @@ pub(super) fn item_placements(blocks: &[&str], items: &mut [ItemPlacement]) {
 fn placement(item: ItemId, wall_for: impl FnOnce(BlockId) -> Option<BlockId>) -> ItemPlacement {
     // These have no component that identifies their action.
     match item.name() {
+        "minecraft:knowledge_book" => return ItemPlacement::Action(ItemAction::KnowledgeBook),
+        "minecraft:debug_stick" => return ItemPlacement::Action(ItemAction::DebugStick),
+        "minecraft:goat_horn" => return ItemPlacement::Action(ItemAction::Horn),
+        "minecraft:spyglass" => return ItemPlacement::Action(ItemAction::Spyglass),
         "minecraft:name_tag" => return ItemPlacement::Action(ItemAction::NameTag),
         "minecraft:item_frame" | "minecraft:glow_item_frame" | "minecraft:painting" => {
             return ItemPlacement::Action(ItemAction::Hang);

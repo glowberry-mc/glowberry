@@ -168,6 +168,7 @@ mod tag_queries;
 mod teleport;
 mod tnt;
 mod trials;
+mod utility;
 mod vaults;
 mod vehicle_storage;
 mod villagers;
@@ -2733,6 +2734,10 @@ impl Game {
             (index, false)
         };
 
+        if can_use && !handled && self.debug_stick(index, pos, packet.hand, false) {
+            self.show_clicked(index, pos, hit.face);
+            return;
+        }
         if can_use && !handled && self.use_navigation(index, pos, packet.hand) {
             return;
         }
