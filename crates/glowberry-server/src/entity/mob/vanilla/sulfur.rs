@@ -157,6 +157,7 @@ pub(super) const CUBE: MobType = MobType {
         idle_young_roll: true,
         picks_up_loot: true,
         equipment_pickup: EquipmentPickup::None,
+        body_items: Some(tags::item::SULFUR_CUBE_SWALLOWABLE),
         dressed: Some(dressed),
         edited: Some(edited),
         persistent: Some(|mob| laden(mob) || cargo(mob).from_bucket),

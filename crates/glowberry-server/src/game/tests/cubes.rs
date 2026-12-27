@@ -12,7 +12,7 @@ use crate::{
     world::Traced,
 };
 use glowberry_data::packets::play::clientbound;
-use glowberry_data::{DamageKind, StaticRegistry, game_event};
+use glowberry_data::{DamageKind, StaticRegistry};
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{
     Reader,
@@ -462,21 +462,6 @@ impl Replay {
                     entities.item_mut(slot).stack = held;
                 }
             }
-            ["item", "replace", "entity", _, "armor.body", rest] => {
-                let stack = match rest.strip_prefix("with ").unwrap() {
-                    "air" => ItemStack::EMPTY,
-                    text => probe_stack(text),
-                };
-                let mut worn = Compound::new();
-                if let Some(block) = stack.to_nbt(|_| {}) {
-                    worn.insert("body", block);
-                }
-                for slot in self.cubes() {
-                    self.edit(slot, Compound::new().with("equipment", worn.clone()));
-                    let pos = self.game.entities.mob(slot).pos;
-                    self.game.mob_event(slot, game_event::UNEQUIP, pos);
-                }
-            }
             ["damage", target, ..] if target.starts_with('@') => {
                 let words: Vec<_> = line.split(' ').collect();
                 let kind = DamageKind::named(&format!("minecraft:{}", words[3])).unwrap();
@@ -833,6 +818,32 @@ fn sound(bytes: &[u8]) -> Option<String> {
         hex(place)
     };
     Some(format!("{name} {} @{placed}", float(8)))
+}
+
+#[test]
+fn commands_change_the_block_seen_by_both_viewers() {
+    let mut replay = Replay::new();
+    let mut expected = ["", "stone 3", "stone 3", "stone 3", "dirt", ""].into_iter();
+    for line in include_str!("../../../../../tools/mob-probe/cubes/commands.txt").lines() {
+        replay.step(line);
+        if line != "tick 2" {
+            continue;
+        }
+        let slot = replay.cubes()[0];
+        let mob = replay.game.entities.mob(slot);
+        let block = match expected.next().unwrap() {
+            "" => String::new(),
+            item => {
+                let mut bytes = Vec::new();
+                probe_stack(item).encode_optional(&mut bytes, StackCodec::Trusted);
+                unordered(&bytes)
+            }
+        };
+        for client in &replay.clients {
+            assert_eq!(client.seen[&mob.id].block, block);
+        }
+    }
+    assert_eq!(expected.next(), None);
 }
 
 /// `GLOWBERRY_CUBE_TRACE` is a directory of recordings.
