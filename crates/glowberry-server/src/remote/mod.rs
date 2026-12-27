@@ -169,9 +169,10 @@ impl Services {
                 }
             });
         }
-        if let Some(settings) = &shared.config.management
-            && let Some(api) = self.management.clone()
-        {
+    }
+
+    pub async fn start_management(&self, settings: &crate::config::Management) {
+        if let Some(api) = self.management.clone() {
             let address = (settings.host.as_str(), settings.port);
             // Java takes the IPv4 address of a name with both, `localhost`
             // included, and doesn't turn to the other when that one is taken.

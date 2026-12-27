@@ -115,7 +115,9 @@ async fn serve(
     // Subscribe first, so that nothing goes missing after the client is let in.
     let mut notices = api.notices.subscribe()?;
     // A paused game only sends its heartbeat while someone listens.
-    api.requests.wake()?;
+    if api.notices.started() {
+        api.requests.wake()?;
+    }
     write(&mut stream, response.as_bytes()).await?;
     info!("management client connected from {ip}");
     let result = talk(&mut stream, decoder, &mut notices, stop, api).await;
@@ -288,7 +290,10 @@ impl Api {
             return Some(Some(problem.reply(&Value::Null).to_string()));
         }
         let mut calls = Vec::new();
-        let messages = messages.into_iter().map(|m| prepare(m, &mut calls));
+        let started = self.notices.started();
+        let messages = messages
+            .into_iter()
+            .map(|m| prepare(m, &mut calls, started));
         let prepared: Vec<_> = messages.collect();
         let mut results = if calls.is_empty() {
             Vec::new()
@@ -354,7 +359,7 @@ impl Api {
     }
 }
 
-fn prepare(message: Value, calls: &mut Vec<Call>) -> Prepared {
+fn prepare(message: Value, calls: &mut Vec<Call>, started: bool) -> Prepared {
     let Value::Object(mut message) = message else {
         let problem = Problem {
             code: INVALID_REQUEST,
@@ -393,6 +398,12 @@ fn prepare(message: Value, calls: &mut Vec<Call>) -> Prepared {
         };
     }
     match find(&name, bare).and_then(|method| {
+        if !started {
+            return Err(Problem::new(
+                INVALID_REQUEST,
+                format!("Method cannot be dispatched pre server initialization: {name}"),
+            ));
+        }
         let param = param(method, message.remove("params"))?;
         Ok(Call { method, param })
     }) {
@@ -660,6 +671,22 @@ mod tests {
     async fn batches_notices_and_the_stop_reach_a_client() {
         let (address, stop, notices) = service().await;
         let mut stream = connect(address).await;
+        let early = masked(0x81, br#"{"id":1,"method":"server/status"}"#);
+        stream.write_all(&early).await.unwrap();
+        let (_, reply) = frame(&mut stream).await.unwrap();
+        let reply: Value = serde_json::from_slice(&reply).unwrap();
+        assert_eq!(reply["error"]["code"], -32600);
+        assert_eq!(
+            reply["error"]["data"],
+            "Method cannot be dispatched pre server initialization: server/status"
+        );
+        notices.start();
+        let (_, notice) = frame(&mut stream).await.unwrap();
+        assert_eq!(
+            notice,
+            br#"{"jsonrpc":"2.0","method":"minecraft:notification/server/started"}"#
+        );
+
         // Nesting this deep would overflow a naive parser's stack.
         let call = br#"[{"id":1,"method":"server/save","params":[true]},{"method":"players"}]"#;
         let calls = [masked(0x81, call), masked(0x81, &vec![b'['; 60_000])].concat();
@@ -684,7 +711,7 @@ mod tests {
     /// One reply per request, worked out without a game to run calls.
     #[test]
     fn malformed_requests_get_their_error() {
-        let code = |message: Value| match prepare(message, &mut Vec::new()) {
+        let code = |message: Value| match prepare(message, &mut Vec::new(), true) {
             Prepared::Reply(reply) => reply["error"]["code"].as_i64(),
             Prepared::Nothing => Some(0),
             Prepared::Call(_) => None,

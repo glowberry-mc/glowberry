@@ -108,8 +108,7 @@ Differences from vanilla:
 - It checks every `Origin` header and reads several `Sec-WebSocket-Protocol`
   headers as one list. Vanilla reads the first of each.
 - It only answers at `/`, and closes with code 1001 when the server stops.
-- `server/started` is never sent, since the port opens once the world is loaded.
-  The world upgrade notices aren't sent either.
+- Glowberry has no whole-world upgrade step, so it sends no world upgrade notices.
 - `rpc.discover` leaves out the descriptions.
 
 ## Fuzzing

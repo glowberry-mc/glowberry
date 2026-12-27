@@ -10,3 +10,5 @@ Run `python3 tools/remote-probe/remote.py "$ref"` in the repository root with a 
 Lists that a stock server sends in hash order are sorted first. The probe leaves out the [deliberate differences](../../docs/network.md#remote-administration), and only compares the code and message of parameter errors that vanilla words after its own codecs. For malformed packets it compares that the client is disconnected, not the wording.
 
 `live.py` checks all three services while a bot is online. Run it with `tools/azbot/run-e2e.sh remote <server> <bot>`. `clients.py` holds the clients both scripts use.
+
+Run `python3 tools/remote-probe/startup.py "$work"` with a fresh directory to connect during world creation. Append the server binary to observe Glowberry. Use a cold cache so there is time to connect. On stock 26.4 the six requests return error -32600 naming the method, followed by saving, saved and started notices. Glowberry has no initial world save at that point and only sends started. The management socket test checks the transition without a race against world generation.
