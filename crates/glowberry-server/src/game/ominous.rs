@@ -101,16 +101,17 @@ impl Game {
 }
 
 pub(super) fn pairing(entity: &OminousItem) -> [Bytes; 2] {
+    let shown = entity.sync.shown(entity.now());
     let add = encode(&play::AddEntity {
         entity_id: entity.id,
         uuid: Uuid::from_u128(entity.uuid),
         kind: i32::from(EntityTypeId::from_name(ominous::NAME).unwrap().0),
-        position: entity.sync.shown(entity.now()).pos,
-        yaw: entity.sync.shown(entity.now()).yaw,
-        pitch: entity.rotation[1],
+        position: shown.pos,
+        yaw: shown.yaw,
+        pitch: shown.pitch,
         head_yaw: 0.,
         data: 0,
-        velocity: [0.; 3],
+        velocity: entity.saved.motion(),
     });
     let item = encode(&play::SetEntityData {
         entity_id: entity.id,

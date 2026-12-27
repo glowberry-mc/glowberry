@@ -350,7 +350,8 @@ impl Entities {
             }
             (StoredEntity::Cloud(old), StoredEntity::Cloud(new)) => {
                 let live = self.cloud_mut(slot);
-                take!(live, old, new; owner, pos, age, wait, duration, delay, duration_on_use,
+                live.turned |= old.rotation != new.rotation;
+                take!(live, old, new; owner, pos, rotation, age, wait, duration, delay, duration_on_use,
                     radius, shrink, radius_on_use, on_ground, breath);
                 if changed("potion_contents") || changed("potion_duration_scale") {
                     live.contents = new.contents;
@@ -407,8 +408,9 @@ impl Entities {
             }
             (StoredEntity::Fangs(old), StoredEntity::Fangs(new)) => {
                 let live = self.fangs_mut(slot);
-                if old.pos != new.pos || old.yaw != new.yaw {
+                if old.pos != new.pos || old.yaw != new.yaw || old.sync.pitch != new.sync.pitch {
                     live.sync.changing(live.now());
+                    live.sync.pitch = new.sync.pitch;
                 }
                 take!(live, old, new; pos, yaw, owner, warmup, on_ground);
                 live.saved.take(&old.saved, &new.saved);

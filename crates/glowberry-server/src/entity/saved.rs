@@ -364,7 +364,10 @@ impl StoredEntity {
             cushion::NAME => Some(Self::Cushion(read_cushion(nbt, base))),
             crystal::NAME => read_crystal(nbt, base).map(Self::Crystal),
             "minecraft:evoker_fangs" => Some(Self::Fangs(super::Fangs {
-                sync: Default::default(),
+                sync: super::StationarySync {
+                    pitch: base.rotation[1],
+                    ..Default::default()
+                },
                 id: 0,
                 uuid: base.uuid,
                 pos: base.pos,
@@ -412,7 +415,7 @@ impl StoredEntity {
                     uuid: f.uuid,
                     pos: f.pos,
                     velocity: [0.; 3],
-                    rotation: [f.yaw, 0.],
+                    rotation: [f.yaw, f.sync.pitch],
                     on_ground: f.on_ground,
                 }
                 .write("minecraft:evoker_fangs", f.saved);
@@ -682,8 +685,15 @@ impl SavedFields {
         }
     }
 
-    // A cloud or a set of fangs saves the velocity but never travels by it.
+    // Clouds, fangs and ominous item spawners save velocity without moving.
     // Keep the unusual case out of the entity pool's fixed cost.
+    pub(crate) fn motion(&self) -> [f64; 3] {
+        self.extra
+            .as_deref()
+            .and_then(|nbt| doubles(nbt, "Motion"))
+            .unwrap_or_default()
+    }
+
     fn with_motion(mut self, velocity: [f64; 3]) -> Self {
         if velocity != [0.; 3] {
             Arc::make_mut(self.extra.get_or_insert_default())
@@ -1640,7 +1650,8 @@ fn read_ominous_item(nbt: &Compound, base: Base) -> Option<OminousItem> {
     Some(OminousItem {
         rotation: base.rotation,
         on_ground: base.on_ground,
-        saved: SavedFields::read(nbt, &["item", "spawn_item_after_ticks"], None),
+        saved: SavedFields::read(nbt, &["item", "spawn_item_after_ticks"], None)
+            .with_motion(base.velocity),
         ..OminousItem::new(base.uuid, base.pos, stack, delay)
     })
 }
@@ -1731,6 +1742,7 @@ fn read_cloud(nbt: &Compound, base: Base) -> Option<Cloud> {
         read_uuid(nbt, "Owner").unwrap_or(0),
         contents,
     );
+    cloud.rotation = base.rotation;
     cloud.on_ground = base.on_ground;
     cloud.age = nbt.int("Age").unwrap_or_default();
     cloud.duration = nbt.int("Duration").unwrap_or(-1);
@@ -1773,7 +1785,7 @@ fn write_cloud(cloud: Cloud) -> Compound {
         uuid: cloud.uuid,
         pos: cloud.pos,
         velocity: [0.0; 3],
-        rotation: [0.0; 2],
+        rotation: cloud.rotation,
         on_ground: cloud.on_ground,
     }
     .write(cloud::NAME, cloud.saved);
