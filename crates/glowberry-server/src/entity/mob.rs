@@ -3255,8 +3255,11 @@ impl Mob {
                 let lift = (next.point[1] - self.pos[1] - 0.25).clamp(-1.0, 1.0);
                 self.vel[1] += 0.00625 + lift * 0.025;
             } else {
-                // Even the first step on land presses down against the floor.
-                self.vel[1] -= 0.008;
+                // Settle on the first tick, but leave the normal resting
+                // velocity alone so a springy floor cannot launch it again.
+                if !self.on_ground {
+                    self.vel[1] -= 0.008;
+                }
                 let climb = wet && step.as_ref().is_some_and(|next| self.must_climb(next));
                 if self.nav_state.jump(climb) {
                     self.vel[1] += 0.3;
