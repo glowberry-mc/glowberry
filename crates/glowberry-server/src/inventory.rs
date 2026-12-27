@@ -824,9 +824,8 @@ fn finish_drag<M: MenuSlots + ?Sized>(
         let before = target.count();
         let cap = max_size(&source).min(menu.limit(slot, &source));
         let after = (share + before).min(cap);
-        if drag.spread != Spread::Full {
-            left -= after - before;
-        }
+        // Creative fills every slot, but still subtracts what fitted from the cursor.
+        left -= after - before;
         menu.set(slot, with_count(&source, after));
         menu.on_slot_changed(slot);
     }
@@ -1705,7 +1704,7 @@ mod tests {
         );
         assert_eq!(look(&inventory.carried), look(&stack("stone", 7)));
 
-        // Creative middle drag paints full stacks and leaves the cursor intact.
+        // Creative middle drag fills both stacks even when the cursor runs out.
         inventory.set_creative_mode(true);
         inventory.carried = stack("dirt", 5);
         for (slot, button) in [(-999, 8), (12, 9), (13, 9), (-999, 10)] {
@@ -1725,7 +1724,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [look(&stack("dirt", 64)); 2]
         );
-        assert_eq!(look(&inventory.carried), look(&stack("dirt", 5)));
+        assert!(inventory.carried.is_empty());
     }
 
     #[test]
