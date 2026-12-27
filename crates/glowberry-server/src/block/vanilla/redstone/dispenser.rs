@@ -502,7 +502,6 @@ impl Pulse {
                     );
                 }
                 Action::Grow => {
-                    level.dispensing_meal = true;
                     let hit = BlockHit {
                         pos,
                         face: facing,
@@ -512,7 +511,6 @@ impl Pulse {
                     };
                     let result = (level.behaviour(state).use_item)(level, front, state, &one)
                         .or_else(|| plants::underwater(level, hit, level.block(pos)));
-                    level.dispensing_meal = false;
                     if !matches!(result, Some(crate::block::UseResult::Consumed)) {
                         continue;
                     }
