@@ -658,6 +658,32 @@ fn omen(level: u8) -> Effect {
 }
 
 #[test]
+fn raid_omen_counts_down_as_bad_omen_clears() {
+    let (_dir, mut game) = village(0);
+    let _client = join_probe(&mut game, HERO);
+    game.add_effect(Living::Player(0), omen(0));
+    for (bad, left) in [(1, 600), (0, 599), (0, 598)] {
+        game.tick_player_effects(0);
+        let effects = &game.players[0].effects;
+        assert_eq!(effects.level(BAD_OMEN), bad);
+        assert_eq!(
+            effects
+                .iter()
+                .find(|e| e.id.name() == RAID_OMEN)
+                .unwrap()
+                .duration,
+            left
+        );
+    }
+    // A stronger dose during the countdown replaces it before the same tick ages it.
+    game.add_effect(Living::Player(0), omen(2));
+    game.tick_player_effects(0);
+    let effects = &game.players[0].effects;
+    assert_eq!(effects.level(RAID_OMEN), 3);
+    assert_eq!(effects.iter().next().unwrap().duration, 599);
+}
+
+#[test]
 fn omens_match_vanilla() {
     for trace in traces("omens") {
         for plot in trace.split("plot ").skip(1) {
@@ -676,7 +702,7 @@ fn omens_match_vanilla() {
                     let (what, rest) = line.split_once(' ')?;
                     let (tick, rest) = rest.split_once(' ')?;
                     match what {
-                        "effects" => Some(format!("{tick} {}", rest.replace(":5999]", ":6000]"))),
+                        "effects" => Some(format!("{tick} {rest}")),
                         "raid" => {
                             let raid = rest.strip_prefix('[')?.split(']').next()?;
                             Some(format!(
@@ -745,7 +771,7 @@ fn omens_match_vanilla() {
                 if now != shown {
                     let held: Vec<_> = held
                         .iter()
-                        .map(|(name, left)| format!("{name}:{left}").replace(":5999", ":6000"))
+                        .map(|(name, left)| format!("{name}:{left}"))
                         .collect();
                     ours.push(format!("{tick} [{}]", held.join(",")));
                     shown = now;
