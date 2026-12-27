@@ -112,6 +112,8 @@ enum ConnError {
     Decode(#[from] DecodeError),
     #[error("connection closed")]
     Closed,
+    #[error("Client acknowledged config, but none was requested")]
+    UnexpectedConfiguration,
     #[error("too many packets")]
     RateLimited,
     #[error("client is not reading packets fast enough")]
@@ -137,6 +139,15 @@ impl ConnError {
         match self {
             Self::Closed | Self::Io(_) => None,
             Self::Kicked(key) => Some(Text::translate(*key, [])),
+            Self::UnexpectedConfiguration => {
+                use glowberry_nbt::{Compound, Tag};
+                let message = format!("Internal Exception: {ILLEGAL_STATE}: {self}");
+                Some(Text::from_nbt(Tag::compound(
+                    Compound::new()
+                        .with("with", Tag::list([Tag::string(message)]))
+                        .with("translate", "disconnect.genericReason"),
+                )))
+            }
             error => Some(Text::plain(error.to_string())),
         }
     }
@@ -257,12 +268,41 @@ struct Logins {
     custom_transformers: bool,
     guest_payloads: bool,
     lookups: Arc<Semaphore>,
+    keys: Option<Arc<RotatingKey>>,
     asked: Option<Arc<Asked>>,
     offers: Option<Arc<Offers>>,
     timeout: Duration,
     configuration: Duration,
     question: Duration,
     keep_alive: Duration,
+}
+
+struct RotatingKey {
+    period: Duration,
+    current: Mutex<Option<(Instant, Exchange)>>,
+}
+
+impl RotatingKey {
+    fn new(seconds: u32) -> Option<Arc<Self>> {
+        (seconds != 0).then(|| {
+            Arc::new(Self {
+                period: Duration::from_secs(seconds.into()),
+                current: Mutex::default(),
+            })
+        })
+    }
+
+    fn acquire(&self) -> Result<Exchange, ring::error::Unspecified> {
+        let mut slot = self.current.lock().expect("login key lock poisoned");
+        if let Some((since, key)) = &*slot
+            && since.elapsed() < self.period
+        {
+            return Ok(key.clone());
+        }
+        let key = Exchange::generate()?;
+        *slot = Some((Instant::now(), key.clone()));
+        Ok(key)
+    }
 }
 
 #[cfg(test)]
@@ -274,6 +314,7 @@ impl Default for Logins {
             custom_transformers: false,
             guest_payloads: false,
             lookups: Arc::new(Semaphore::new(MAX_SESSION_LOOKUPS)),
+            keys: None,
             asked: None,
             offers: None,
             timeout: LOGIN_TIMEOUT,
@@ -310,6 +351,11 @@ pub async fn serve(
         custom_transformers,
         guest_payloads,
         lookups: Arc::new(Semaphore::new(MAX_SESSION_LOOKUPS)),
+        keys: if shared.config.online_mode {
+            RotatingKey::new(shared.config.key_rotation_period_seconds)
+        } else {
+            None
+        },
         asked: Asked::new(offers.as_deref(), shared.config.connection_burst),
         offers,
         timeout: LOGIN_TIMEOUT,
@@ -492,6 +538,29 @@ struct Profile {
     tables: u32,
 }
 
+/// The last _id in the hostname query wins. An invalid escape anywhere
+/// invalidates the query, even in a field the server does not otherwise use.
+fn allows_connection(allowed: &str, host: &str) -> bool {
+    if allowed.is_empty() {
+        return true;
+    }
+    let Some((_, query)) = host.split_once('?') else {
+        return false;
+    };
+    if query.split('%').skip(1).any(|part| {
+        !part
+            .as_bytes()
+            .first_chunk::<2>()
+            .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+    }) {
+        return false;
+    }
+    form_urlencoded::parse(query.as_bytes())
+        .filter_map(|(key, value)| (key == "_id").then_some(value))
+        .last()
+        .is_some_and(|id| !id.is_empty() && allowed.split(',').any(|entry| entry.trim() == id))
+}
+
 /// Runs the phases before play. `None` means the connection was only a
 /// server list ping.
 async fn before_play(
@@ -507,7 +576,9 @@ async fn before_play(
         if shared.config.legacy_status && shared.config.status_replies.get() {
             let old_reply = status::old_reply(conn.first_bytes().await?, shared);
             if let Some(reply) = old_reply {
-                conn.stream.write_all(&reply).await?;
+                if shared.config.allowed_connection_ids.is_empty() {
+                    conn.stream.write_all(&reply).await?;
+                }
                 return Ok(None);
             }
         }
@@ -518,7 +589,12 @@ async fn before_play(
         return Ok(None);
     };
     let intention = Intention::decode(&body)?;
-    conn.max_frame = 1_024;
+    if !allows_connection(&shared.config.allowed_connection_ids, &intention.host) {
+        return Ok(None);
+    }
+    // Leave room for a 5,120-byte cookie and its identifier even when
+    // refusing an unsolicited response before login acknowledgement.
+    conn.max_frame = 6 * 1024;
     match intention.intent {
         Intent::Status if !shared.config.status_replies.get() => Ok(None),
         Intent::Status => {
@@ -683,7 +759,11 @@ async fn authenticate(
     name: &str,
     deadline: Instant,
 ) -> Result<auth::Joined, ConnError> {
-    let exchange = Exchange::generate().map_err(|_| io::Error::other("generating X25519 key"))?;
+    let exchange = logins
+        .keys
+        .as_deref()
+        .map_or_else(Exchange::generate, RotatingKey::acquire)
+        .map_err(|_| io::Error::other("generating X25519 key"))?;
     let salt = getrandom::u64().map_err(io::Error::other)? as i64;
     let server_key = exchange.public;
     conn.send(&login::KeyRequest {
@@ -1251,6 +1331,11 @@ async fn read_play(
             play::Serverbound::CookieResponse => {
                 return Err(ConnError::Kicked(UNEXPECTED_COOKIE));
             }
+            play::Serverbound::Other(
+                glowberry_data::packets::play::serverbound::CONFIGURATION_ACKNOWLEDGED,
+            ) => {
+                return Err(ConnError::UnexpectedConfiguration);
+            }
             play::Serverbound::ResourcePack(_)
             | play::Serverbound::Other(_)
             | play::Serverbound::ModList => continue,
@@ -1533,6 +1618,30 @@ mod tests {
 
     fn translated(key: &str) -> serde_json::Value {
         serde_json::json!({ "translate": key })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn login_keys_rotate_without_invalidating_an_outstanding_challenge() {
+        let keys = RotatingKey::new(Config::default().key_rotation_period_seconds).unwrap();
+        let first = keys.acquire().unwrap();
+        tokio::time::advance(Duration::from_secs(59)).await;
+        assert_eq!(keys.acquire().unwrap().public, first.public);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert_ne!(keys.acquire().unwrap().public, first.public);
+        assert!(RotatingKey::new(0).is_none());
+
+        let client = Exchange::generate().unwrap();
+        let server_key = first.public;
+        let client_key = client.public;
+        let transcript = Transcript {
+            salt: 42,
+            client_name: "alice",
+            server_key: &server_key,
+            client_key: &client_key,
+        };
+        let server = first.agree(&client_key, &transcript).unwrap();
+        let client = client.agree(&server_key, &transcript).unwrap();
+        assert_eq!(server.auth_digest, client.auth_digest);
     }
 
     #[tokio::test]
@@ -1960,7 +2069,7 @@ mod tests {
         };
         // Valid but unused packets also count against the connection's rate.
         for _ in 0..PACKET_BURST * 5 {
-            client.send(inbound::CONFIGURATION_ACKNOWLEDGED, |_| {});
+            client.send(inbound::PONG, |out| out.put_i32(0));
         }
         client.flush().await;
         assert_eq!(

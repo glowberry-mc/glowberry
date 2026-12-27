@@ -2,7 +2,8 @@
 
 use glowberry_data::PROTOCOL_VERSION;
 use glowberry_protocol::{frame::StreamKey, packets::login::X25519_DER_LEN};
-use ring::{agreement, error::Unspecified, hkdf, hmac, rand::SystemRandom};
+use ring::{error::Unspecified, hkdf, hmac};
+use x25519_dalek::{PublicKey as PeerKey, StaticSecret};
 
 pub const SERVER_ID: &str = "server";
 
@@ -16,20 +17,22 @@ const PROTOCOL_SALT: [i64; 3] = [
 
 pub type PublicKey = [u8; X25519_DER_LEN];
 
-/// Each connection gets its own private key, discarded once the keys are derived.
+/// A login keeps its own copy until agreement, even if the server rotates meanwhile.
+#[derive(Clone)]
 pub struct Exchange {
-    private: agreement::EphemeralPrivateKey,
+    private: StaticSecret,
     pub public: PublicKey,
 }
 
 impl Exchange {
     pub fn generate() -> Result<Self, Unspecified> {
-        let private =
-            agreement::EphemeralPrivateKey::generate(&agreement::X25519, &SystemRandom::new())?;
-        let raw = private.compute_public_key()?;
+        let mut seed = [0; 32];
+        getrandom::fill(&mut seed).map_err(|_| Unspecified)?;
+        let private = StaticSecret::from(seed);
+        let raw = PeerKey::from(&private);
         let mut public = [0; X25519_DER_LEN];
         public[..SPKI_HEADER.len()].copy_from_slice(&SPKI_HEADER);
-        public[SPKI_HEADER.len()..].copy_from_slice(raw.as_ref());
+        public[SPKI_HEADER.len()..].copy_from_slice(raw.as_bytes());
         Ok(Self { private, public })
     }
 
@@ -39,8 +42,12 @@ impl Exchange {
         transcript: &Transcript<'_>,
     ) -> Result<SessionKeys, Unspecified> {
         let raw = peer.strip_prefix(&SPKI_HEADER).ok_or(Unspecified)?;
-        let peer = agreement::UnparsedPublicKey::new(&agreement::X25519, raw);
-        agreement::agree_ephemeral(self.private, &peer, |secret| transcript.derive(secret))
+        let peer = PeerKey::from(<[u8; 32]>::try_from(raw).map_err(|_| Unspecified)?);
+        let secret = self.private.diffie_hellman(&peer);
+        if !secret.was_contributory() {
+            return Err(Unspecified);
+        }
+        Ok(transcript.derive(secret.as_bytes()))
     }
 }
 

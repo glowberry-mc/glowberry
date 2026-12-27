@@ -36,6 +36,10 @@ impl Serverbound {
                     integrity: r.array()?,
                 }
             }
+            serverbound::COOKIE_RESPONSE => {
+                super::common::read_cookie(&mut r)?;
+                Self::Other(id)
+            }
             serverbound::OPTIONS_APPLIED => Self::OptionsApplied,
             serverbound::LOGIN_ACKNOWLEDGED => Self::LoginAcknowledged,
             other => return Ok(Self::Other(other)),

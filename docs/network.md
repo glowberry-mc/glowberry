@@ -14,7 +14,7 @@ unimplemented are discarded after framing and rate checks.
 | Network NBT | 2 MiB of accounted data per tag, depth 512, 8 MiB across an untrusted item stack |
 | Chat, commands and completion inputs | 256, 32,767 and 32,500 UTF-16 code units respectively |
 | Handshake and status | 10 seconds each. One status response per connection |
-| Login | 30 seconds, including the session lookup and login acknowledgement. At most 16 session lookups at a time |
+| Login | 6 KiB per frame. 30 seconds, including the session lookup and login acknowledgement. At most 16 session lookups at a time |
 | Configuration | 30 seconds in all, not counting time spent on a question, 64 packets and 8 MiB of decoded bodies. The registry response is sent once |
 | Code of conduct and resource pack | 10 minutes to answer each, from when it is sent, in frames of up to 66 KiB, within the packet and byte limits above. The server checks on the client every 15 seconds and closes the connection if the last check went unanswered |
 | Waiting on an answer | 256 connections, 16 per source IP with the same exemptions as pending connections. They give up their pending slot. Past either limit they keep it |
@@ -29,6 +29,12 @@ unimplemented are discarded after framing and rate checks.
 | Play keepalive | The server sends a challenge every 15 seconds and gives the client 15 seconds to reply with its id |
 | Creative inventory drops | A burst of 74 dropped stacks, then one per 20 ticks |
 
+With `allowed-connection-ids` set, an old ping or a handshake without a
+matching ID closes without a reply. The last `_id` in the hostname query
+wins. A plus means a space, percent escapes decode as UTF-8 and a malformed
+escape anywhere in the query invalidates it. The handshake still has a
+1,024 UTF-16 unit hostname limit. The ID is supplied by the client.
+
 Bans, the whitelist, IP bans and the player limit are checked at login and
 again on the game thread when the player joins, since a question can stay
 open for minutes. A refused join leaves an older session of the same player
@@ -39,7 +45,11 @@ other answer the server isn't waiting for does the same during configuration
 and is ignored in play. Glowberry asks for no cookies, so any cookie response
 disconnects, and one over 5,120 bytes is malformed. Clicks on custom buttons
 are checked against vanilla's limits (64 KiB, with 32 KiB of accounted NBT 16
-levels deep) and dropped.
+levels deep) and dropped. Inline dialog input is limited to 64 levels of
+nesting across buttons, lists, text and item components. An unsolicited
+acknowledgement of reconfiguration disconnects the player. The dedicated
+server sends no custom report details and does not start reconfiguration on
+`/reload`.
 
 Vanilla sends a pack hash, address or code of conduct that is too long for its
 packet, and then nobody can join. Glowberry leaves out the hash or the pack

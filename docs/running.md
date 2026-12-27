@@ -56,6 +56,8 @@ On first start, Glowberry writes `server.properties` in its working directory wi
 | `pause-when-empty-seconds` | `60` | |
 | `max-tick-time` | `60000` milliseconds. See [the watchdog](#the-watchdog) | |
 | `max-chained-neighbor-updates` | `1000000`. The rest of a longer chain of block updates is skipped and logged. A negative value has no limit | |
+| `allowed-connection-ids` | Blank. Comma-separated, case-sensitive IDs for status, login and transfer. A client supplies its own ID in the hostname, for example `play.example.org?_id=demo`. Anyone can copy an ID. Keep authentication enabled. | |
+| `key-rotation-period-seconds` | `60`. How long online logins share the server's public key. Zero or less generates a new key for every login. | |
 | `prevent-proxy-connections` | `false`. In online mode, tells Mojang's session server the address each player joins from | |
 | `log-ips` | `true`. `false` keeps player addresses out of the log | |
 | `rate-limit` | `0` packets a second for each player, for no limit beyond [Glowberry's own](network.md) | |
@@ -163,7 +165,6 @@ These stay in the file and do nothing:
 
 - `enable-jmx-monitoring` reports to the Java runtime's own monitoring, which Glowberry doesn't have. The log has tick times once a minute, and so do management clients with `status-heartbeat-interval`.
 - `use-native-transport` picks between Java's network libraries. Glowberry always uses the system's own.
-- `allowed-connection-ids` and `key-rotation-period-seconds` are not supported yet. Don't rely on `allowed-connection-ids` to keep anyone out.
 
 `/publish` and `/unpublish` open a singleplayer world to the network. Vanilla's dedicated server doesn't have them either.
 
@@ -183,7 +184,7 @@ At level 2 or above, use `fetchprofile name alice`, `fetchprofile id <uuid>` or 
 
 ## What players see when they join
 
-- **Resource pack.** Set `resource-pack` to an address players can download from. Glowberry never fetches it. Set `resource-pack-sha1` to the file's SHA-1 so clients notice a new version, and `resource-pack-id` to a UUID of your own so a new address still replaces the old pack. `resource-pack-prompt` takes a JSON text component. With `require-resource-pack=true`, anyone who declines is disconnected. A player whose download fails still gets in, as in vanilla. The log says which settings it couldn't use.
+- **Resource pack.** Set `resource-pack` to an address players can download from. Glowberry never fetches it. Restart to change or remove the offer. As in vanilla, `/reload` leaves it alone for connected and new players alike. Set `resource-pack-sha1` to the file's SHA-1 so clients notice a new version, and `resource-pack-id` to a UUID of your own so a new address still replaces the old pack. `resource-pack-prompt` takes a JSON text component. With `require-resource-pack=true`, anyone who declines is disconnected. A player whose download fails still gets in, as in vanilla. The log says which settings it couldn't use.
 - **Bug reports.** `bug-report-link` adds an `http` or `https` link to the pause menu and the disconnect screen.
 - **Code of conduct.** Set `enable-code-of-conduct=true` and put one text file per language in `codeofconduct/` beside `server.properties`, such as `en_us.txt`. Players see the one for their language, or `en_us.txt`, and have to accept it to join. The server won't start if the folder is missing or a file isn't UTF-8 or is longer than 32,767 characters.
 - **Transfers.** `/transfer example.com 25565 @a` sends players to another server. That server has to let them in with `accepts-transfers=true`. They log in there as usual, so its bans and whitelist still apply.

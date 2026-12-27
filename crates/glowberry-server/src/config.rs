@@ -53,6 +53,10 @@ pub struct Config {
     /// Encrypt connections and check players with Mojang's session server, as
     /// vanilla's `online-mode` does. Off, players get offline UUIDs and no skins.
     pub online_mode: bool,
+    /// Lifetime of the advertised X25519 key. Zero gives each login its own.
+    pub key_rotation_period_seconds: u32,
+    /// Comma-separated IDs supplied in the handshake query.
+    pub allowed_connection_ids: Box<str>,
     pub enforce_secure_profile: bool,
     /// Let in players whom another server sent here.
     pub accepts_transfers: Live<bool>,
@@ -573,6 +577,10 @@ impl Config {
             .into(),
             compression_threshold,
             online_mode,
+            key_rotation_period_seconds: number::<i32>(file, "key-rotation-period-seconds", "60")?
+                .max(0)
+                .cast_unsigned(),
+            allowed_connection_ids: file.take("allowed-connection-ids", "").into(),
             enforce_secure_profile: boolean(
                 "enforce-secure-profile",
                 &file.take("enforce-secure-profile", "true"),
