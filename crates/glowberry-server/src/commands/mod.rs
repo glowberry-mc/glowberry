@@ -93,7 +93,7 @@ pub(super) use teleport::teleport_location_response;
 pub(super) use teleport::valid_teleport_position;
 
 use arguments::{BlockPredicate, Coordinates, Cursor, SELECTORS, Selector};
-pub(super) use names::entity_display_name;
+pub(super) use names::{entity_display_name, item_display_name};
 
 pub(super) fn saved_compound(snbt: &str) -> Option<glowberry_nbt::Compound> {
     let mut reader = Cursor::new(snbt, 0);

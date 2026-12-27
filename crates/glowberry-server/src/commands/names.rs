@@ -76,7 +76,7 @@ fn item_name(stack: &ItemStack) -> Name<'_> {
 }
 
 /// Vanilla's `[Item Name]`, which shows the item when pointed at.
-pub(super) fn item_display_name(stack: &ItemStack) -> Text {
+pub(crate) fn item_display_name(stack: &ItemStack) -> Text {
     let renamed = ComponentType::from_name("minecraft:custom_name")
         .and_then(|ty| stack.patch()?.get(ty)?)
         .and_then(|name| match name {
