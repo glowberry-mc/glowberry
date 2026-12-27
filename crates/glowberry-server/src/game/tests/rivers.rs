@@ -285,12 +285,10 @@ fn replay(trace: &str) -> (usize, Mismatches) {
                     continue;
                 };
                 checked += 1;
-                // Ours plans over land, which vanilla's never does (#254). A wither
-                // has no use for a route here, and vanilla's plans as a flier.
-                let known = ["zombie_nautilus", "wither"].contains(&name);
+                // Vanilla's wither plans as a flier.
                 wrong.check(
                     format!("walks {name}"),
-                    known != (walks == "walks=true"),
+                    (name != "wither") == (walks == "walks=true"),
                     || row.into(),
                 );
                 let mut ours = format!(
