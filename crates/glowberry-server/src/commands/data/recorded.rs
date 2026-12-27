@@ -242,18 +242,6 @@ fn known(mode: &str, kind: &str, line: &str) -> bool {
                     || unkept_by(kind).contains(&key)
             })
         }
-        _ if mode.starts_with("comparators") => {
-            let refuses = ["furnace", "brewing_stand", "crafter", "jukebox"];
-            // Ours don't read a shelf's slots or a frame's turn.
-            (matches!(kind, "oak_shelf" | "item_frame") && line.contains("OutputSignal"))
-                // Loot goes in slots that would turn it away, and not in a pot.
-                || refuses.contains(&kind) && line.starts_with("loot ")
-                || kind == "decorated_pot" && line.starts_with("loot insert ")
-                // Emptying an empty slot counts as touching it.
-                || kind == "chiseled_bookshelf" && line.contains(" with air")
-                // A lectern that only says it has a book reads as if it had one.
-                || kind == "lectern" && line.contains(" Book")
-        }
         "tables" => {
             kind == "unseeded" && line == "data get block 5 -60 3"
                 // Read by a command that gave no answer in time.
@@ -643,7 +631,7 @@ fn replay(folder: &str, mode: &'static str) {
                     && (theirs.contains("id:\"minecraft:zombie\"")
                         || theirs.contains("nothing_found(Item)"));
                 if !listed && !rolled && !another && !known(mode, kind, about) {
-                    trace.check(row[1], said, theirs);
+                    trace.check(&format!("{kind} {about}"), said, theirs);
                 }
             }
             "value" => {
@@ -675,20 +663,20 @@ fn replay(folder: &str, mode: &'static str) {
                 if row[1].starts_with("data get ") && row[1].ends_with(" attributes") {
                     let said = ours(said);
                     if !lists_alike(&said, &theirs) {
-                        trace.check(row[1], said, theirs);
+                        trace.check(&format!("{kind} {about}"), said, theirs);
                     }
                     trace.checked += 1;
                     continue;
                 }
                 let refused = expected[1] == "-1";
                 trace.check(
-                    &format!("outcome of {}", row[1]),
+                    &format!("{kind} outcome of {}", row[1]),
                     outcome.join(","),
                     expected[1..].join(","),
                 );
                 // A line that doesn't parse is refused in other words.
                 if !refused {
-                    trace.check(row[1], ours(said), theirs);
+                    trace.check(&format!("{kind} {}", row[1]), ours(said), theirs);
                 }
                 let mut seen = Vec::new();
                 while let Some(row) = rows.next_if(|row| row[0] == "saw") {
@@ -780,6 +768,10 @@ modes! { "GLOWBERRY_PACK_LOOT_TRACE":
     table_contexts_match_vanilla: "contexts",
     chests_match_vanilla_over_reloads: "chests",
     broken_files_match_vanilla: "broken",
+}
+
+modes! { "GLOWBERRY_FITTINGS_TRACE":
+    container_loot_and_readers: "fittings",
 }
 
 modes! { "GLOWBERRY_MOTION_EDITS":

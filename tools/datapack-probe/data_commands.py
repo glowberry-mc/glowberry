@@ -981,7 +981,7 @@ def comparators_mode(which):
     return record
 
 
-def read_through(p, kinds):
+def read_through(p, kinds, shelf_only=False):
     """Reads comparators beside a block, or behind one, on the three ticks
     after a write, then again once an update beside them makes them look."""
     for line in ("tick freeze", "tick rate 100", "gamerule random_tick_speed 0", "gamerule spawn_mobs false"):
@@ -1021,6 +1021,8 @@ def read_through(p, kinds):
                 for line in (f"data merge {target} {full}", f"data merge {target} {less}", f"data modify {target} {change}", f"data remove {target} {path}",
                              f"item replace {target} container.0 with {item}", f"item replace {target} container.0 with air", f"item fill {target} container.* with {item}",
                              f"loot replace {target} container.0 {loot}", *([] if frame else [f"loot insert {target[6:]} {loot}"])):
+                    if shelf_only and not line.startswith("item replace block 4 -60 4 container.0 with book"):
+                        continue
                     p.do("kill @e[type=item_frame]")
                     for at in ("4 -60 4", "4 -60 5", "3 -60 4", *readers):
                         p.do(f"setblock {at} minecraft:air")
@@ -1139,7 +1141,30 @@ def motion(p):
     p.value("execute if entity @e[type=slime,tag=!parent,limit=1]")
 
 
-MODES = {"motion": motion, "literal": literal, "offers": offers, "paths": paths, "edits": edits, "sources": sources, "literals": literals,
+@session()
+def fittings(p):
+    """Which sides read a shelf, and which slots accept loot by command."""
+    read_through(p, [(f"oak_shelf[facing={face}]", READABLE["oak_shelf[facing=west]"])
+                     for face in ("east", "north", "south")], shelf_only=True)
+
+    for kind, path, cases in (
+        ("decorated_pot", "item", ["{}", *['{item:{id:"minecraft:dirt",count:' + str(n) + '}}' for n in (1, 63, 64)], '{item:{id:"minecraft:stone"}}']),
+        ("crafter", "Items", ["{}", "{disabled_slots:[I;0]}", _boxed([0], "stone", 1), _boxed([0], "dirt", 1), _boxed(range(9), "dirt", 1), _boxed([0], "dirt")]),
+        ("furnace", "Items", ["{}", _boxed([0], "stone")]),
+        ("hopper", "Items", [_boxed(range(5), "dirt")]),
+        ("brewing_stand", "Items", ["{}"]),
+        ("jukebox", "RecordItem", ["{}"]),
+    ):
+        for base in cases:
+            slots = range(3 if kind == "furnace" else 1)
+            for action in [*(f"replace block 4 -60 4 container.{i}" for i in slots), "insert 4 -60 4"]:
+                p.do("setblock 4 -60 4 minecraft:air")
+                p.do(f"setblock 4 -60 4 minecraft:{kind}{base}")
+                p.value(f"loot {action} mine 0 -61 0 stick")
+                p.command(f"data get block 4 -60 4 {path}")
+
+
+MODES = {"fittings": fittings, "motion": motion, "literal": literal, "offers": offers, "paths": paths, "edits": edits, "sources": sources, "literals": literals,
          "deep_values": deep_values, "deep_joins": deep_joins, "deep_paths": deep_paths, "sizes": sizes,
          "blocks": blocks, **{f"entities{n}": entity_mode(n) for n in range(4)}, "targets": targets, "clients": clients,
          "compute": compute, "compute_edges": compute_edges, "clear": clear, **{f"slots{n}": slots_mode(n) for n in range(3)}, "block_slots": block_slots,

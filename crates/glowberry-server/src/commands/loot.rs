@@ -8,7 +8,7 @@ use crate::{
     },
     loot,
 };
-use glowberry_data::{SyncedRegistry, property::Direction};
+use glowberry_data::SyncedRegistry;
 use glowberry_protocol::packets::block::BlockPos;
 use slots::Holder;
 
@@ -267,12 +267,14 @@ fn run(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), CommandEr
     if let Some(container) = dest {
         Holder::Block(container).unpack(game)?;
         if let Some(first) = first {
-            let mut stacks: Vec<_> = replacements(first, container.rules.slot_count).collect();
+            let mut stacks: Vec<_> = replacements(first, container.rules.slot_count)
+                .filter(|(slot, stack)| container.accepts_loot(&game.world, *slot, stack))
+                .collect();
             Holder::Block(container).write(game, &mut stacks);
             accepted.extend(stacks.into_iter().map(|(_, stack)| stack));
         } else {
             for stack in &stacks {
-                if container.insert(&mut game.world, Direction::Up, stack, None) > 0 {
+                if container.insert_loot(&mut game.world, stack) {
                     accepted.push(stack.clone());
                 }
             }

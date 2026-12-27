@@ -74,8 +74,10 @@ pub fn write(world: &mut World, pos: BlockPos, slot: usize, stack: ItemStack) ->
         Contents::Pot(item, _) => *item = stack,
         Contents::Shelf(items) => items[slot] = stack,
         Contents::Books { items, last } => {
-            items[slot] = stack;
-            *last = slot as i32;
+            if !items[slot].is_empty() || !stack.is_empty() {
+                items[slot] = stack;
+                *last = slot as i32;
+            }
         }
         Contents::Disc { position, .. } => {
             let position = *position;
