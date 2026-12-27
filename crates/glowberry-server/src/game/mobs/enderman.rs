@@ -119,6 +119,7 @@ impl Game {
             if let Some(other) = self.entities.by_id(mob.goal_target).filter(|s| s.is_mob()) {
                 let mite = self.entities.mob(other);
                 if mite.type_id.name() == "minecraft:endermite"
+                    && !mite.flags.invulnerable()
                     && mite.health > 0.
                     && mite.death_ticks == 0
                     && distance_squared(mite.pos, mob.pos) < mob.follow_range().powi(2)
@@ -140,6 +141,7 @@ impl Game {
                 for (other, mite) in self.entities.of_type(ty) {
                     let distance = distance_squared(mob.pos, mite.pos);
                     if distance < best
+                        && !mite.flags.invulnerable()
                         && mite.health > 0.
                         && mite.death_ticks == 0
                         && sees(&self.world, mob_eye(mob), mob_eye(mite))
