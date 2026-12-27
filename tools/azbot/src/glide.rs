@@ -6,6 +6,7 @@ use super::buckets::{select, wait_for, wait_for_spawn};
 use azalea::{
     Vec3, WalkDirection,
     entity::{EntityDataValue, Physics, Pose, metadata::FallFlying},
+    packet::game::SendGamePacketEvent,
     prelude::*,
     protocol::{
         common::movements::MoveFlags,
@@ -231,15 +232,27 @@ async fn fly(bot: &Client) -> Result<()> {
     bot.wait_ticks(10).await;
     CORRECTED.store(false, Relaxed);
     let pos = bot.position()?;
-    bot.write_packet(ServerboundClientTickEnd {});
-    bot.write_packet(ServerboundMovePlayerPos {
+    let illegal = ServerboundMovePlayerPos {
         pos: pos + Vec3::new(40., 0., 0.),
         flags: MoveFlags {
             on_ground: true,
             horizontal_collision: false,
         },
-    });
-    bot.write_packet(ServerboundClientTickEnd {});
+    };
+    // Queue one complete tick so normal movement cannot take its position slot.
+    {
+        let mut ecs = bot.ecs.write();
+        let mut commands = ecs.commands();
+        commands.trigger(SendGamePacketEvent::new(
+            bot.entity,
+            ServerboundClientTickEnd {},
+        ));
+        commands.trigger(SendGamePacketEvent::new(bot.entity, illegal));
+        commands.trigger(SendGamePacketEvent::new(
+            bot.entity,
+            ServerboundClientTickEnd {},
+        ));
+    }
     wait_for(bot, "illegal move was not corrected", || {
         Ok(CORRECTED.load(Relaxed) && (bot.position()?.x - pos.x).abs() < 0.1)
     })
