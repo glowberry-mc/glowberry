@@ -1,5 +1,7 @@
 //! Biome spawn lists, mob categories and spawn settings baked from vanilla data.
 
+pub use crate::bake::gameplay::spawning::environment_colour;
+
 use crate::{
     EntityTypeId,
     bake::gameplay::spawning::{
@@ -146,6 +148,14 @@ pub fn monster_light() -> [[u8; 3]; 3] {
 
 pub fn overworld_sky_light() -> &'static [(i64, f32)] {
     light_data().sky
+}
+
+pub fn sky_light_factor() -> &'static [(i64, f32)] {
+    crate::bake::gameplay::spawning::visual_track(false)
+}
+
+pub fn star_brightness() -> &'static [(i64, f32)] {
+    crate::bake::gameplay::spawning::visual_track(true)
 }
 
 pub fn surface_slime_chance(day_time: i64) -> f32 {

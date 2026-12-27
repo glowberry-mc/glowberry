@@ -199,7 +199,10 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Test> {
             // Only an enchantment's own effects know.
             on(|_| Ok(false))
         }
-        "environment_attribute_check" => Err(unsupported("environment_attribute_check")),
+        "environment_attribute_check" => {
+            let check = super::environment::check(map)?;
+            on(move |roll| Ok(check.matches(&roll.scene)))
+        }
         _ => Err(unknown_type("minecraft:loot_condition_type", id)),
     }
 }

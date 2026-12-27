@@ -13,6 +13,7 @@ mod conditions;
 mod decode;
 mod entity;
 mod entries;
+mod environment;
 mod functions;
 mod item;
 pub(crate) use item::check as check_item_predicate;

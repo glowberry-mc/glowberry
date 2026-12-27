@@ -33,6 +33,7 @@ pub(crate) struct Sections {
     structures: Section<StructureRoot>,
     variants: Section<VariantRoot>,
     light: Section<LightRoot>,
+    colours: Section<Span<Palette>>,
     targets: Section<TargetRoot>,
     landmarks: Section<LandmarkRoot>,
 }
@@ -126,6 +127,8 @@ impl Rule {
 struct LightRoot {
     patrol_start: i32,
     sky: Span<SkyFrame>,
+    sky_factor: Span<SkyFrame>,
+    stars: Span<SkyFrame>,
     surface_slime: [f32; 8],
     monster: [[u8; 3]; 3],
     padding: [u8; 3],
@@ -191,6 +194,7 @@ impl Sections {
             structures: out.try_section(|out| structures(source, &files, out))?,
             variants: out.try_section(|out| variants(source, reader, &files, out))?,
             light: out.try_section(|out| light(source, out))?,
+            colours: out.try_section(|out| colours(source, out))?,
             targets: out.try_section(|out| targets(source, out))?,
             landmarks: out.try_section(|out| landmarks(source, out))?,
         })
@@ -301,6 +305,148 @@ pub(crate) fn variant_data() -> &'static Variants {
             })
             .collect::<Vec<_>>()
             .leak()
+    })
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Palette {
+    key: Str,
+    base: [u32; 3],
+    biomes: Span<[u32; 2]>,
+    day: Span<[u32; 2]>,
+}
+
+/// Only commands that compare colours need this part of the image.
+pub fn environment_colour(
+    name: &str,
+    dimension: usize,
+    biome: Option<u16>,
+    time: i64,
+) -> Option<[f32; 4]> {
+    let data = crate::bake::section(|root| root.spawning.colours);
+    let row = data.slice(*data).iter().find(|p| data.str(p.key) == name)?;
+    let channels = |v: u32| v.to_be_bytes().map(|byte| f32::from(byte) / 255.);
+    let mut base = *row.base.get(dimension)?;
+    if let Some(index) = biome {
+        let overrides = data.slice(row.biomes);
+        if let Ok(at) = overrides.binary_search_by_key(&u32::from(index), |pair| pair[0]) {
+            base = overrides[at][1];
+        }
+    }
+    let base = channels(base);
+    let frames = data.slice(row.day);
+    if dimension != 0 || frames.is_empty() {
+        return Some(base);
+    }
+    let time = time.rem_euclid(24000) as u32;
+    let next = frames.partition_point(|pair| pair[0] <= time);
+    let [start, a] = frames[(next + frames.len() - 1) % frames.len()];
+    let [end, b] = frames[next % frames.len()];
+    let fraction = ((time + 24000 - start) % 24000) as f32 / ((end + 24000 - start) % 24000) as f32;
+    let (a, b) = (channels(a), channels(b));
+    Some(std::array::from_fn(|i| {
+        base[i] * (a[i] + (b[i] - a[i]) * fraction)
+    }))
+}
+
+fn colours(source: &dyn Source, out: &mut Writer) -> Result<Span<Palette>, Error> {
+    // Defaults from the environment reader without a dimension or biome.
+    let defaults = [
+        ("ambient_light_color", 0),
+        ("block_light_tint", 0xffd88c),
+        ("cloud_color", 0),
+        ("fog_color", 0),
+        ("night_vision_color", 0x999999),
+        ("sky_color", 0),
+        ("sky_light_color", 0xffffff),
+        ("sunrise_sunset_color", 0),
+        ("water_fog_color", 0x050533),
+    ];
+    let mut entries = Vec::new();
+    for (name, default) in defaults {
+        let key = format!("minecraft:visual/{name}");
+        let mut base = [default; 3];
+        if name == "sunrise_sunset_color" {
+            // This track replaces its input. Other tracks multiply it.
+            base[0] = 0xffffffff;
+        }
+        entries.push((key, base, Vec::new()));
+    }
+    let read = |file: &File, v: &Value| {
+        v.as_str()
+            .and_then(|s| s.strip_prefix('#'))
+            .and_then(|s| u32::from_str_radix(s, 16).ok())
+            .ok_or_else(|| file.invalid("expected an environment colour"))
+    };
+    for (i, name) in ["overworld", "the_nether", "the_end"]
+        .into_iter()
+        .enumerate()
+    {
+        let file = File::resource("dimension_type", name);
+        let doc = file.read(source)?;
+        for (key, base, _) in &mut entries {
+            if let Some(value) = doc["attributes"].get(&*key) {
+                base[i] = read(&file, value)?;
+            }
+        }
+    }
+    for (i, name) in SyncedRegistry::get(BIOMES)
+        .unwrap()
+        .entries
+        .iter()
+        .enumerate()
+    {
+        let file = File::resource("worldgen/biome", name);
+        let doc = file.read(source)?;
+        for (key, _, biomes) in &mut entries {
+            if let Some(value) = doc["attributes"].get(&*key) {
+                biomes.push([i as u32, read(&file, value)?]);
+            }
+        }
+    }
+    let file = File::resource("timeline", "day");
+    let doc = file.read(source)?;
+    let mut rows = Vec::new();
+    for (key, base, biomes) in entries {
+        let mut day = Vec::new();
+        if let Some(track) = doc["tracks"].get(&key) {
+            for frame in file.array(&track["keyframes"], "colour keyframes")? {
+                day.push([
+                    file.integer(&frame["ticks"], "ticks")?,
+                    read(&file, &frame["value"])?,
+                ]);
+            }
+            if day.len() < 2
+                || day.iter().any(|f| f[0] >= 24000)
+                || day.windows(2).any(|w| w[0][0] >= w[1][0])
+            {
+                return Err(file.invalid("expected increasing times in the day"));
+            }
+        }
+        rows.push(Palette {
+            key: out.str(&key),
+            base,
+            biomes: out.slice(&biomes),
+            day: out.slice(&day),
+        });
+    }
+    Ok(out.slice(&rows))
+}
+
+/// Read visual tracks only when a command asks for one.
+pub(crate) fn visual_track(stars: bool) -> &'static [(i64, f32)] {
+    type Frames = OnceLock<Box<[(i64, f32)]>>;
+    static SKY: Frames = OnceLock::new();
+    static STARS: Frames = OnceLock::new();
+    let frames = if stars { &STARS } else { &SKY };
+    frames.get_or_init(|| {
+        let data = crate::bake::section_data(|root| root.spawning.light);
+        let root = data.root();
+        data.slice(if stars { root.stars } else { root.sky_factor })
+            .iter()
+            .map(|r| (r.time, r.level))
+            .collect()
     })
 }
 
@@ -639,20 +785,23 @@ fn light(source: &dyn Source, out: &mut Writer) -> Result<LightRoot, Error> {
     }
     let file = File::resource("timeline", "day");
     let doc = file.read(source)?;
-    let mut sky = Vec::new();
-    for frame in file.array(
-        &doc["tracks"]["minecraft:gameplay/sky_light_level"]["keyframes"],
-        "sky light keyframes",
-    )? {
-        sky.push(SkyFrame {
-            time: file.integer(&frame["ticks"], "ticks")?,
-            level: file.float(&frame["value"], "sky light level")?,
-            padding: 0,
-        });
-    }
-    if sky.is_empty() {
-        return Err(file.invalid("expected at least one sky light keyframe"));
-    }
+    let mut track = |name: &str| -> Result<_, Error> {
+        let mut values = Vec::new();
+        for frame in file.array(&doc["tracks"][name]["keyframes"], "day keyframes")? {
+            values.push(SkyFrame {
+                time: file.integer(&frame["ticks"], "ticks")?,
+                level: file.float(&frame["value"], "light level")?,
+                padding: 0,
+            });
+        }
+        if values.is_empty() {
+            return Err(file.invalid("expected at least one light keyframe"));
+        }
+        Ok(out.slice(&values))
+    };
+    let sky = track("minecraft:gameplay/sky_light_level")?;
+    let sky_factor = track("minecraft:visual/sky_light_factor")?;
+    let stars = track("minecraft:visual/star_brightness")?;
     let file = File::resource("timeline", "moon");
     let doc = file.read(source)?;
     let track = &doc["tracks"]["minecraft:gameplay/surface_slime_spawn_chance"];
@@ -681,7 +830,9 @@ fn light(source: &dyn Source, out: &mut Writer) -> Result<LightRoot, Error> {
     }
     Ok(LightRoot {
         patrol_start: file.integer(&after["ticks"], "ticks")?,
-        sky: out.slice(&sky),
+        sky,
+        sky_factor,
+        stars,
         surface_slime,
         monster,
         padding: [0; 3],
