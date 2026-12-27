@@ -30,6 +30,11 @@ pub(in crate::game) fn test_world() -> TestWorld {
 /// Opens a world on somebody who has just walked into the End.
 pub(in crate::game) fn visit(dir: &TestWorld, view_distance: u8) -> (Game, OutboundReceiver) {
     let mut game = open_game(&dir.0);
+    // An enderman wandering onto the exit would take a crystal's place.
+    game.world.set_game_rule(
+        glowberry_anvil::gamerules::find_rule("spawn_mobs").unwrap(),
+        glowberry_anvil::RuleValue::Bool(false),
+    );
     let config = &mut Arc::get_mut(&mut game.shared).unwrap().config;
     config.experimental_end = true;
     config.view_distance = view_distance.into();
