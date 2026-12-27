@@ -121,9 +121,10 @@ replies.
 Keep one job per worker. To recover from a worker crash, retain the job
 until its reply is accepted. Send a clone or copy from `job.as_ref()` and
 resend the same input to a replacement worker if necessary. The job already
-contains its random input. Only the first valid reply counts. A damaged
-reply fails decoding and a mismatched or duplicate reply fails completion.
-Neither releases an outstanding loan. The scheduler keeps no backup of the
+contains its random input. Only the first valid reply counts. Both directions
+check the length and checksum, including the server and loan ids. If
+`from_bytes` fails, resend the retained job. Mismatched and duplicate
+replies fail completion. These errors leave outstanding loans intact. The scheduler keeps no backup of the
 lent sections, so losing both the job and its reply prevents a save.
 
 Stop dispatching and drain replies until `server.worldgen_in_flight()`

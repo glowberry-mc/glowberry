@@ -23,13 +23,32 @@ const STAGE: usize = 16;
 pub(crate) const HEADER: usize = STAGE + 2 + 8;
 const REPLY: u8 = 0x80;
 
+const FOOTER: usize = 8;
+
+fn seal(bytes: &mut Vec<u8>) {
+    bytes.put_u32(bytes.len() as u32);
+    bytes.put_u32(crc32fast::hash(bytes));
+}
+
+fn intact(bytes: &[u8]) -> bool {
+    if bytes.len() < HEADER + FOOTER {
+        return false;
+    }
+    let (payload, mut footer) = bytes.split_at(bytes.len() - FOOTER);
+    footer.get_u32() as usize == payload.len()
+        && footer.get_u32() == crc32fast::hash(&bytes[..bytes.len() - 4])
+}
+
 /// A trusted job for a worker running the same build. Keep a copy for retries.
 #[derive(Clone)]
 pub struct WorldgenJob(Vec<u8>);
 
 impl WorldgenJob {
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, String> {
-        if bytes.len() < HEADER || bytes[STAGE] > LIGHT {
+        if !intact(&bytes)
+            || bytes[STAGE] > LIGHT
+            || bytes[STAGE + 1] as usize >= Dimension::ALL.len()
+        {
             return Err("expected a worldgen job".into());
         }
         Ok(Self(bytes))
@@ -58,20 +77,13 @@ pub struct WorldgenReply(Vec<u8>);
 impl WorldgenReply {
     fn seal(mut bytes: Vec<u8>) -> Self {
         bytes[STAGE] |= REPLY;
-        bytes.put_u32(bytes.len() as u32);
-        bytes.put_u32(crc32fast::hash(&bytes));
+        seal(&mut bytes);
         Self(bytes)
     }
 
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, String> {
-        if bytes.len() < HEADER + 8 || bytes[STAGE] & REPLY == 0 {
+        if !intact(&bytes) || bytes[STAGE] & REPLY == 0 {
             return Err("expected a worldgen reply".into());
-        }
-        let (payload, mut footer) = bytes.split_at(bytes.len() - 8);
-        if footer.get_u32() as usize != payload.len()
-            || footer.get_u32() != crc32fast::hash(&bytes[..bytes.len() - 4])
-        {
-            return Err("damaged worldgen reply".into());
         }
         Ok(Self(bytes))
     }
@@ -81,7 +93,7 @@ impl WorldgenReply {
     }
 
     pub(crate) fn payload(&self) -> &[u8] {
-        &self.0[..self.0.len() - 8]
+        &self.0[..self.0.len() - FOOTER]
     }
 }
 
@@ -144,6 +156,7 @@ impl WorldgenWorker {
     /// unchanged to the server that issued the job. Invalid input can panic.
     pub fn run(&mut self, job: WorldgenJob) -> WorldgenReply {
         let mut bytes = job.0;
+        bytes.truncate(bytes.len() - FOOTER);
         let mut input = bytes.as_slice();
         input.advance(STAGE);
         let stage = input.get_u8();
@@ -381,6 +394,7 @@ impl Loans {
             }
         }
         self.pending.push((id, job));
+        seal(&mut out);
         WorldgenJob(out)
     }
 
