@@ -183,8 +183,12 @@ fn illagers_replay_vanilla() {
             let mob = game.entities.mob(evoker);
             let mut values = crate::entity::mob::Metadata::new();
             (mob.ty.hooks.metadata.unwrap())(mob, &mut values);
-            let [(17, play::EntityData::Byte(id))] = values.as_slice() else {
-                panic!("missing spell metadata")
+            let [
+                (16, play::EntityData::Bool(false)),
+                (17, play::EntityData::Byte(id)),
+            ] = values.as_slice()
+            else {
+                panic!("expected the idle celebration flag and spell metadata")
             };
             assert_eq!(
                 *id,

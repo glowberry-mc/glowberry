@@ -66,6 +66,9 @@ impl Game {
         hostile: &Hostile,
     ) -> Option<Target> {
         let attack = self.entities.mob(slot).ty.hooks.attack?;
+        if attack == AttackGoal::Vex {
+            return self.vex_goal(slot, victim);
+        }
         if attack == AttackGoal::Raider(Role::Ravager) && self.ravager_busy(slot) {
             return Some(Target {
                 feet: self.entities.mob(slot).pos,
@@ -93,9 +96,6 @@ impl Game {
         if attack == AttackGoal::Raider(Role::Evoker) {
             let goal = self.evoker_goal(slot, victim);
             return goal.or_else(|| raiding.then(|| self.raid_goal(slot))?);
-        }
-        if attack == AttackGoal::Vex {
-            return self.vex_goal(slot, victim);
         }
         let mob = self.entities.mob(slot);
         let Some(victim) = victim else {
