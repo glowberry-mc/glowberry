@@ -183,7 +183,7 @@ const DEFAULT: &str = "minecraft:default";
 #[derive(Default)]
 pub(crate) struct Beacon {
     pub(super) ranges: Option<[f64; 2]>,
-    last: Option<([i32; 3], f64)>,
+    last: Option<([f64; 3], f64)>,
     receive: f64,
     view: i32,
     viewers: std::collections::BTreeMap<ConnId, Point>,
@@ -326,10 +326,9 @@ impl Game {
             } else {
                 0.
             };
-            let pos = p.position.map(|v| v.floor() as i32);
             if p.beacon.view != p.view.radius
                 || p.beacon.receive != receive
-                || p.beacon.last.is_none_or(|(old, _)| old != pos)
+                || p.beacon.last.is_none_or(|(old, _)| old != p.position)
             {
                 moved.push(index);
             }
@@ -437,7 +436,7 @@ impl Game {
 }
 impl Beacon {
     fn changed(&self, position: [f64; 3], range: f64, style: &str, colour: Option<i32>) -> bool {
-        self.last != Some((position.map(|v| v.floor() as i32), range))
+        self.last != Some((position, range))
             || self.colour != colour
             || self.style.as_deref().unwrap_or(DEFAULT) != style
     }
@@ -451,7 +450,7 @@ impl Beacon {
         viewers: impl Iterator<Item = &'a Player>,
     ) {
         let pos = position.map(|v| v.floor() as i32);
-        self.last = Some((pos, range));
+        self.last = Some((position, range));
         let old = self;
         let changed = colour != old.colour || style != old.style.as_deref().unwrap_or(DEFAULT);
         let mut bodies: [Option<Bytes>; 4] = Default::default();
