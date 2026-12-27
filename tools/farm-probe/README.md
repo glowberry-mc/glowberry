@@ -369,6 +369,9 @@ Use the same record and run commands with these names.
   4,800 ticks. Arrivals include smaller slimes after a split. `farm-end`
   runs a raised endermite lure above a drop for 2,400 ticks. Both report
   survivors separately as a disappearance need not be a kill.
+* `farm-plants` measures items reaching hoppers from eight columns each of
+  cane, bamboo, cactus, kelp, melon and pumpkin over 6,000 random ticking
+  game ticks plus 100 ticks to drain. Cane and cactus start near maturity.
 * `farm-machines` records the ticks when output counts change for a filter
   and overflow, hopper cart, furnace, dropper lift, shulker box, brewing
   stand, ice stream and two crafters. It also checks the final height in a
