@@ -537,7 +537,7 @@ final class StandProbe {
     static String motion(Entity entity) {
         var at = entity.position();
         var by = entity.getDeltaMovement();
-        return String.format(java.util.Locale.ROOT, "%.6f,%.6f,%.6f %.6f,%.6f,%.6f %.4f", at.x, at.y, at.z, by.x, by.y, by.z, entity.fallDistance);
+        return String.format(java.util.Locale.ROOT, "%.6f,%.6f,%.6f %.12f,%.12f,%.12f %.4f", at.x, at.y, at.z, by.x, by.y, by.z, entity.fallDistance);
     }
 
     /** Writes down each watched block, block entity, pending tick, player and entity that has changed. */

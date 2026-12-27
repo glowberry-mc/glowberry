@@ -1,0 +1,12 @@
+# The counters outside an eruption, before landing and on contact.
+each experience_orb tnt egg snowball ender_pearl item_display marker eye_of_ender | plot air_$ ; watch 8 77 8 8 90 8 ; Alice at 0.5 80 0.5 ; Bob at 0.5 80 0.5 ; cmd summon $ 8.5 82.5 8.5 {Motion:[0d,-0.3d,0d],fall_distance:5d} ; trace 7
+each experience_orb tnt | plot wet_$ ; watch 8 77 8 8 90 8 ; Alice at 0.5 80 0.5 ; Bob at 0.5 80 0.5 ; cmd fill 7 80 7 9 84 9 water ; cmd summon $ 8.5 82.5 8.5 {Motion:[0d,-0.3d,0d],fall_distance:5d} ; trace 3
+plot item
+watch 8 77 8 8 90 8
+cmd summon item 8.5 82.5 8.5 {Item:{id:"minecraft:stick",count:1},Motion:[0d,-0.3d,0d],fall_distance:5d}
+trace 7
+plot enters_water
+watch 8 77 8 8 90 8
+cmd fill 7 80 7 9 81 9 water
+cmd summon snowball 8.5 82.5 8.5 {Motion:[0d,-0.3d,0d],fall_distance:5d}
+trace 4

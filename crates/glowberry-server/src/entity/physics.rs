@@ -1222,6 +1222,11 @@ fn fills_cube(boxes: &[Aabb]) -> bool {
     )
 }
 
+/// Movement of entities that count a fall but take no landing damage.
+pub fn fall_after(fall: f64, dy: f64, landed_or_wet: bool) -> f64 {
+    if landed_or_wet { 0. } else { fall - dy.min(0.) }
+}
+
 #[cfg(test)]
 mod random;
 

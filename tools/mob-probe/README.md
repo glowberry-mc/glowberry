@@ -1987,6 +1987,7 @@ the full list of differences.
 | `rhythm` | How long springs wait and erupt, by depth and position, and what pauses them |
 | `helmets` | Turtle helmet refresh packets above water, submerged and back in air in three game modes |
 | `lift` | Fall distance and upward speed for eyes of ender, thrown items, orbs, TNT, displays, markers and pigs at zero or full health |
+| `falling` | Saved falls during descent, on landing and in water, including a snowball crossing the surface |
 | `plume` | How far an eruption reaches, what stops it and what it lifts |
 | `gas` | Where the gas gets to, through what, and to whom |
 
