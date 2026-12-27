@@ -257,7 +257,9 @@ async fn fly(bot: &Client) -> Result<()> {
         Ok(CORRECTED.load(Relaxed) && (bot.position()?.x - pos.x).abs() < 0.1)
     })
     .await?;
-    bot.write_command_packet("fill 6 -60 20 10 -42 20 stone");
+    // Leave room for the rocket to burn out. Thrust against a nearby wall
+    // can cause a second hit once the damage cooldown ends.
+    bot.write_command_packet("fill 6 -60 48 10 -42 48 stone");
     let health = bot.health()?;
     launch(bot, 2).await?;
     wait_for(bot, "wall impact", || {
