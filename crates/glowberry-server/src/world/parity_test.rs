@@ -63,6 +63,28 @@ fn terrain_matches_across_worker_counts() {
     }
 }
 
+/// The clipped passage straddles taiga at x 902 and deep dark at x 903.
+#[test]
+fn mineshaft_crosses_the_deep_dark_boundary() {
+    let centre = ChunkPos { x: 56, z: -52 };
+    let overworld = Overworld::new(42, true);
+    let mut scratch = Scratch::default();
+    let mut neighbours = super::pipeline::around(centre, 1);
+    let mut region = std::array::from_fn(|_| {
+        let pos = neighbours.next().unwrap();
+        let mut chunk = overworld.terrain(&mut scratch, pos);
+        overworld.begin_structures(pos, &mut chunk);
+        Some(Box::new(chunk))
+    });
+    overworld.decorate(centre, &mut region, &|_, _| false);
+    let chunk = region[4].as_ref().unwrap();
+    for x in 0..13 {
+        for z in 12..15 {
+            assert_eq!(chunk.block(x, -35, z), glowberry_data::block::OAK_PLANKS);
+        }
+    }
+}
+
 /// Vanilla's TERRAIN chunks for seed 42, with structures disabled.
 #[test]
 fn carved_floors_keep_the_original_water_level_and_aquifer_walls() {
