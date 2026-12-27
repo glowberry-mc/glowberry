@@ -90,6 +90,26 @@ fn generated_nest(world: &World) -> BlockPos {
 }
 
 #[test]
+fn a_bee_without_ai_does_not_take_the_swimming_damage() {
+    let (_dir, mut game) = plot();
+    let pos = BlockPos::new(8, 80, 8);
+    game.world.set_block(pos, blocks::WATER);
+    let slot = game
+        .summon(
+            bee::NAME,
+            [8.5, 80., 8.5],
+            Compound::new().with("NoAI", true),
+        )
+        .unwrap();
+    let health = game.entities.mob(slot).health;
+    for _ in 0..21 {
+        game.tick_mob(slot, 0);
+    }
+    assert_eq!(game.entities.mob(slot).health, health);
+    game.world.shutdown();
+}
+
+#[test]
 fn a_generated_nest_and_its_forager_survive_separate_saves() {
     let (dir, mut game) = plot();
     let tree =

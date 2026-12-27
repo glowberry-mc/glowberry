@@ -242,6 +242,10 @@ impl Game {
 
     pub(super) fn fly_bee(&mut self, slot: Slot, target: Option<Target>) -> bool {
         let mob = self.entities.mob_mut(slot);
+        if mob.health <= 0.0 || mob.no_ai {
+            mob.reset_navigation();
+            return false;
+        }
         // A bee has no sound variant. Its spare byte counts consecutive
         // wet ticks independently of air supply and is never inherited.
         let wet_ticks = if mob.travel_fluid(&self.world) == Some(TravelFluid::Water) {
@@ -250,13 +254,13 @@ impl Game {
             0
         };
         mob.voice = wet_ticks;
-        if wet_ticks > 20 && mob.health > 0. {
+        if wet_ticks > 20 {
             self.damage_mob(slot, 1., "minecraft:drown", None, 0, false);
-        }
-        let mob = self.entities.mob(slot);
-        if mob.health <= 0.0 || mob.no_ai {
-            self.entities.mob_mut(slot).reset_navigation();
-            return false;
+            let mob = self.entities.mob_mut(slot);
+            if mob.health <= 0. {
+                mob.reset_navigation();
+                return false;
+            }
         }
         self.entities.mob_mut(slot).clear_drift();
         self.separate_bees(slot);
