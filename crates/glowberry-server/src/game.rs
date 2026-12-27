@@ -2,7 +2,7 @@
 //! and handles packets between ticks, as vanilla's main thread does.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     net::IpAddr,
     sync::{
         Arc,
@@ -386,17 +386,22 @@ fn handle_next(
         Ok(event) => {
             let began = std::time::Instant::now();
             game.watch(Watched::begin);
-            game.handle(event);
+            game.receive(event);
             game.watch(Watched::end);
             *handling += began.elapsed();
             true
         }
         Err(RecvTimeoutError::Timeout) => true,
-        Err(RecvTimeoutError::Disconnected) => false,
+        Err(RecvTimeoutError::Disconnected) => {
+            game.finish_input();
+            false
+        }
     }
 }
 
 pub(crate) struct Game {
+    pending_input: VecDeque<Event>,
+    pending_chat: VecDeque<Event>,
     profiles: commands::profiles::Profiles,
     shared: Arc<Shared>,
     /// The dimension the game thread is working in: see `dimensions.rs`.
@@ -946,6 +951,8 @@ impl Game {
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             filter: filter::Worker::new(&shared.config),
+            pending_input: VecDeque::new(),
+            pending_chat: VecDeque::new(),
             masks: None,
             profiles: Default::default(),
             capture: Default::default(),
@@ -1044,17 +1051,72 @@ impl Game {
         self.watched.as_mut().map(what);
     }
 
+    // Commands run between server ticks, even past a client tick boundary.
+    // Keep permits in the queues until dispatch. A full batch must make
+    // progress even during a slow tick or a continuous stream of commands.
+    fn receive(&mut self, event: Event) {
+        use play::Serverbound as Packet;
+        match &event {
+            Event::Packet {
+                packet: Packet::ChatCommand(_),
+                ..
+            } => {
+                // A pending filter must see submissions in wire order.
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.filter.is_some() {
+                    self.finish_chat();
+                }
+                self.handle(event);
+            }
+            Event::Packet {
+                packet: Packet::SignedCommand(_),
+                ..
+            } => {
+                // Acknowledgements and signatures share the sender's chain.
+                self.finish_chat();
+                self.handle(event);
+            }
+            Event::Packet {
+                packet: Packet::Chat(_) | Packet::ChatSession(_) | Packet::ChatAck(_),
+                ..
+            } => self.pending_chat.push_back(event),
+            Event::Packet { .. } | Event::Leave { .. } => self.pending_input.push_back(event),
+            _ => self.handle(event),
+        }
+        if self.pending_input.len() + self.pending_chat.len() == MAX_EVENTS_BEFORE_TICK {
+            self.finish_input();
+        }
+    }
+
+    fn finish_chat(&mut self) {
+        while let Some(event) = self.pending_chat.pop_front() {
+            self.handle(event);
+        }
+    }
+
+    fn finish_input(&mut self) {
+        self.finish_chat();
+        while let Some(event) = self.pending_input.pop_front() {
+            self.handle(event);
+        }
+    }
+
     /// Bound this pass so active connections cannot keep the next tick out.
     /// Returns false once the last sender has gone away.
     fn handle_queued(&mut self, events: &Receiver<Event>) -> bool {
+        let mut connected = true;
         for _ in 0..MAX_EVENTS_BEFORE_TICK {
             match events.try_recv() {
-                Ok(event) => self.handle(event),
+                Ok(event) => self.receive(event),
                 Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => return false,
+                Err(TryRecvError::Disconnected) => {
+                    connected = false;
+                    break;
+                }
             }
         }
-        true
+        self.finish_input();
+        connected
     }
 
     fn handle(&mut self, event: Event) {
@@ -3882,6 +3944,36 @@ pub(crate) mod tests {
             Ok(None),
         );
         (dir, game, packets)
+    }
+
+    #[test]
+    fn commands_see_the_slot_before_queued_input_even_across_client_ticks() {
+        let (_dir, mut game, reader) = joined_game();
+        let uuid = game.players[0].uuid;
+        game.shared.admin.write().unwrap().op(uuid, "alice".into());
+        let (send, events) = std::sync::mpsc::channel();
+        for packet in [
+            play::Serverbound::SetCarriedItem(1),
+            play::Serverbound::ClientTickEnd,
+            play::Serverbound::ChatCommand(
+                "item replace entity @s weapon.mainhand with stone".into(),
+            ),
+            play::Serverbound::SetCarriedItem(2),
+        ] {
+            send.send(Event::Packet {
+                conn: 1,
+                packet,
+                permit: reader.try_admit(64).unwrap(),
+            })
+            .unwrap();
+        }
+        drop(send);
+        assert!(!game.handle_queued(&events));
+        let inventory = &mut game.players[0].inventory;
+        assert_eq!(inventory.selected(), 2);
+        assert!(inventory.main_hand().is_empty());
+        inventory.select(0);
+        assert!(!inventory.main_hand().is_empty());
     }
 
     #[test]
