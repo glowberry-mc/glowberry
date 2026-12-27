@@ -212,6 +212,10 @@ impl super::Game {
             return;
         };
         let arrow = slot.pool() == crate::entity::ARROWS;
+        let (x, z) = (span(&bounds, 0), span(&bounds, 2));
+        if !(self.world).has_flight_triggers_in(&self.rules, x, z, arrow) {
+            return;
+        }
         let (world, rules) = (&self.world, &self.rules);
         if !cells(&bounds).any(|pos| {
             let state = world.block(pos);
@@ -408,7 +412,8 @@ impl super::Game {
                         cart.pos[i] += step[i] * 0.125;
                     }
                     cart.sync.base = cart.pos;
-                    self.spawn_cart(cart);
+                    let at = cart.pos;
+                    self.spawn_cart(cart, at);
                 }
             }
             Dispense::Craft { stack, try_vehicle } => {

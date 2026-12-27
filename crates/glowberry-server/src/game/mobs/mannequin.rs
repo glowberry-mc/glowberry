@@ -66,7 +66,7 @@ impl Game {
         mob.set_equipment(name, &stack, None);
         mob.wake();
         let (id, pos, silent) = (mob.id, mob.pos, mob.flags.silent());
-        self.mob_event(slot, game_event::EQUIP, pos);
+        self.gear_event(slot, &ItemStack::EMPTY, &stack);
         self.broadcast_entity(
             id,
             encode(&SetEquipment {

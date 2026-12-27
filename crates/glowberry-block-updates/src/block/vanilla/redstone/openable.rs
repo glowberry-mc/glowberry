@@ -47,7 +47,7 @@ pub fn door_powered<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: Bl
     level.is_powered(pos) || level.is_powered(relative(pos, other))
 }
 
-pub(super) fn swing_event(open: bool) -> u16 {
+pub fn swing_event(open: bool) -> u16 {
     if open {
         glowberry_data::game_event::BLOCK_OPEN
     } else {

@@ -1446,10 +1446,11 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
         {
             continue;
         }
-        if kind == "p"
+        if !case.starts_with("switch_")
+            && kind == "p"
             && (rest.starts_with("entity.arrow.") || rest.starts_with("item.trident.hit_ground "))
         {
-            // An arrow's own sounds go straight to players, past the blocks.
+            // Those layouts were made for other things and shoot from spread.
             continue;
         }
         if case == "rocket_dispensers"
@@ -1537,6 +1538,7 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
                 || case.starts_with("bulb_")
                 || case.starts_with("brew_")
                 || case.starts_with("interact_")
+                || case.starts_with("switch_")
                 || matches!(
                     case,
                     "trapped_viewers"
@@ -1719,6 +1721,127 @@ fn step_triggers_follow_edits_and_chunk_reloads() {
     assert!(game.world.has_step_triggers(&game.rules));
     game.world.set_block(other, block::AIR);
     assert!(!game.world.has_step_triggers(&game.rules));
+}
+
+/// An arrow must find a chunk's buttons, but nobody else looks for them.
+#[test]
+fn only_arrows_look_for_the_buttons_of_a_chunk() {
+    use glowberry_data::block;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let at = ChunkPos { x: 0, z: 0 };
+    load(&mut game, at);
+    let pos = BlockPos::new(8, -60, 8);
+    let found = |game: &Game| {
+        let has = |x: i32, arrow| {
+            let world = &game.world;
+            world.has_flight_triggers_in(&game.rules, x..=x, 8..=8, arrow)
+        };
+        assert!(!has(20, true), "nothing in the next chunk");
+        (has(8, true), has(8, false))
+    };
+    assert_eq!(found(&game), (false, false));
+    for (block, expected) in [
+        ("oak_button", (true, false)),
+        ("oak_button[powered=true]", (true, false)),
+        ("stone_button", (false, false)),
+        ("stone_pressure_plate", (true, true)),
+        ("oak_button", (true, false)),
+        ("tripwire", (true, true)),
+        ("air", (false, false)),
+        ("oak_button", (true, false)),
+    ] {
+        game.world.set_block(pos, state(block));
+        assert_eq!(found(&game), expected, "{block}");
+        assert_eq!(game.world.has_step_triggers(&game.rules), expected.1);
+    }
+    game.save_and_flush();
+    game.world.unload_unless(|_| false);
+    assert_eq!(found(&game), (false, false));
+    load(&mut game, at);
+    assert_eq!(found(&game), (true, false));
+    // Rules the chunks weren't counted by have to look for themselves.
+    game.rules = crate::block::Rules::vanilla().into();
+    game.world.set_block(pos, block::AIR);
+    let world = &game.world;
+    assert!(world.has_flight_triggers_in(&game.rules, 8..=8, 8..=8, false));
+}
+
+/// How a button behaves goes with the block, whatever its name.
+#[test]
+fn a_registered_button_takes_arrows_and_pops_out_by_its_own_rules() {
+    use crate::block::{Behaviour, Rules};
+    use glowberry_data::block;
+
+    static CUSTOM: Behaviour = Behaviour {
+        press_ticks: 5,
+        ..Behaviour::BUTTON
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let mut rules = Rules::vanilla();
+    rules.register(block::STONE_BUTTON.block(), &CUSTOM);
+    rules.register(block::OAK_BUTTON.block(), &Behaviour::STONE_BUTTON);
+    game.rules = rules.into();
+    game.world.block_rules = game.rules.clone();
+    // A chunk's ticks wait for the chunks around it.
+    for x in -1..=1 {
+        for z in -1..=1 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    let _packets = join_probe(&mut game, [2.5, -60., 2.5]);
+    for (x, name) in [(6, "stone_button"), (10, "oak_button")] {
+        let at = BlockPos::new(x, -60, 8);
+        game.world
+            .set_block(at, state(&format!("{name}[face=floor]")));
+        let at = [f64::from(x) + 0.5, -59.9, 8.5];
+        let still = glowberry_nbt::Compound::new().with("NoGravity", true);
+        game.summon("minecraft:arrow", at, still).unwrap();
+    }
+    let pressed = |game: &Game, x| {
+        game.world
+            .block(BlockPos::new(x, -60, 8))
+            .get(glowberry_data::property::POWERED)
+    };
+    game.tick();
+    assert_eq!(pressed(&game, 6), Some(true));
+    assert_eq!(pressed(&game, 10), Some(false));
+    game.entities.remove_where(|_, _| true);
+    let held = (1..40).find(|_| {
+        game.tick();
+        pressed(&game, 6) == Some(false)
+    });
+    assert_eq!(held, Some(5));
+}
+
+/// The target answers first, then the arrow or trident is heard to land.
+#[test]
+fn a_target_changes_before_the_hit_is_heard() {
+    use glowberry_data::block;
+
+    let (_dir, mut game, pos) = game_at_spawn();
+    for (x, shot) in ["arrow", "spectral_arrow", "trident"].iter().enumerate() {
+        let target = BlockPos::new(pos.x + x as i32, pos.y + 3, pos.z + 3);
+        let from = [target.x, target.y, target.z - 1].map(|axis| f64::from(axis) + 0.5);
+        game.world.set_block(target, block::TARGET);
+        let fly = glowberry_nbt::Compound::new().with("NoGravity", true).with(
+            "Motion",
+            [0., 0., 1.].map(glowberry_nbt::Tag::Double).to_vec(),
+        );
+        game.world.trace = Some(Vec::new());
+        game.summon(&format!("minecraft:{shot}"), from, fly)
+            .unwrap();
+        (0..3).for_each(|_| game.tick());
+        let trace = game.world.trace.take().unwrap();
+        let order = trace.iter().filter_map(|step| match step {
+            Traced::Set(at, _) if *at == target => Some("target"),
+            Traced::Sound(sound) if sound.sound.name().contains(".hit") => Some("hit"),
+            _ => None,
+        });
+        assert_eq!(order.collect::<Vec<_>>(), ["target", "hit"], "{shot}");
+    }
 }
 
 /// Whether bodies about the corner of four chunks press exactly the plates

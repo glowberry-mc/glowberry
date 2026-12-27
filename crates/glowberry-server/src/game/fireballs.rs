@@ -7,7 +7,7 @@ use glowberry_data::{Aabb, EntityTypeId, tags};
 use glowberry_protocol::{
     encode,
     packets::{
-        block::{Hand, UseItem},
+        block::{BlockPos, Hand, UseItem},
         play::{self, EntityData, GameMode},
     },
 };
@@ -533,13 +533,17 @@ impl Game {
             })
             .filter(|&(victim, _)| turned_back(victim));
         if !self.entities.fireball(slot).has_been_shot {
-            self.shot_event(owner, stop);
+            // Spit, bullets and rockets are heard before they move.
+            let early = spit || guided || rocket;
+            self.shot_event(owner, if early { before } else { stop });
         }
         let fireball = self.entities.fireball_mut(slot);
         fireball.has_been_shot = true;
         if spit {
             fireball.accelerate(wet);
         }
+        // Whether it has pressed what it is in, for those that fly on.
+        let mut arrived = false;
         if let Some((victim, at)) = deflector {
             // Spit makes the sound but flies on.
             if spit {
@@ -548,7 +552,10 @@ impl Game {
                 fireball.pos = at;
                 fireball.velocity = fireball.velocity.map(|axis| axis * -0.5);
                 fireball.set_power(fireball.power() * 0.5);
+                arrived = true;
+                self.ball_arrives(slot, first, before);
             }
+            let fireball = self.entities.fireball(slot);
             let id = fireball.id;
             let motion = encode(&play::SetEntityMotion {
                 entity_id: id,
@@ -560,14 +567,19 @@ impl Game {
             let movement = crate::entity::physics::collide(&self.world, &bounds, fireball.velocity);
             fireball.pos = std::array::from_fn(|i| before[i] + movement.delta[i]);
             let hit_rocket = hit.is_some() || (block.is_some() && fireball.stars() != 0);
-            if let Some((pos, face, _)) = block {
+            arrived = true;
+            self.ball_arrives(slot, first, before);
+            if hit.is_none()
+                && let Some((pos, face, _)) = block
+            {
                 self.hit_target_block((pos, face), stop, 8, false, projectile);
             }
             self.tick_rocket(slot, hit_rocket);
+            // Without a star it carries on, and lands again every tick.
             if let Some((_, time, _)) = hit {
-                let event = glowberry_data::game_event::PROJECTILE_LAND;
-                self.world
-                    .game_event(&self.rules, event, path.point(time), false, None);
+                self.ball_lands(path.point(time));
+            } else if let Some((pos, ..)) = block {
+                self.lands_on(pos);
             }
         } else if let Some((Struck::Thing(target), time, _)) = hit {
             self.entities.fireball_mut(slot).pos = if spit && self.entities.is_guided(target) {
@@ -587,6 +599,10 @@ impl Game {
                 self.break_throwable(slot, kind, Impact::Direct(victim), before);
             } else {
                 self.fireball_hits(slot, victim, part);
+            }
+            if guided {
+                // It flies on a little, but is heard where they met.
+                self.ball_lands(path.point(time));
             }
         } else if border.is_some() {
             fireball.pos = stop;
@@ -633,11 +649,7 @@ impl Game {
                 {
                     self.target_criteria(slot, stop, score);
                 }
-                let event = glowberry_data::game_event::PROJECTILE_LAND;
-                let (heard, struck) =
-                    (crate::world::vibrations::centre(pos), self.world.block(pos));
-                self.world
-                    .game_event(&self.rules, event, heard, false, Some(struck));
+                self.lands_on(pos);
                 if guided {
                     self.break_guided(slot, false);
                 } else if slot.pool() == LARGE_FIREBALLS {
@@ -679,7 +691,7 @@ impl Game {
             }
         }
         let fireball = self.entities.fireball(slot);
-        if !fireball.removed && !spit {
+        if !arrived && !spit && !fireball.removed {
             self.ball_arrives(slot, first, before);
         }
         let fireball = self.entities.fireball(slot);
@@ -756,9 +768,7 @@ impl Game {
         }
         let ball = self.entities.fireball_mut(slot);
         ball.removed = kind.is_none();
-        let event = glowberry_data::game_event::PROJECTILE_LAND;
-        self.world
-            .game_event(&self.rules, event, ball.pos, false, None);
+        self.ball_lands(self.entities.fireball(slot).pos);
         if blast.is_some() {
             self.explode_fireball(slot, owner);
         }
@@ -801,7 +811,7 @@ impl Game {
         let rocket = self.entities.fireball_mut(slot);
         rocket.removed = true;
         let (id, pos, owner) = (rocket.id, rocket.pos, rocket.owner);
-        let cause = self.entity_cause(slot);
+        let cause = self.shooter_cause(owner);
         let event = glowberry_data::game_event::EXPLODE;
         self.world
             .caused_event(&self.rules, event, pos, false, cause);
@@ -957,7 +967,7 @@ impl Game {
                 .game_event(&game.rules, event, heard, false, affected);
         };
         // A gust is heard to burst before it is heard to land.
-        let late = kind.is_wind() && matches!(impact, Impact::Fixture | Impact::Block(..));
+        let late = kind.is_wind() && !matches!(impact, Impact::Air);
         if !late {
             land(self);
         }
@@ -1128,7 +1138,10 @@ impl Game {
         let large = fireball.blast().is_some();
         match fireball.blast() {
             Some(Blast::Skull { .. }) => return self.skull_hit(slot, victim, part),
-            Some(Blast::Breath) => return self.burst_breath(slot),
+            Some(Blast::Breath) => {
+                self.ball_lands(self.entities.fireball(slot).pos);
+                return self.burst_breath(slot);
+            }
             Some(Blast::Fireball(_)) | None => {}
         }
         if fireball.guided() {
@@ -1182,9 +1195,16 @@ impl Game {
                 }
             }
         }
+        self.ball_lands(self.entities.fireball(slot).pos);
         if large {
             self.explode_fireball(slot, shooter.map(|(id, _)| id));
         }
+    }
+
+    /// Lets whoever listens know that it came to something other than a block.
+    fn ball_lands(&mut self, pos: [f64; 3]) {
+        let event = glowberry_data::game_event::PROJECTILE_LAND;
+        self.world.game_event(&self.rules, event, pos, false, None);
     }
 
     pub(super) fn fireball_shooter(&self, owner: u128) -> Option<(i32, [f64; 3])> {
@@ -1200,6 +1220,13 @@ impl Game {
                     .find(|player| player.uuid.as_u128() == owner)
                     .map(|player| (player.entity_id, player.position))
             })
+    }
+
+    fn lands_on(&mut self, pos: BlockPos) {
+        let event = glowberry_data::game_event::PROJECTILE_LAND;
+        let (heard, struck) = (crate::world::vibrations::centre(pos), self.world.block(pos));
+        self.world
+            .game_event(&self.rules, event, heard, false, Some(struck));
     }
 
     fn skull_hit(&mut self, slot: Slot, victim: Living, part: u8) {
@@ -1248,6 +1275,7 @@ impl Game {
                 );
             }
         }
+        self.ball_lands(self.entities.fireball(slot).pos);
         self.explode_fireball(slot, cause.map(|(id, _)| id));
     }
 

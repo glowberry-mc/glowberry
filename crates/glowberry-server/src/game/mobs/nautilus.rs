@@ -282,8 +282,7 @@ impl Game {
         };
         mob.equip_loot("body", &held.with_count(1));
         let (pos, silent) = (mob.pos, mob.flags.silent());
-        let event = glowberry_data::game_event::EQUIP;
-        self.mob_event(slot, event, pos);
+        self.gear_event(slot, &ItemStack::EMPTY, held);
         self.sync_mount_equipment(slot);
         if let Some(sound) = gear.sound.filter(|_| !silent) {
             self.entity_sound(sound.name(), pos, 1., 1.);

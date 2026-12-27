@@ -429,6 +429,43 @@ fn constructed_patch_shares_storage_with_vanilla_stack() {
     assert_eq!(captured.max_stack_size(), 1);
 }
 
+/// As in vanilla, how a stack was written down doesn't make it another.
+#[test]
+fn stacks_compare_by_what_they_say_and_not_by_its_order() {
+    let of = |entries: &[(&str, Tag)], count: i32| {
+        let saved = Compound::new()
+            .with("id", "minecraft:iron_helmet")
+            .with("count", count)
+            .with("components", compound(entries));
+        ItemStack::from_nbt(&saved).unwrap()
+    };
+    let enchanted = |names: [(&str, i32); 2]| {
+        let levels = compound(&names.map(|(name, level)| (name, level.into())));
+        of(&[("minecraft:enchantments", levels.into())], 1)
+    };
+    let (cost, damage) = ("minecraft:repair_cost", "minecraft:damage");
+    let worn = of(&[(cost, 3.into()), (damage, 2.into())], 1);
+    let turned = of(&[(damage, 2.into()), (cost, 3.into())], 1);
+    assert!(!Arc::ptr_eq(worn.patch().unwrap(), turned.patch().unwrap()));
+    assert_eq!(worn, turned);
+    let a = enchanted([("minecraft:sharpness", 1), ("minecraft:unbreaking", 2)]);
+    let b = enchanted([("minecraft:unbreaking", 2), ("minecraft:sharpness", 1)]);
+    let c = enchanted([("minecraft:unbreaking", 1), ("minecraft:sharpness", 2)]);
+    assert_eq!(a, b);
+    assert_ne!(a, c);
+    let more = of(&[(cost, 3.into()), (damage, 2.into())], 2);
+    assert!(worn.same_kind(&more));
+    assert_ne!(worn, more);
+    for other in [
+        of(&[(cost, 3.into()), (damage, 4.into())], 1),
+        of(&[(cost, 3.into())], 1),
+        of(&[], 1),
+        ItemStack::EMPTY,
+    ] {
+        assert!(!worn.same_kind(&other) && !other.same_kind(&worn));
+    }
+}
+
 /// Every captured vanilla stack survives a trip through its saved form, and
 /// the components Glowberry models come back as the same protocol values.
 #[test]

@@ -10,8 +10,7 @@ use crate::{
         prop::Kind,
         stand::{self, Stand},
     },
-    game::mobs::pickup::change_event,
-    inventory,
+    inventory::{self, same_kind},
 };
 use arguments::Target;
 use glowberry_data::{EquipmentSlot, ItemId};
@@ -190,8 +189,15 @@ impl Holder {
                 };
                 let player = &mut game.players[index];
                 let before = player.inventory.worn();
-                stacks.retain(|(i, stack)| set_player_slot(player, *i, stack));
-                let sounds: Vec<_> = stacks.iter().filter_map(|(i, s)| sound(*i, s)).collect();
+                let mut sounds = Vec::new();
+                stacks.retain(|(i, stack)| {
+                    let old = player_slot(player, *i);
+                    let taken = set_player_slot(player, *i, stack);
+                    if taken && old.is_none_or(|old| !same_kind(&old, stack)) {
+                        sounds.extend(sound(*i, stack));
+                    }
+                    taken
+                });
                 let pos = player.position;
                 game.wardrobe_events(index, before);
                 for sound in sounds {
@@ -259,8 +265,7 @@ impl Holder {
         let Some(mut data) = game.entities.snapshot_data(slot) else {
             return stacks.clear();
         };
-        let mut sounds = Vec::new();
-        let mut events = Vec::new();
+        let mut changes = Vec::new();
         let single = matches!(slot.pool(), FRAMES | FIREBALLS | LARGE_FIREBALLS);
         for (i, stack) in &*stacks {
             let saved = if single && !stack.is_empty() {
@@ -278,14 +283,13 @@ impl Holder {
                     data.insert("equipment", Compound::new());
                 }
                 let gear = data.compound_mut("equipment").unwrap();
-                let before = gear.get(name).cloned();
                 match saved {
                     Some(saved) => gear.insert(name, saved),
                     None => gear.remove(name),
                 };
-                if gear.get(name) != before.as_ref() {
-                    sounds.extend(sound(*i, stack));
-                    events.push(change_event(stack));
+                if slot.is_mob() {
+                    let old = game.entities.mob(slot).equipment(name);
+                    changes.push((*i, old, stack.clone()));
                 }
             } else if *i == CURSOR {
                 data.insert("ChestedHorse", !stack.is_empty());
@@ -314,13 +318,11 @@ impl Holder {
         if slot.pool() == FRAMES {
             game.frame_changed(slot);
         }
-        for sound in sounds {
-            game.entity_sound_from(sound.name(), pos, 1., 1., 6);
-        }
-        // One dressed before its first tick is quiet.
-        if slot.is_mob() && game.entities.mob(slot).ticks > 0 {
-            for event in events {
-                game.mob_event(slot, event, pos);
+        for (i, old, stack) in changes {
+            if game.gear_event(slot, &old, &stack)
+                && let Some(sound) = sound(i, &stack)
+            {
+                game.entity_sound_from(sound.name(), pos, 1., 1., 6);
             }
         }
     }

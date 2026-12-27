@@ -17,7 +17,8 @@ impl<W: Host> Behaviour<W> {
         ..Self::MOUNTED_BASE
     };
 
-    /// Buttons press on a click and pop back out after a while.
+    /// Wooden buttons press on a click or when an arrow lands in them, and pop
+    /// back out after a while.
     pub const BUTTON: Self = Behaviour {
         interact: |level, pos, state, actor| press_button(level, pos, state, Some(actor.entity_id)),
         arrow_inside: Some(|level, pos, state| {
@@ -25,12 +26,20 @@ impl<W: Host> Behaviour<W> {
                 press_button(level, pos, state, None);
             }
         }),
+        press_ticks: 30,
         scheduled_tick: release_button,
         after_replacement: redstone::switch_removed,
         notify_support_on_edit: true,
         power: |_, _, state, _| redstone::switch_power(state),
         strong_power: |_, _, state, towards| redstone::switch_strong_power(state, towards),
         ..Self::MOUNTED_BASE
+    };
+
+    /// Stone ones don't give way to an arrow and pop back out sooner.
+    pub const STONE_BUTTON: Self = Behaviour {
+        arrow_inside: None,
+        press_ticks: 20,
+        ..Self::BUTTON
     };
 }
 
@@ -45,34 +54,21 @@ pub fn pull_lever<W: Host>(
     let pulled = set(state, POWERED, !powered);
     level.set_block(pos, pulled, flags::DEFAULT);
     redstone::notify_switch(level, pos, pulled);
-    level.emit_game_event(
-        pos,
-        if powered {
-            BLOCK_DEACTIVATE
-        } else {
-            BLOCK_ACTIVATE
-        },
-        state,
-    );
+    if powered {
+        // Vanilla blames nobody for the way back.
+        level.emit_machine_event(pos, BLOCK_DEACTIVATE);
+    } else {
+        level.emit_game_event(pos, BLOCK_ACTIVATE, state);
+    }
     let pitch = if powered { 0.5 } else { 0.6 };
     level.play_sound(None, pos, "minecraft:block.lever.click", 0.3, pitch);
     true
 }
 
-/// Neither stone nor blackstone gives way to an arrow.
-fn is_stone(state: BlockState) -> bool {
-    state.block().name().contains("stone_button")
-}
-
-/// Ticks a button stays in, by what it is made of.
-fn press_ticks(state: BlockState) -> u32 {
-    if is_stone(state) { 20 } else { 30 }
-}
-
 /// Whether an arrow keeps the button in. It has to reach the button as it
 /// stands now, which is thinner once pressed.
 fn holds_arrow<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> bool {
-    if is_stone(state) {
+    if level.behaviour(state).arrow_inside.is_none() {
         return false;
     }
     let corner = [pos.x, pos.y, pos.z].map(f64::from);
@@ -115,7 +111,7 @@ pub fn press_button<W: Host>(
             let pressed = set(state, POWERED, true);
             level.set_block(pos, pressed, flags::DEFAULT);
             redstone::notify_switch(level, pos, pressed);
-            level.schedule_tick(pos, press_ticks(state));
+            level.schedule_tick(pos, level.behaviour(state).press_ticks);
             // The presser's client plays the click itself.
             level.emit_game_event(pos, BLOCK_ACTIVATE, state);
             let sound = button_sound(state, true);
@@ -129,7 +125,7 @@ pub fn press_button<W: Host>(
 fn release_button<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     if state.get(POWERED) == Some(true) {
         if holds_arrow(level, pos, state) {
-            level.schedule_tick(pos, press_ticks(state));
+            level.schedule_tick(pos, level.behaviour(state).press_ticks);
             return;
         }
         let released = set(state, POWERED, false);

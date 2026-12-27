@@ -29,7 +29,8 @@ pub use diode::refresh_output;
 pub use switch::{press_button, pull_lever};
 
 pub use openable::{
-    door_changed, door_powered, gate_changed, hopper_changed, placed, swing_sound, trapdoor_changed,
+    door_changed, door_powered, gate_changed, hopper_changed, placed, swing_event, swing_sound,
+    trapdoor_changed,
 };
 pub use piston::Structure;
 pub use plate::{is_plate, stepped_on};

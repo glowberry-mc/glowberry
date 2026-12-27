@@ -1,0 +1,183 @@
+# What is easily sent once too often, too early or out of turn. Only the fox at
+# the end is left to chance.
+affected
+# Dark, so that nothing burns.
+cmd time set 18000
+# Dressed, undressed and shorn before its first turn and after it.
+each 0 1 | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with iron_helmet[equippable={slot:head,equip_on_interact:true}] ; put mannequin 8.5 80 8.5 ; tick $ ; Alice tap last 0 0.5 0 ; tick 2
+each 0 1 | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with saddle ; put horse{NoAI:1b,Tame:1b} 8.5 80 8.5 ; tick $ ; Alice tap last 0 0.5 0 ; tick 2
+each 0 1 | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with iron_horse_armor ; put horse{NoAI:1b,Tame:1b} 8.5 80 8.5 ; tick $ ; Alice tap last 0 0.5 0 ; tick 2
+each 0 1 | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with white_carpet ; put llama{NoAI:1b,Tame:1b} 8.5 80 8.5 ; tick $ ; Alice tap last 0 0.5 0 ; tick 2
+each 0 1 | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with saddle ; put pig{NoAI:1b} 8.5 80 8.5 ; tick $ ; Alice tap last 0 0.5 0 ; tick 2
+each saddle iron_nautilus_armor | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with $ ; put nautilus{NoAI:1b,Owner:[I;0,0,0,1]} 8.5 80 8.5 ; Alice tap last 0 0.5 0 ; tick 2
+each saddle iron_nautilus_armor | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with $ ; put nautilus{NoAI:1b,Owner:[I;0,0,0,1]} 8.5 80 8.5 ; tick 1 ; Alice tap last 0 0.5 0 ; tick 2
+each 0 1 | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with white_harness ; put happy_ghast{NoAI:1b} 8.5 80 8.5 ; tick $ ; Alice tap last 0 0.5 0 ; tick 2
+each 0 1 | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with wolf_armor ; put wolf{NoAI:1b,Owner:[I;0,0,0,1]} 8.5 80 8.5 ; tick $ ; Alice tap last 0 0.5 0 ; tick 2
+each 0 1 | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with iron_helmet ; put armor_stand 8.5 80 8.5 ; tick $ ; Alice tap last 0 0.5 0 ; tick 2
+each 0 1 | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with stone ; put sulfur_cube{NoAI:1b} 8.5 80 8.5 ; tick $ ; Alice tap last 0 0.5 0 ; tick 2
+each 0 1 | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with stone ; put allay{NoAI:1b} 8.5 80 8.5 ; tick $ ; Alice tap last 0 0.5 0 ; tick 2
+each 0 1 | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with shears ; put horse{NoAI:1b,Tame:1b,equipment:{saddle:{id:saddle}}} 8.5 80 8.5 ; tick $ ; Alice tap last 0 0.5 0 ; tick 2
+each 0 1 | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with shears ; put happy_ghast{NoAI:1b,equipment:{body:{id:white_harness}}} 8.5 80 8.5 ; tick $ ; Alice tap last 0 0.5 0 ; tick 2
+each 0 1 | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with shears ; put wolf{NoAI:1b,Owner:[I;0,0,0,1],equipment:{body:{id:wolf_armor}}} 8.5 80 8.5 ; tick $ ; Alice tap last 0 0.5 0 ; tick 2
+each 0 1 | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with shears ; put sulfur_cube{NoAI:1b,equipment:{body:{id:stone}}} 8.5 80 8.5 ; tick $ ; Alice tap last 0 0.5 0 ; tick 2
+each zombie horse wolf armor_stand | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; put $ 8.5 80 8.5 ; cmd item replace entity @e[type=!player,limit=1] armor.head with iron_helmet ; cmd item replace entity @e[type=!player,limit=1] saddle with saddle ; tick 2
+# More or fewer of the same, the same said in another order, and more wear.
+each zombie armor_stand | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; put $ 8.5 80 8.5 ; cmd data merge entity @e[type=$,limit=1] {NoAI:1b} ; tick 3 ; cmd item replace entity @e[type=$,limit=1] weapon.mainhand with bread 3 ; tick 2 ; cmd item replace entity @e[type=$,limit=1] weapon.mainhand with bread 5 ; tick 2 ; cmd item replace entity @e[type=$,limit=1] armor.head with carved_pumpkin 1 ; tick 2 ; cmd item replace entity @e[type=$,limit=1] armor.head with carved_pumpkin 4 ; tick 2 ; cmd item replace entity @e[type=$,limit=1] armor.head with iron_helmet[unbreakable={},repair_cost=3] ; tick 2 ; cmd item replace entity @e[type=$,limit=1] armor.head with iron_helmet[repair_cost=3,unbreakable={}] ; tick 2 ; cmd item replace entity @e[type=$,limit=1] armor.head with iron_helmet[enchantments={sharpness:1,unbreaking:2}] ; tick 2 ; cmd item replace entity @e[type=$,limit=1] armor.head with iron_helmet[enchantments={unbreaking:2,sharpness:1}] ; tick 2 ; cmd item replace entity @e[type=$,limit=1] weapon.mainhand with iron_sword[damage=2] ; tick 2 ; cmd item replace entity @e[type=$,limit=1] weapon.mainhand with iron_sword[damage=3] ; tick 2
+plot
+Bob at 0.5 80 0.5
+tick 3
+cmd item replace entity Alice armor.head with carved_pumpkin 1
+tick 2
+cmd item replace entity Alice armor.head with carved_pumpkin 4
+tick 2
+cmd item replace entity Alice armor.head with iron_helmet[unbreakable={},repair_cost=3]
+tick 2
+cmd item replace entity Alice armor.head with iron_helmet[repair_cost=3,unbreakable={}]
+tick 2
+# A saddle beside armour nobody touches, by command.
+plot
+Bob at 0.5 80 0.5
+put horse{NoAI:1b,Tame:1b,equipment:{body:{id:leather_horse_armor,components:{dyed_color:255,enchantments:{"minecraft:unbreaking":2}}}}} 8.5 80 8.5
+tick 3
+cmd item replace entity @e[type=horse,limit=1] saddle with saddle
+tick 2
+cmd item replace entity @e[type=horse,limit=1] armor.body with leather_horse_armor[dyed_color=255,enchantments={unbreaking:2}]
+tick 2
+# Moved by a command or a pearl, which nobody hears.
+plot
+Bob at 0.5 80 0.5
+put pig{NoAI:1b} 8.5 80 8.5
+tick 2
+cmd tp @e[type=pig] 6.5 80 6.5
+tick 2
+cmd tp Alice 9.5 80 9.5
+tick 2
+cmd spreadplayers 8 8 1 3 false @e[type=pig]
+tick 2
+plot
+Bob at 0.5 80 0.5
+tick 2
+cmd summon ender_pearl 10.5 83 10.5 {Owner:[I;0,0,0,1]}
+tick 20
+# A dispenser's shears take a lead off anything, wool off a sheep and gear off nothing.
+each pig{NoAI:1b,leash:[I;8,80,11]} pig{NoAI:1b,leash:[I;8,80,11],equipment:{saddle:{id:saddle}}} pig{NoAI:1b,equipment:{saddle:{id:saddle}}} sheep{NoAI:1b,leash:[I;8,80,11]} horse{NoAI:1b,Tame:1b,equipment:{saddle:{id:saddle}}} wolf{NoAI:1b,Owner:[I;0,0,0,1],equipment:{body:{id:wolf_armor}}} happy_ghast{NoAI:1b,equipment:{body:{id:white_harness}}} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 80 11 oak_fence ; put $ 8.5 80 7.5 ; cmd setblock 8 80 8 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:shears"}]} ; tick 3 ; cmd setblock 8 81 8 redstone_block ; tick 8
+# Gear comes off somebody else's mount, but not off their wolf.
+each nautilus{NoAI:1b,Owner:[I;0,0,0,1],equipment:{saddle:{id:saddle}}} zombie_nautilus{NoAI:1b,Owner:[I;0,0,0,1],equipment:{saddle:{id:saddle}}} horse{NoAI:1b,Tame:1b,Owner:[I;0,0,0,1],equipment:{saddle:{id:saddle}}} wolf{NoAI:1b,Owner:[I;0,0,0,1],equipment:{body:{id:wolf_armor}}} | plot ; Alice at 0.5 80 0.5 ; cmd item replace entity Bob hotbar.0 with shears ; Bob at 8.5 80 5.5 ; put $ 8.5 80 8.5 ; tick 3 ; Bob tap last 0 0.5 0 ; tick 2
+# Put down in water by a command and by hand.
+each minecart chest_minecart hopper_minecart oak_boat arrow snowball small_fireball | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 6 80 6 10 80 10 stone outline ; cmd fill 7 80 7 9 80 9 water ; put ${NoGravity:1b} 8.5 80.1 8.5 ; tick 1
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 7 80 8 9 80 8 rail[shape=east_west,waterlogged=true]
+cmd item replace entity Alice hotbar.0 with minecart
+Alice at 8.5 80 5.5
+Alice use 8 80 8 up 0.5 0.1 0.5
+tick 6
+# A snow golem goes on laying snow until its body goes.
+plot
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd gamerule mob_drops false
+put snow_golem{NoAI:1b} 8.5 80 8.5
+tick 3
+cmd fill 7 80 7 9 80 9 air
+cmd damage @e[type=snow_golem,limit=1] 100
+tick 3
+cmd fill 7 80 7 9 80 9 air
+tick 8
+cmd fill 7 80 7 9 80 9 air
+tick 25
+# Every way to stop using an item. It is heard unless the item itself has gone.
+each shield spyglass trident bundle golden_apple | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with $ ; tick 2 ; Alice hold 0 ; Alice air ; tick 3 ; Alice release ; tick 3
+each shield spyglass trident bundle golden_apple | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with $ ; tick 2 ; Alice hold 0 ; Alice air ; tick 3 ; Alice hold 1 ; tick 2 ; Alice hold 0 ; tick 3
+each shield spyglass trident bundle golden_apple | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with $ ; tick 2 ; Alice hold 0 ; Alice air ; tick 3 ; cmd clear Alice ; tick 3
+each shield spyglass trident bundle golden_apple | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with $ ; tick 2 ; Alice hold 0 ; Alice air ; tick 3 ; cmd item replace entity Alice hotbar.0 with stone ; tick 3
+each shield spyglass trident bundle golden_apple | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with $ ; tick 2 ; Alice hold 0 ; Alice air ; tick 3 ; cmd item replace entity Alice hotbar.0 with air ; tick 3
+each shield spyglass trident bundle golden_apple | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with $ ; tick 2 ; Alice hold 0 ; Alice air ; tick 3 ; cmd item replace entity Alice weapon.offhand with stone ; tick 3
+each shield spyglass trident bundle golden_apple | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with $ ; tick 2 ; Alice hold 0 ; Alice air ; tick 3 ; Alice click 36 1 THROW ; tick 3
+each shield spyglass trident golden_apple bundle | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with $ ; tick 2 ; Alice hold 0 ; Alice air ; tick 3 ; Alice click 36 0 PICKUP ; tick 3
+each shield spyglass trident bundle golden_apple | plot ; Bob at 0.5 80 0.5 ; cmd item replace entity Alice hotbar.0 with $ ; tick 2 ; Alice hold 0 ; Alice air ; tick 3 ; cmd gamemode spectator Alice ; tick 1 ; cmd gamemode survival Alice ; tick 3
+# And using one to the end, or as long as it lasts.
+plot
+Bob at 0.5 80 0.5
+cmd item replace entity Alice hotbar.0 with golden_apple 3
+tick 2
+Alice air
+tick 40
+plot
+Bob at 0.5 80 0.5
+cmd item replace entity Alice hotbar.0 with bundle
+tick 2
+Alice air
+tick 210
+# Horns sound at once.
+plot
+Bob at 0.5 80 0.5
+cmd item replace entity Alice hotbar.0 with goat_horn[instrument=ponder_goat_horn]
+tick 2
+Alice air
+tick 150
+# A fox with something in its mouth, among bushes that give nothing.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd gamerule mob_drops true
+cmd gamerule block_drops false
+cmd fill 6 79 6 10 79 10 grass_block
+cmd fill 6 80 6 10 80 10 sweet_berry_bush[age=3]
+cmd summon fox 8.5 80 8.5 {Sleeping:0b,equipment:{mainhand:{id:stick}}}
+tick 1500
+# Mobs that answer for their shots.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 8.5 80 1.5
+cmd effect give Alice resistance 1000 4
+cmd summon witch 8.5 80 8.5 {attributes:[{id:movement_speed,base:0}]}
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 8.5 80 3.5
+cmd effect give Alice resistance 1000 4
+cmd summon breeze 8.5 80 8.5
+tick 300
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 8.5 80 3.5
+cmd effect give @a resistance 1000 4
+cmd summon armor_stand 8.5 80 9.5 {Marker:1b,Passengers:[{id:ghast}]}
+tick 400
+# A ghast that touches down has feet too.
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd summon ghast 5.5 80.6 8.5 {Motion:[1.2d,-0.4d,0.0d]}
+tick 6
+# What a shot sends when it hits somebody.
+each arrow spectral_arrow trident snowball egg ender_pearl experience_bottle splash_potion lingering_potion wind_charge breeze_wind_charge small_fireball fireball wither_skull dragon_fireball ice_ball llama_spit shulker_bullet firework_rocket | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd gamerule mob_griefing false ; cmd summon iron_golem 8.5 80 9.5 {NoAI:1b,attributes:[{id:knockback_resistance,base:1}]} ; tick 2 ; cmd summon $ 8.5 81 6.5 {NoGravity:1b,Motion:[0.0d,0.0d,0.9d]} ; tick 4 ; cmd gamerule mob_griefing true
+# Whoever fired a rocket answers for the burst.
+plot
+Bob at 0.5 80 0.5
+Alice at 8.5 80 6.5
+cmd item replace entity Alice hotbar.0 with firework_rocket[fireworks={flight_duration:1,explosions:[{shape:small_ball,colors:[I;255]}]}]
+tick 2
+Alice use 8 79 8 up 0.5 1 0.5
+tick 1
+plot
+chance
+Bob at 0.5 80 0.5
+Alice at 8.5 80 3.5 0 0
+cmd setblock 8 81 8 stone
+cmd item replace entity Alice hotbar.0 with crossbow[charged_projectiles=[{id:'minecraft:firework_rocket',components:{'minecraft:fireworks':{flight_duration:1b,explosions:[{shape:'small_ball',colors:[255]}]}}}]]
+tick 2
+Alice air
+tick 6
+each explosions:[{shape:small_ball,colors:[I;255]}] flight_duration:1 | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 81 8 stone ; cmd summon firework_rocket 8.5 81.5 6.5 {ShotAtAngle:1b,LifeTime:40,Motion:[0.0d,0.0d,0.9d],FireworksItem:{id:firework_rocket,components:{'minecraft:fireworks':{$}}}} ; tick 5
+each explosions:[{shape:small_ball,colors:[I;255]}] flight_duration:1 | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon iron_golem 8.5 80 9.5 {NoAI:1b,attributes:[{id:knockback_resistance,base:1}]} ; cmd summon firework_rocket 8.5 81.5 6.5 {ShotAtAngle:1b,LifeTime:40,Motion:[0.0d,0.0d,0.9d],FireworksItem:{id:firework_rocket,components:{'minecraft:fireworks':{$}}}} ; tick 5
+plot
+cmd gamerule block_drops true
+cmd time set 6000

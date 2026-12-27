@@ -96,6 +96,8 @@ pub struct Behaviour<W: Host> {
     pub stood_on: Option<Standing<W>>,
     /// Some of an arrow or a trident is in this block, on its own turn.
     pub arrow_inside: Option<ArrowInside<W>>,
+    /// Ticks a button stays in once pressed. Zero for anything else.
+    pub press_ticks: u32,
     /// A projectile struck this block's collision shape.
     pub projectile_hit: Option<ProjectileImpact<W>>,
     /// An effect entities get from touching a block's interior.
@@ -229,6 +231,7 @@ impl<W: Host> Behaviour<W> {
         landed: None,
         stood_on: None,
         arrow_inside: None,
+        press_ticks: 0,
         projectile_hit: None,
         interior_effect: None,
     };

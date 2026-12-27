@@ -16,7 +16,6 @@ use super::{
     Game, Mob, Slot, Target,
     cube::Aim,
     distance_squared,
-    pickup::change_event,
 };
 use crate::{
     block::dispenser,
@@ -419,10 +418,8 @@ impl Game {
         self.drop_from_cube(slot, old);
         let mob = self.entities.mob_mut(slot);
         swallow(mob, block);
-        let (pos, silent, fresh) = (mob.pos, mob.flags.silent(), mob.ticks == 0);
-        if !fresh {
-            self.mob_event(slot, change_event(block), pos);
-        }
+        let (pos, silent) = (mob.pos, mob.flags.silent());
+        self.gear_event(slot, &ItemStack::EMPTY, block);
         if !silent {
             self.entity_sound("minecraft:entity.sulfur_cube.absorb", pos, 1., 1.);
         }
@@ -433,10 +430,8 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         let block = empty(mob);
         change(mob, |cargo| cargo.sated = SATED);
-        let (pos, silent, fresh) = (mob.pos, mob.flags.silent(), mob.ticks == 0);
-        if !fresh {
-            self.mob_event(slot, game_event::UNEQUIP, pos);
-        }
+        let (pos, silent) = (mob.pos, mob.flags.silent());
+        self.gear_event(slot, &block, &ItemStack::EMPTY);
         self.world
             .game_event(&self.rules, game_event::SHEAR, pos, false, None);
         if !silent {

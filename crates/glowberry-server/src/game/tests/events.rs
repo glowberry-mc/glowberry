@@ -19,7 +19,7 @@ use glowberry_data::{BlockId, BlockState, property::Direction, tags};
 use glowberry_protocol::{
     item::HashedStack,
     packets::{
-        block::{BlockHit, DIRECTIONS_3D, UseItem},
+        block::{BlockHit, DIRECTIONS_3D, PlayerAction, PlayerActionKind, UseItem},
         inventory::{ContainerClick, ContainerInput},
         play::MovePlayer,
     },
@@ -69,7 +69,8 @@ fn expected(outcome: &str) -> String {
     if outcome.is_empty() {
         return String::new();
     }
-    let rows = outcome.split(" + ").filter(|row| !is_puppet(row));
+    let rows = outcome.split(" + ");
+    let rows = rows.filter(|row| !is_puppet(row) && in_earshot(row));
     let rows = rows.map(|row| {
         let left = row
             .strip_prefix("left ")
@@ -80,25 +81,45 @@ fn expected(outcome: &str) -> String {
     rows.join(" + ")
 }
 
-/// The events the comparison was made for.
-const LISTED: [&str; 17] = [
-    "item_interact_start",
-    "jukebox_play",
-    "jukebox_stop_play",
-    "flap",
-    "swim",
-    "splash",
-    "hit_ground",
-    "step",
-    "block_change",
-    "eat",
-    "drink",
-    "entity_interact",
+/// Events that still come out differently, and where. Everything else has to match.
+const UNCHECKED: [(&str, &str); 9] = [
+    ("block_activate", "an empty dispenser or dropper sends none"),
+    (
+        "block_destroy",
+        "commands, grazing and plants that lose their support send none",
+    ),
+    (
+        "block_place",
+        "a frost walker, a turtle and a falling snow golem send none",
+    ),
+    ("container_close", "a shulker sends none"),
+    ("container_open", "a shulker and a cart's chest send none"),
+    (
+        "entity_damage",
+        "hunger, fire and drops lose health on other ticks",
+    ),
+    ("entity_die", "goes with the health lost"),
+    ("fluid_pickup", "a dispenser's bottle sends none"),
+    (
+        "fluid_place",
+        "a dispenser's bucket and a bottle in a cauldron send none",
+    ),
+];
+
+/// Events somebody has to ask for. Even where a mob does as it pleases, one of
+/// these has to have been heard in the same plot.
+const DELIBERATE: [&str; 11] = [
+    "teleport",
+    "shear",
     "equip",
     "unequip",
-    "shear",
+    "entity_interact",
     "entity_action",
-    "teleport",
+    "jukebox_play",
+    "jukebox_stop_play",
+    "instrument_play",
+    "item_interact_start",
+    "item_interact_finish",
 ];
 
 const FIREBALL: &str = "side:small_fireball top:small_fireball";
@@ -106,7 +127,50 @@ const FISH: &str = "pufferfish_bucket salmon_bucket cod_bucket tropical_fish_buc
                     tropical_fish pufferfish cooked_cod cooked_salmon";
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 40] = [
+const GAPS: [(&str, &str, &str); 46] = [
+    (
+        "slot_1_occupied=true",
+        "",
+        "its state promises a book it doesn't hold",
+    ),
+    (
+        "cmd item replace entity Alice hotbar.0 with air",
+        "",
+        "an item taken out of use this way isn't heard",
+    ),
+    (
+        "with bundle ; tick 2 ; Alice hold 0 ; Alice air ; tick 3 ; Alice click",
+        "",
+        "an item in use whose contents change is let go of",
+    ),
+    (
+        "with crossbow 1 ; cmd item replace entity Alice hotbar.1 with arrow 4",
+        "",
+        "an item in use whose contents change is let go of",
+    ),
+    (
+        "U minecraft:moving_piston",
+        "",
+        "gives way to an entity set down in it",
+    ),
+    ("S minecraft:end_portal", "", "is closed unless asked for"),
+    ("S minecraft:end_gateway", "", "takes nobody anywhere yet"),
+    (
+        "U minecraft:light",
+        "chicken_spawn_egg armor_stand",
+        "gives way to an entity set down in it",
+    ),
+    (
+        "vertical_direction=up",
+        "side:wind_charge side:wind_charge!",
+        "a burst starts a touch nearer to the spike",
+    ),
+    (
+        "S minecraft:water_cauldron",
+        "side:arrow{Fire:200s,HasVisualFire:1b} side:arrow{Fire:200s,HasVisualFire:1b}! \
+         top:arrow{Fire:200s,HasVisualFire:1b} top:arrow{Fire:200s,HasVisualFire:1b}!",
+        "puts a burning arrow out once it has landed",
+    ),
     (
         "T ",
         "golden_dandelion",
@@ -117,20 +181,12 @@ const GAPS: [(&str, &str, &str); 40] = [
         "golden_apple enchanted_golden_apple golden_carrot",
         "refused at full health",
     ),
-    ("T ocelot", "", "takes no notice of an owner"),
-    ("T parrot", "", "sits when told to in the air"),
     ("T skeleton_horse", "saddle", "only takes one when tame"),
     ("T sulfur_cube", "fire_charge", "doesn't light a fuse"),
-    ("T zombie_nautilus", "lead", "is mounted instead"),
     (
         "copper_golem_statue",
         "",
         "only takes a pose from an empty hand or an axe",
-    ),
-    (
-        "U minecraft:chiseled_bookshelf",
-        "",
-        "its state promises books it doesn't hold",
     ),
     (
         "U minecraft:jukebox[has_record=true",
@@ -254,7 +310,10 @@ fn is_puppet(row: &str) -> bool {
 fn listed(outcome: &str) -> Vec<&str> {
     outcome
         .split(" + ")
-        .filter(|row| row.starts_with("left ") || LISTED.contains(&row.split(' ').next().unwrap()))
+        .filter(|row| {
+            let event = row.split(' ').next().unwrap();
+            !event.is_empty() && !UNCHECKED.iter().any(|(skipped, _)| *skipped == event)
+        })
         .collect()
 }
 
@@ -576,11 +635,15 @@ fn matrix(text: &str, faults: &mut Faults) -> usize {
             let mut seen = BTreeSet::new();
             let chance = wanted.len() > 1 || matches!(kind, "G");
             for _ in 0..if chance { 40 } else { 1 } {
-                seen.insert(replay.attempt(kind, what, with));
+                let said = replay.attempt(kind, what, with);
+                let said = said.split(" + ").filter(|row| in_earshot(row));
+                seen.insert(said.collect::<Vec<_>>().join(" + "));
                 tries += 1;
             }
             // A vanilla tick can bring one of several events, or none.
-            seen.retain(|said| !(chance && said.is_empty()) && !wanted.contains(said));
+            seen.retain(|said| {
+                !(chance && said.is_empty()) && !wanted.iter().any(|row| alike(row, said))
+            });
             // Ours starts a meal with the click on the block, vanilla with the
             // one on the air that follows it.
             let meal = |said: &String| {
@@ -694,6 +757,19 @@ impl Replay {
                         };
                         self.send(index, play::Serverbound::MovePlayer(to));
                     }
+                    "release" => {
+                        let released = PlayerAction {
+                            action: PlayerActionKind::ReleaseUseItem,
+                            pos: BlockPos::new(0, 0, 0),
+                            direction: Direction::Down,
+                            sequence: 1,
+                        };
+                        self.send(index, play::Serverbound::PlayerAction(released));
+                    }
+                    "hold" => {
+                        let slot = number(2) as i16;
+                        self.send(index, play::Serverbound::SetCarriedItem(slot));
+                    }
                     "air" => {
                         let player = &self.game.players[index];
                         let used = UseItem {
@@ -778,6 +854,9 @@ struct Step<'a> {
 
 /// The probe's ears reach eight blocks, so what is said further off is anybody's guess.
 fn in_earshot(row: &str) -> bool {
+    if row.is_empty() || row.starts_with("left ") {
+        return true;
+    }
     let at = place(row);
     let [x, y, z] = [at[0] - 8.5, at[1] - 80.5, at[2] - 8.5];
     (80. ..96.).contains(&at[1]) && x * x + y * y + z * z < 7.5 * 7.5
@@ -792,6 +871,44 @@ fn place(row: &str) -> [f64; 3] {
 fn gist(row: &str) -> String {
     let words: Vec<_> = row.split(' ').collect();
     format!("{} {} {}", words[0], words[2], words[3])
+}
+
+/// Whether two outcomes have the same rows in the same places, give or take
+/// what a float loses on the way.
+fn alike(a: &str, b: &str) -> bool {
+    let near = |a: &str, b: &str| {
+        let (a, b) = (place(a), place(b));
+        a.iter().zip(b).all(|(a, b)| (a - b).abs() < 2e-3)
+    };
+    let same = |(a, b): (&str, &str)| {
+        a == b
+            || !a.starts_with("left ")
+                && !a.is_empty()
+                && !b.is_empty()
+                && !b.starts_with("left ")
+                && gist(a) == gist(b)
+                && near(a, b)
+    };
+    a.split(" + ").count() == b.split(" + ").count() && a.split(" + ").zip(b.split(" + ")).all(same)
+}
+
+/// A shot that was made and gone within a tick never got a name here, so it
+/// goes by the one vanilla has for the same event.
+fn named(row: &str, known: &[String]) -> String {
+    let about = |row: &str| {
+        let words: Vec<_> = row.split(' ').collect();
+        (words[0].to_owned(), words[words.len() - 1].to_owned())
+    };
+    let of = known.iter().find(|known| about(known) == about(row));
+    let name = of.and_then(|known| known.rsplit(' ').nth(1));
+    name.map_or(row.to_owned(), |name| {
+        row.replace(" ? ", &format!(" {name} "))
+    })
+}
+
+/// Whether somebody had to do something for this row or gist to be sent.
+fn is_deliberate(row: &str) -> bool {
+    DELIBERATE.contains(&row.split(' ').next().unwrap())
 }
 
 /// `known` is everything vanilla was ever heard to do.
@@ -822,10 +939,20 @@ fn plots(text: &str, known: &BTreeSet<String>, faults: &mut Faults) -> usize {
         let heard = |row: &&(usize, String)| in_earshot(&row.1) && !listed(&row.1).is_empty();
         rows.iter().filter(heard).cloned().collect()
     };
+    let script = |plot: &[Step]| {
+        let lines: Vec<_> = plot.iter().map(|step| step.line).collect();
+        lines.join(" ; ")
+    };
+    // A plot may be there several times over.
+    let mut own: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for plot in &steps {
+        let rows = plot.iter().flat_map(|step| &step.rows);
+        let gists = rows.map(|(_, row)| gist(row));
+        own.entry(script(plot)).or_default().extend(gists);
+    }
     let mut count = 0;
     for plot in &steps {
-        let said: Vec<_> = plot.iter().map(|step| step.line).collect();
-        let said = said.join(" ; ");
+        let said = script(plot);
         if is_gap(&said, "") {
             continue;
         }
@@ -845,7 +972,15 @@ fn plots(text: &str, known: &BTreeSet<String>, faults: &mut Faults) -> usize {
                 if step.line == "plot" {
                     continue;
                 }
-                let (theirs, ours) = (heard(&step.rows), heard(&replay.said));
+                let (theirs, mut ours) = (heard(&step.rows), heard(&replay.said));
+                let names: Vec<_> = if chance {
+                    own[&said].iter().chain(known).cloned().collect()
+                } else {
+                    theirs.iter().map(|(_, row)| row.clone()).collect()
+                };
+                for (_, row) in &mut ours {
+                    *row = named(row, &names);
+                }
                 if chance {
                     let gists = |rows: Vec<(usize, String)>| {
                         let rows = rows.into_iter().filter(|(_, row)| !is_puppet(row));
@@ -855,13 +990,8 @@ fn plots(text: &str, known: &BTreeSet<String>, faults: &mut Faults) -> usize {
                     seen.extend(gists(ours));
                     continue;
                 }
-                let same = |(a, b): (&(usize, String), &(usize, String))| {
-                    let near = place(&a.1)
-                        .iter()
-                        .zip(place(&b.1))
-                        .all(|(a, b)| (a - b).abs() < 2e-3);
-                    a.0 == b.0 && near && gist(&a.1) == gist(&b.1)
-                };
+                let same =
+                    |(a, b): (&(usize, String), &(usize, String))| a.0 == b.0 && alike(&a.1, &b.1);
                 if theirs.len() != ours.len() || !theirs.iter().zip(&ours).all(same) {
                     let show = |rows: &[(usize, String)]| {
                         let rows = rows.iter().map(|(tick, row)| format!("{tick}: {row}"));
@@ -878,7 +1008,10 @@ fn plots(text: &str, known: &BTreeSet<String>, faults: &mut Faults) -> usize {
         }
         let list =
             |a: &BTreeSet<String>, b| a.difference(b).cloned().collect::<Vec<_>>().join(", ");
-        let (extra, missing) = (list(&seen, known), list(&wanted, &seen));
+        let known = known
+            .iter()
+            .filter(|gist| !is_deliberate(gist) || own[&said].contains(*gist));
+        let (extra, missing) = (list(&seen, &known.cloned().collect()), list(&wanted, &seen));
         if !extra.is_empty() || !missing.is_empty() {
             wrong.push(format!("  extra [{extra}] missing [{missing}]"));
         }
@@ -920,6 +1053,60 @@ fn events_keep_their_order_and_their_cause() {
              Alice use 8 80 8 north 0.5 0.4 0 ; tick 3 ; cmd setblock 8 80 8 stone",
             "block_change -, block_change Alice, jukebox_play -, jukebox_stop_play -",
         ),
+        (
+            // A shelf says so itself, even with nothing to swap.
+            "cmd setblock 8 80 8 oak_shelf ; Alice use 8 80 8 north 0.5 0.4 0 ; \
+             cmd setblock 8 80 8 oak_shelf[powered=true] ; Alice use 8 80 8 north 0.5 0.4 0",
+            "item_interact_finish -, entity_interact -",
+        ),
+        (
+            "cmd item replace entity Alice hotbar.0 with goat_horn[instrument=ponder_goat_horn] ; \
+             tick 2 ; Alice air",
+            "item_interact_start Alice, instrument_play Alice",
+        ),
+        (
+            // It has had no turn yet when the first saddle goes on.
+            "cmd summon horse 8.5 80 8.5 {NoAI:1b,Tame:1b} ; \
+             cmd item replace entity @e[type=horse] saddle with saddle ; tick 1 ; \
+             cmd item replace entity @e[type=horse] saddle with air ; \
+             cmd item replace entity @e[type=horse] saddle with saddle",
+            "unequip horse, equip horse",
+        ),
+        (
+            // More of the same is no change of gear.
+            "cmd summon zombie 8.5 80 8.5 {NoAI:1b} ; tick 1 ; \
+             cmd item replace entity @e[type=zombie] weapon.mainhand with bread 3 ; \
+             cmd item replace entity @e[type=zombie] weapon.mainhand with bread 5 ; \
+             cmd item replace entity @e[type=zombie] weapon.mainhand with stick",
+            "unequip zombie, unequip zombie",
+        ),
+        (
+            "cmd summon pig 8.5 80 8.5 {NoAI:1b} ; tick 1 ; cmd tp @e[type=pig] 6.5 80 6.5 ; \
+             cmd tp Alice 9.5 80 9.5 ; tick 1",
+            "",
+        ),
+        (
+            "cmd setblock 8 80 11 oak_fence ; \
+             cmd summon pig 8.5 80 7.5 {NoAI:1b,leash:[I;8,80,11]} ; \
+             cmd setblock 8 80 8 dispenser[facing=north]{Items:[{Slot:0b,id:shears}]} ; tick 3 ; \
+             cmd setblock 8 81 8 redstone_block ; tick 6",
+            "shear -",
+        ),
+        (
+            // Only a cart set down by hand ignores the water it starts in.
+            "cmd fill 7 80 7 9 80 9 water ; cmd summon minecart 8.5 80.1 8.5 ; tick 1",
+            "splash minecart",
+        ),
+        (
+            // The burst is whoever fired it.
+            "Bob at 0.5 80 0.5 ; Alice at 8.5 80 3.5 0 0 ; cmd setblock 8 81 8 stone ; \
+             cmd item replace entity Alice hotbar.0 with crossbow[charged_projectiles=[\
+             {id:'minecraft:firework_rocket',components:{'minecraft:fireworks':{\
+             flight_duration:1b,explosions:[{shape:'small_ball',colors:[255]}]}}}]] ; \
+             tick 2 ; Alice air ; tick 6",
+            "projectile_shoot Alice, explode Alice, entity_damage Alice, \
+             projectile_land firework_rocket",
+        ),
     ] {
         replay.step("plot");
         let mut heard = Vec::new();
@@ -934,6 +1121,81 @@ fn events_keep_their_order_and_their_cause() {
             }));
         }
         assert_eq!(heard.join(", "), expected, "{tried}");
+    }
+}
+
+/// The fruit moves whoever ate it, then the meal is over at the other end.
+#[test]
+fn a_meal_ends_where_the_fruit_leaves_the_eater() {
+    let mut replay = Replay::new();
+    let mut moved = false;
+    for _ in 0..16 {
+        replay.step("plot");
+        for step in [
+            "cmd item replace entity Alice hotbar.0 with chorus_fruit",
+            "Alice air",
+            "tick 40",
+        ] {
+            replay.said.clear();
+            replay.step(step);
+        }
+        let of_alice = replay.said.iter().map(|(_, row)| row);
+        let rows: Vec<_> = of_alice.filter(|row| row.contains(" Alice ")).collect();
+        let eaten = rows
+            .iter()
+            .rposition(|row| row.starts_with("eat "))
+            .unwrap();
+        let Some(gone) = rows.iter().position(|row| row.starts_with("teleport ")) else {
+            continue;
+        };
+        moved = true;
+        assert!(gone < eaten, "{rows:?}");
+        assert_eq!(place(rows[gone]), HOME);
+        let end = place(rows[eaten]).into_iter();
+        let now = replay.game.players[0].position;
+        assert!(end.zip(now).all(|(a, b)| (a - b).abs() < 1e-3), "{rows:?}");
+    }
+    assert!(moved);
+}
+
+/// A plate clicks before the breeze over it is heard to turn a shot back.
+#[test]
+fn a_shot_presses_a_plate_before_it_is_turned_back() {
+    use glowberry_protocol::{
+        Clientbound, Reader,
+        packets::block::{EntitySound, Sound},
+    };
+    for shot in ["snowball", "arrow", "egg"] {
+        let mut replay = Replay::new();
+        for step in [
+            "cmd setblock 8 80 8 oak_pressure_plate",
+            "cmd summon breeze 8.5 80 9.4 {NoAI:1b}",
+            "tick 2",
+        ] {
+            replay.step(step);
+        }
+        replay.drain();
+        let line = format!("cmd summon {shot} 8.5 80.05 6.2 {{NoGravity:1b,Motion:[0d,0d,1.4d]}}");
+        replay.step(&line);
+        let mut heard = Vec::new();
+        for _ in 0..3 {
+            replay.game_tick();
+            while let Ok(bytes) = replay.packets[0].try_recv() {
+                let mut reader = Reader::new(&bytes);
+                let id = reader.varint().unwrap();
+                if id == Sound::ID || id == EntitySound::ID {
+                    let sound = reader.varint().unwrap() - 1;
+                    let sound = glowberry_data::SoundEventId(sound as u16);
+                    heard.push(sound.name());
+                }
+            }
+        }
+        heard.retain(|name| name.contains("plate") || name.contains("deflect"));
+        let wanted = [
+            "minecraft:block.wooden_pressure_plate.click_on",
+            "minecraft:entity.breeze.deflect",
+        ];
+        assert_eq!(heard, wanted, "{shot}");
     }
 }
 

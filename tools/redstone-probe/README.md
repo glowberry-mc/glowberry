@@ -647,7 +647,12 @@ What it showed:
   touching its outline as it stands. The button looks again every 30 ticks and
   stays in while an arrow touches the pressed outline. Stone ones never notice.
 - Every projectile but llama spit presses plates and tripwires, on its own turn
-  after moving and before its hit.
+  after moving and before its hit. A rocket does so before its launch sound and
+  before it bursts, even when its fuse ends inside a tripwire. A shot a breeze
+  turns back presses what is under it first.
+- A rocket without stars doesn't burst on a target. It strikes it again on every
+  tick it pushes against it, so the target lights up again as soon as it goes
+  out.
 - A target changes state before the hit sound. Arrows and tridents hold it for
   20 ticks, everything else for eight.
 - A bell takes the same sides from a projectile as from a hand. A wind charge

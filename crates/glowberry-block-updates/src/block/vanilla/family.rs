@@ -22,6 +22,7 @@ macro_rules! families {
 families! {
     Lever => LEVER,
     Button => BUTTON,
+    StoneButton => STONE_BUTTON,
     Wire => WIRE,
     RedstoneTorch => REDSTONE_TORCH,
     RedstoneWallTorch => REDSTONE_WALL_TORCH,
@@ -202,6 +203,7 @@ pub fn family(name: &str, block: BlockId) -> Option<Family> {
     let ends = |suffix: &str| name.ends_with(suffix);
     Some(match name {
         "lever" => Family::Lever,
+        "stone_button" | "polished_blackstone_button" => Family::StoneButton,
         _ if name.ends_with("_button") => Family::Button,
         "redstone_wire" => Family::Wire,
         "redstone_torch" => Family::RedstoneTorch,

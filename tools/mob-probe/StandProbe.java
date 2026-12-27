@@ -407,6 +407,11 @@ final class StandProbe {
             }
             case "line" -> player.fishing.setDeltaMovement(number(words, 2), number(words, 3), number(words, 4));
             case "air" -> player.connection.handleUseItem(new ServerboundUseItemPacket(hand, ++sequence, player.getYRot(), player.getXRot()));
+            // release: the use key let go of. hold 1: another slot of the hotbar
+            case "release" -> player.connection.handlePlayerAction(new net.minecraft.network.protocol.game.ServerboundPlayerActionPacket(
+                net.minecraft.network.protocol.game.ServerboundPlayerActionPacket.Action.RELEASE_USE_ITEM, BlockPos.ZERO, Direction.DOWN, ++sequence));
+            case "hold" -> player.connection.handleSetCarriedItem(
+                new net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket(Integer.parseInt(words[2])));
             case "tap" -> player.connection.handleInteract(new ServerboundInteractPacket(id(words[2]), hand,
                 new Vec3(number(words, 3), number(words, 4), number(words, 5)), player.isShiftKeyDown()));
             case "pick", "pickdata" -> player.connection.handlePickItemFromEntity(

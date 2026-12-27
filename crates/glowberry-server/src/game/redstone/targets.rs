@@ -84,6 +84,8 @@ impl Game {
             if matches!(target, Target::Shear) {
                 if leashed {
                     self.release_leads(id);
+                    let event = glowberry_data::game_event::SHEAR;
+                    self.world.game_event(&self.rules, event, pos, false, None);
                     self.dispenser_sound(
                         pos.map(|c| c.floor() + 0.5),
                         SoundEventId::from_name("minecraft:item.shears.snip"),

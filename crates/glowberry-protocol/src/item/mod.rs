@@ -25,6 +25,7 @@ use crate::{
     nbt::{Compound, Tag},
 };
 
+use component::same_entries;
 pub use component::{
     BlockStateProperty, Component, ComponentValue, CompoundData, Enchantment, EntityData,
 };
@@ -55,6 +56,13 @@ pub struct ItemStack {
     patch: Option<Arc<ComponentPatch>>,
     count: i32,
     item: ItemId,
+}
+
+/// Same item, same count, same components. Empty stacks are all alike.
+impl PartialEq for ItemStack {
+    fn eq(&self, other: &Self) -> bool {
+        self.count == other.count && self.same_kind(other)
+    }
 }
 
 impl Default for ItemStack {
@@ -92,6 +100,22 @@ impl ItemStack {
 
     pub fn patch(&self) -> Option<&Arc<ComponentPatch>> {
         self.patch.as_ref()
+    }
+
+    /// Same item and components, whatever the count. Empty stacks are all
+    /// alike.
+    pub fn same_kind(&self, other: &Self) -> bool {
+        if self.is_empty() || other.is_empty() {
+            return self.is_empty() && other.is_empty();
+        }
+        self.item == other.item
+            && match (&self.patch, &other.patch) {
+                (None, None) => true,
+                // Interning mostly settles it. Two orders of the same
+                // components are two patches, though.
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+                _ => false,
+            }
     }
 
     /// The same stack with `count` items.
@@ -313,6 +337,15 @@ pub struct ComponentPatch {
     kept: Compound,
     /// Shared by every stack with this patch. Only adventure items need storage.
     block_predicates: Option<Box<Compound>>,
+}
+
+/// The order the components came in means nothing.
+impl PartialEq for ComponentPatch {
+    fn eq(&self, other: &Self) -> bool {
+        same_entries(&self.removed, &other.removed)
+            && same_entries(&self.added, &other.added)
+            && self.kept == other.kept
+    }
 }
 
 impl ComponentPatch {

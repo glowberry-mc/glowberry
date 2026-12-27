@@ -1,9 +1,10 @@
 //! A happy ghast's turn. A ghastling flies as an allay does and keeps company.
 //! A grown one drifts as a ghast does, until somebody rides it or stands on it.
 
-use glowberry_data::{Aabb, game_event, tags};
+use glowberry_data::{Aabb, tags};
 use glowberry_protocol::{
     encode,
+    item::ItemStack,
     packets::{block::Hand, play::SetEquipment},
 };
 use smallvec::SmallVec;
@@ -79,7 +80,7 @@ pub(crate) fn handle(game: &mut Game, index: usize, slot: Slot, hand: Hand) -> b
         if player.game_mode != GameMode::Creative {
             game.players[index].inventory.consume(hand == Hand::Off, 1);
         }
-        game.mob_event(slot, game_event::EQUIP, pos);
+        game.gear_event(slot, &ItemStack::EMPTY, &stack);
         game.broadcast_entity(
             id,
             encode(&SetEquipment {

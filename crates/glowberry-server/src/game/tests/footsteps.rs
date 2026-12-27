@@ -301,13 +301,13 @@ impl Replay {
         let Some((mut fall, from)) = self.landed.take() else {
             return;
         };
-        if let Some(landing) = fall.landing {
-            // The recording has no thuds.
-            let _ = game.mob_lands(slot, landing, from, &mut fall.damage);
-        }
+        let thud = fall
+            .landing
+            .and_then(|landing| game.mob_lands(slot, landing, from, &mut fall.damage));
         if let Some((_, amount)) = fall.damage {
             game.mob_crash(slot, amount);
         }
+        game.mob_thuds(slot, thud, from);
     }
 
     /// Readies the walker as a `player` line asks.

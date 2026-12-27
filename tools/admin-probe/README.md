@@ -222,7 +222,7 @@ GLOWBERRY_STRUCTURE_BLOCK_TRACE="$ref" python3 tools/admin-probe/structure_block
 
 Run `tools/replays.sh record "$ref" test-blocks` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for a temporary offline server on loopback. Replay with `tools/replays.sh run "$ref" test-blocks`.
 
-Two clients record placing, editing, copying and breaking test blocks, the four modes, input changes, lamps, log messages and a restart. They query a command block, an empty chest, air, a command cart and a missing entity. Vanilla answers level 2 in survival too. The replay requires silence there because commands can be inside items and passengers. The frozen cart has an explicit `HasTicked` because the servers give it different defaults.
+Two clients record placing, editing, copying and breaking test blocks, the four modes, input changes, lamps, log messages and a restart. They query a command block, an empty chest, air, a command cart and a missing entity. Vanilla answers level 2 in survival too. The replay requires silence there because commands can be inside items and passengers.
 
 ## Test instance blocks
 
