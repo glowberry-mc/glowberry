@@ -1,5 +1,30 @@
+diff --git a/azalea-protocol/src/packets/game/c_entity_position_sync.rs b/azalea-protocol/src/packets/game/c_entity_position_sync.rs
+index a77799b..6da7aa0 100644
+--- a/azalea-protocol/src/packets/game/c_entity_position_sync.rs
++++ b/azalea-protocol/src/packets/game/c_entity_position_sync.rs
+@@ -20,7 +20,10 @@ pub enum PositionPath {
+     // it's incorrect for this to be empty. vanilla throws an error in the
+     // constructor if it is, azalea will probably log an error and default to
+     // 0,0,0
+-    Stepped(Vec<PositionStep>),
++    Stepped {
++        steps: Vec<PositionStep>,
++        start_immediately: bool,
++    },
+ }
+ #[derive(AzBuf, Clone, Debug, PartialEq)]
+ pub struct PositionStep {
+@@ -32,7 +35,7 @@ impl PositionPath {
+     pub fn end_position(&self) -> Vec3 {
+         match self {
+             PositionPath::Linear(v) => *v,
+-            PositionPath::Stepped(v) => match v.last() {
++            PositionPath::Stepped { steps, .. } => match steps.last() {
+                 Some(v) => v.pos,
+                 None => {
+                     warn!("called end_position on a stepped PositionPath with no steps");
 diff --git a/azalea-protocol/src/packets/game/c_move_entity_pos_rot.rs b/azalea-protocol/src/packets/game/c_move_entity_pos_rot.rs
-index 72daa19..ce1a338 100644
+index 72daa19..3c12c64 100644
 --- a/azalea-protocol/src/packets/game/c_move_entity_pos_rot.rs
 +++ b/azalea-protocol/src/packets/game/c_move_entity_pos_rot.rs
 @@ -70,7 +70,10 @@ pub fn write_move_entity_packet(
@@ -17,7 +42,7 @@ index 72daa19..ce1a338 100644
 @@ -88,11 +91,15 @@ impl VecDelta {
              return Ok(Self::Linear(PositionDelta8::azalea_read(ctx, buf)?));
          }
-
+ 
 +        let start_immediately = bool::azalea_read(ctx, buf)?;
          let mut steps = Vec::new();
          for _ in 0..step_count {
@@ -44,12 +69,27 @@ index 72daa19..ce1a338 100644
                  for s in steps {
                      s.azalea_write(ctx, buf)?;
                  }
-@@ -116,7 +127,7 @@ impl VecDelta {
+@@ -116,7 +127,10 @@ impl VecDelta {
      pub fn decode(&self, codec: &VecDeltaCodec) -> PositionPath {
          match self {
              VecDelta::Linear(p) => PositionPath::Linear(codec.decode(p)),
 -            VecDelta::Stepped(steps) => {
-+            VecDelta::Stepped { steps, .. } => {
++            VecDelta::Stepped {
++                steps,
++                start_immediately,
++            } => {
                  if steps.is_empty() {
                      return PositionPath::Linear(codec.base());
                  }
+@@ -131,7 +145,10 @@ impl VecDelta {
+                     });
+                     codec.set_base(pos);
+                 }
+-                PositionPath::Stepped(position_steps)
++                PositionPath::Stepped {
++                    steps: position_steps,
++                    start_immediately: *start_immediately,
++                }
+             }
+         }
+     }

@@ -13,6 +13,8 @@ use azalea::{
         common::movements::MoveFlags,
         packets::game::{
             ClientboundGamePacket as Packet,
+            c_entity_position_sync::PositionPath,
+            c_move_entity_pos_rot::VecDelta,
             s_client_tick_end::ServerboundClientTickEnd,
             s_interact::InteractionHand,
             s_move_player_pos::ServerboundMovePlayerPos,
@@ -61,6 +63,7 @@ pub(super) async fn handle(bot: Client, event: Event, role: Role) -> Result<()> 
                 Packet::AddEntity(e)
                     if e.entity_type == EntityKind::Player && matches!(role, Role::Viewer) =>
                 {
+                    LAST_Z.store((e.position.z * 4096.) as i32, Relaxed);
                     PILOT.store(e.id.0, Relaxed)
                 }
                 Packet::AddEntity(e) if e.entity_type == EntityKind::FireworkRocket => {
@@ -96,12 +99,17 @@ pub(super) async fn handle(bot: Client, event: Event, role: Role) -> Result<()> 
                     }
                 }
                 Packet::EntityPositionSync(p) if p.id.0 == PILOT.load(Relaxed) => {
-                    let z = (p.position.end_position().z * 100.) as i32;
-                    let step = z - LAST_Z.swap(z, Relaxed);
-                    if BOOST.load(Relaxed) && (100..200).contains(&step) {
-                        FAST.store(true, Relaxed);
-                    }
+                    let ticks = match &p.position {
+                        PositionPath::Linear(_) => 1,
+                        PositionPath::Stepped { steps, .. } => {
+                            steps.iter().map(|s| s.tick_offset).sum()
+                        }
+                    };
+                    let z = (p.position.end_position().z * 4096.) as i32;
+                    travelled(z - LAST_Z.swap(z, Relaxed), ticks);
                 }
+                Packet::MoveEntityPos(p) => follow(p.entity_id.0, &p.delta),
+                Packet::MoveEntityPosRot(p) => follow(p.entity_id.0, &p.delta),
                 Packet::RemoveEntities(p)
                     if p.entity_ids.iter().any(|id| id.0 == ROCKET.load(Relaxed)) =>
                 {
@@ -139,6 +147,28 @@ pub(super) async fn handle(bot: Client, event: Event, role: Role) -> Result<()> 
         _ => {}
     }
     Ok(())
+}
+
+/// Adds up relative steps, so the next absolute position measures one update.
+fn follow(id: i32, delta: &VecDelta) {
+    if id == 0 || id != PILOT.load(Relaxed) {
+        return;
+    }
+    let (step, ticks) = match delta {
+        VecDelta::Linear(step) => (i32::from(step.za), 1),
+        VecDelta::Stepped { steps, .. } => steps.iter().fold((0, 0), |(z, ticks), step| {
+            (z + i32::from(step.pos.za), ticks + step.ticks)
+        }),
+    };
+    LAST_Z.fetch_add(step, Relaxed);
+    travelled(step, ticks);
+}
+
+/// A rocket carries the pilot one to two blocks a tick. `step` is in 4096ths.
+fn travelled(step: i32, ticks: i32) {
+    if BOOST.load(Relaxed) && ticks > 0 && (4096..8192).contains(&(step / ticks)) {
+        FAST.store(true, Relaxed);
+    }
 }
 
 async fn watch(bot: &Client) -> Result<()> {
