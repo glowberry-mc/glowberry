@@ -1,10 +1,13 @@
 //! Nether portals, and the fire that lights them.
 
 use glowberry_data::{
-    Aabb, BlockState, block,
+    Aabb, BlockState, SoundEventId, block,
     property::{AXIS, Axis},
 };
-use glowberry_protocol::{item::ItemStack, packets::block::BlockHit, packets::block::BlockPos};
+use glowberry_protocol::{
+    item::ItemStack,
+    packets::block::{BlockHit, BlockPos, Sound},
+};
 
 use super::{BlockWorld, Rules, fire};
 use crate::block::{NEIGHBOUR_ORDER, UseResult, interact::Actor, level::flags, relative};
@@ -33,6 +36,11 @@ pub fn ignite(
         level.set_block(hit.pos, block::AIR, flags::DEFAULT);
         return Some(result);
     }
+    let source = match result {
+        UseResult::WoreTool(_) => Sound::PLAYERS,
+        _ => Sound::BLOCKS,
+    };
+    let sound = SoundEventId::from_name(sound).expect("registered ignition sound");
     if super::interactions::lightable(target) {
         use glowberry_terrain::random::Rng;
         let pitch = level.block_random().map_or(1.0, |rng| {
@@ -42,7 +50,7 @@ pub fn ignite(
                 1.0 + (rng.next_float() - rng.next_float()) * 0.2
             }
         });
-        level.play_sound(Some(actor.entity_id), hit.pos, sound, 1.0, pitch);
+        level.play_sound_as(hit.pos, sound, source, 1.0, pitch);
         level.set_block(
             hit.pos,
             super::set(target, glowberry_data::property::LIT, true),
@@ -57,7 +65,7 @@ pub fn ignite(
     let Some(fire) = ignition_state(level, pos) else {
         return Some(UseResult::Refused);
     };
-    level.play_sound(Some(actor.entity_id), pos, sound, 1.0, 1.0);
+    level.play_sound_as(pos, sound, source, 1.0, 1.0);
     level.set_block(pos, fire, flags::DEFAULT);
     Some(result)
 }

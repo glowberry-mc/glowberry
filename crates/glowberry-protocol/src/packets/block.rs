@@ -568,6 +568,7 @@ pub struct Sound {
 impl Sound {
     pub const RECORDS: i32 = 2;
     pub const BLOCKS: i32 = 4;
+    pub const PLAYERS: i32 = 7;
 }
 
 impl Clientbound for Sound {
