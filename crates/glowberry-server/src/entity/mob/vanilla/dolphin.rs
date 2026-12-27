@@ -99,6 +99,12 @@ fn swim(mob: &mut Mob, step: Option<Step>, wet: bool, rng: &mut Rng) -> bool {
         return false;
     };
     let [x, y, z]: [f64; 3] = std::array::from_fn(|i| step.point[i] - mob.pos[i]);
+    // A dolphin diving towards a waypoint can carry its belly past it.
+    let y = if mob.pitch > 0. && !mob.on_ground {
+        y - mob.dimensions()[1] * 0.5
+    } else {
+        y
+    };
     let flat = x.hypot(z);
     if flat.hypot(y) < 0.05 {
         return false;
