@@ -79,6 +79,7 @@ add brew "$storage \$D brew \$repo/data/generated/data/minecraft/structure/igloo
 add crafter-menu "$storage \$D crafter" 'GLOWBERRY_CRAFTER_MENU=$D/vanilla.tsv' crafter_menu_matches_vanilla
 add archaeology "GLOWBERRY_PROBE_WORK=\$D/structures tools/structure-probe/places.sh \$D ruin_warm_large_8; $storage \$D/brush archaeology \$D/place/ruin_warm_large_8.txt; $storage \$D/extra archextra; $storage \$D/pots potproj; $storage \$D/potdrops potdrops" \
     'GLOWBERRY_BRUSH_TRACE=$D/brush/vanilla.tsv GLOWBERRY_BRUSH_EXTRA=$D/extra/vanilla.tsv GLOWBERRY_POT_TRACE=$D/pots/vanilla.tsv GLOWBERRY_POT_DROPS_TRACE=$D/potdrops/vanilla.tsv' tests::archaeology
+add menu-clicks 'tools/run-java.sh tools/workstation-probe/WorkstationProbe.java $D clicks' 'GLOWBERRY_MENU_CLICKS=$D/clicks.tsv' menu_clicks_match_vanilla
 add workstations 'tools/run-java.sh tools/workstation-probe/WorkstationProbe.java $D' \
     'GLOWBERRY_WORKSTATION_PROBE=$D/vanilla.tsv GLOWBERRY_CRAFTING_PROBE=$D/crafting.tsv' 'workstation_outcomes_match_vanilla special_crafting_matches_vanilla'
 add enchantments 'tools/run-java.sh tools/enchantment-probe/EnchantmentProbe.java $D' 'GLOWBERRY_ENCHANTMENT_PROBE=$D/vanilla.tsv' enchantment_outcomes_match_vanilla

@@ -640,7 +640,7 @@ fn clone_full<M: MenuSlots + ?Sized>(menu: &mut M, carried: &mut ItemStack, slot
 }
 
 /// Q over a slot: throws one item (button 0) or the whole stack (button 1).
-/// On a crafting result slot, crafts once and throws the whole result stack.
+/// Results are indivisible. Ctrl+Q repeats while the menu offers the same item.
 fn throw<M: MenuSlots + ?Sized>(
     menu: &mut M,
     result: &mut ClickResult,
@@ -662,12 +662,24 @@ fn throw<M: MenuSlots + ?Sized>(
         return;
     }
     if menu.is_result(slot) {
-        let Some(target) = menu.finish_result(target, TakeMode::Single) else {
-            return;
-        };
-        menu.set(slot, ItemStack::EMPTY);
-        result.take(menu, target.item(), target.count());
-        menu.throw(target);
+        let item = target.item();
+        // Bound a faulty recipe that keeps returning its own ingredients.
+        for _ in 0..1024 {
+            let Some(drop) = menu.finish_result(target, TakeMode::Single) else {
+                break;
+            };
+            menu.set(slot, ItemStack::EMPTY);
+            result.take(menu, drop.item(), drop.count());
+            menu.throw(drop);
+            if button == 0 || !menu.can_take(slot) {
+                break;
+            }
+            let next = menu.get(slot);
+            if next.is_empty() || next.item() != item {
+                break;
+            }
+            target = next.clone();
+        }
         return;
     }
     let count = if button == 0 { 1 } else { target.count() };
@@ -705,7 +717,10 @@ fn gather<M: MenuSlots + ?Sized>(
                 continue;
             }
             let source = menu.get(from);
-            if !same_kind(source, carried) || (skip_full && source.count() == full) {
+            if !same_kind(source, carried) || (skip_full && source.count() == full)
+                // A slot which refuses the remainder can only be emptied whole.
+                || (source.count() > full - carried.count() && !menu.accepts(from, source))
+            {
                 continue;
             }
             let mut source = source.clone();
@@ -1572,6 +1587,25 @@ mod tests {
             look(&inventory.inner.slots[44]),
             look(&stack("minecraft:oak_planks", 4))
         );
+    }
+
+    #[test]
+    fn ctrl_q_stops_when_sticks_turn_into_a_button() {
+        let mut inv = joined();
+        inv.set_slot(1, stack("minecraft:oak_planks", 3));
+        inv.set_slot(3, stack("minecraft:oak_planks", 2));
+        inv.refresh_result();
+        let q = click(ContainerInput::Throw, 0, 1, &[], &ItemStack::EMPTY);
+        let result = inv.click(&q, &mut |_| {});
+        let sticks = stack("minecraft:stick", 4);
+        assert_eq!(result.output, Some((sticks.item(), 8)));
+        assert_eq!(
+            inv.take_thrown().iter().map(look).collect::<Vec<_>>(),
+            [look(&sticks); 2]
+        );
+        assert_eq!(inv.slot(1).count(), 1);
+        assert!(inv.slot(3).is_empty());
+        assert_eq!(inv.slot(RESULT).item().name(), "minecraft:oak_button");
     }
 
     #[test]

@@ -64,14 +64,21 @@ public final class WorkstationProbe {
             player.connection = new ServerGamePacketListenerImpl(server, new Connection(PacketFlow.SERVERBOUND), player,
                 CommonListenerCookie.createInitial(profile, false));
             player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
-            try (var out = new PrintWriter("vanilla.tsv")) {
-                var probe = new WorkstationProbe(out, player);
-                probe.cuts();
-                probe.smithing();
-                probe.loom();
-            }
-            try (var out = new PrintWriter("crafting.tsv")) {
-                new WorkstationProbe(out, player).crafting();
+            // Map allocations are part of the crafting replay's saved world.
+            if (args.length > 0 && args[0].equals("clicks")) {
+                try (var out = new PrintWriter("clicks.tsv")) {
+                    new WorkstationProbe(out, player).clicks();
+                }
+            } else {
+                try (var out = new PrintWriter("vanilla.tsv")) {
+                    var probe = new WorkstationProbe(out, player);
+                    probe.cuts();
+                    probe.smithing();
+                    probe.loom();
+                }
+                try (var out = new PrintWriter("crafting.tsv")) {
+                    new WorkstationProbe(out, player).crafting();
+                }
             }
             server.close();
         } catch (Exception failure) {
@@ -267,6 +274,103 @@ public final class WorkstationProbe {
         }
         var status = menu.handlePlacement(shift, false, recipe, player.level(), player.getInventory());
         out.printf("\t%s\t%s\t%s%n", status, cells(menu), stack(menu.getSlot(0).getItem()));
+    }
+
+    private void clicks() {
+        var inventory = player.getInventory();
+        for (int size : List.of(2, 3)) {
+            for (String recipe : List.of("logs", "sticks", "cake")) {
+                if (recipe.equals("cake") && size == 2) continue;
+                var menu = grid(size);
+                if (recipe.equals("logs")) menu.getSlot(1).set(item("oak_log", 3));
+                if (recipe.equals("sticks")) {
+                    menu.getSlot(1).set(item("oak_planks", 3));
+                    menu.getSlot(1 + size).set(item("oak_planks", 2));
+                }
+                if (recipe.equals("cake")) {
+                    int slot = 1;
+                    for (String name : List.of("milk_bucket", "milk_bucket", "milk_bucket", "sugar", "egg", "sugar", "wheat", "wheat", "wheat"))
+                        menu.getSlot(slot++).set(item(name, 1));
+                }
+                out.printf("grid %d %s %s ", size, cells(menu), stack(menu.getSlot(0).getItem()));
+                menu.clicked(0, 1, ContainerInput.THROW, player);
+                out.printf("%s %s%n", cells(menu), stack(menu.getSlot(0).getItem()));
+            }
+        }
+        inventory.clearContent();
+        var grind = new net.minecraft.world.inventory.GrindstoneMenu(1, inventory);
+        for (int occupied = 0; occupied <= 2; occupied++) {
+            if (occupied > 0) grind.getSlot(occupied - 1).set(item("iron_axe", 1));
+            inventory.clearContent();
+            inventory.setItem(0, item("stone", 12));
+            grind.clicked(30, 0, ContainerInput.QUICK_MOVE, player);
+            out.printf("grind %d %d%n", occupied, inventory.getItem(0).getCount());
+        }
+        inventory.clearContent();
+        for (int start : List.of(1, 59, 62)) {
+            var furnace = new net.minecraft.world.inventory.FurnaceMenu(1, inventory);
+            furnace.getSlot(2).set(item("iron_ingot", 5));
+            furnace.setCarried(item("iron_ingot", start));
+            furnace.clicked(3, 0, ContainerInput.PICKUP_ALL, player);
+            out.printf("furnace %d %d %d%n", start, furnace.getCarried().getCount(), furnace.getSlot(2).getItem().getCount());
+        }
+        var cutter = new StonecutterMenu(1, inventory);
+        cutter.getSlot(0).set(item("stone", 3));
+        cutter.clickMenuButton(player, 0);
+        cutter.clicked(1, 1, ContainerInput.THROW, player);
+        out.printf("cut %d%n", cutter.getSlot(0).getItem().getCount());
+
+        var loom = new LoomMenu(1, inventory);
+        loom.getSlot(0).set(item("white_banner", 3));
+        loom.getSlot(1).set(item("red_dye", 2));
+        loom.clickMenuButton(player, 0);
+        throwResult("loom", loom, 3);
+
+        var smith = new SmithingMenu(1, inventory);
+        smith.getSlot(0).set(item("netherite_upgrade_smithing_template", 3));
+        smith.getSlot(1).set(item("diamond_sword", 1));
+        smith.getSlot(2).set(item("netherite_ingot", 2));
+        throwResult("smith", smith, 3);
+
+        var access = ContainerLevelAccess.create(player.level(), player.blockPosition());
+        var maps = new net.minecraft.world.inventory.CartographyTableMenu(1, inventory, access);
+        maps.getSlot(0).set(MapItem.create(player.level(), 0, 0, (byte)1, true, false).copyWithCount(3));
+        maps.getSlot(1).set(item("map", 2));
+        throwResult("map", maps, 2);
+        maps.getSlot(0).set(MapItem.create(player.level(), 0, 0, (byte)0, true, false).copyWithCount(3));
+        maps.getSlot(1).set(item("paper", 2));
+        throwResult("extend", maps, 2);
+
+        var repair = new net.minecraft.world.inventory.GrindstoneMenu(1, inventory, access);
+        var sword = item("iron_sword", 1);
+        sword.enchant(player.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.SHARPNESS), 1);
+        repair.getSlot(0).set(sword);
+        throwResult("repair", repair, 2);
+
+        var anvil = new net.minecraft.world.inventory.AnvilMenu(1, inventory, access);
+        player.giveExperienceLevels(30);
+        anvil.getSlot(0).set(item("stone", 3));
+        anvil.setItemName("Named");
+        throwResult("anvil", anvil, 2);
+
+        var villager = net.minecraft.world.entity.EntityTypes.VILLAGER.create(player.level(), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+        villager.getOffers().clear();
+        villager.getOffers().add(new net.minecraft.world.item.trading.MerchantOffer(
+            new net.minecraft.world.item.trading.ItemCost(Items.EMERALD, 1), item("bread", 6), 2, 1, 0.05f));
+        villager.setTradingPlayer(player);
+        var trade = new net.minecraft.world.inventory.MerchantMenu(1, inventory, villager);
+        trade.getSlot(0).set(item("emerald", 3));
+        trade.slotsChanged(null);
+        throwResult("trade", trade, 2);
+    }
+
+    private void throwResult(String name, AbstractContainerMenu menu, int result) {
+        if (menu.getSlot(result).getItem().isEmpty()) throw new IllegalStateException(name);
+        out.print(name);
+        for (int i = 0; i <= result; i++) out.print(" " + stack(menu.getSlot(i).getItem()));
+        menu.clicked(result, 1, ContainerInput.THROW, player);
+        for (int i = 0; i <= result; i++) out.print(" " + menu.getSlot(i).getItem().getCount());
+        out.println();
     }
 
     private void crafting() {

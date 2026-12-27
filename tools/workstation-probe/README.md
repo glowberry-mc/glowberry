@@ -7,6 +7,8 @@ a fresh directory and point the Rust comparison at the resulting file.
 probe=$(mktemp -d)
 tools/run-java.sh tools/workstation-probe/WorkstationProbe.java "$probe"
 GLOWBERRY_WORKSTATION_PROBE="$probe/vanilla.tsv" cargo test -p glowberry-server --lib workstation_outcomes_match_vanilla
+tools/run-java.sh tools/workstation-probe/WorkstationProbe.java "$probe/clicks" clicks
+GLOWBERRY_MENU_CLICKS="$probe/clicks/clicks.tsv" cargo test -p glowberry-server --lib menu_clicks_match_vanilla
 GLOWBERRY_CRAFTING_PROBE="$probe/crafting.tsv" cargo test -p glowberry-server --lib special_crafting_matches_vanilla
 ```
 
@@ -15,6 +17,9 @@ It records the stonecutter displays as sent on join, the three smithing
 ingredient sets and the actual menu results. The dump stays outside the
 repository. Each stack is the optional network stack in hexadecimal.
 
+* The click recording covers Ctrl+Q in both crafting grids, the workstations
+  and a trade that runs out of stock. It also checks grindstone routing and
+  furnace output with and without enough space on the cursor.
 * The stonecutter tries every registered item and clicks every visible
   button in order. On 26.4 this gives 382 cuts across 86 inputs.
 * The smithing table tries an enchanted, damaged and named sword with a
