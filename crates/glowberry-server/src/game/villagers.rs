@@ -429,10 +429,17 @@ impl Game {
         let game_time = self.world.game_time();
         let mob = self.entities.mob_mut(slot);
         let id = mob.id;
-        if mob.villager().is_some() && mob.golem_memory() > 0 && !mob.no_ai {
-            mob.remember_golem(mob.golem_memory() - 1);
+        if mob.villager().is_none() {
+            return;
         }
-        let Some(villager) = mob.villager_mut() else {
+        if !mob.no_ai && mob.health > 0. {
+            mob.remember_golem(mob.golem_memory().saturating_sub(1));
+            // Spread the 200 tick scans across the village without a separate timer.
+            if mob.ticks % 200 == mob.uuid.as_u128() as u32 % 200 {
+                self.notice_golem(slot);
+            }
+        }
+        let Some(villager) = self.entities.mob_mut(slot).villager_mut() else {
             return;
         };
         if !self.world.raids.has_hero && villager.brain.gift_approach != 0 {
