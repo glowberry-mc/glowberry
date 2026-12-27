@@ -180,6 +180,15 @@ fn generate_in_order(
             .remove(&pos)
             .expect("the decoration order covers the sample");
         chunk.remember_support(pos, |other| terrain.get(&other).map(Box::as_ref));
+        if let Some(saved) = &mut chunk.retained {
+            storage::finish_ruins(&mut saved.extra, |at, root, index| {
+                let placed = terrain
+                    .get(&at)
+                    .map(Box::as_ref)
+                    .or_else(|| world.chunks.get(&at))?;
+                storage::ruin_height(&placed.retained.as_ref()?.extra, root, index)
+            });
+        }
         storage::finish_generated_rooms(&mut chunk, |room, _| match room {
             storage::Room::Flagged { chunk, .. } => order.contains(&chunk),
             storage::Room::Mineshaft { at, .. } => terrain

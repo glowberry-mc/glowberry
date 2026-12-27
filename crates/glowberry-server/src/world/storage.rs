@@ -266,6 +266,94 @@ pub(super) fn map_chunk(candidate: &super::maps::Candidate) -> ChunkData {
     }
 }
 
+// A distant ruin can be saved before its start even exists. Keep the
+// heights in the chunk containing each template origin. Three cold layers
+// at the same position can settle at different heights.
+const RUIN_HEIGHTS: &str = "glowberry:ruin_heights";
+const RUINS: [&str; 2] = ["minecraft:ocean_ruin_cold", "minecraft:ocean_ruin_warm"];
+
+pub(super) fn record_ruin_heights(
+    chunk: &mut Chunk,
+    start: &glowberry_structures::Start,
+    clip: &glowberry_structures::Bounds,
+) -> bool {
+    let mut heights = Vec::new();
+    for (index, piece) in start.pieces.iter().enumerate() {
+        if let glowberry_structures::PieceKind::OceanRuin { placed, .. } = &piece.kind
+            && clip.contains(placed.origin)
+        {
+            heights.extend([start.chunk.0, start.chunk.1, index as i32, placed.origin[1]]);
+        }
+    }
+    if heights.is_empty() {
+        return false;
+    }
+    let extra = &mut retained_mut(chunk).extra;
+    if let Some(others) = extra.int_array(RUIN_HEIGHTS) {
+        heights.extend_from_slice(others);
+    }
+    extra.insert(RUIN_HEIGHTS, Tag::int_array(heights));
+    true
+}
+
+pub(super) fn ruin_height(extra: &Compound, root: ChunkPos, index: usize) -> Option<i32> {
+    let (rows, _) = extra.int_array(RUIN_HEIGHTS)?.as_chunks::<4>();
+    rows.iter()
+        .find(|row| row[..3] == [root.x, root.z, index as i32])
+        .map(|row| row[3])
+        .filter(|y| (-64..320).contains(y))
+}
+
+pub(super) fn finish_ruins(
+    extra: &mut Compound,
+    mut height: impl FnMut(ChunkPos, ChunkPos, usize) -> Option<i32>,
+) -> bool {
+    let Some(starts) = extra
+        .compound_mut("structures")
+        .and_then(|s| s.compound_mut("starts"))
+    else {
+        return false;
+    };
+    let mut changed = false;
+    for id in RUINS {
+        let Some(record) = starts.compound_mut(id) else {
+            continue;
+        };
+        let (Some(x), Some(z)) = (record.int("ChunkX"), record.int("ChunkZ")) else {
+            continue;
+        };
+        let root = ChunkPos { x, z };
+        let Some(Tag::List(children)) = record.get_mut("Children") else {
+            continue;
+        };
+        for (index, child) in children.iter_mut().enumerate() {
+            let Some(tag) = child.as_compound_mut() else {
+                continue;
+            };
+            let layout = glowberry_structures::pieces::LAYOUT_Y;
+            if tag.str("id") != Some("minecraft:orp") || tag.int("TPY") != Some(layout) {
+                continue;
+            }
+            let (Some(px), Some(pz)) = (tag.int("TPX"), tag.int("TPZ")) else {
+                continue;
+            };
+            let at = spawner_chunk([px, layout, pz]);
+            if at.x.abs_diff(x).max(at.z.abs_diff(z)) > 1
+                && let Some(bounds) = glowberry_structures::Bounds::from_nbt(tag)
+                && bounds.min[1] == layout
+                && (layout..320).contains(&bounds.max[1])
+                && let Some(y) = height(at, root, index)
+                && y != layout
+            {
+                tag.insert("TPY", y);
+                tag.insert("BB", bounds.raised(y - layout).nbt());
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 const STRONGHOLD: &str = "minecraft:stronghold";
 const FORTRESS: &str = "minecraft:fortress";
 
@@ -374,6 +462,16 @@ pub fn has_room_start(chunk: &Chunk) -> bool {
     ]
     .iter()
     .any(|id| starts.compound(id).is_some())
+        || RUINS.iter().any(|id| {
+            starts
+                .compound(id)
+                .and_then(|start| start.compound_list("Children"))
+                .is_some_and(|mut pieces| {
+                    pieces.any(|piece| {
+                        piece.int("TPY") == Some(glowberry_structures::pieces::LAYOUT_Y)
+                    })
+                })
+        })
 }
 
 pub fn finish_saved_rooms(

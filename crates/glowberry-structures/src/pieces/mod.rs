@@ -41,7 +41,7 @@ pub struct Begun {
 }
 
 /// The height templates are laid out at before placement finds the ground.
-const LAYOUT_Y: i32 = 90;
+pub const LAYOUT_Y: i32 = 90;
 
 /// Places the part of a piece inside `clip`, the chunk being decorated,
 /// updating what the piece remembers. `base` is the bottom of the
