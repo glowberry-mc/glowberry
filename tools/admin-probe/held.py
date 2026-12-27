@@ -14,7 +14,12 @@ def held(client, sync):
     seq = 0
     events = []
 
+    menus = []
+
     def observe(name, body):
+        if name == "open_screen":
+            menus.append(number(io.BytesIO(body)))
+            events.append("menu")
         if name == "system_chat" and b"item.minecraft.debug_stick." in body:
             events.append(next(key for key in ("select", "update", "empty") if key.encode() in body))
         elif name == "recipe_book_add":
@@ -29,7 +34,7 @@ def held(client, sync):
                 events.append([name, sound, source, *struct.unpack(">ff", body[-16:-8])])
 
     def check(label, *conditions):
-        client.barrier()
+        sync()
         row = [label, *events]
         events.clear()
         for condition in conditions:
@@ -92,6 +97,24 @@ def held(client, sync):
          "setblock 1 -60 0 oak_log[axis=y]")
     use(1, "change")
     check("offhand", "block 1 -60 0 oak_log[axis=z]")
+    for role in ("operator", "creative", "survival"):
+        mode = "survival" if role == "survival" else "creative"
+        sync(f"gamemode {mode} Alice", "op Alice" if role == "operator" else "deop Alice")
+        for shift in (False, True):
+            client.send("player_input", bytes([32 if shift else 0]))
+            for block in ("chest", "lever", "stone"):
+                sync("setblock 1 -60 0 air", f"setblock 1 -60 0 {block}" + ("[face=floor]" if block == "lever" else ""))
+                use(0, "change")
+                conditions = ["block 1 -60 0 lever[powered=true]"] if block == "lever" else []
+                check([role, shift, block], *conditions)
+                for menu in menus:
+                    client.send("container_close", var(menu))
+                menus.clear()
+    client.send("player_input", bytes(1))
+    sync("op Alice", "gamemode creative Alice", "setblock 1 -60 0 oak_log",
+         "item replace entity Alice weapon.mainhand with debug_stick[!debug_stick_state]")
+    use(0, "change")
+    check("removed state", "block 1 -60 0 oak_log[axis=z]")
     sync("gamemode survival Alice")
     bob = Client(client.port, [], "Bob")
     far = Client(client.port, [], "Far")
