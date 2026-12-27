@@ -21,7 +21,7 @@ use glowberry_terrain::random::{Xoroshiro, XoroshiroSeeder};
 
 pub use bake::{IMAGE, all_names, is_set, locate_offset, named};
 pub use placement::{Structures, Terrain};
-pub use shape::wall_under_foliage;
+pub use shape::dry_wall;
 pub use start::{Bounds, Piece, PieceKind, Start};
 
 /// What placing a structure needs of the world beyond what features do.

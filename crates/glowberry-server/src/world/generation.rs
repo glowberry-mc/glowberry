@@ -202,11 +202,17 @@ impl World {
                 }
                 continue;
             }
-            if glowberry_structures::pieces::built::refresh_after_decoration(before)
-                || glowberry_structures::wall_under_foliage(before, || {
-                    self.block(BlockPos::new(pos.x, pos.y + 1, pos.z))
-                })
+            // Template edges already joined in placement order. Rechecking a
+            // stack now would raise the lower arms to match the finished wall
+            // above. Only leaves grown over the wall need a fresh shape.
+            let wall = glowberry_structures::dry_wall(before);
+            if wall
+                && !glowberry_data::tags::block::LEAVES
+                    .contains(self.block(relative(pos, Direction::Up)).block().0)
             {
+                continue;
+            }
+            if wall || glowberry_structures::pieces::built::refresh_after_decoration(before) {
                 let refreshed = self.refresh_structure_shape(pos, before, &rules, &mut changes);
                 if refreshed != before {
                     let chunk = self.chunks.get_mut(&at).unwrap();

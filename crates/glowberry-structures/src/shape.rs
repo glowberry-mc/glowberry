@@ -83,13 +83,8 @@ fn reacting() -> &'static Reacting {
 }
 
 /// Dry walls can refresh after the vegetation around them has been placed.
-pub(crate) fn dry_wall(state: BlockState) -> bool {
+pub fn dry_wall(state: BlockState) -> bool {
     state.data().fluid.is_empty() && reacting().walls.contains(state)
-}
-
-/// Leaves grown by a later decoration step can cover a template's wall.
-pub fn wall_under_foliage(state: BlockState, above: impl FnOnce() -> BlockState) -> bool {
-    dry_wall(state) && reacting().leaves.contains(above())
 }
 
 fn beside([x, y, z]: [i32; 3], side: Direction) -> [i32; 3] {
