@@ -1756,7 +1756,119 @@ fn matches_vanilla_sting_delays() {
     }
 }
 
-fn hit_worker(game: &mut Game, awake: bool, seed: u64) -> (f32, i32, i32) {
+fn set_surface(game: &mut Game, surface: &str) {
+    let (block, height) = match surface {
+        "air" => (blocks::AIR, 80.),
+        "white_carpet" => (blocks::WHITE_CARPET, 80.0625),
+        "stone_slab" => (blocks::STONE_SLAB, 80.5),
+        _ => panic!("{surface}"),
+    };
+    game.world.set_block(BlockPos::new(8, 80, 8), block);
+    game.players[0].position = [8.5, height, 8.5];
+}
+
+fn first_step(game: &mut Game, x: f64, y: f64) -> Slot {
+    game.discard_entities_for_trace();
+    let slot = game
+        .summon(bee::NAME, [x, y, 8.5], Compound::new())
+        .unwrap();
+    assert!(game.start_neutral_anger(slot, 0));
+    let mob = game.entities.mob_mut(slot);
+    mob.on_ground = y == 80.;
+    bee::set_attack(mob, bee::ATTACK_WAITING);
+    tick(game);
+    slot
+}
+
+#[test]
+fn an_attacking_bee_flies_onto_carpet_but_stops_beside_a_slab() {
+    let (_dir, mut game, _packets, _) = sting_plot();
+    for (surface, end) in [("stone_slab", 9), ("white_carpet", 8)] {
+        set_surface(&mut game, surface);
+        let slot = first_step(&mut game, 14.5, 81.5);
+        let (route, _) = game.entities.mob(slot).route().unwrap();
+        assert_eq!(route[0], BlockPos::new(14, 82, 8).packed());
+        assert_eq!(*route.last().unwrap(), BlockPos::new(end, 80, 8).packed());
+    }
+    // Even at close range, the attack aims for the player's own cell.
+    set_surface(&mut game, "air");
+    let slot = first_step(&mut game, 10.5, 80.);
+    let (route, _) = game.entities.mob(slot).route().unwrap();
+    assert_eq!(route, [10, 9, 8].map(|x| BlockPos::new(x, 80, 8).packed()));
+}
+
+#[test]
+fn bee_routes_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BEE_ROUTES") else {
+        return;
+    };
+    let (_dir, mut game, _packets, mut slot) = sting_plot();
+    let mut paths = 0;
+    let mut stings = std::collections::BTreeMap::new();
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let surface = fields[1];
+        set_surface(&mut game, surface);
+        match fields[..] {
+            ["path", _, x, y, reachable, ref nodes @ ..] => {
+                slot = first_step(&mut game, x.parse().unwrap(), y.parse().unwrap());
+                let (route, _) = game.entities.mob(slot).route().unwrap();
+                let actual: Vec<_> = route
+                    .iter()
+                    .map(|&v| {
+                        let BlockPos { x, y, z } = BlockPos::from_packed(v);
+                        format!("{x},{y},{z}")
+                    })
+                    .collect();
+                assert_eq!(actual, nodes, "{line}");
+                let end = BlockPos::from_packed(*route.last().unwrap());
+                assert_eq!(
+                    end == BlockPos::new(8, 80, 8),
+                    reachable == "true",
+                    "{line}"
+                );
+                paths += 1;
+            }
+            ["push", _, x, y, dy, horizontal] => {
+                let pos = game.entities.mob(slot).pos;
+                let rise = pos[1] - y.parse::<f64>().unwrap();
+                let across = (pos[0] - x.parse::<f64>().unwrap()).hypot(pos[2] - 8.5);
+                assert!(
+                    (rise - dy.parse::<f64>().unwrap()).abs() < 1e-6,
+                    "{line}: {rise}"
+                );
+                assert!(
+                    (across - horizontal.parse::<f64>().unwrap()).abs() < 1e-6,
+                    "{line}: {across}"
+                );
+            }
+            ["sting", _, seed, t] => {
+                let (_, _, sting) = hit_worker(&mut game, true, seed.parse().unwrap(), 14.5);
+                let counts = stings.entry(surface.to_owned()).or_insert([0usize; 3]);
+                counts[0] += 1;
+                counts[1] += usize::from(t != "-1");
+                counts[2] += usize::from(sting > 0);
+            }
+            _ => panic!("{line}"),
+        }
+    }
+    assert_eq!(paths, 30);
+    assert_eq!(stings.len(), 3);
+    for (surface, [n, vanilla, observed]) in stings {
+        assert_eq!(n, 40);
+        eprintln!("{surface}: {observed} stings, vanilla {vanilla}");
+        if vanilla == n {
+            assert_eq!(observed, n, "{surface}");
+        } else {
+            assert!(
+                (1..n / 2).contains(&vanilla) && (1..n / 2).contains(&observed),
+                "{surface}"
+            );
+        }
+    }
+}
+
+fn hit_worker(game: &mut Game, awake: bool, seed: u64, x: f64) -> (f32, i32, i32) {
     game.discard_entities_for_trace();
     let player = &mut game.players[0];
     player.vitals.health = 20.;
@@ -1765,7 +1877,7 @@ fn hit_worker(game: &mut Game, awake: bool, seed: u64) -> (f32, i32, i32) {
     player.awaiting_teleport = None;
     game.rng = Rng::seeded(seed);
     let slot = game
-        .summon(bee::NAME, [10.5, 80., 8.5], Compound::new())
+        .summon(bee::NAME, [x, 80., 8.5], Compound::new())
         .unwrap();
     if awake {
         tick(game);
@@ -1805,8 +1917,8 @@ fn a_new_bee_falls_and_takes_damage_before_it_can_retaliate() {
     assert!((game.entities.mob(slot).vel[1] + 0.072800002098).abs() < 1e-10);
     tick(&mut game);
     assert!(game.entities.mob(slot).pos[1] < 81.5);
-    assert_eq!(hit_worker(&mut game, false, 0), (9., -1, -1));
-    let (hp, target, sting) = hit_worker(&mut game, true, 0);
+    assert_eq!(hit_worker(&mut game, false, 0, 10.5), (9., -1, -1));
+    let (hp, target, sting) = hit_worker(&mut game, true, 0, 10.5);
     assert_eq!(hp, 9.);
     assert!((1..=2).contains(&target) && sting > target);
     game.world.shutdown();
@@ -1836,7 +1948,7 @@ fn first_bees_match_vanilla() {
             }
             [plot @ ("fresh" | "awake"), seed, hp, target, sting] => {
                 let awake = plot == "awake";
-                let (health, t, s) = hit_worker(&mut game, awake, seed.parse().unwrap());
+                let (health, t, s) = hit_worker(&mut game, awake, seed.parse().unwrap(), 10.5);
                 assert_eq!(health, hp.parse::<f32>().unwrap(), "{line}");
                 if awake {
                     assert!((1..=2).contains(&t) && s > t, "{line}: {t} {s}");

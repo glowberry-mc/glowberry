@@ -2280,7 +2280,7 @@ public final class MobProbe {
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
             boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
-                "noai-motion", "chase", "shulkers", "horse-turns", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
+                "bee-routes", "noai-motion", "chase", "shulkers", "horse-turns", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
             boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider", "falls", "falls-pack").contains(args[0]);
@@ -2357,6 +2357,7 @@ public final class MobProbe {
                     case "bee-farms" -> beeFarms(server.overworld());
                     case "first-bees" -> firstBees(server.overworld());
                     case "bee-stings" -> beeStings(server.overworld());
+                    case "bee-routes" -> beeRoutes(server.overworld());
                     case "flat" -> flat(server.overworld(), args);
                     case "normal" -> normal(server.overworld(), args);
                     case "survey" -> survey(server.overworld(), args);
@@ -4342,6 +4343,76 @@ public final class MobProbe {
             }
         }
         world.getServer().getPlayerList().remove(player);
+    }
+
+    static void beeRoutes(ServerLevel world) throws Exception {
+        flatGround(world);
+        var server = world.getServer();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        var player = new CombatClient().join(world, "Hitter");
+        player.setGameMode(GameType.SURVIVAL);
+        for (String surface : List.of("air", "white_carpet", "stone_slab")) {
+            cmd(world, "setblock 8 80 8 " + surface);
+            double top = switch (surface) {
+                case "white_carpet" -> 80.0625;
+                case "stone_slab" -> 80.5;
+                default -> 80;
+            };
+            player.teleportTo(8.5, top, 8.5);
+            for (double x : new double[]{10.5, 14.5}) for (double height : new double[]{80, 80.49, 80.51, 81.5, 83.25}) {
+                player.teleportTo(8.5, top, 8.5);
+                player.setDeltaMovement(Vec3.ZERO);
+                player.removeAllEffects();
+                player.setHealth(player.getMaxHealth());
+                for (int i = 0; i < 20; i++) player.doTick();
+                var bee = placeMob(world, EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND), x, height, 8.5);
+                bee.getRandom().setSeed(7);
+                world.tick(() -> true);
+                player.attack(bee);
+                for (int t = 1; t <= 40; t++) {
+                    bee.setPos(x, height, 8.5);
+                    bee.setOnGround(height == 80);
+                    bee.setDeltaMovement(Vec3.ZERO);
+                    world.tick(() -> true);
+                    var path = bee.getNavigation().getPath();
+                    if (path == null || bee.getMoveControl().getSpeedModifier() < 1.3) continue;
+                    dump.printf("path %s %s %s %b", surface, x, height, path.canReach());
+                    for (int i = 0; i < path.getNodeCount(); i++) {
+                        dump.print(" " + path.getNodePos(i).toShortString().replace(" ", ""));
+                    }
+                    dump.println();
+                    dump.printf("push %s %s %s %.9f %.9f%n", surface, x, height, bee.getY() - height,
+                        Math.hypot(bee.getX() - x, bee.getZ() - 8.5));
+                    break;
+                }
+                bee.discard();
+            }
+            for (int seed = 0; seed < 40; seed++) {
+                player.teleportTo(8.5, top, 8.5);
+                player.setDeltaMovement(Vec3.ZERO);
+                player.removeAllEffects();
+                player.setHealth(player.getMaxHealth());
+                for (int t = 0; t < 20; t++) player.doTick();
+                var bee = EntityTypes.BEE.create(world, EntitySpawnReason.COMMAND);
+                bee.setPos(14.5, 80, 8.5);
+                world.addFreshEntity(bee);
+                bee.getRandom().setSeed(seed);
+                world.tick(() -> true);
+                player.attack(bee);
+                int sting = -1;
+                for (int t = 1; t <= 250; t++) {
+                    world.tick(() -> true);
+                    player.doTick();
+                    if (saveMob(world, bee).getBooleanOr("HasStung", false)) {
+                        sting = t;
+                        break;
+                    }
+                }
+                dump.printf("sting %s %d %d%n", surface, seed, sting);
+                bee.discard();
+            }
+        }
+        server.getPlayerList().remove(player);
     }
 
     // A player hits a bee and the probe follows it tick by tick until its

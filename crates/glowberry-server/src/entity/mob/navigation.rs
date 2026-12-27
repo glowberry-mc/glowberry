@@ -160,6 +160,11 @@ pub trait Navigation: Sync {
     fn sees(&self, _: &dyn Terrain, _mob: &Mob, _node: BlockPos) -> bool {
         false
     }
+    /// Stop on the first edge into the target, before another path can
+    /// replace its approach.
+    fn stop_on_contact(&self, _mob: &Mob) -> bool {
+        false
+    }
     /// How long it reckons a step is.
     fn length(&self, from: BlockPos, to: BlockPos) -> f32 {
         distance(from, to)
@@ -651,6 +656,9 @@ impl SearchScratch {
                         old.score = score;
                         open.push(nodes, index);
                     }
+                }
+                if pos == *preferred && mob.ty.navigation.stop_on_contact(mob) {
+                    return (Some(index), expanded);
                 }
             }
         }
