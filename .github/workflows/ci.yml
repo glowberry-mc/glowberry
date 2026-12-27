@@ -106,6 +106,36 @@ jobs:
           GLOWBERRY_BUILD_SOURCE_REV: ${{ github.sha }}
         run: cargo test --locked --workspace
 
+      - name: Check the server for embedded generator output
+        run: python3 .github/scripts/check-release-data.py target/debug/glowberry
+
+  # Each comparison starts a vanilla server and then ours, so they take minutes
+  # without needing anything from the other tests.
+  compare:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install --profile minimal
+
+      - name: Cache Cargo downloads
+        uses: actions/cache@v5
+        with: *cargo-cache
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Generate vanilla data
+        run: cargo xtask datagen
+
+      - name: Build the server
+        run: cargo build --locked -p glowberry-server
+
       - name: Compare game modes with vanilla
         run: |
           python3 tools/admin-probe/modes.py "$RUNNER_TEMP/modes"
@@ -120,9 +150,6 @@ jobs:
         run: |
           python3 tools/remote-probe/remote.py "$RUNNER_TEMP/remote"
           GLOWBERRY_REMOTE_TRACE="$RUNNER_TEMP/remote" python3 tools/remote-probe/remote.py target/debug/glowberry
-
-      - name: Check the server for embedded generator output
-        run: python3 .github/scripts/check-release-data.py target/debug/glowberry
 
   # Keep the standalone and embedded builds off the native tests' critical path.
   platforms:
@@ -323,7 +350,7 @@ jobs:
 
   gate:
     name: CI passed
-    needs: [changes, check, platforms, build, e2e, docs]
+    needs: [changes, check, compare, platforms, build, e2e, docs]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
     permissions:
@@ -334,6 +361,7 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           CHECK_RESULT: ${{ needs.check.result }}
+          COMPARE_RESULT: ${{ needs.compare.result }}
           PLATFORMS_RESULT: ${{ needs.platforms.result }}
           BUILD_RESULT: ${{ needs.build.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
@@ -343,6 +371,7 @@ jobs:
           test "$CHANGES_RESULT" = success
           if [[ $CODE == true ]]; then
             test "$CHECK_RESULT" = success
+            test "$COMPARE_RESULT" = success
             test "$PLATFORMS_RESULT" = success
             # Stays red so an experiment can't be merged without its bot run.
             if [[ $EXPERIMENT == true ]]; then
