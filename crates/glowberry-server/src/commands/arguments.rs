@@ -24,11 +24,16 @@ use crate::{
 pub(super) struct Cursor<'a> {
     pub input: &'a str,
     pub pos: usize,
+    names: Option<Box<names::Pages>>,
 }
 
 impl<'a> Cursor<'a> {
     pub fn new(input: &'a str, pos: usize) -> Self {
-        Self { input, pos }
+        Self {
+            input,
+            pos,
+            names: None,
+        }
     }
 
     pub fn rest(&self) -> &'a str {
@@ -98,7 +103,7 @@ impl<'a> Cursor<'a> {
                             .ok_or_else(|| self.error("snbt.parser.invalid_character_name"))?;
                         self.pos += name.len() + 1;
                         value.push(
-                            names::lookup(name)
+                            names::lookup(&mut self.names, name)
                                 .ok_or_else(|| self.error("snbt.parser.invalid_character_name"))?,
                         );
                     }
