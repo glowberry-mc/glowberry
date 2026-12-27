@@ -57,8 +57,8 @@ pub(in crate::block) static BUSH: Behaviour = Behaviour {
         }
     },
     use_item: fertilise_one,
-    interact_item: |level, hit, state, _, _, item| {
-        let pos = hit.pos;
+    interact: |level, pos, state, actor| {
+        let item = actor.main_hand;
         let age = state.get(AGE).unwrap();
         if age < 2 || (age == 2 && item.item().name() == "minecraft:bone_meal") {
             return false;
