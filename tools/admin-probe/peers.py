@@ -1,0 +1,124 @@
+"""Compare what players see of a friend, including a late arrival."""
+import io
+import json
+import os
+from pathlib import Path
+import struct
+import sys
+import tempfile
+
+from tick_end import Client, number, run, var
+
+
+class Viewer(Client):
+    def __init__(self, port, name):
+        self.events = []
+        super().__init__(port, name)
+
+    def _read_packet(self, auto_accept_tp=True):
+        name, body = super()._read_packet(auto_accept_tp)
+        if name == "login":
+            self.entity = int.from_bytes(body[:4], "big")
+        elif self.phase == "play" and name in ("add_entity", "set_entity_data", "entity_event",
+                                                "set_equipment", "update_attributes"):
+            buf = io.BytesIO(body)
+            target = int.from_bytes(buf.read(4), "big") if name == "entity_event" else number(buf)
+            if target == Viewer.alice:
+                self.record(name, buf)
+        return name, body
+
+    alice = None
+
+    def record(self, name, buf):
+        if name == "add_entity":
+            self.events.append("spawn")
+        elif name == "set_entity_data":
+            # Vanilla can batch health with the last tick of instant health.
+            while (slot := buf.read(1)[0]) != 255:
+                kind = number(buf)
+                if kind == 3:
+                    value, = struct.unpack(">f", buf.read(4))
+                    if slot == 9:
+                        self.events.append(["health", value])
+                elif kind == 17:
+                    for _ in range(number(buf)):
+                        number(buf)
+                        buf.read(4)  # Coloured effect particle.
+                elif kind in (0, 1, 8, 19, 20, 42):
+                    number(buf)
+                else:
+                    raise ValueError((slot, kind))
+        elif name == "update_attributes":
+            for _ in range(number(buf)):
+                attribute = number(buf)
+                base = buf.read(8)
+                modifiers = []
+                for _ in range(number(buf)):
+                    key = buf.read(number(buf)).decode()
+                    modifiers.append([key, buf.read(9).hex()])
+                if attribute == 26:
+                    self.events.append(["speed", base.hex(), sorted(modifiers)])
+        else:
+            self.events.append([name, buf.read().hex()])
+
+
+def visit(connect, sync):
+    alice = connect()
+    Viewer.alice = alice.entity
+    sync(alice, "op Alice", "gamerule spawn_mobs false", "gamerule keep_inventory true",
+         "gamerule natural_health_regeneration false", "tp Alice 0.5 -60 0.5 0 0")
+    bob = connect("Bob")
+    bob.until("add_entity")
+    viewers = [alice, bob]
+    trace = []
+
+    def step(label, *commands):
+        # Cross the tick that handles the input and the one that flushes it.
+        for lines in (commands, (), ()):
+            sync(alice, *lines)
+            for viewer in viewers[1:]:
+                viewer.until("disguised_chat", b"ready")
+        trace.append([label, *[v.events.copy() for v in viewers]])
+        for viewer in viewers:
+            viewer.events.clear()
+
+    step("settle")
+    trace.clear()
+    for action in (1, 2):
+        alice.send("player_command", var(alice.entity) + bytes([action, 0]))
+        alice.barrier()
+        step("sprint" if action == 1 else "stop")
+    step("hurt", "damage Alice 6")
+    step("speed", "effect give Alice speed 60 1 true")
+    carol = connect("Carol")
+    carol.until("add_entity")
+    viewers.append(carol)
+    step("late arrival")
+    step("clear", "effect clear Alice")
+    step("equip", "item replace entity Alice weapon.mainhand with diamond_sword",
+         "item replace entity Alice weapon.offhand with shield")
+    for label in ("swap", "swap back"):
+        alice.send("player_action", bytes([8]) + bytes(10))
+        alice.barrier()
+        step(label)
+    step("heal", "effect give Alice instant_health 1 1")
+    step("death", "kill Alice")
+    for viewer in viewers:
+        viewer.close()
+    return trace
+
+
+if __name__ == "__main__":
+    replay = os.getenv("GLOWBERRY_PEER_TRACE")
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp) if replay else Path(sys.argv[1]).resolve()
+        server = str(Path(sys.argv[1]).resolve()) if replay else None
+        folder.mkdir(exist_ok=True)
+        trace = run(folder / "visit", server, visit, Viewer)
+        print(json.dumps(trace, indent=2))
+        if replay:
+            expected = json.loads((Path(replay) / "peers.json").read_text())
+            if trace != expected:
+                raise AssertionError(expected)
+        else:
+            (folder / "peers.json").write_text(json.dumps(trace) + "\n")
