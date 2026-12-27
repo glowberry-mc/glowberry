@@ -562,6 +562,28 @@ fn an_eruption_lifts_what_is_over_it_and_breaks_a_fall() {
 }
 
 #[test]
+fn a_snowball_counts_its_fall_until_it_crosses_the_water_surface() {
+    let mut replay = Replay::new();
+    replay.step("plot falling");
+    replay.step("cmd fill 7 80 7 9 81 9 water");
+    replay.step("cmd summon snowball 8.5 82.5 8.5 {Motion:[0d,-0.3d,0d],fall_distance:5d}");
+    let slot = replay.slots()[0];
+    for expected in ["5.3267", "0.0000"] {
+        replay.game_tick();
+        let shot = replay.game.entities.fireball(slot);
+        assert_eq!(format!("{:.4}", shot.fall), expected);
+        assert!(
+            shot.extra
+                .as_ref()
+                .is_none_or(|n| !n.contains("fall_distance"))
+        );
+        let fall = shot.fall;
+        let saved = replay.game.entities.snapshot_data(slot).unwrap();
+        assert_eq!(saved.double("fall_distance"), Some(fall));
+    }
+}
+
+#[test]
 fn tnt_adds_to_a_saved_fall_until_it_lands() {
     let mut replay = Replay::new();
     replay.step("plot falling");
@@ -613,9 +635,8 @@ fn a_turtle_helmet_recharges_only_above_water() {
             {
                 let fields = stands::metadata(reader.bytes(reader.remaining()).unwrap());
                 assert!(
-                    !fields
-                        .iter()
-                        .any(|(key, _)| *key == play::LIVING_EFFECT_PARTICLES)
+                    !fields.iter().any(|(key, _)| *key
+                        == glowberry_protocol::packets::play::LIVING_EFFECT_PARTICLES)
                 );
             }
         }

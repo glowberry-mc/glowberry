@@ -1531,14 +1531,14 @@ impl Entities {
         })
     }
 
-    /// Projectiles and stationary entities keep non-zero falls with their other saved fields.
-    pub(crate) fn update_saved_fall(&mut self, slot: Slot, update: impl FnOnce(&mut f64)) {
+    /// Stationary entities keep non-zero falls with their other saved fields.
+    fn update_saved_fall(&mut self, slot: Slot, update: impl FnOnce(&mut f64)) {
         let extra = self.extra_mut(slot);
         let old = extra
             .as_ref()
             .and_then(|nbt| nbt.double("fall_distance"))
             .unwrap_or(0.);
-        let mut fall = old;
+        let mut fall = if old.is_finite() { old.max(0.) } else { 0. };
         update(&mut fall);
         if fall == old {
             return;
@@ -1569,6 +1569,9 @@ impl Entities {
             ITEMS => rule(&mut up, &mut self.item_mut(slot).fall),
             ORBS => rule(&mut up, &mut self.orb_mut(slot).fall),
             TNT => rule(&mut up, &mut self.tnt_mut(slot).fall),
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
+                rule(&mut up, &mut self.fireball_mut(slot).fall)
+            }
             FALLING_BLOCKS => rule(&mut up, &mut self.falling_block_mut(slot).fall_distance),
             CARTS => rule(&mut up, &mut self.cart_mut(slot).fall),
             BOATS => rule(&mut up, &mut self.boat_mut(slot).fall),

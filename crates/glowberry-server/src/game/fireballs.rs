@@ -619,7 +619,18 @@ impl Game {
         }
         let fireball = self.entities.fireball_mut(slot);
         if !fireball.removed && !rocket && !guided {
-            Immersion::of(&self.world, fireball.hitbox()).carry(&mut fireball.velocity);
+            let immersion = Immersion::of(&self.world, fireball.hitbox());
+            immersion.carry(&mut fireball.velocity);
+            if matches!(
+                slot.pool(),
+                crate::entity::ICE_BALLS..=crate::entity::LINGERING_POTIONS
+            ) {
+                fireball.fall = crate::entity::physics::fall_after(
+                    fireball.fall,
+                    fireball.pos[1] - before[1],
+                    immersion.water().is_some(),
+                );
+            }
         }
         let fireball = self.entities.fireball(slot);
         if let Some(ticket) = ticket {
