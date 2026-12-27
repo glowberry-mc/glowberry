@@ -136,6 +136,32 @@ fn editing_a_mob_keeps_its_voice_until_given_another_known_one() {
 }
 
 #[test]
+fn a_bad_position_stops_the_edit_before_health_and_tags() {
+    let mut replay = flat();
+    replay.run("summon pig 2.5 -60 3.5 {Tags:[a],NoAI:1b}");
+    let pig = replay.tagged("a");
+    let mut edit = replay.game.entities.snapshot_data(pig).unwrap();
+    edit.insert(
+        "Pos",
+        vec![Tag::Double(9.), Tag::Double(f64::NAN), Tag::Double(9.)],
+    );
+    edit.insert(
+        "Motion",
+        vec![Tag::Double(0.1), Tag::Double(0.2), Tag::Double(0.3)],
+    );
+    edit.insert("Air", 5_i16);
+    edit.insert("Health", 3_f32);
+    edit.remove("Tags");
+    assert!(!replay.game.edit_entity(pig, edit));
+    assert_eq!(replay.tagged("a"), pig);
+    let mob = replay.game.entities.mob(pig);
+    assert_eq!(mob.pos, [2.5, -60., 3.5]);
+    assert_eq!(mob.vel, [0.1, 0.2, 0.3]);
+    assert_eq!(mob.air, 5);
+    assert_eq!(mob.health, 10.);
+}
+
+#[test]
 fn no_value_breaks_an_entity_or_what_is_beside_it() {
     let mut replay = flat();
     replay.frozen = true;

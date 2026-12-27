@@ -110,7 +110,7 @@ impl Player {
                     saddle.distance_stat
                 }
                 Some(
-                    Vehicle::Tnt(_) | Vehicle::Stand(_) | Vehicle::Prop(_) | Vehicle::Cushion(_),
+                    Vehicle::Root(_) | Vehicle::Stand(_) | Vehicle::Prop(_) | Vehicle::Cushion(_),
                 )
                 | None => return,
             };

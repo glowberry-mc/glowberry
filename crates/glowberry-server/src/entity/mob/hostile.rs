@@ -216,6 +216,12 @@ impl Mob {
 }
 
 impl Mob {
+    pub(crate) fn gear_changed(&mut self, slot: usize) {
+        for removed in self.effects.gear_changed(slot) {
+            self.change_attribute(removed.attribute, attributes::Change::Remove(&removed.id));
+        }
+    }
+
     /// Saves a new base for an attribute, keeping its modifiers.
     pub fn set_attribute(&mut self, name: &str, base: f64) {
         self.change_attribute(name, attributes::Change::Base(base));
@@ -240,7 +246,11 @@ impl Mob {
             ));
             nbt.insert("attributes", list);
         }
-        attributes::change(nbt, name, base, change);
+        if self.saved_scales().iter().any(|&(id, _)| id == name) {
+            attributes::change_implicit(nbt, name, base, change);
+        } else {
+            attributes::change(nbt, name, base, change);
+        }
         self.extra = (!extra.is_empty()).then_some(extra);
         if name == "minecraft:scale" {
             self.effects.set_body_scale(self.attribute(name, 1.) as f32);
@@ -276,7 +286,7 @@ impl Mob {
             && !stack.is_empty()
             && !crate::inventory::same_stack(&self.equipment(name), stack)
         {
-            self.effects.gear_changed(slot);
+            self.gear_changed(slot);
         }
         // A pack's equipment table can roll an empty stack.
         let Some(stack) = stack.to_nbt(|_| {}) else {
@@ -302,7 +312,7 @@ impl Mob {
         if self.effects.has_removed_gear()
             && !crate::inventory::same_stack(&self.equipment("mainhand"), stack)
         {
-            self.effects.gear_changed(0);
+            self.gear_changed(0);
         }
         const KEY: &str = "equipment";
         let extra = std::sync::Arc::make_mut(self.extra.get_or_insert_with(Default::default));
@@ -330,9 +340,12 @@ impl Mob {
             return;
         };
         let extra = std::sync::Arc::make_mut(extra);
+        let mut changed = SmallVec::<[usize; 8]>::new();
         if let Some(worn) = extra.compound_mut(KEY) {
             for slot in slots {
-                self.effects.gear_changed(usize::from(slot));
+                if self.effects.has_removed_gear() {
+                    changed.push(usize::from(slot));
+                }
                 worn.remove(EQUIPMENT[usize::from(slot)]);
             }
             if worn.is_empty() {
@@ -341,6 +354,9 @@ impl Mob {
         }
         if extra.is_empty() {
             self.extra = None;
+        }
+        for slot in changed {
+            self.gear_changed(slot);
         }
         self.dressed();
     }

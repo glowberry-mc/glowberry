@@ -87,6 +87,14 @@ pub enum Activity {
     Play,
 }
 
+impl Activity {
+    pub fn from_name(name: &str) -> Option<Self> {
+        crate::bake::gameplay::villagers::ACTIVITIES
+            .iter()
+            .find_map(|&(id, value)| (id == name).then_some(value))
+    }
+}
+
 /// The trade sets for levels 1 to 5 of a profession.
 pub fn trade_sets(profession: &str) -> Option<&'static [TradeSet; 5]> {
     trade_data()

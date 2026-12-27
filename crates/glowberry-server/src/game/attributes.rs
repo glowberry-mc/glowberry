@@ -176,17 +176,18 @@ impl Player {
     /// Tells the player, and returns the packets for whoever sees them.
     pub(super) fn gear_changed(&mut self, slot: usize) -> SmallVec<[bytes::Bytes; 1]> {
         let mut changed = SmallVec::<[&'static str; 1]>::new();
+        let removed = self.effects.gear_changed(slot);
         if let Some(list) = &mut self.attributes {
-            for (name, id) in self.effects.removed_in_slot(slot) {
+            for modifier in removed {
+                let name = modifier.attribute;
                 let base = attributes::player_base(name).unwrap_or_default();
-                attributes::change(list, name, base, Change::Remove(id));
+                attributes::change_implicit(list, name, base, Change::Remove(&modifier.id));
                 changed.push(name);
             }
             if list.is_empty() {
                 self.attributes = None;
             }
         }
-        self.effects.gear_changed(slot);
         let bodies: SmallVec<[bytes::Bytes; 1]> = changed
             .iter()
             .filter_map(|name| self.attribute_packet(name))
@@ -370,6 +371,12 @@ impl Living {
             game.change_attribute(self, name, Change::Remove(id));
             return true;
         }
+        // Even an unsuccessful removal lists the base in the next /data query.
+        if !matches!(self, Self::Player(_))
+            && let Some(base) = self.attribute_base(game, name)
+        {
+            game.change_attribute(self, name, Change::Base(base));
+        }
         let Some(attribute) = registry().id_of(name) else {
             return false;
         };
@@ -400,8 +407,11 @@ impl Living {
             Self::Player(index) => game.players[index].attributes.as_deref(),
             Self::Mob(slot) => {
                 let mob = game.entities.mob(slot);
-                if name == "minecraft:follow_range" && id == SPAWN_BONUS {
-                    return mob.follow_bonus.is_finite();
+                if name == "minecraft:follow_range"
+                    && id == SPAWN_BONUS
+                    && mob.follow_bonus.is_finite()
+                {
+                    return true;
                 }
                 mob.extra.as_deref()
             }
@@ -583,11 +593,8 @@ impl Game {
     /// Changes an attribute the entity is known to have and tells whoever can
     /// see it.
     pub(super) fn change_attribute(&mut self, target: Living, name: &str, change: Change<'_>) {
-        if let Change::Base(base) = change
-            && target.attribute_base(self, name) == Some(base)
-        {
-            return;
-        }
+        let same =
+            matches!(change, Change::Base(base) if target.attribute_base(self, name) == Some(base));
         match target {
             Living::Player(index) => {
                 let player = &mut self.players[index];
@@ -597,13 +604,15 @@ impl Game {
                     attributes::player_base(name).unwrap_or_default()
                 };
                 let mut list = player.attributes.take().unwrap_or_default();
-                attributes::change(&mut list, name, usual, change);
+                attributes::change_implicit(&mut list, name, usual, change);
                 player.attributes = (!list.is_empty()).then_some(list);
             }
             Living::Mob(slot) => self.entities.mob_mut(slot).change_attribute(name, change),
             Living::Stand(slot) => self.entities.stand_mut(slot).change_attribute(name, change),
         }
-        self.attribute_changed(target, name);
+        if !same {
+            self.attribute_changed(target, name);
+        }
     }
 
     pub(super) fn attribute_changed(&mut self, target: Living, name: &str) {

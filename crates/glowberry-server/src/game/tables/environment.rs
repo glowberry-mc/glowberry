@@ -1,6 +1,9 @@
 //! The scalar environment attributes used by number providers and predicates.
 //! Resolve the key once when reading a definition. Sample at the roll's origin.
-use glowberry_data::{BiomeClimate, StaticRegistry, spawns};
+use glowberry_data::{
+    BiomeClimate, StaticRegistry, spawns,
+    villagers::{self, Activity},
+};
 
 use super::{
     Scene,
@@ -151,6 +154,11 @@ pub(super) fn number(key: &str) -> Decoded<Sample<f32>> {
 }
 
 pub(super) enum Check {
+    Phase(&'static str),
+    Activity {
+        baby: bool,
+        expected: Option<Activity>,
+    },
     Flag(Sample<bool>, bool),
     Number(Sample<f32>, f32),
     Colour(&'static str, [f32; 4]),
@@ -159,6 +167,17 @@ pub(super) enum Check {
 impl Check {
     pub(super) fn matches(&self, scene: &Scene<'_>) -> bool {
         match self {
+            Self::Phase(expected) => {
+                let phase = if overworld(scene) {
+                    spawns::moon_phase(scene.world.day_time())
+                } else {
+                    "full_moon"
+                };
+                phase == *expected
+            }
+            Self::Activity { baby, expected } => {
+                Some(villagers::activity(scene.world.day_time(), *baby)) == *expected
+            }
             Self::Flag(get, value) => get(scene) == *value,
             Self::Number(get, value) => get(scene) == *value,
             Self::Colour(key, value) => {
@@ -227,10 +246,22 @@ pub(super) fn check(map: Map<'_>) -> Decoded<Check> {
                         rgb.to_be_bytes().map(|c| f32::from(c) / 255.),
                     ));
                 }
-                "visual/moon_phase"
-                | "gameplay/baby_villager_activity"
-                | "gameplay/villager_activity" => {
-                    value.as_str().ok_or("Not a string")?;
+                "visual/moon_phase" => {
+                    let phase = value.as_str().ok_or("Not a string")?;
+                    return spawns::MOON_PHASES
+                        .iter()
+                        .find(|&&p| p == phase)
+                        .map(|p| Check::Phase(p))
+                        .ok_or_else(|| format!("Unknown element name: {phase}"));
+                }
+                "gameplay/baby_villager_activity" | "gameplay/villager_activity" => {
+                    let name = value.as_str().ok_or("Not a string")?;
+                    super::decode::entry("minecraft:activity", value)?;
+                    let expected = Activity::from_name(&identifier(name)?);
+                    return Ok(Check::Activity {
+                        baby: plain(key) == "gameplay/baby_villager_activity",
+                        expected,
+                    });
                 }
                 "visual/ambient_particles" => {
                     list(value)?;

@@ -302,8 +302,8 @@ impl Post {
 /// Keep the kind with the slot so callers cannot index the wrong pool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Vehicle {
-    /// A spawner can give primed TNT riders. It only rides as the root.
-    Tnt(Slot),
+    /// Carries passengers but has no seat of its own.
+    Root(Slot),
     Boat(Slot),
     Cart(Slot),
     Stand(Slot),
@@ -320,7 +320,15 @@ impl Vehicle {
             super::STANDS => Some(Self::Stand(slot)),
             super::PROPS => Some(Self::Prop(slot)),
             super::CUSHIONS => Some(Self::Cushion(slot)),
-            super::TNT => Some(Self::Tnt(slot)),
+            super::TNT
+            | super::ITEMS
+            | super::ORBS
+            | super::ARROWS
+            | super::FIREBALLS
+            | super::LARGE_FIREBALLS
+            | super::ICE_BALLS..=super::WIND_CHARGES
+            | super::CRYSTALS
+            | super::FRAMES => Some(Self::Root(slot)),
             _ if slot.is_mob() => Some(Self::Mob(slot)),
             _ => None,
         }
@@ -328,7 +336,7 @@ impl Vehicle {
 
     pub fn slot(self) -> Slot {
         match self {
-            Self::Tnt(slot)
+            Self::Root(slot)
             | Self::Boat(slot)
             | Self::Cart(slot)
             | Self::Stand(slot)
@@ -340,7 +348,7 @@ impl Vehicle {
 
     pub fn alive(self, entities: &Entities) -> bool {
         match self {
-            Self::Tnt(slot)
+            Self::Root(slot)
             | Self::Boat(slot)
             | Self::Cart(slot)
             | Self::Prop(slot)
@@ -354,7 +362,7 @@ impl Vehicle {
         let rider = entities.by_id(id);
         let offset = rider.map_or(0.6, |slot| {
             match Self::of(slot).expect("supported passenger") {
-                Self::Tnt(_)
+                Self::Root(_)
                 | Self::Cart(_)
                 | Self::Boat(_)
                 | Self::Stand(_)
@@ -391,9 +399,15 @@ impl Vehicle {
                 let [x, y, z] = prop.pos;
                 [x, y + prop.tall() - offset, z]
             }
-            Self::Tnt(slot) => {
-                let [x, _, z] = entities.tnt(slot).pos;
-                [x, entities.tnt(slot).bounds().max[1] - offset, z]
+            Self::Root(slot) => {
+                let [x, y, z] = entities.identity(slot).2;
+                // The frame's seat stays half a block up whichever way it faces.
+                let top = if slot.pool() == super::FRAMES {
+                    y + 0.5
+                } else {
+                    entities.bounds(slot).map_or(y, |b| b.max[1])
+                };
+                [x, top - offset, z]
             }
             Self::Cushion(slot) => {
                 let [x, y, z] = entities.cushion(slot).pos;
@@ -473,7 +487,7 @@ impl Entities {
 
     pub fn parent(&self, slot: Slot) -> Option<i32> {
         let id = match Vehicle::of(slot)? {
-            Vehicle::Tnt(_) => return None,
+            Vehicle::Root(_) => return None,
             Vehicle::Boat(slot) => self.boat(slot).vehicle,
             Vehicle::Cart(slot) => self.cart(slot).vehicle,
             Vehicle::Stand(slot) => self.stand(slot).vehicle,
@@ -488,13 +502,17 @@ impl Entities {
     pub fn carries(&self, slot: Slot) -> bool {
         match Vehicle::of(slot) {
             Some(Vehicle::Prop(slot)) => !self.prop(slot).is_marker(),
+            // Player pearls save with their owner, outside the passenger tree.
+            Some(Vehicle::Root(slot)) if slot.pool() == super::PEARLS => {
+                !self.fireball(slot).player_pearl
+            }
             vehicle => vehicle.is_some(),
         }
     }
 
     pub fn set_parent(&mut self, slot: Slot, id: i32) {
         match Vehicle::of(slot).expect("supported passenger") {
-            Vehicle::Tnt(_) => unreachable!("TNT is a root"),
+            Vehicle::Root(_) => unreachable!("only a mount"),
             Vehicle::Boat(slot) => self.boat_mut(slot).vehicle = id,
             Vehicle::Cart(slot) => self.cart_mut(slot).vehicle = id,
             Vehicle::Stand(slot) => {
@@ -561,7 +579,7 @@ impl Entities {
             _ => None,
         };
         match Vehicle::of(rider).expect("supported passenger") {
-            Vehicle::Tnt(_) => unreachable!("TNT is a root"),
+            Vehicle::Root(_) => unreachable!("only a mount"),
             Vehicle::Boat(slot) => {
                 let boat = self.boat_mut(slot);
                 boat.pos = pos;
@@ -596,7 +614,7 @@ impl Entities {
                     mob.vel = [0.; 3];
                     // A seated rider already has one turn of gravity when
                     // the fuse expires. A rider spawned on that tick has none.
-                    if matches!(vehicle, Vehicle::Tnt(_))
+                    if vehicle.slot().pool() == super::TNT
                         && !initial
                         && !mob.no_ai
                         && !mob.flags.no_gravity()
@@ -689,7 +707,7 @@ impl Entities {
         if self.root(slot) != slot {
             return None;
         }
-        if Vehicle::of(slot).is_none() {
+        if !self.links.any_riders() || Vehicle::of(slot).is_none() {
             return self.snapshot_single(slot);
         }
         let tree = self.snapshot_tree(slot)?;

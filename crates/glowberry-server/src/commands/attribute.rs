@@ -147,7 +147,10 @@ fn set(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Com
                 "commands.attribute.base_value.reset.success",
             ),
         };
-        game.change_attribute(target, name, Change::Base(value));
+        // Setting the current value lists it in /data. Resetting an untouched one doesn't.
+        if context.get("value").is_some() || target.attribute_base(game, name) != Some(value) {
+            game.change_attribute(target, name, Change::Base(value));
+        }
         Ok((1, Text::translate(key, [shown, who, value.into()])))
     })
 }

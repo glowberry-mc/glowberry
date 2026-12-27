@@ -395,7 +395,8 @@ impl Game {
         if !spit && !guided {
             fireball.accelerate(wet);
         }
-        if !guided && fireball.thrown().is_none_or(Thrown::is_wind) {
+        if !guided && fireball.velocity != [0.; 3] && fireball.thrown().is_none_or(Thrown::is_wind)
+        {
             // Whatever flies under its own power slowly turns its back.
             let back = fireball.velocity.map(|axis| -axis);
             projectile::turn_towards(&mut fireball.rotation, back);
@@ -419,7 +420,7 @@ impl Game {
                 bounds.max[axis] + (end[axis] - before[axis]).max(0.0) + 1.0
             }),
         };
-        let (owner, left_owner) = (fireball.owner, fireball.left_owner);
+        let (id, owner, left_owner) = (fireball.id, fireball.owner, fireball.left_owner);
         let projectile = (crate::block::ProjectileKind::Other, fireball.name(), owner);
         let large = fireball.blast().is_some();
         let thrown = fireball.thrown();
@@ -480,7 +481,10 @@ impl Game {
             }
         };
         for (index, player) in self.players.iter().enumerate() {
-            if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
+            if !player.vitals.is_dead()
+                && player.game_mode != GameMode::Spectator
+                && player.controls.vehicle != id
+            {
                 consider(
                     Struck::Living(Living::Player(index), 0),
                     player.uuid.as_u128(),
@@ -490,6 +494,10 @@ impl Game {
             }
         }
         self.entities.visit_sections(&area, |other| {
+            // A newly mounted rider can still overlap the projectile until its turn.
+            if self.entities.links.any_riders() && self.entities.root(other) == slot {
+                return;
+            }
             if other.is_mob() {
                 let mob = self.entities.mob(other);
                 if mob.health > 0.0 && mob.death_ticks < 20 && mob.ty.hooks.parts.is_none() {

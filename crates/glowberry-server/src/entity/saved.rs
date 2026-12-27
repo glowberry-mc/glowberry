@@ -138,10 +138,19 @@ impl EntityTree {
             return None;
         }
         let entity = StoredEntity::read_single(nbt, mobs)?;
-        // Only simulate a stack if every pool supports riding. A known
-        // standalone codec alone (such as a projectile) is insufficient.
-        let primed = depth == 0 && matches!(entity, StoredEntity::Tnt(_));
-        if !primed
+        // These pools can carry a tree but cannot themselves be passengers.
+        let mount = depth == 0
+            && matches!(
+                entity,
+                StoredEntity::Tnt(_)
+                    | StoredEntity::Item(_)
+                    | StoredEntity::Orb(_)
+                    | StoredEntity::Arrow(_)
+                    | StoredEntity::Fireball(_)
+                    | StoredEntity::Crystal(_)
+                    | StoredEntity::Frame(_)
+            );
+        if !mount
             && !matches!(
                 entity,
                 StoredEntity::Mob(_)
