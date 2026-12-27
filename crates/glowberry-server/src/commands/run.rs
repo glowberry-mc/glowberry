@@ -94,6 +94,7 @@ pub(super) struct Run {
     budget: i32,
     limit: i32,
     forks: usize,
+    trace: Option<Box<diagnostics::Trace>>,
     /// The schedule this carries out.
     _event: Option<Arc<Event>>,
 }
@@ -265,6 +266,7 @@ impl Run {
             budget: limit,
             limit,
             forks: rules.get_int("minecraft:max_command_forks", 65536).max(0) as usize,
+            trace: None,
             _event: None,
         }
     }
@@ -603,6 +605,11 @@ impl Run {
             } => library.line(*function, *line),
             Line::Filled(lines, index) => &lines[*index as usize],
         };
+        if at.step == 0
+            && let Some(trace) = &mut self.trace
+        {
+            trace.line(self.tasks.len().saturating_sub(1), text);
+        }
         let parsed = game.commands.dispatcher.parse(text, 0, at.level);
         // Every line parsed when it was loaded, but a plugin may have gone.
         let execute = parsed.execute.filter(|_| parsed.cursor == text.len())?;
@@ -779,6 +786,13 @@ impl Run {
                 continue;
             }
             let value = outcome.as_ref().ok().copied();
+            if let Some(trace) = &mut self.trace {
+                let line = match &outcome {
+                    Ok(n) => format!("Result {n}"),
+                    Err(error) => format!("Failed {}", error.key),
+                };
+                trace.line(self.tasks.len(), &line);
+            }
             if !in_function {
                 observe(value);
             }
@@ -840,7 +854,24 @@ impl Run {
                     continue;
                 }
             };
-            functions::announce(game, sender, called);
+            if context.has_literal("debug") {
+                let trace = if at.returning {
+                    Err(CommandError::new("commands.debug.function.noReturnRun"))
+                } else if self.under_way().is_some() {
+                    Err(CommandError::new("commands.debug.function.noRecursion"))
+                } else {
+                    diagnostics::Trace::begin(game)
+                };
+                match trace {
+                    Ok(trace) => self.trace = Some(trace),
+                    Err(error) => {
+                        fail(game, &error);
+                        continue;
+                    }
+                }
+            } else {
+                functions::announce(game, sender, called);
+            }
             if last.as_ref().is_none_or(|(with, _)| *with != arguments) {
                 let library = library.as_ref().expect("the functions were found");
                 let plan = plan(game, library, called, arguments.as_deref(), &mut room);
@@ -856,6 +887,10 @@ impl Run {
             }
             kept.push(branch);
             plans.last_mut().expect("made above").end = kept.len() as u32;
+            if context.has_literal("debug") {
+                // A trace follows only the first executor of a fork.
+                break;
+            }
         }
         let (Some(library), Ok(called), false) = (library, named, kept.is_empty()) else {
             if at.returning {
@@ -926,7 +961,7 @@ impl Run {
             } else {
                 calls.result = Some(value);
             }
-            if !matches!(calls.kind, Kind::Condition(_)) {
+            if self.trace.is_none() && !matches!(calls.kind, Kind::Condition(_)) {
                 let source = calls.branches[calls.branch as usize].source;
                 let function = functions[calls.function as usize - 1];
                 for _ in 0..times {
@@ -943,7 +978,11 @@ impl Run {
             let plan = &calls.plans[calls.plan as usize];
             if calls.function < plan.count {
                 self.budget -= 1;
-                calls.lines = library.len(functions[calls.function as usize]);
+                let id = functions[calls.function as usize];
+                calls.lines = library.len(id);
+                if let Some(trace) = &mut self.trace {
+                    trace.line(self.tasks.len(), library.name(id));
+                }
                 calls.function += 1;
                 calls.line = 0;
                 calls.macros = 0;
@@ -951,7 +990,7 @@ impl Run {
                 return self.push(Task::Calls(calls));
             }
             let broken = (plan.count as usize) < functions.len();
-            let result = calls.result.take();
+            let mut result = calls.result.take();
             let index = calls.branch;
             calls.branch += 1;
             calls.function = 0;
@@ -963,6 +1002,12 @@ impl Run {
                     condition.passed.push(index);
                 }
                 continue;
+            }
+            if !in_function && let Some(trace) = self.trace.take() {
+                let sender = calls.branches[index as usize].source.enter(game);
+                trace.finish(game, sender, &library, functions);
+                // A trace with no explicit return stores failure.
+                result.get_or_insert(None);
             }
             let returning = matches!(calls.kind, Kind::Return);
             if broken {

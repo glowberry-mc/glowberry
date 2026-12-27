@@ -1,0 +1,399 @@
+//! Dedicated server diagnostics. Only an active profile collects tick times.
+use std::{
+    fs::{self, File},
+    io::{self, BufWriter, Write},
+    time::Duration,
+};
+
+use super::*;
+use crate::host::Instant;
+
+pub(super) fn register(commands: &mut Dispatcher) {
+    let lit = Builder::literal;
+    let mut name =
+        Builder::argument("name", CommandArgument::Function).suggests(functions::suggest);
+    name.node.execute = Some(Execute::Function);
+    commands.register(
+        lit("debug")
+            .requires(3)
+            .then(lit("start").executes(start))
+            .then(lit("stop").executes(stop))
+            .then(lit("function").requires(2).then(name)),
+    );
+    commands.register(
+        lit("perf")
+            .requires(4)
+            .then(lit("start").executes(start))
+            .then(lit("stop").executes(stop)),
+    );
+}
+
+fn output(game: &Game, prefix: &str) -> io::Result<(String, File)> {
+    #[cfg(any(test, feature = "embedded"))]
+    if crate::host::embedded() {
+        return Err(io::Error::other("no report directory on this host"));
+    }
+    let config = &game.shared.config;
+    let root = config
+        .properties_path
+        .as_deref()
+        .and_then(std::path::Path::parent)
+        .unwrap_or(&config.world);
+    let dir = root.join("debug");
+    fs::create_dir_all(&dir)?;
+    let stamp = crate::host::system_time()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let name = format!("{prefix}-{stamp}.txt");
+    let file = File::create_new(dir.join(&name))?;
+    Ok((name, file))
+}
+
+#[derive(Default)]
+pub(in crate::game) struct Profiles {
+    debug: Option<Box<Profile>>,
+    perf: Option<Box<Profile>>,
+}
+
+struct Profile {
+    began: Instant,
+    ticks: i32,
+    busy: Duration,
+    longest: Duration,
+    source: chain::Source,
+    stopping: bool,
+}
+
+impl Profile {
+    fn finish(&self, game: &Game, perf: bool) -> (Text, i32) {
+        let seconds = self.began.elapsed().as_secs_f64();
+        let ticks = self.ticks;
+        let rate = if seconds > 0. {
+            f64::from(ticks) / seconds
+        } else {
+            0.
+        };
+        let key = if perf {
+            "commands.perf.stopped"
+        } else {
+            "commands.debug.stopped"
+        };
+        let args = [
+            format!("{seconds:.2}").into(),
+            ticks.into(),
+            format!("{rate:.2}").into(),
+        ];
+        let message = Text::translate(key, args);
+        let report = self.save(game, seconds, rate);
+        if perf {
+            self.source.reply(game, message.clone());
+            let saved = match &report {
+                Ok(name) => Text::translate("commands.perf.reportSaved", [name.clone().into()]),
+                Err(_) => Text::translate("commands.perf.reportFailed", []),
+            };
+            self.source.reply(game, saved);
+        }
+        if let Err(error) = report {
+            tracing::warn!(%error, "could not write tick profile");
+        }
+        (message, rate as i32)
+    }
+
+    fn save(&self, game: &Game, seconds: f64, rate: f64) -> io::Result<String> {
+        let (name, mut file) = output(game, "profile")?;
+        let (chunks, entities) = game.totals();
+        let mean = self.busy.as_secs_f64() * 1000. / f64::from(self.ticks.max(1));
+        let peak = self.longest.as_secs_f64() * 1000.;
+        let waiting: usize = game
+            .entity_worlds()
+            .map(|(world, _)| world.waiting_chunks())
+            .sum();
+        writeln!(
+            file,
+            "Glowberry tick profile\n{} ticks in {seconds:.2} s ({rate:.2} TPS)\nMean work {mean:.3} ms, longest {peak:.3} ms\n{} players, {entities} entities, {chunks} loaded chunks, {waiting} pending chunks",
+            self.ticks,
+            game.online()
+        )?;
+        Ok(name)
+    }
+}
+
+fn start(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+    let source = chain::Source::new(game, sender);
+    let perf = ctx.has_literal("perf");
+    let profiles = &mut game.diagnostics;
+    let slot = if perf {
+        &mut profiles.perf
+    } else {
+        &mut profiles.debug
+    };
+    if slot.is_some() {
+        return Err(CommandError::new(if perf {
+            "commands.perf.alreadyRunning"
+        } else {
+            "commands.debug.alreadyRunning"
+        }));
+    }
+    *slot = Some(Box::new(Profile {
+        began: Instant::now(),
+        ticks: 0,
+        busy: Duration::ZERO,
+        longest: Duration::ZERO,
+        source,
+        stopping: false,
+    }));
+    ctx.result.set(Some(0));
+    if perf {
+        sender.reply(game, Text::translate("commands.perf.started", []));
+    } else {
+        feedback(game, sender, Text::translate("commands.debug.started", []));
+    }
+    Ok(())
+}
+
+fn stop(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+    if ctx.has_literal("perf") {
+        let perf = game
+            .diagnostics
+            .perf
+            .as_mut()
+            .ok_or_else(|| CommandError::new("commands.perf.notRunning"))?;
+        perf.stopping = true;
+        ctx.result.set(Some(0));
+    } else {
+        let debug = game
+            .diagnostics
+            .debug
+            .take()
+            .ok_or_else(|| CommandError::new("commands.debug.notRunning"))?;
+        let (message, rate) = debug.finish(game, false);
+        feedback(game, sender, message);
+        ctx.result.set(Some(rate));
+    }
+    Ok(())
+}
+
+impl Profiles {
+    pub(in crate::game) fn running_perf(&self) -> bool {
+        self.perf.is_some()
+    }
+}
+
+pub(in crate::game) fn record(game: &mut Game, took: Duration) {
+    let profiles = &mut game.diagnostics;
+    if profiles.debug.is_none() && profiles.perf.is_none() {
+        return;
+    }
+    for p in [&mut profiles.debug, &mut profiles.perf]
+        .into_iter()
+        .flatten()
+    {
+        p.ticks = p.ticks.saturating_add(1);
+        p.busy += took;
+        p.longest = p.longest.max(took);
+    }
+    if let Some(perf) = &profiles.perf
+        && (perf.stopping || perf.began.elapsed() >= Duration::from_secs(10))
+    {
+        let perf = profiles.perf.take().unwrap();
+        perf.finish(game, true);
+    }
+}
+
+/// Travels with the command stack, including while it waits for a chunk.
+pub(super) struct Trace {
+    file: BufWriter<File>,
+    name: String,
+    remaining: usize,
+    failed: bool,
+}
+
+impl Trace {
+    pub(super) fn begin(game: &Game) -> Result<Box<Self>, CommandError> {
+        let (name, file) = output(game, "debug-trace").map_err(|error| {
+            tracing::warn!(%error, "could not open function trace");
+            CommandError::new("commands.debug.function.traceFailed")
+        })?;
+        Ok(Box::new(Self {
+            file: BufWriter::new(file),
+            name,
+            remaining: 4 << 20,
+            failed: false,
+        }))
+    }
+
+    pub(super) fn line(&mut self, depth: usize, input: &str) {
+        if self.failed || self.remaining == 0 {
+            return;
+        }
+        let width = depth.min(32) * 2;
+        let size = input.len() + width + 1;
+        if size > self.remaining {
+            self.failed = writeln!(self.file, "Trace truncated at 4 MiB").is_err();
+            self.remaining = 0;
+        } else {
+            self.failed = writeln!(self.file, "{:width$}{input}", "").is_err();
+            self.remaining -= size;
+        }
+    }
+
+    pub(super) fn finish(
+        mut self,
+        game: &Game,
+        sender: Sender,
+        library: &functions::Library,
+        functions: &[u32],
+    ) {
+        if self.failed || self.file.flush().is_err() {
+            sender.complain(
+                game,
+                Text::translate("commands.debug.function.traceFailed", []),
+            );
+            return;
+        }
+        let count: u32 = functions.iter().map(|&id| library.len(id)).sum();
+        let (key, subject) = match functions {
+            &[id] => (
+                "commands.debug.function.success.single",
+                TranslationArg::from(library.name(id).to_owned()),
+            ),
+            _ => (
+                "commands.debug.function.success.multiple",
+                (functions.len() as i32).into(),
+            ),
+        };
+        feedback(
+            game,
+            sender,
+            Text::translate(key, [(count as i32).into(), subject, self.name.into()]),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::commands::{
+        functions::tests::copy,
+        replay::{Replay, component, hex, plain},
+    };
+
+    #[test]
+    fn permissions_match_vanilla() {
+        let Some(root) = std::env::var_os("GLOWBERRY_TICK_TRACE") else {
+            return;
+        };
+        let trace =
+            fs::read_to_string(std::path::Path::new(&root).join("perms/permissions.tsv")).unwrap();
+        let mut commands = Dispatcher::new();
+        register(&mut commands);
+        for row in trace.lines() {
+            let mut columns = row.split('\t');
+            let level = columns.next().unwrap().parse().unwrap();
+            let line = columns.next().unwrap();
+            let reply = columns.next().unwrap();
+            let parsed = commands.parse(line, 0, level);
+            assert_eq!(
+                parsed.execute.is_some(),
+                !reply.contains("command.unknown.command"),
+                "{row}"
+            );
+        }
+        assert_eq!(trace.lines().count(), 15);
+    }
+
+    #[test]
+    fn perf_finishes_on_the_next_tick_and_reports_only_once() {
+        let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+        replay.join("Alice");
+        replay.arrive();
+        for manual in [true, false] {
+            let (_, result) = replay.value("perf start");
+            assert_eq!(result, ["1", "0"]);
+            if manual {
+                assert!(replay.run("perf stop").is_empty());
+            } else {
+                let p = replay.game.diagnostics.perf.as_mut().unwrap();
+                p.began = p.began - Duration::from_secs(10);
+            }
+            replay.tick();
+            replay.game.record_tick(Duration::from_millis(7));
+            let messages = replay.chat();
+            assert_eq!(messages.len(), 2);
+            assert!(plain(&messages[0]).starts_with("Stopped performance profiling"));
+            let saved = plain(&messages[1]);
+            let name = saved.strip_prefix("Created debug report in ").unwrap();
+            let path = replay.dir.path().join("debug").join(name);
+            assert!(
+                fs::read_to_string(path)
+                    .unwrap()
+                    .contains("longest 7.000 ms")
+            );
+            assert!(!replay.game.diagnostics.running_perf());
+        }
+        replay.game.shutdown();
+    }
+
+    #[test]
+    fn diagnostics_match_vanilla() {
+        let Some(root) = std::env::var_os("GLOWBERRY_TICK_TRACE") else {
+            return;
+        };
+        let root = std::path::Path::new(&root).join("diagnostics");
+        let text = fs::read_to_string(root.join("diagnostics.tsv")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        copy(&root.join("packs/server"), &dir.path().join("datapacks"));
+        let mut replay = Replay::open(
+            dir,
+            r#"{"level-type":"minecraft:flat","function-permission-level":4}"#,
+        );
+        replay.join("Alice");
+        replay.arrive();
+        let mut rows = text
+            .lines()
+            .map(|row| row.split('\t').collect::<Vec<_>>())
+            .peekable();
+        let mut checked = 0;
+        while let Some(row) = rows.next() {
+            if row[0] != "value" || row[1] == "version" {
+                continue;
+            }
+            let line = row[1];
+            if line.starts_with("jfr ") {
+                break;
+            }
+            let (ours, outcome) = replay.value(line);
+            let mut expected = Vec::new();
+            while let Some(reply) = rows.next_if(|row| row[0] == "reply") {
+                expected.extend(component(&hex(reply[1])));
+            }
+            let result = rows.next().unwrap();
+            assert_eq!(result[0], "outcome");
+            assert_eq!(outcome[0], result[1], "{line}");
+            if line != "debug stop" || outcome[0] == "0" {
+                assert_eq!(outcome[1], result[2], "{line}");
+            }
+            assert_eq!(ours.len(), expected.len(), "{line}");
+            for (got, wanted) in ours.iter().zip(&expected) {
+                let got = plain(got);
+                let wanted = plain(wanted);
+                if let Some((description, _)) = wanted.split_once("debug-trace-") {
+                    let name = got.strip_prefix(description).unwrap();
+                    let trace =
+                        fs::read_to_string(replay.dir.path().join("debug").join(name)).unwrap();
+                    assert!(trace.contains("say one") && trace.contains("say two"));
+                } else if wanted.starts_with("Stopped tick profiling") {
+                    assert!(got.starts_with("Stopped tick profiling"), "{got}");
+                } else {
+                    assert_eq!(got, wanted, "{line}");
+                }
+            }
+            replay.tick();
+            replay.game.record_tick(Duration::from_millis(2));
+            checked += 1;
+        }
+        assert_eq!(checked, 13);
+        replay.game.shutdown();
+    }
+}

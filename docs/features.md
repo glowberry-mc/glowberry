@@ -195,7 +195,8 @@ Current redstone limits:
 - **Trades from data packs.** Add or replace offers for each villager profession and level or for wandering traders. Restart to change trade and set files. Edit a trade tag and use `/reload` to change the choices for future rolls. Merchants keep offers they already have.
 - **Loot from data packs.** A pack can replace or add loot tables for blocks, mobs, chests, fishing, archaeology, gifts, bartering, trials and advancement rewards. Its predicates work in `execute if predicate`, in selectors and in other files. `/item modify` and `/item replace ... from` take its item modifiers. A chest uses the table in force when it is first opened. A mob can name a table of its own with `DeathLootTable`. A pack that asks for millions of items is cut short so the world keeps ticking.
 - **`/version`.** Shows the Minecraft release the server speaks.
-- **Not there yet.** `/debug`, `/perf` and the client's debug charts. `/jfr` records the Java runtime, which Glowberry doesn't have.
+- **`/debug` and `/perf`.** At level 3, `/debug start` and `/debug stop` time ticks and `/debug function` traces commands in a function or tag. At level 4, `/perf start` runs for ten seconds or until `/perf stop`. Both profilers write a text report in `debug/` with ticks per second, mean and longest tick work, players, entities and loaded and pending chunks. Function traces stop writing at 4 MiB.
+- **Not there yet.** The client's debug charts. `/jfr` records the Java runtime, which Glowberry doesn't have.
 
 ## World editing commands
 

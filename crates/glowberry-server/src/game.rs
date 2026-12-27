@@ -436,6 +436,7 @@ pub(crate) struct Game {
     tab_stats: Option<stats::TabStats>,
     /// The last minute of tick times, for the status line.
     tick_times: stats::TickTimes,
+    diagnostics: commands::diagnostics::Profiles,
     pace: pace::Pace,
     #[cfg(not(target_arch = "wasm32"))]
     pause: pause::Pause,
@@ -992,6 +993,7 @@ impl Game {
             ticks: 0,
             tab_stats: None,
             tick_times: stats::TickTimes::new(),
+            diagnostics: Default::default(),
             status_at: Instant::now(),
             #[cfg(not(target_arch = "wasm32"))]
             heartbeat_at: Instant::now(),
@@ -3151,6 +3153,7 @@ impl Game {
     /// Feeds the status line, and the player list footer if it's on.
     fn record_tick(&mut self, took: Duration) {
         self.tick_times.record(took);
+        commands::diagnostics::record(self, took);
         if !self.shared.config.tab_stats {
             return;
         }

@@ -14,6 +14,7 @@ mod damage;
 pub(super) mod data;
 pub(super) mod datapacks;
 mod definitions;
+pub(super) mod diagnostics;
 mod edit;
 mod effects;
 mod enchant;
