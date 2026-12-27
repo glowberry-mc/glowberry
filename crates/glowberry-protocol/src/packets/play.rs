@@ -1481,8 +1481,26 @@ impl Clientbound for StopSound<'_> {
     }
 }
 
-/// A trail converges on a point. A block burst carries the state to crumble.
+/// Per-type data between the particle id and its distribution.
 pub enum ParticleEffect {
+    Simple,
+    Item(ItemStack),
+    Colour(u32),
+    Dust {
+        from: u32,
+        to: Option<u32>,
+        scale: f32,
+    },
+    Spell {
+        colour: u32,
+        power: f32,
+    },
+    Geyser {
+        water: i32,
+        impulse: Option<f32>,
+    },
+    Scalar(f32),
+    Delay(i32),
     Trail {
         target: [f64; 3],
         colour: u32,
@@ -1515,7 +1533,38 @@ impl Clientbound for EffectParticles {
     const ID: i32 = clientbound::LEVEL_PARTICLES;
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.particle_id);
-        match self.effect {
+        self.effect.write(out);
+        out.put_bool(self.override_limiter);
+        out.put_bool(false);
+        particle_distribution(out, self.position, self.delta, [0.; 3], self.count, 0);
+    }
+}
+
+impl ParticleEffect {
+    fn write(&self, out: &mut BytesMut) {
+        match *self {
+            Self::Simple => {}
+            Self::Item(ref stack) => stack.public().write_template(out),
+            Self::Colour(value) => out.put_u32(value),
+            Self::Dust { from, to, scale } => {
+                out.put_u32(from);
+                if let Some(to) = to {
+                    out.put_u32(to);
+                }
+                out.put_f32(scale);
+            }
+            Self::Spell { colour, power } => {
+                out.put_u32(colour);
+                out.put_f32(power);
+            }
+            Self::Geyser { water, impulse } => {
+                out.put_i32(water);
+                if let Some(impulse) = impulse {
+                    out.put_f32(impulse);
+                }
+            }
+            Self::Scalar(value) => out.put_f32(value),
+            Self::Delay(ticks) => out.put_varint(ticks),
             ParticleEffect::Trail {
                 target,
                 colour,
@@ -1543,9 +1592,22 @@ impl Clientbound for EffectParticles {
                 out.put_varint(ticks);
             }
         }
-        out.put_bool(self.override_limiter);
-        out.put_bool(false);
-        particle_distribution(out, self.position, self.delta, [0.; 3], self.count, 0);
+    }
+}
+
+/// A command may supply both type-specific data and a distribution.
+pub struct CustomParticles<'a> {
+    pub particles: LevelParticles,
+    pub effect: &'a ParticleEffect,
+}
+
+impl Clientbound for CustomParticles<'_> {
+    const ID: i32 = clientbound::LEVEL_PARTICLES;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.particles.particle_id);
+        self.effect.write(out);
+        self.particles.write_distribution(out);
     }
 }
 
@@ -1566,6 +1628,12 @@ impl Clientbound for LevelParticles {
     const ID: i32 = clientbound::LEVEL_PARTICLES;
     fn write(&self, out: &mut BytesMut) {
         out.put_varint(self.particle_id);
+        self.write_distribution(out);
+    }
+}
+
+impl LevelParticles {
+    fn write_distribution(&self, out: &mut BytesMut) {
         out.put_bool(self.override_limiter);
         out.put_bool(self.always_show);
         particle_distribution(

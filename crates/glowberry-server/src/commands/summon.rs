@@ -2,19 +2,19 @@ use super::*;
 use crate::game::{lightning::NAME as LIGHTNING, mobs::SummonError};
 
 pub(super) fn register(commands: &mut Dispatcher) {
+    let mut kind = Builder::argument("entity", CommandArgument::Resource("minecraft:entity_type"))
+        .suggests(suggest_types);
+    kind.node.hints = Hints::Summonable;
     commands.register(
         Builder::literal("summon").requires(2).then(
-            Builder::argument("entity", CommandArgument::Resource("minecraft:entity_type"))
-                .suggests(suggest_types)
-                .executes_world(summon)
-                .then(
-                    Builder::argument("pos", CommandArgument::Vec3 { auto_center: true })
-                        .executes_world(summon)
-                        .then(
-                            Builder::argument("nbt", CommandArgument::NbtCompound)
-                                .executes_world(summon),
-                        ),
-                ),
+            kind.executes_world(summon).then(
+                Builder::argument("pos", CommandArgument::Vec3 { auto_center: true })
+                    .executes_world(summon)
+                    .then(
+                        Builder::argument("nbt", CommandArgument::NbtCompound)
+                            .executes_world(summon),
+                    ),
+            ),
         ),
     );
 }

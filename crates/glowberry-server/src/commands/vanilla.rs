@@ -99,11 +99,11 @@ pub(super) fn register(commands: &mut Dispatcher, has_feature: &dyn Fn(&str) -> 
         literal("kill")
             .requires(2)
             .executes(kill)
-            .then(entity("targets", ENTITIES).executes(kill)),
+            .then(argument("targets", ENTITIES).executes(kill)),
     );
     commands.register(
         literal("give").requires(2).then(
-            entity("targets", PLAYERS).then(
+            argument("targets", PLAYERS).then(
                 argument("item", CommandArgument::ItemStack)
                     .executes(give)
                     .then(
@@ -139,10 +139,13 @@ fn give(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
             None,
         ));
     }
-    let targets = select(game, source, context, "targets")?;
-    context.result.set(Some(targets.len() as i32));
+    let targets = feedback::select_players(game, source, context, "targets")?;
+    let home = game.dimension();
     let pickup_sound = SoundEventId::from_name("minecraft:entity.item.pickup");
-    for &target in &targets {
+    for &conn in &targets {
+        let Some(target) = game.locate(conn) else {
+            continue;
+        };
         let mut remaining = count;
         while remaining > 0 {
             let chunk = remaining.min(max_stack);
@@ -176,13 +179,16 @@ fn give(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
             }
         }
     }
+    game.enter(home);
     let response = if targets.len() == 1 {
         Text::translate(
             "commands.give.success.single",
             [
                 count.into(),
                 display.into(),
-                display_name(game.world.board(), &game.players[targets[0]]).into(),
+                target_name(game, arguments::Target::Player(targets[0]))
+                    .unwrap_or_default()
+                    .into(),
             ],
         )
     } else {

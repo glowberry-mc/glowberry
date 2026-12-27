@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    chain::Source,
+    teleport::{name_of, pick},
+    *,
+};
 use crate::effects::{Effect, EffectId};
 use crate::game::effects::Living;
 
@@ -15,7 +19,6 @@ pub(super) fn register(commands: &mut Dispatcher) {
                 players_only: false,
             },
         )
-        .suggests(suggest_entities)
     };
     let effect = || argument("effect", CommandArgument::ResourceOrTag(REGISTRY));
     let amplifier = || {
@@ -52,26 +55,13 @@ pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(literal("effect").requires(2).then(clear).then(give));
 }
 
-fn targets(
-    game: &Game,
-    source: Sender,
-    context: &Context<'_>,
-) -> Result<Vec<Living>, CommandError> {
-    let Some(Argument::Entity(selector, _)) = context.get("targets") else {
-        return Ok(vec![Living::Player(source.player()?)]);
-    };
-    let targets = selector.select_living(game, source);
-    if targets.is_empty() {
-        return Err(CommandError::new("argument.entity.notfound.entity"));
-    }
-    Ok(targets)
-}
-
-fn name(game: &Game, target: Living) -> Text {
-    match target {
-        Living::Player(index) => display_name(game.world.board(), &game.players[index]),
-        Living::Mob(slot) | Living::Stand(slot) => {
-            entity_display_name(game.world.board(), &game.entities, slot)
+fn targets(game: &Game, source: Sender, context: &Context<'_>) -> Result<Vec<i32>, CommandError> {
+    match context.get("targets") {
+        Some(argument) => pick(game, Source::new(game, source), Some(argument)),
+        None => {
+            Ok(vec![source.origin(game).actor().ok_or_else(|| {
+                CommandError::new("permissions.requires.entity")
+            })?])
         }
     }
 }
@@ -104,9 +94,13 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
     let mut changed = 0;
     let mut affected = 0;
     let mut single = targets[0];
-    for &target in &targets {
+    let home = game.dimension();
+    for &entity in &targets {
         let before = changed;
         for &index in &effects {
+            let Some(target) = Living::enter(game, entity) else {
+                break;
+            };
             let id = EffectId(u8::try_from(index).expect("effect id"));
             let applied = if give {
                 game.add_effect(target, instance(context, id))
@@ -117,16 +111,17 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         }
         if changed != before {
             affected += 1;
-            single = target;
+            single = entity;
         }
     }
+    game.enter(home);
     if affected == 0 {
         let count = effects.len() as i32;
         let total = targets.len() as i32;
         let (key, args): (_, Vec<TranslationArg>) = match (give, total) {
             (true, 1) => (
                 "commands.effect.give.failed.single",
-                vec![count.into(), name(game, single).into()],
+                vec![count.into(), name_of(game, single).into()],
             ),
             (true, _) => (
                 "commands.effect.give.failed.multiple",
@@ -134,7 +129,7 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
             ),
             (false, 1) => (
                 "commands.effect.clear.specific.failed.single",
-                vec![name(game, single).into()],
+                vec![name_of(game, single).into()],
             ),
             (false, _) => (
                 "commands.effect.clear.specific.failed.multiple",
@@ -150,7 +145,7 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         (false, _) => "commands.effect.clear.specific.success.multiple",
     };
     let who = if affected == 1 {
-        name(game, single).into()
+        name_of(game, single).into()
     } else {
         TranslationArg::Number(affected)
     };
@@ -160,18 +155,20 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
 }
 
 fn clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
-    let mut changed = targets(game, source, context)?
-        .into_iter()
-        .filter(|&target| game.clear_effects(target, None));
-    let first = changed
-        .next()
-        .ok_or_else(|| CommandError::new("commands.effect.clear.everything.failed"))?;
+    let home = game.dimension();
+    let mut changed = targets(game, source, context)?.into_iter().filter(|&id| {
+        Living::enter(game, id).is_some_and(|target| game.clear_effects(target, None))
+    });
+    let first = changed.next();
     let more = changed.count() as i32;
+    game.enter(home);
+    let first =
+        first.ok_or_else(|| CommandError::new("commands.effect.clear.everything.failed"))?;
     context.result.set(Some(more + 1));
     let message = match more {
         0 => Text::translate(
             "commands.effect.clear.everything.success.single",
-            [name(game, first).into()],
+            [name_of(game, first).into()],
         ),
         _ => Text::translate(
             "commands.effect.clear.everything.success.multiple",
@@ -222,6 +219,7 @@ fn effect_replies_count_changes_and_targets_separately() {
     let mut replay = Replay::open(dir, "minecraft:flat");
     replay.join("Alice");
     replay.arrive();
+    replay.run("gamerule spawn_mobs false");
     replay.run("tp @s 0 -60 0");
     replay.arrive();
     for x in [2, 3] {

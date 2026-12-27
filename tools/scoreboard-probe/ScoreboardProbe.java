@@ -86,7 +86,7 @@ public final class ScoreboardProbe {
     }
 
     private final PrintWriter out;
-    private boolean audiences;
+    private boolean audiences, feedback, sound;
     private final ServerLevel world;
     private final RegistryFriendlyByteBuf buffer;
     private final boolean recordSetTime;
@@ -131,6 +131,19 @@ public final class ScoreboardProbe {
             @Override public void flushChannel() {}
             @Override public boolean isConnected() { return true; }
             @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
+                if (feedback) {
+                    buffer.clear();
+                    if (packet instanceof ClientboundLevelParticlesPacket p) ClientboundLevelParticlesPacket.STREAM_CODEC.encode(buffer, p);
+                    if (packet instanceof ClientboundStopSoundPacket p) ClientboundStopSoundPacket.STREAM_CODEC.encode(buffer, p);
+                    if (sound && packet instanceof ClientboundSoundPacket p) {
+                        ClientboundSoundPacket.STREAM_CODEC.encode(buffer, p);
+                        buffer.writerIndex(buffer.writerIndex() - Long.BYTES); // Random sound seed.
+                    }
+                    if (buffer.isReadable()) {
+                        out.println("wire\t" + name + "\t" + packet.type().id().getPath() + "\t" + ByteBufUtil.hexDump(buffer));
+                        return;
+                    }
+                }
                 if (audiences) {
                     var text = switch (packet) {
                         case ClientboundSystemChatPacket p -> p.content().getString();
@@ -1529,7 +1542,7 @@ public final class ScoreboardProbe {
         boolean execution = mode.equals("execute");
         boolean timeData = mode.equals("time-data");
         boolean timeClocks = mode.equals("time-clocks");
-        if (execution || timeData || timeClocks) awaitChunk();
+        if (execution || timeData || timeClocks || mode.equals("feedback")) awaitChunk();
         var alice = reader("alice");
         var bob = reader("witness");
         var server = world.getServer();
@@ -1572,6 +1585,43 @@ public final class ScoreboardProbe {
                 return !((CommandNode<CommandSourceStack>) node).canUse(bob.createCommandSourceStack());
             }
         };
+        if (mode.equals("feedback")) {
+            trees(source, dispatcher, inspector, List.of("help", "title", "tellraw", "playsound", "stopsound", "particle",
+                "teleport", "tp", "kill", "summon", "effect", "give"));
+            var commands = server.getCommands();
+            commands.performPrefixedCommand(source.withSuppressedOutput(), "gamerule spawn_mobs false");
+            var sender = source.withPosition(alice.position())
+                .withCallback((ok, value) -> out.println("result\t" + ok + "\t" + value));
+            audiences = feedback = true;
+            int level = 0;
+            for (var permissions : List.of(LevelBasedPermissionSet.ALL, LevelBasedPermissionSet.MODERATOR,
+                    LevelBasedPermissionSet.GAMEMASTER, LevelBasedPermissionSet.ADMIN, LevelBasedPermissionSet.OWNER)) {
+                for (var command : List.of("help", "help help", "help particle", "help playsound", "help title @a",
+                        "help tellraw", "help stopsound", "help kick", "help stop", "help missing")) {
+                    out.println("send\t" + level + "\t" + command);
+                    commands.performPrefixedCommand(sender.withPermission(permissions), command);
+                }
+                level++;
+            }
+            for (var command : java.nio.file.Files.readAllLines(Path.of("commands.txt"))) {
+                sound = command.contains("playsound ");
+                out.println("send\t4\t" + command);
+                commands.performPrefixedCommand(sender, command);
+            }
+            commands.performPrefixedCommand(source.withSuppressedOutput(), "execute in the_nether run tp witness 0.5 140 2.5");
+            if (bob.level() == world) throw new AssertionError("witness stayed in the overworld");
+            out.println("travel\twitness");
+            for (var command : List.of("give @a carrot", "effect give @a luck", "effect clear @a luck",
+                    "give witness apple", "effect give witness speed", "effect clear @a",
+                    "effect clear @a", "effect give @a[distance=0..] strength")) {
+                out.println("send\t4\t" + command);
+                commands.performPrefixedCommand(sender, command);
+            }
+            audiences = feedback = false;
+            server.getPlayerList().remove(bob);
+            server.getPlayerList().remove(alice);
+            return;
+        }
         if (mode.equals("border-shots")) {
             borderShots(alice);
             server.getPlayerList().remove(bob);

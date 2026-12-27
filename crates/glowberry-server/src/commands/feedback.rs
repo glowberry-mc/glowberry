@@ -2,7 +2,7 @@
 //! `stopsound` and `particle`.
 
 use glowberry_protocol::packets::play::{
-    ClearTitles, LevelParticles, SetActionBarText, SetSubtitleText, SetTitleText,
+    ClearTitles, CustomParticles, LevelParticles, SetActionBarText, SetSubtitleText, SetTitleText,
     SetTitlesAnimation, Sound, SoundSource, StopSound,
 };
 
@@ -16,7 +16,12 @@ const PLAYERS: CommandArgument = CommandArgument::Entity {
 pub(super) fn register(commands: &mut Dispatcher) {
     let literal = Builder::literal;
     let argument = Builder::argument;
-    let players = |name| argument(name, PLAYERS).suggests(suggest_entities);
+    let players = |name| argument(name, PLAYERS);
+    let sound = || {
+        let mut node = argument("sound", CommandArgument::ResourceId);
+        node.node.hints = Hints::Sounds;
+        node
+    };
 
     commands.register(literal("tellraw").requires(2).then(
         players("targets").then(argument("message", CommandArgument::Component).executes(tellraw)),
@@ -52,10 +57,10 @@ pub(super) fn register(commands: &mut Dispatcher) {
         ),
     );
 
-    let mut playsound_sound = argument("sound", CommandArgument::ResourceId);
+    let mut playsound_sound = sound().executes(playsound);
     for &(source_name, _) in &SoundSource::COMMAND_NAMES {
         playsound_sound = playsound_sound.then(
-            literal(source_name).then(
+            literal(source_name).executes(playsound).then(
                 players("targets").executes(playsound).then(
                     argument("pos", CommandArgument::Vec3 { auto_center: true })
                         .executes(playsound)
@@ -95,14 +100,14 @@ pub(super) fn register(commands: &mut Dispatcher) {
     }
     commands.register(literal("playsound").requires(2).then(playsound_sound));
 
-    let mut stopsound_targets = players("targets").executes(stopsound).then(
-        literal("*").then(argument("sound", CommandArgument::ResourceId).executes(stopsound)),
-    );
+    let mut stopsound_targets = players("targets")
+        .executes(stopsound)
+        .then(literal("*").then(sound().executes(stopsound)));
     for &(source_name, _) in &SoundSource::COMMAND_NAMES {
         stopsound_targets = stopsound_targets.then(
             literal(source_name)
                 .executes(stopsound)
-                .then(argument("sound", CommandArgument::ResourceId).executes(stopsound)),
+                .then(sound().executes(stopsound)),
         );
     }
     commands.register(literal("stopsound").requires(2).then(stopsound_targets));
@@ -110,6 +115,11 @@ pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(
         literal("particle").requires(2).then(
             argument("name", CommandArgument::Particle)
+                .lists_registry(|_, _, prefix| {
+                    let kinds =
+                        glowberry_data::StaticRegistry::get("minecraft:particle_type").unwrap();
+                    suggest_ids(kinds.entries.iter().copied(), &prefix.to_ascii_lowercase())
+                })
                 .executes(particle)
                 .then(
                     argument("pos", CommandArgument::Vec3 { auto_center: true })
@@ -150,7 +160,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
 }
 
-fn select_players(
+pub(super) fn select_players(
     game: &Game,
     source: Sender,
     context: &Context<'_>,
@@ -183,8 +193,7 @@ fn tellraw(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(),
             text,
             overlay: false,
         })
-    });
-    Ok(())
+    })
 }
 
 fn title_feedback(
@@ -260,7 +269,7 @@ fn title_show(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<
             "commands.title.show.title.multiple",
         )
     };
-    writing::tell(game, source, readers(game, &targets), text, show);
+    writing::tell(game, source, readers(game, &targets), text, show)?;
     title_feedback(game, source, &targets, single, multiple);
     Ok(())
 }
@@ -307,8 +316,12 @@ fn playsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(
         .literals
         .iter()
         .find_map(|name| SoundSource::parse(name))
-        .expect("playsound source literal");
-    let targets = select_players(game, source, context, "targets")?;
+        .unwrap_or(SoundSource::Master);
+    let targets = if context.get("targets").is_some() {
+        select_players(game, source, context, "targets")?
+    } else {
+        vec![game.players[source.player()?].conn]
+    };
     let (origin, yaw, pitch) = source.location(game);
     let pos = match context.get("pos") {
         Some(Argument::Position(coords)) => coords.position(origin, yaw, pitch),
@@ -430,7 +443,7 @@ fn stopsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(
 }
 
 fn particle(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
-    let Some(Argument::Particle(particle_id, particle_name)) = context.get("name") else {
+    let Some(Argument::Particle(kind)) = context.get("name") else {
         unreachable!()
     };
     let (origin, yaw, pitch) = source.location(game);
@@ -459,15 +472,18 @@ fn particle(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
         .map(|_| select_players(game, source, context, "viewers"))
         .transpose()?;
     let max_dist = if force { 512.0 } else { 32.0 };
-    let packet = encode(&LevelParticles {
-        particle_id: *particle_id,
-        override_limiter: force,
-        always_show: force,
-        uniform: false,
-        position: pos,
-        delta,
-        speed,
-        count,
+    let packet = encode(&CustomParticles {
+        effect: &kind.effect,
+        particles: LevelParticles {
+            particle_id: kind.id,
+            override_limiter: force,
+            always_show: false,
+            uniform: false,
+            position: pos,
+            delta,
+            speed,
+            count,
+        },
     });
 
     let mut sent = 0usize;
@@ -478,8 +494,11 @@ fn particle(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
         {
             continue;
         }
-        let dist_sq: f64 = (0..3).map(|i| (pos[i] - player.position[i]).powi(2)).sum();
-        if dist_sq <= max_dist * max_dist {
+        // Vanilla measures from the centre of the viewer's block.
+        let dist_sq: f64 = (0..3)
+            .map(|i| (pos[i] - (player.position[i].floor() + 0.5)).powi(2))
+            .sum();
+        if dist_sq < max_dist * max_dist {
             player.send_bytes(packet.clone());
             sent += 1;
         }
@@ -491,7 +510,7 @@ fn particle(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     feedback(
         game,
         source,
-        Text::translate("commands.particle.success", [particle_name.clone().into()]),
+        Text::translate("commands.particle.success", [kind.name.clone().into()]),
     );
     Ok(())
 }

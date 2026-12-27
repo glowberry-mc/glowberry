@@ -371,27 +371,34 @@ pub(super) fn tell<'a>(
     targets: impl Iterator<Item = &'a Player>,
     text: &Text,
     encode: impl Fn(&Text) -> bytes::Bytes,
-) {
+) -> Result<(), CommandError> {
     let mut last = None;
     for player in targets {
-        let packet = last.take().unwrap_or_else(|| {
+        let packet = if let Some(packet) = last.take() {
+            packet
+        } else {
             let mut resolver = Resolver::new(game, sender.origin(game));
             resolver.lenient = true;
             resolver.reader = Some(&player.name);
             let mut filled = text.to_nbt();
             let packet = match resolver.text(&mut filled) {
                 Ok(()) => encode(&Text::from_nbt(filled)),
+                Err(Failure::MultipleScores) => {
+                    return Err(CommandError::new("argument.entity.toomany"));
+                }
                 Err(_) => encode(text),
             };
             (packet, resolver.personal)
-        });
+        };
         player.send_bytes(packet.0.clone());
         // Most text says the same to everybody.
         last = Some(packet).filter(|(_, personal)| !personal);
     }
+    Ok(())
 }
 
 enum Failure {
+    MultipleScores,
     Invalid,
     Limit,
 }
@@ -591,10 +598,11 @@ impl<'a> Resolver<'a> {
             let name = score.str("name").ok_or(Invalid)?;
             let holder = if name.starts_with('@') {
                 let selected = self.select(name)?;
-                if selected.len() != 1 {
-                    return Err(Invalid);
+                match selected.as_slice() {
+                    [] => name.to_owned(),
+                    [target] => super::scoreboard::holder(self.game, *target).ok_or(Invalid)?,
+                    _ => return Err(Failure::MultipleScores),
                 }
-                super::scoreboard::holder(self.game, selected[0]).ok_or(Invalid)?
             } else if name == "*"
                 && let Some(reader) = self.reader
             {
@@ -776,7 +784,7 @@ impl<'a> Resolver<'a> {
         for mut component in found {
             match self.resolve(&mut component, depth + 1) {
                 Ok(()) => shown.push(component),
-                Err(Invalid) => {}
+                Err(Invalid | Failure::MultipleScores) => {}
                 Err(Limit) => return Err(Limit),
             }
         }

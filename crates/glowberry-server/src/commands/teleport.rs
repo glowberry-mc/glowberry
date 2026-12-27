@@ -14,7 +14,6 @@ mod tests;
 pub(super) fn register(commands: &mut Dispatcher) {
     let literal = Builder::literal;
     let argument = Builder::argument;
-    let entity = |name, kind| argument(name, kind).suggests(suggest_entities);
     let teleport_node = commands.register(
         literal("teleport")
             .requires(2)
@@ -22,9 +21,9 @@ pub(super) fn register(commands: &mut Dispatcher) {
                 argument("location", CommandArgument::Vec3 { auto_center: true })
                     .executes(teleport),
             )
-            .then(entity("destination", ENTITY).executes(teleport))
+            .then(argument("destination", ENTITY).executes(teleport))
             .then(
-                entity("targets", ENTITIES)
+                argument("targets", ENTITIES)
                     .then(
                         argument("location", CommandArgument::Vec3 { auto_center: true })
                             .executes(teleport)
@@ -35,13 +34,15 @@ pub(super) fn register(commands: &mut Dispatcher) {
                                 literal("facing")
                                     .then(
                                         literal("entity").then(
-                                            entity("facingEntity", ENTITY).executes(teleport).then(
-                                                argument(
-                                                    "facingAnchor",
-                                                    CommandArgument::EntityAnchor,
-                                                )
-                                                .executes(teleport),
-                                            ),
+                                            argument("facingEntity", ENTITY)
+                                                .executes(teleport)
+                                                .then(
+                                                    argument(
+                                                        "facingAnchor",
+                                                        CommandArgument::EntityAnchor,
+                                                    )
+                                                    .executes(teleport),
+                                                ),
                                         ),
                                     )
                                     .then(
@@ -53,7 +54,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
                                     ),
                             ),
                     )
-                    .then(entity("destination", ENTITY).executes(teleport)),
+                    .then(argument("destination", ENTITY).executes(teleport)),
             ),
     );
     commands.register(literal("tp").requires(2).redirect(teleport_node));
