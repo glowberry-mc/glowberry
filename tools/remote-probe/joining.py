@@ -415,6 +415,8 @@ def client_commands(Server, work, binary):
                 'dialog show Alice {type:"notice",title:"Hi",action:{label:"Go",action:{type:"show_dialog",dialog:{type:"notice",title:"Inner"}}}}',
                 'dialog show Alice {type:"dialog_list",title:"Hi",dialogs:[{type:"notice",title:"One"},{type:"notice",title:"Two"}]}',
                 'dialog show Bob {type:"notice",title:"Hi",body:{type:"item",item:{id:"stone",count:2,components:{custom_name:"Rock",custom_data:{x:1},lore:["Grey"]}}}}',
+                'dialog show Bob {type:"notice",title:"Hi",body:{type:"item",item:{id:"shulker_box",components:{container:[{slot:0,item:{id:"stone",components:{custom_name:"Hi"}}}]}}}}',
+                'dialog show Bob {type:"notice",title:"Hi",body:{type:"item",item:{id:"decorated_pot",components:{pot_decorations:{back:{id:"brick",components:{custom_name:"A"}}}}}}}',
                 'dialog show Bob {type:"notice",title:"Hi",body:[{type:"plain_message",contents:"One"},{type:"plain_message",contents:"Two",width:150}]}']:
             reply = rcon.run(command)
             rcon.run("scoreboard players set r t -7")
