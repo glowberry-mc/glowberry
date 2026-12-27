@@ -498,7 +498,7 @@ impl Game {
         if action == UseAction::Spyglass {
             self.combat_sound_except(index, "minecraft:item.spyglass.use");
         }
-        self.sync_hands(index);
+        self.sync_hands(index, Some(packet.hand));
         self.sync_player_use(index);
     }
 
@@ -685,7 +685,7 @@ impl Game {
                 ..Default::default()
             },
         );
-        self.sync_hands(index);
+        self.sync_hands(index, None);
     }
 
     fn tick_crossbow(&mut self, index: usize) {
@@ -824,7 +824,7 @@ impl Game {
         }
         self.players[index].tick_cooldowns();
         self.tick_crossbow(index);
-        self.sync_hands(index);
+        self.sync_hands(index, None);
         self.tick_boots(index, changed);
     }
 
@@ -858,19 +858,22 @@ impl Game {
                 stack: stack.clone(),
                 action: UseAction::Eat(meal.ticks),
             });
+            self.sync_hands(index, Some(hand));
             self.sync_player_use(index);
         }
         true
     }
 
-    fn sync_hands(&mut self, index: usize) {
+    fn sync_hands(&mut self, index: usize, raised: Option<Hand>) {
+        let raised = raised.map(|hand| u8::from(hand == Hand::Off));
         let player = &mut self.players[index];
         let mut equipment = smallvec::SmallVec::<[_; 6]>::new();
         let mut retuned = smallvec::SmallVec::<[bytes::Bytes; 1]>::new();
         let mut swapped = false;
         for (slot, stack) in player.equipment() {
             let previous = &player.sent_equipment[usize::from(slot)];
-            if !same_stack(&stack, previous) {
+            let changed = !same_stack(&stack, previous);
+            if changed {
                 if slot == 0 {
                     swapped = same_stack(&stack, &player.sent_equipment[1])
                         && same_stack(player.inventory.off_hand(), previous);
@@ -900,9 +903,10 @@ impl Game {
                 player.statistics.scores_changed = true;
                 player.sent_equipment[usize::from(slot)] = stack.clone();
                 player.beacon.ranges = None;
-                if !swapped || slot >= 2 {
-                    equipment.push((slot, stack));
-                }
+            }
+            // The client needs the held stack before the use pose, even if it hasn't changed.
+            if raised == Some(slot) || changed && (!swapped || slot >= 2) {
+                equipment.push((slot, stack));
             }
         }
         if !swapped && equipment.is_empty() {
