@@ -18,6 +18,9 @@ pub struct Homes {
     dimension: usize,
     /// How every dimension writes its region files.
     pub regions: RegionOptions,
+    /// The same failure signal as the game thread, even while it sleeps.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub failure: tokio::sync::watch::Sender<bool>,
     shared: Arc<Mutex<Shared>>,
 }
 
@@ -66,6 +69,8 @@ impl Homes {
         Self {
             dimension: dimension as usize,
             regions: RegionOptions::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            failure: tokio::sync::watch::channel(false).0,
             shared: Default::default(),
         }
     }
@@ -74,6 +79,8 @@ impl Homes {
         Self {
             dimension: dimension as usize,
             regions: self.regions,
+            #[cfg(not(target_arch = "wasm32"))]
+            failure: self.failure.clone(),
             shared: self.shared.clone(),
         }
     }

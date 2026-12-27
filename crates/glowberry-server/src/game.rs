@@ -298,7 +298,13 @@ pub fn run(
         game.finish_pending_saves();
         resume_unwind(cause);
     }
-    game.shutdown();
+    if *failure.borrow() {
+        // An IO thread died. Finish the snapshots on the surviving threads
+        // without starting a new save that would need the missing dimension.
+        game.finish_pending_saves();
+    } else {
+        game.shutdown();
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -324,6 +330,12 @@ fn run_loop(game: &mut Game, inbox: Inbox, console: Receiver<String>) {
             for line in console.try_iter().take(32) {
                 #[cfg(test)]
                 match line.as_str() {
+                    "test-io" => {
+                        game.enter(Dimension::Nether);
+                        game.world.crash_io();
+                        game.enter(Dimension::Overworld);
+                        continue;
+                    }
                     "test-panic" => panic!("injected game panic"),
                     "test-brewing" => {
                         crate::content::damage_test_image();

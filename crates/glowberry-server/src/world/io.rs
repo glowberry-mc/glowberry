@@ -209,6 +209,8 @@ pub enum Request {
     /// closes, so a test can look at what is waiting for it.
     #[cfg(test)]
     Pause(Sender<()>, Receiver<()>),
+    #[cfg(test)]
+    Crash,
 }
 
 /// One of the level's files, as it should stand on disk.
@@ -524,6 +526,7 @@ impl Io {
         let thread = std::thread::Builder::new()
             .name("chunk-io".into())
             .spawn(move || {
+                let _guard = IoGuard(dimension, homes.failure.clone());
                 let folder = dimension.folder(&world);
                 let regions = folder.join("region");
                 let worker = Worker::new(
@@ -665,6 +668,20 @@ impl Io {
             }
             #[cfg(any(test, feature = "embedded"))]
             Driver::Inline(driver) => driver.finish(self.loaded, time),
+        }
+    }
+}
+
+/// Wake the listener on unwind, including during startup and shutdown.
+#[cfg(not(target_arch = "wasm32"))]
+struct IoGuard(Dimension, tokio::sync::watch::Sender<bool>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for IoGuard {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            error!(dimension = self.0.id(), "chunk IO thread stopped unexpectedly, stopping server");
+            self.1.send_replace(true);
         }
     }
 }
@@ -1423,6 +1440,8 @@ impl Worker {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Request::Shutdown { .. } => unreachable!("handled by run"),
+            #[cfg(test)]
+            Request::Crash => panic!("injected IO panic"),
             #[cfg(test)]
             Request::Pause(paused, resume) => {
                 let _ = paused.send(());
