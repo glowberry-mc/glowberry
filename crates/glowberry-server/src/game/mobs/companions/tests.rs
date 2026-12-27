@@ -395,6 +395,206 @@ fn a_tame_wolf_leaves_sheep_alone_and_hunts_a_skeleton_when_standing() {
     game.world.shutdown();
 }
 
+/// Hold the wolf still until it notices the skeleton, then change one
+/// condition at a time. Search rolls use different random streams.
+#[test]
+fn wolf_hunts_match_vanilla() {
+    use crate::entity::saved::uuid_words;
+    let (_dir, mut game) = plot();
+    game.world.set_day_time(18000);
+    game.world
+        .set_difficulty(glowberry_anvil::Difficulty::Normal);
+    let _packets = join_probe(&mut game, [4.5, 80., 9.5]);
+    let keeper = game.players[0].uuid;
+    let trace =
+        std::env::var_os("GLOWBERRY_WOLF_HUNTS").map(|path| std::fs::read_to_string(path).unwrap());
+    let mut first = 0;
+    let mut total = 0;
+    let start = [4.5, 80., 4.5];
+    let wall = |game: &mut Game, state| {
+        for z in 0..16 {
+            for y in 80..84 {
+                game.world.set_block(BlockPos::new(7, y, z), state);
+            }
+        }
+    };
+    for mode in [
+        "near",
+        "missing",
+        "leash",
+        "leadclose",
+        "spectator",
+        "chase",
+        "wall",
+        "edge",
+        "far",
+        "hidden",
+        "dead",
+    ] {
+        let runs = if mode == "near" { 128 } else { 1 };
+        for seed in 0..runs {
+            game.discard_entities_for_trace();
+            game.players[0].game_mode = if mode == "spectator" {
+                GameMode::Spectator
+            } else {
+                GameMode::Creative
+            };
+            if mode == "dead" {
+                game.players[0].vitals.health = 0.;
+            }
+            let mut tag = Compound::new();
+            if matches!(mode, "leash" | "leadclose") {
+                tag.insert(
+                    "leash",
+                    Compound::new().with("UUID", uuid_words(keeper.as_u128())),
+                );
+            }
+            let wolf = game.summon(WOLF, start, tag).unwrap();
+            tame(game.entities.mob_mut(wolf), keeper);
+            let absent = (mode == "missing").then(|| game.players.pop().unwrap());
+            let prey = game
+                .summon(
+                    "minecraft:skeleton",
+                    [9.5, 80., 4.5],
+                    Compound::new().with("NoAI", true),
+                )
+                .unwrap();
+            game.rng = crate::rng::Rng::seeded(seed);
+            let id = game.entities.mob(prey).id;
+            let hold_still = |game: &mut Game| {
+                let mob = game.entities.mob_mut(wolf);
+                mob.pos = start;
+                mob.vel = [0.; 3];
+            };
+            if mode == "hidden" {
+                wall(&mut game, block::STONE);
+            }
+            let found = (1..=240).find(|_| {
+                hold_still(&mut game);
+                if mode != "near" {
+                    game.entities.mob_mut(wolf).on_ground = true;
+                }
+                let update = game.entities.mob(wolf).goal_update();
+                game.world.tick();
+                game.tick_entities();
+                let found = hunted_prey(game.entities.mob(wolf)) == id;
+                assert!(!found || update, "{mode} searched between goal updates");
+                found
+            });
+            assert_eq!(found.is_some(), mode != "hidden", "{mode} {seed}");
+            if mode == "near" {
+                first += i32::from(found == Some(1));
+                total += found.unwrap();
+                continue;
+            }
+            if mode == "wall" {
+                wall(&mut game, block::STONE);
+            }
+            if mode == "leadclose" {
+                game.entities.mob_mut(prey).pos = [4.5, 80., 7.5];
+            }
+            let duration = match mode {
+                "hidden" => 0,
+                "wall" => 800,
+                "chase" => 110,
+                _ => 40,
+            };
+            let mut lost = None;
+            let mut furthest = start[0];
+            for tick in 1..=duration {
+                let x = match mode {
+                    "edge" => 20.5,
+                    "far" => 20.6,
+                    "chase" => game.entities.mob(wolf).pos[0] + 5.,
+                    _ => game.entities.mob(prey).pos[0],
+                };
+                if matches!(mode, "edge" | "far") {
+                    hold_still(&mut game);
+                }
+                let prev = game.entities.mob(prey).pos;
+                game.entities.mob_mut(prey).pos[0] = x;
+                game.entities.refile(prey, prev);
+                game.world.tick();
+                game.tick_entities();
+                let mob = game.entities.mob(wolf);
+                furthest = furthest.max(mob.pos[0]);
+                if hunted_prey(mob) != id {
+                    lost = Some(tick);
+                    break;
+                }
+            }
+            let hit = game.entities.mob(prey).health < 20.;
+            assert_eq!(lost.is_some(), mode == "far", "{mode} {lost:?}");
+            assert!(lost.is_none_or(|tick| tick <= 2));
+            assert_eq!(
+                hit,
+                matches!(mode, "spectator" | "dead" | "leadclose"),
+                "{mode} {furthest}"
+            );
+            assert_eq!(furthest > 14.5, mode == "chase", "{mode} {furthest}");
+            if let Some(player) = absent {
+                assert!(sitting(game.entities.mob(wolf)));
+                assert_eq!(furthest, start[0]);
+                game.add_player(player);
+            }
+            if mode == "leash" {
+                let mob = game.entities.mob(wolf);
+                assert!(mob.flags.leashed());
+                assert!(mob.pos[2] > start[2]);
+                game.release_leads(mob.id);
+            }
+            if matches!(mode, "missing" | "leash") {
+                assert!(
+                    (0..80).any(|_| {
+                        game.world.tick();
+                        game.tick_entities();
+                        game.entities.mob(prey).health < 20.
+                    }),
+                    "{mode} did not resume hunting"
+                );
+            }
+            if matches!(mode, "wall" | "hidden") {
+                wall(&mut game, block::AIR);
+            }
+            if let Some(trace) = &trace {
+                let prefix = format!("hunt {mode} ");
+                let row = trace.lines().find(|row| row.starts_with(&prefix)).unwrap();
+                let fields: Vec<_> = row.split_whitespace().collect();
+                assert_eq!(found.is_some(), fields[4] != "-1", "{row}");
+                assert_eq!(lost.is_some(), fields[5] != "-1", "{row}");
+                if let Some(tick) = lost {
+                    assert_eq!(tick, fields[5].parse::<i32>().unwrap(), "{row}");
+                }
+                assert_eq!(
+                    furthest > 14.5,
+                    fields[6].parse::<f64>().unwrap() > 14.5,
+                    "{row}"
+                );
+                assert_eq!(hit, fields[7] != "-1", "{row}");
+            }
+        }
+    }
+    assert!((14..=38).contains(&first), "{first} on the first tick");
+    assert!((6 * 128..=12 * 128).contains(&total), "total ticks {total}");
+    if let Some(trace) = trace {
+        let ticks: Vec<_> = trace
+            .lines()
+            .filter(|row| row.starts_with("hunt near "))
+            .map(|row| {
+                row.split_whitespace()
+                    .nth(4)
+                    .unwrap()
+                    .parse::<i32>()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(ticks.len(), 128);
+        assert!((first - ticks.iter().filter(|&&t| t == 1).count() as i32).abs() <= 12);
+        assert!((total - ticks.iter().sum::<i32>()).abs() <= 3 * 128);
+    }
+    game.world.shutdown();
+}
+
 #[test]
 fn companion_behaviour_matches_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_COMPANION_BEHAVIOUR") else {

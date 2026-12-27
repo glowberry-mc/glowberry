@@ -796,6 +796,8 @@ pub struct MobHooks {
     pub avoids: Option<(f64, Threat)>,
     /// Whom a wild one hunts.
     pub prey: Option<fn(&Mob, &crate::world::World) -> bool>,
+    /// Whom a tame one hunts independently of its owner.
+    pub tame_prey: Option<Threat>,
     /// Attribute bases derived from inline state unless explicitly overridden.
     pub scaled_attributes: &'static [ScaledAttribute],
     /// Some types only save these bases after a change of age.
@@ -1216,6 +1218,7 @@ impl MobHooks {
         pockets: 0,
         avoids: None,
         prey: None,
+        tame_prey: None,
 
         boss_bar: None,
         immune: None,
