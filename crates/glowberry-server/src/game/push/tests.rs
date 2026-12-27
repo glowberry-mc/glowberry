@@ -1211,9 +1211,8 @@ fn replay_vanilla_push() {
                         exp_horse_hurt,
                         "{line}"
                     );
-                    // Rider's seat sits above the pigs (y > 100.9); vanilla's
-                    // horizontal horse seat offset (tracked in #259) clips the
-                    // 1x1 pit wall and suffocates the rider.
+                    // A rear can put the rider in the pit wall. The seat replay
+                    // checks this random motion separately over 128 seeds.
                     let _ = parse_f32(&f, "riderEnd");
                     assert_eq!(game.entities.mob(p1).health < 10.0, exp_p1_hurt, "{line}");
                     assert_eq!(game.entities.mob(p2).health < 10.0, exp_p2_hurt, "{line}");
@@ -2246,8 +2245,7 @@ fn replay_vanilla_push() {
                         parse_f32(&f, "mountHp") < parse_f32(&f, "mountStart"),
                         "{line}"
                     );
-                    // Unchecked: vanilla's horse seat offset (tracked in #259)
-                    // clips the 1x1 pit wall and suffocates the rider.
+                    // The rider's health depends on whether the horse reared.
                     let _ = parse_f32(&f, "riderHp");
                     assert_eq!(
                         game.entities.mob(p1).health < 10.0,
@@ -2835,6 +2833,123 @@ fn replay_vanilla_push() {
         checked, total_lines,
         "replay must cover every line of the vanilla push recording"
     );
+    game.world.shutdown();
+}
+
+fn ridden_horse(game: &mut Game, still: bool, hurt: bool) -> (Slot, Slot) {
+    clear_entities(game);
+    let pos = [8.5, 100., 8.5];
+    let horse = spawn_mob(game, "horse", pos, still, false, false, false);
+    let mob = game.entities.mob_mut(horse);
+    mob.set_attribute("minecraft:movement_speed", 0.);
+    mob.yaw = 0.;
+    let pig = spawn_mob(game, "pig", pos, true, false, false, false);
+    game.entities.mount(horse, pig);
+    if hurt {
+        assert!(game.damage_mob(horse, 1., "minecraft:generic", None, 0, false));
+    }
+    (horse, pig)
+}
+
+#[test]
+fn rider_physics_matches_vanilla_when_a_horse_rears() {
+    let (_dir, mut game) = fresh_game();
+    game.rng = crate::rng::Rng::seeded(42);
+    let trace = std::env::var_os("GLOWBERRY_RIDER_PHYSICS")
+        .map(|path| std::fs::read_to_string(path).unwrap());
+    let mut rising = 0_usize;
+    for _ in 0..128 {
+        let (horse, pig) = ridden_horse(&mut game, true, true);
+        for tick in 1..=40 {
+            game.tick_entities();
+            let mount = game.entities.mob(horse);
+            let rider = game.entities.mob(pig);
+            let offset = std::array::from_fn(|i| rider.pos[i] - mount.pos[i]);
+            if tick == 2 {
+                if offset[2] == 0. {
+                    break;
+                }
+                rising += 1;
+                if rising > 1 {
+                    break;
+                }
+            }
+            if tick > 1 {
+                if let Some(rows) = &trace {
+                    // Seed 2 rears on the first hit in both vanilla recordings.
+                    let prefix = format!("seat false still 2 {tick} true ");
+                    let row = rows.lines().find_map(|l| l.strip_prefix(&prefix)).unwrap();
+                    let expected = parse_vec(row.split_whitespace().next().unwrap());
+                    assert_vec_close(offset, expected, 1e-6, row);
+                }
+                if tick == 6 {
+                    assert_vec_close(offset, [0., 1.59375, -0.7], 1e-6, "full rear");
+                }
+                if tick == 25 {
+                    assert_vec_close(offset, [0., 1.44375, 0.], 1e-6, "settled");
+                }
+            }
+        }
+    }
+    if let Some(rows) = trace {
+        let expected = rows
+            .lines()
+            .filter(|l| {
+                l.starts_with("seat false still ")
+                    && l.split_whitespace().nth(4) == Some("1")
+                    && l.ends_with(" 32")
+            })
+            .count();
+        eprintln!("{rising} rears, vanilla {expected}");
+        assert!(
+            rising.abs_diff(expected) < 25,
+            "{rising} rears, vanilla {expected}"
+        );
+    }
+    assert!(rising > 0);
+    game.world.shutdown();
+}
+
+#[test]
+fn rider_physics_matches_vanilla_when_a_horse_bucks() {
+    let Some(path) = std::env::var_os("GLOWBERRY_RIDER_PHYSICS") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game) = fresh_game();
+    game.rng = crate::rng::Rng::seeded(42);
+    for mode in ["wild", "hurt", "tame"] {
+        let prefix = format!("seat false {mode} ");
+        let expected = trace
+            .lines()
+            .filter(|l| l.starts_with(&prefix) && l.split_whitespace().nth(5) == Some("false"))
+            .count();
+        let mut thrown = 0_usize;
+        for _ in 0..128 {
+            let (horse, pig) = ridden_horse(&mut game, false, mode != "wild");
+            if mode == "tame" {
+                let mob = game.entities.mob_mut(horse);
+                std::sync::Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
+                    .insert("Tame", true);
+            }
+            for tick in 1..=40 {
+                game.tick_entities();
+                if game.entities.parent(pig).is_none() {
+                    assert!(matches!(tick, 1 | 3 | 5));
+                    assert_eq!(game.entities.mob(horse).state[0], 0);
+                    assert_eq!(game.entities.mob(pig).pos[1], 100.);
+                    thrown += 1;
+                    break;
+                }
+            }
+        }
+        eprintln!("{mode}: {thrown} thrown, vanilla {expected}");
+        assert_eq!(thrown == 0, expected == 0, "{mode}");
+        assert!(
+            thrown.abs_diff(expected) < 13,
+            "{mode}: {thrown} thrown, vanilla {expected}"
+        );
+    }
     game.world.shutdown();
 }
 
