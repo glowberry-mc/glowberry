@@ -418,7 +418,7 @@ impl Game {
         let large = fireball.blast().is_some();
         let thrown = fireball.thrown();
         let is_thrown = thrown.is_some();
-        let spares_objects = fireball.spares_objects();
+        let hits_objects = matches!(fireball.payload, fireball::Payload::Ball { .. });
         // The longer it has flown, the further past a box it still hits.
         let age = u16::from(fireball.flight_ticks) + u16::from(spit);
         let margin = f64::from((f32::from(age.saturating_sub(2)) / 20.0).min(0.3));
@@ -471,7 +471,7 @@ impl Game {
                 let victim = Struck::Living(Living::Stand(other), 0);
                 consider(victim, stand.uuid, stand.pos, stand.bounds());
             } else if (other.is_fixture()
-                || spares_objects && other.is_object()
+                || hits_objects && other.is_object()
                 || thrown.is_some_and(|kind| !kind.is_wind()) && self.entities.is_guided(other))
                 && let Some(bounds) = self.entities.bounds(other)
             {
@@ -643,7 +643,7 @@ impl Game {
         self.entities.refile(slot, before);
     }
 
-    /// Flies into a frame, a painting or a cushion. Spit carries on through.
+    /// A solid object stops the shot. Spit carries on through fixtures.
     fn strike_with(&mut self, slot: Slot, target: Slot, before: [f64; 3]) {
         let ball = self.entities.fireball(slot);
         let (kind, blast) = (ball.thrown(), ball.blast());
@@ -653,7 +653,30 @@ impl Game {
             Some(Thrown::Spit) => owner.is_none(),
             _ => ball.spares_objects(),
         };
-        if !harmless && self.entities.is_guided(target) {
+        if !harmless && target.is_object() {
+            let skull = matches!(blast, Some(Blast::Skull { .. }));
+            let damage = match blast {
+                Some(Blast::Skull { .. }) if owner.is_some() => 8.,
+                Some(Blast::Skull { .. }) => 5.,
+                Some(Blast::Fireball(_)) => 6.,
+                None => fireball::DAMAGE,
+                Some(Blast::Breath) => unreachable!(),
+            };
+            match target.pool() {
+                crate::entity::BOATS => {
+                    self.hurt_boat(target, damage, false);
+                }
+                crate::entity::CARTS => {
+                    self.hurt_cart(target, damage, false, !skull);
+                }
+                // Fire damage leaves the crystal to the blast. A skull
+                // sets it off before the skull itself explodes.
+                crate::entity::CRYSTALS if skull => {
+                    self.hit_crystal(target, owner, false);
+                }
+                _ => {}
+            }
+        } else if !harmless && self.entities.is_guided(target) {
             self.break_guided(target, true);
         } else if !harmless {
             // Without an owner, only a fireball answers for itself.

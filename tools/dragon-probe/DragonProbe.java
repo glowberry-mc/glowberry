@@ -2169,6 +2169,46 @@ public final class DragonProbe {
         return newest;
     }
 
+    /** impacts: one tick straight down at a solid object, then loose dragons dying beside the first fight. */
+    static void impacts(String[] args) throws Exception {
+        boot("impacts", 42);
+        join(0, GameType.CREATIVE, new Vec3(100.5, 49, 0.5));
+        arrive();
+        var centre = new Vec3(0.5, 180, 0.5);
+        spots[0] = centre.add(16, 0, 0);
+        step();
+        var owner = thing("pig", centre.add(12, 0, 0));
+        for (var shot : "small_fireball fireball wither_skull".split(" ")) {
+            for (var kind : "end_crystal oak_boat minecart tnt_minecart falling_block tnt".split(" ")) {
+                var target = thing(kind, centre);
+                var ball = (net.minecraft.world.entity.projectile.Projectile) thing(shot, centre.add(0, 3, 0));
+                ball.setOwner(owner);
+                ball.setDeltaMovement(0, -4, 0);
+                forget();
+                end.tickNonPassenger(ball);
+                var blasts = seen(0).stream().filter(line -> line.startsWith("blast ")).count();
+                say("impact " + shot + " " + kind + " " + ball.isRemoved() + " " + ball.getY() + " "
+                    + target.isRemoved() + " " + (target instanceof net.minecraft.world.entity.vehicle.VehicleEntity v ? v.getDamage() : 0) + " " + blasts);
+                target.discard();
+                ball.discard();
+            }
+        }
+        for (int start : new int[] {0, 198, 200, 204, 250}) {
+            inEnd("summon ender_dragon 0.5 180 0.5 {Health:0f,DragonDeathTime:" + start + "}");
+            var loose = (EnderDragon) entities().getLast();
+            int ticks = 0, xp = 0;
+            while (!loose.isRemoved() && ticks < 210) {
+                step();
+                ticks++;
+                for (var entity : entities()) if (entity instanceof net.minecraft.world.entity.ExperienceOrb orb) {
+                    xp += orb.getValue() * save(orb).getIntOr("Count", 1);
+                    orb.discard();
+                }
+            }
+            say("death " + start + " " + ticks + " " + xp);
+        }
+    }
+
     /** One fireball straight down onto the floor at 0.5 0.5, and where its cloud comes up. */
     static void drop(String name, net.minecraft.world.entity.LivingEntity owner, Vec3 from) throws Exception {
         var ball = new net.minecraft.world.entity.projectile.hurtingprojectile.DragonFireball(end, owner, new Vec3(0, -1, 0));

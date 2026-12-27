@@ -21,7 +21,9 @@ GLOWBERRY_FIGHT_TRACE=<directory>/fight cargo test -p glowberry-server --lib -- 
     game::dragon_fight mobs::dragon crystals_go_where portals::gateways
 ```
 
-`tools/replays.sh` has both, as `dragon-flight` and `dragon-fight`.
+`tools/replays.sh` has both, as `dragon-flight` and `dragon-fight`. Its separate
+`dragon-impacts` replay runs `impacts` and sets `GLOWBERRY_IMPACT_TRACE` to
+the resulting `impacts.txt`.
 
 ## What has to match
 
@@ -44,6 +46,9 @@ GLOWBERRY_FIGHT_TRACE=<directory>/fight cargo test -p glowberry-server --lib -- 
   One row with a pig on each side of a chunk border is left out, as Glowberry
   goes through those chunks in another order. The `decor` replay has the frames,
   paintings and cushions.
+- **Impacts.** Fireballs and wither skulls stop on crystals, vehicles, falling
+  blocks and primed TNT. The probe records the impact height, vehicle damage,
+  removals and number of explosions. Only a skull sets off the crystal itself.
 - **Respawn.** One crystal goes at each of ten moments. Four worlds that vanilla
   saved partway through a respawn carry on to the tick, and so do its dragons in
   the air, on the perch and halfway through their death.

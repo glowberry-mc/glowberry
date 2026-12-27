@@ -196,8 +196,7 @@ impl Fireball {
         }
     }
 
-    /// Whether it bursts on whatever isn't alive and leaves it whole. The rest
-    /// fly through a boat or a crystal and knock down a frame.
+    /// Whether the shot leaves even a fragile target whole.
     pub fn spares_objects(&self) -> bool {
         self.blast() == Some(Blast::Breath)
     }
