@@ -223,6 +223,17 @@ impl Game {
 
     pub(super) fn companion_goal(&mut self, slot: Slot, target: Option<Target>) -> Option<Target> {
         let mob = self.entities.mob(slot);
+        // A leap ends on the first goal update back on the ground. Water or a
+        // seat cuts it short, whatever became of the prey.
+        if mob.ty.hooks.companion() == Some(Wolf)
+            && mob.state[3] == LEAPING
+            && (mob.vehicle != 0
+                || mob.on_ground && mob.goal_update()
+                || mob.travel_fluid(&self.world).is_some())
+        {
+            self.entities.mob_mut(slot).state[3] = 0;
+        }
+        let mob = self.entities.mob(slot);
         if mob.no_ai || mob.health <= 0. || mob.vehicle != 0 {
             return target;
         }
@@ -564,15 +575,11 @@ impl Game {
         });
         let mob = self.entities.mob_mut(slot);
         if mob.ty.hooks.companion() == Some(Wolf) {
-            // The bite clock is free during a leap. A landing starts a
-            // fresh attack on the next goal update.
-            if mob.state[3] == u8::MAX {
-                if !mob.on_ground || !mob.goal_update() {
-                    return hold(mob.pos);
-                }
-                mob.state[3] = 0;
-            } else if mob.goal_update() && spider::hop(mob, target.feet, 0.4, &mut self.rng) {
-                mob.state[3] = u8::MAX;
+            if mob.state[3] == LEAPING {
+                return hold(mob.pos);
+            }
+            if mob.goal_update() && spider::hop(mob, target.feet, 0.4, &mut self.rng) {
+                mob.state[3] = LEAPING;
                 mob.reset_navigation();
                 return hold(mob.pos);
             }
@@ -614,6 +621,9 @@ impl Game {
         }
     }
 }
+
+/// What a wolf's bite clock reads for as long as it leaps.
+const LEAPING: u8 = u8::MAX;
 
 const SHOULDERS: [&str; 2] = ["ShoulderEntityLeft", "ShoulderEntityRight"];
 impl Player {

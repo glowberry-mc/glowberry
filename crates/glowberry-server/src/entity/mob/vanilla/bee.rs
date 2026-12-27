@@ -5,6 +5,7 @@ pub(super) mod flight;
 
 use super::*;
 use glowberry_anvil::Difficulty;
+use glowberry_protocol::packets::play::ENTITY_NO_GRAVITY;
 
 pub const NAME: &str = "minecraft:bee";
 pub const NECTAR: u8 = 8;
@@ -78,6 +79,10 @@ pub(super) static BEE: MobType = MobType {
         wingbeat: Some(|mob, _| mob.ticks.is_multiple_of(2).then_some(Tread::Flap(None))),
         melee_kind: DamageKind::Sting,
         metadata: Some(|mob, values| {
+            // It falls until its first flight, which its viewers have to hear of.
+            if mob.flags.no_gravity() && !values.iter().any(|(id, _)| *id == ENTITY_NO_GRAVITY) {
+                values.push((ENTITY_NO_GRAVITY, EntityData::Bool(true)));
+            }
             values.push((
                 18,
                 EntityData::Byte(mob.state[0] & (NECTAR | STUNG | ROLLING)),

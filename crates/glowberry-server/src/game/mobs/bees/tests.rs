@@ -14,7 +14,7 @@ use glowberry_protocol::{
     item::ItemStack,
     packets::{
         block::{BlockHit, Hand},
-        play::GameMode,
+        play::{ENTITY_NO_GRAVITY, GameMode},
     },
 };
 
@@ -1730,6 +1730,16 @@ fn hit_worker(game: &mut Game, awake: bool, seed: u64) -> (f32, i32, i32) {
 #[test]
 fn a_new_bee_falls_and_takes_damage_before_it_can_retaliate() {
     let (_dir, mut game, _packets, slot) = sting_plot();
+    // Clients already watching a bee only learn from this that it can fly.
+    let tells_viewers = |mob: &Mob| {
+        let mut values = Default::default();
+        mob.ty.hooks.metadata.unwrap()(mob, &mut values);
+        values.iter().any(|(id, _)| *id == ENTITY_NO_GRAVITY)
+    };
+    assert!(!tells_viewers(game.entities.mob(slot)));
+    let mut flying = game.entities.mob(slot).clone();
+    approach(&mut flying, [8.5, 84., 8.5], Aim::Hover);
+    assert!(flying.sync.dirty && tells_viewers(&flying));
     tick(&mut game);
     assert!((game.entities.mob(slot).vel[1] + 0.072800002098).abs() < 1e-10);
     tick(&mut game);

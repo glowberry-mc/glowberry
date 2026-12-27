@@ -24,6 +24,40 @@ fn plot() -> (TestWorld, Game) {
     (dir, game)
 }
 
+/// A wolf that comes down in water swims on and bites.
+#[test]
+fn water_ends_a_wolfs_leap() {
+    let (_dir, mut game) = plot();
+    for x in 4..12 {
+        for z in 4..12 {
+            for y in 80..82 {
+                game.world.set_block(BlockPos::new(x, y, z), block::WATER);
+            }
+        }
+    }
+    let prey = game
+        .summon(
+            "minecraft:villager",
+            [9.0, 81., 8.5],
+            Compound::new().with("NoAI", true),
+        )
+        .unwrap();
+    let wolf = game.summon(WOLF, [8.0, 81., 8.5], Compound::new()).unwrap();
+    let uuid = game.entities.mob(prey).uuid.as_u128();
+    let until = game.world.game_time() + 500;
+    let mob = game.entities.mob_mut(wolf);
+    crate::entity::mob::set_anger(mob, Some(uuid), until);
+    mob.state[3] = LEAPING;
+    let health = game.entities.mob(prey).health;
+    let bitten = (0..60).any(|_| {
+        game.world.tick();
+        game.tick_entities();
+        game.entities.mob(prey).health < health
+    });
+    assert!(bitten, "the wolf never came out of its leap");
+    game.world.shutdown();
+}
+
 #[test]
 fn companion_spawns_match_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_COMPANION_SPAWNS") else {
