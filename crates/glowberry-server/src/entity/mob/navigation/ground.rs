@@ -880,6 +880,18 @@ impl Navigation for Ground {
                 (Some(a), Some(b)) => {
                     !a.jumps && !b.jumps && (width <= 1.0 || (a.cost <= 0.0 && b.cost <= 0.0))
                 }
+                // A drop too deep to land in still leaves space beside a
+                // diagonal step. The destination must have its own landing.
+                (Some(side), None) | (None, Some(side)) => {
+                    let (dx, dz) = if sides[i].is_none() {
+                        (ax, az)
+                    } else {
+                        (bx, bz)
+                    };
+                    !side.jumps
+                        && (width <= 1.0 || side.cost <= 0.0)
+                        && self.surface(view, mob, shift(from, dx, 0, dz)) == Surface::Air
+                }
                 (None, None) if width < 0.5 => {
                     self.surface(view, mob, shift(from, ax, 0, az)) == Surface::Fence
                         && self.surface(view, mob, shift(from, bx, 0, bz)) == Surface::Fence
