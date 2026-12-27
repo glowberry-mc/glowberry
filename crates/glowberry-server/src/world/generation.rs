@@ -190,6 +190,12 @@ impl World {
             {
                 continue;
             }
+            // Unlike feature edge updates, these run on a finished chunk
+            // and keep the normal gravity delay.
+            if glowberry_features::block::falling(before.block()) {
+                self.schedule_block_tick(pos, before.block(), 2);
+                continue;
+            }
             if has_faces(before) {
                 // Faces resting on blocks placed after them are dropped together.
                 let refreshed = self.generated_faces(at, pos, before);
@@ -2378,11 +2384,14 @@ impl FeatureWorld for Region<'_> {
                     let pos = LocalPos::from_block(BlockPos::new(x, y, z)).unwrap();
                     chunk.remove_block_entity(pos);
                 }
-                // This includes seagrass a neighbouring feature already planted.
-                if matches!(state, block::MAGMA_BLOCK | block::SOUL_SAND)
-                    && self.block(x, y + 1, z).data().fluid.is_water()
-                {
-                    self.mark_post_processing(x, y + 1, z);
+                // A vent can sit under gravel as well as water or seagrass.
+                if matches!(state, block::MAGMA_BLOCK | block::SOUL_SAND) {
+                    let above = self.block(x, y + 1, z);
+                    if above.data().fluid.is_water()
+                        || glowberry_features::block::falling(above.block())
+                    {
+                        self.mark_post_processing(x, y + 1, z);
+                    }
                 }
             }
         }
