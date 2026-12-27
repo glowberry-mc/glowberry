@@ -819,6 +819,19 @@ impl Game {
             return;
         }
         let (id, pos) = (mob.id, mob.pos);
+        // Dust depends on the drop before immunity or the floor softens the blow.
+        if !mob.ty.hooks.lifeless && !self.players.is_empty() && landing.distance >= 1. {
+            let excess = (landing.distance - mob.fall_care()[0]).floor();
+            if excess > 0. {
+                let [x, y, z] = pos;
+                let floor = self
+                    .world
+                    .block(crate::entity::mob::block_at([x, y - 0.2, z]));
+                if floor != glowberry_data::block::AIR {
+                    self.landing_dust(pos, floor, excess as f32);
+                }
+            }
+        }
         if let Some((least, sound, volume)) = mob.ty.hooks.heavy_landing
             && landing.distance > least
             && !mob.flags.silent()

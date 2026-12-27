@@ -542,6 +542,70 @@ impl Replay {
 }
 
 #[test]
+fn landing_dust_and_sounds_match_vanilla() {
+    use glowberry_protocol::{encode, packets::play::BlockParticles};
+    let Some(trace) = traces("impacts.txt") else {
+        return;
+    };
+    let mut replay = Replay::new(&[
+        ("walker", [0.5, 100., 40.5]),
+        ("near", [0.5, 100., 3.5]),
+        ("far", [0.5, 100., 16.6]),
+    ]);
+    for case in trace.trim().split("\n\n") {
+        let rows: Vec<_> = case.lines().collect();
+        let game = &mut replay.game;
+        game.entities.remove_where(|_, _| true);
+        let floor = rows
+            .iter()
+            .find_map(|row| row.strip_prefix("set 0 -1 0 "))
+            .unwrap_or("stone");
+        console(game, &format!("setblock 0 99 0 {floor} strict"));
+        console(
+            game,
+            rows.iter()
+                .find_map(|row| row.strip_prefix("cmd "))
+                .unwrap(),
+        );
+        game.tick_entities();
+        let mut heard = Vec::new();
+        for (who, rx) in &mut replay.ears {
+            let mut dust = rows.iter().filter_map(|row| {
+                let f: Vec<_> = row.split_whitespace().collect();
+                (f[0] == "dust" && f[1].eq_ignore_ascii_case(who)).then(|| {
+                    encode(&BlockParticles {
+                        state: f[2].parse().unwrap(),
+                        position: numbers(&f[3..]),
+                        delta: numbers::<3>(&f[6..]).map(|n| n as f32),
+                        speed: f[9].parse().unwrap(),
+                        count: f[10].parse().unwrap(),
+                    })
+                })
+            });
+            while let Ok(body) = rx.try_recv() {
+                if Reader::new(&body).varint().unwrap() == BlockParticles::ID {
+                    assert_eq!(Some(body), dust.next(), "{} {who}", rows[0]);
+                } else if let Some((name, source, at, tone)) = read_sound(&body)
+                    && is_noise(name)
+                {
+                    assert!(dust.next().is_none(), "late dust in {}", rows[0]);
+                    heard.push(noise(who, name, source, at, tone));
+                }
+            }
+            assert!(dust.next().is_none(), "missing dust in {} {who}", rows[0]);
+        }
+        heard.sort();
+        let sounds: Vec<_> = rows
+            .iter()
+            .copied()
+            .filter(|r| r.starts_with("sound "))
+            .collect();
+        assert_eq!(heard, Replay::expected(&sounds), "{}", rows[0]);
+    }
+    replay.game.world.shutdown();
+}
+
+#[test]
 fn eggs_sound_once_before_the_first_turn() {
     use crate::block::dispenser::Target;
     use glowberry_data::property::Direction;

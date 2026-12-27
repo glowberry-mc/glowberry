@@ -100,13 +100,7 @@ impl Game {
         if floor == block::AIR {
             return;
         }
-        self.send_block_particles(play::BlockParticles {
-            state: floor.0.into(),
-            position: pos,
-            delta: [0.0; 3],
-            speed: 0.15,
-            count: (150.0 * (0.2 + damage / 15.0).min(2.5)) as i32,
-        });
+        self.landing_dust(pos, floor, damage);
         let group = floor.block().data().sound_group();
         if let Some(sound) = group.fall_sound.filter(|_| !silent) {
             self.entity_sound(sound.name(), pos, group.volume * 0.5, group.pitch * 0.75);
