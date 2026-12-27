@@ -18,6 +18,7 @@ use crate::{
     },
     game::{combat, effects::Living, projectiles::HitSource, ray::Ray},
     vitals::DamageKind,
+    world::World,
 };
 
 impl Game {
@@ -193,13 +194,13 @@ impl Game {
         let update = mob.goal_update();
         let mut state = mob.goals.hostile();
         let range = mob.follow_range();
-        let can_see = |mob: &Mob, player: &Player| {
+        let can_see = |world: &World, mob: &Mob, player: &Player| {
             let [x, y, z] = mob.pos;
             !Ray::between(
                 [x, y + mob.dimensions()[2], z],
                 player.actor().eye_position(),
             )
-            .hits_collision(&self.world)
+            .hits_collision(world)
         };
         let now = self.world.game_time();
         let universal = self
@@ -262,7 +263,7 @@ impl Game {
                 {
                     return false;
                 }
-                let visible = can_see(mob, player);
+                let visible = can_see(&self.world, mob, player);
                 sight = Some(visible);
                 state.unseen = if visible {
                     0
@@ -302,7 +303,7 @@ impl Game {
                             && distance <= visible_range.max(2.0).powi(2))
                         .then_some((eye_distance, index))
                     })
-                    .filter(|&(_, index)| can_see(mob, &self.players[index]))
+                    .filter(|&(_, index)| can_see(&self.world, mob, &self.players[index]))
                     .min_by(|a, b| {
                         let owes = |index: usize| {
                             fickle && super::nether::piglin_angry_at(mob, &self.players[index])
@@ -370,6 +371,10 @@ impl Game {
                 &mut self.rng,
             );
         }
+        if hostile.ranged.is_some() && self.entities.mob(slot).goal_target != id {
+            self.lower_weapon(slot);
+        }
+        let mob = self.entities.mob_mut(slot);
         // Finding prey and setting off after it are independent. Until a
         // melee goal starts, its unused attack clock times the next check.
         let interval = mob.ty.hooks.melee_check_interval;
@@ -388,9 +393,6 @@ impl Game {
             }
             if frostbite {
                 mob.state[4] &= !crate::entity::mob::vanilla::frostbite::THROWING;
-            }
-            if hostile.ranged.is_some() {
-                super::ranged::clear(mob);
             }
         }
         if waiting {
@@ -434,7 +436,7 @@ impl Game {
             let visible = sight.unwrap_or_else(|| {
                 let mob = self.entities.mob(slot);
                 match victim {
-                    Living::Player(index) => can_see(mob, &self.players[index]),
+                    Living::Player(index) => can_see(&self.world, mob, &self.players[index]),
                     Living::Mob(slot) => sees(mob, mob_eyes(self.entities.mob(slot)), &self.world),
                     Living::Stand(slot) => sees(mob, self.entities.stand(slot).eye(), &self.world),
                 }
@@ -446,7 +448,7 @@ impl Game {
                 target.map(|index| distance_squared(mob.pos, self.players[index].position));
             let visible = |mob: &Mob| {
                 sight.unwrap_or_else(|| {
-                    target.is_some_and(|index| can_see(mob, &self.players[index]))
+                    target.is_some_and(|index| can_see(&self.world, mob, &self.players[index]))
                 })
             };
             let moving = pursue(mob, update, distance, &visible);
@@ -525,7 +527,7 @@ impl Game {
         if let Some(ranged) = &hostile.ranged
             && let Some(hand) = ranged.hand(mob)
         {
-            let visible = sight.unwrap_or_else(|| can_see(mob, player));
+            let visible = sight.unwrap_or_else(|| can_see(&self.world, mob, player));
             mob.goals.set_hostile(state);
             return Some(self.ranged_goal(
                 slot,

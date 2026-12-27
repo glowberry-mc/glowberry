@@ -303,8 +303,9 @@ impl Game {
         mob.goal_target = 0;
         mob.set_aggressive(false);
         if mob.ty.hostile.as_ref().is_some_and(|h| h.ranged.is_some()) {
-            super::ranged::clear(mob);
+            self.lower_weapon(slot);
         }
+        let mob = self.entities.mob_mut(slot);
         set_mood(mob, Some(Mood::Fleeing(Dread { from, ticks, cause })));
     }
 
@@ -588,7 +589,6 @@ impl Game {
             if mob.goal_target == id && mob.type_id.name() == PIGLIN {
                 mob.goal_target = 0;
                 mob.set_aggressive(false);
-                super::ranged::clear(mob);
                 let feast = Mood::Feasting {
                     place,
                     spot: place,
@@ -596,6 +596,7 @@ impl Game {
                     dances,
                 };
                 set_mood(mob, Some(feast));
+                self.lower_weapon(other);
             }
         }
     }

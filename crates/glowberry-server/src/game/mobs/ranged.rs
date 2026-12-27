@@ -1,5 +1,6 @@
 //! Aiming, strafing and drawing for mobs with a registered ranged weapon.
 
+use glowberry_data::game_event;
 use glowberry_protocol::packets::block::Hand;
 
 use super::{
@@ -112,7 +113,43 @@ impl Game {
         );
     }
 
+    /// Stops a mob drawing or loading its weapon.
+    pub(super) fn lower_weapon(&mut self, slot: Slot) {
+        let mob = self.entities.mob_mut(slot);
+        let held = hand_state(mob) != 0;
+        clear(mob);
+        self.weapon_event(slot, held);
+    }
+
+    /// Lets whoever listens know that a mob raised or lowered its weapon since
+    /// it `held` it up.
+    fn weapon_event(&mut self, slot: Slot, held: bool) {
+        let mob = self.entities.mob(slot);
+        let (holds, pos) = (hand_state(mob) != 0, mob.pos);
+        let event = match (held, holds) {
+            (false, true) => game_event::ITEM_INTERACT_START,
+            (true, false) => game_event::ITEM_INTERACT_FINISH,
+            _ => return,
+        };
+        self.mob_event(slot, event, pos);
+    }
+
     pub(super) fn ranged_goal(
+        &mut self,
+        slot: Slot,
+        player: Living,
+        ranged: &Ranged,
+        hand: Hand,
+        visible: bool,
+        target: Target,
+    ) -> Target {
+        let held = hand_state(self.entities.mob(slot)) != 0;
+        let target = self.take_aim(slot, player, ranged, hand, visible, target);
+        self.weapon_event(slot, held);
+        target
+    }
+
+    fn take_aim(
         &mut self,
         slot: Slot,
         player: Living,

@@ -12,9 +12,7 @@ use smallvec::SmallVec;
 #[cfg(test)]
 use uuid::Uuid;
 
-use super::{
-    Game, Mob, Player, Pursuit, Slot, Target, distance_squared, hostile::attackable, ranged,
-};
+use super::{Game, Mob, Player, Pursuit, Slot, Target, distance_squared, hostile::attackable};
 use crate::game::tables::Stage;
 use crate::{
     effects::{Effect, EffectId},
@@ -818,10 +816,10 @@ impl Game {
 
     /// It forgets whoever it was after or running from.
     fn covet(&mut self, slot: Slot) -> &mut Compound {
+        self.lower_weapon(slot);
         let mob = self.entities.mob_mut(slot);
         mob.goal_target = 0;
         mob.set_aggressive(false);
-        ranged::clear(mob);
         if flees(mob) {
             set_mood(mob, None);
         }

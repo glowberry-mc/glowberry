@@ -127,7 +127,7 @@ const FISH: &str = "pufferfish_bucket salmon_bucket cod_bucket tropical_fish_buc
                     tropical_fish pufferfish cooked_cod cooked_salmon";
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 46] = [
+const GAPS: [(&str, &str, &str); 41] = [
     (
         "slot_1_occupied=true",
         "",
@@ -170,11 +170,6 @@ const GAPS: [(&str, &str, &str); 46] = [
         "side:arrow{Fire:200s,HasVisualFire:1b} side:arrow{Fire:200s,HasVisualFire:1b}! \
          top:arrow{Fire:200s,HasVisualFire:1b} top:arrow{Fire:200s,HasVisualFire:1b}!",
         "puts a burning arrow out once it has landed",
-    ),
-    (
-        "T ",
-        "golden_dandelion",
-        "doesn't keep a young animal young",
     ),
     (
         "T mule",
@@ -253,23 +248,23 @@ const GAPS: [(&str, &str, &str); 46] = [
     ("cauldron", FIREBALL, "doesn't put out a small fireball"),
     (
         "S minecraft:cactus",
-        FIREBALL,
-        "outlives the fire beside it",
+        "top:small_fireball",
+        "outlives the fire above it",
     ),
     (
         "S minecraft:chorus_plant",
-        FIREBALL,
-        "outlives the fire beside it",
+        "top:small_fireball",
+        "outlives the fire above it",
     ),
     (
         "S minecraft:lily_pad",
-        FIREBALL,
-        "outlives the fire beside it",
+        "top:small_fireball",
+        "outlives the fire above it",
     ),
     (
         "S minecraft:pitcher_crop",
-        FIREBALL,
-        "outlives the fire beside it",
+        "top:small_fireball",
+        "outlives the fire above it",
     ),
     (
         "S ",
@@ -278,19 +273,11 @@ const GAPS: [(&str, &str, &str); 46] = [
     ),
     ("T bee", "wither_rose", "takes no harm from one"),
     ("T zombie_nautilus", FISH, "eats nothing at full health"),
-    ("put cod 8.5 83 8.5", "", "keeps off the bottom of the pool"),
     (
         "summon dolphin 8.5 80 8.5 {CanPickUpLoot:1b",
         "",
         "picks nothing up",
     ),
-    (
-        "summon camel 8.5 80 8.5 {Tame:1b,NoAI:0b} ;",
-        "",
-        "walks off with a rider but no saddle",
-    ),
-    ("S minecraft:sculk_sensor", "", "hears the shot"),
-    ("S minecraft:calibrated_sculk_sensor", "", "hears the shot"),
 ];
 
 /// Whether a difference in `tried`, made with `item`, is one of the gaps.
@@ -1043,11 +1030,6 @@ fn events_keep_their_order_and_their_cause() {
             "entity_damage pig, hit_ground pig",
         ),
         (
-            // Gone before the thud.
-            "cmd summon enderman 8.5 85 8.5 {NoAI:0b} ; tick 13",
-            "entity_damage enderman, teleport enderman",
-        ),
-        (
             "cmd setblock 8 80 8 jukebox ; \
              cmd item replace entity Alice hotbar.0 with music_disc_13 ; \
              Alice use 8 80 8 north 0.5 0.4 0 ; tick 3 ; cmd setblock 8 80 8 stone",
@@ -1121,6 +1103,66 @@ fn events_keep_their_order_and_their_cause() {
             }));
         }
         assert_eq!(heard.join(", "), expected, "{tried}");
+    }
+}
+
+/// An enderman the fall sends away is gone before the thud. Now and then it
+/// stays for it.
+#[test]
+fn a_fall_is_not_felt_where_it_was_left() {
+    let mut replay = Replay::new();
+    let mut left = false;
+    for _ in 0..16 {
+        replay.step("plot");
+        replay.step("cmd summon enderman 8.5 85 8.5 {NoAI:0b}");
+        replay.said.clear();
+        replay.step("tick 13");
+        let heard = |event| replay.said.iter().any(|(_, row)| row.starts_with(event));
+        assert!(heard("entity_damage "));
+        assert_ne!(heard("teleport "), heard("hit_ground "));
+        left |= heard("teleport ");
+    }
+    assert!(left);
+}
+
+/// A bow comes up and is let go of before its arrow is heard. A trident stays
+/// up from one throw to the next, and a crossbow shoots as it is lowered.
+#[test]
+fn mobs_are_heard_to_raise_their_weapons() {
+    for (kind, item, expected) in [
+        ("skeleton", "bow", ["start", "finish", "shoot", "start"]),
+        ("drowned", "trident", ["start", "shoot", "shoot", "shoot"]),
+        (
+            "pillager",
+            "crossbow",
+            ["start", "finish", "start", "shoot"],
+        ),
+    ] {
+        let mut replay = Replay::new();
+        for step in [
+            "plot",
+            "cmd time set 18000",
+            "Bob at 0.5 80 0.5",
+            "Alice at 8.5 80 3.5",
+            "cmd effect give Alice resistance 1000 4",
+            &format!(
+                "put {kind}{{attributes:[{{id:movement_speed,base:0}}],\
+                 equipment:{{mainhand:{{id:{item}}}}}}} 8.5 80 8.5"
+            ),
+            "tick 200",
+        ] {
+            replay.said.clear();
+            replay.step(step);
+        }
+        let heard = replay.said.iter().filter_map(|(_, row)| {
+            let event = row.split(' ').next().unwrap();
+            row.contains(kind).then_some(())?;
+            event
+                .strip_prefix("item_interact_")
+                .or(event.strip_prefix("projectile_"))
+        });
+        let heard: Vec<_> = heard.take(4).collect();
+        assert_eq!(heard, expected, "{kind}");
     }
 }
 
