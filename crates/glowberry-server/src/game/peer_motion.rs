@@ -6,7 +6,7 @@ use glowberry_protocol::{encode, packets::play};
 use super::{Player, items};
 
 pub(super) struct Stream {
-    pub(super) base: [f64; 3],
+    base: [f64; 3],
     velocity: [f32; 3],
     previous_yaw: f32,
     samples: u16,
@@ -27,6 +27,16 @@ const JUMP: u8 = 16;
 impl Stream {
     pub(super) fn teleport(&mut self) {
         self.flags |= TELEPORT;
+    }
+
+    /// Where a new observer spawns the player. A pending teleport corrects
+    /// everybody, so there is no need to show the old place first.
+    pub(super) fn spawn_position(&self, position: [f64; 3]) -> [f64; 3] {
+        if self.flags & TELEPORT != 0 {
+            position
+        } else {
+            self.base
+        }
     }
 
     pub(super) fn metadata_changed(&mut self) {

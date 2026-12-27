@@ -387,3 +387,38 @@ fn peer_steps_respect_precision_and_mount_boundaries() {
     assert_eq!(step(&mut game, 70, 0.75, &[ENTITY_POSITION_SYNC]), 0.75);
     game.shutdown();
 }
+
+#[test]
+fn a_new_observer_never_sees_where_a_teleport_began() {
+    let (_dir, mut game, _alice) = joined_game();
+    let mut bob = join_reader(&mut game, 2, "bob");
+    let mut carol = join_reader(&mut game, 3, "carol");
+    let actor = game.players[0].entity_id;
+    let (start, end) = ([0., 64., 0.], [1000., 64., 0.]);
+    for (player, x) in game.players.iter_mut().zip([0., 0., 1000.]) {
+        player.position = [x, 64., 0.];
+        player.on_ground = true;
+        player.age = 0;
+        player.chunks.sent.clear();
+        player.chunks.sent.insert(ChunkPos::containing(x, 0.));
+    }
+    game.sync_peers();
+    let mut seen = [0.; 3];
+    assert_eq!(follow(&mut bob, actor, &mut seen), [ADD_ENTITY]);
+    assert_eq!(seen, start);
+
+    let alice = &mut game.players[0];
+    alice.age = 1;
+    alice.position = end;
+    alice.send_teleport(end, [0.; 2], 0);
+    game.sync_peers();
+    assert_eq!(follow(&mut carol, actor, &mut seen), [ADD_ENTITY]);
+    assert_eq!(seen, end);
+    // Mounting drops the correction that would have followed.
+    game.players[0].age = 2;
+    game.players[0].controls.vehicle = 123;
+    game.sync_peers();
+    assert!(follow(&mut carol, actor, &mut seen).is_empty());
+    game.players[0].controls.vehicle = 0;
+    game.shutdown();
+}

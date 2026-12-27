@@ -25,7 +25,8 @@ offhand shield, healing and death.
 ## Player movement
 
 Run `tools/replays.sh record "$ref" player-motion` and `tools/replays.sh run "$ref" player-motion`.
-Alice walks, turns, doubles back and jumps. Bob records the packet types and
+Alice walks, turns, doubles back and jumps twice. The second launch has the same
+velocity as the first, so vanilla leaves its velocity packet out. Bob records the packet types and
 payloads in order each tick, excluding Alice's entity id. The grounded correction
 after teleport sets the sampling phase. The recording runs at five ticks per
 second to leave the clients time to send one position per tick.

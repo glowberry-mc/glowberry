@@ -699,7 +699,10 @@ impl Game {
             let id = player.entity_id;
             let [x, _, z] = player.position;
             let chunk = ChunkPos::containing(x, z);
-            let base = player.stream.as_ref().map_or(player.position, |s| s.base);
+            let base = player
+                .stream
+                .as_ref()
+                .map_or(player.position, |s| s.spawn_position(player.position));
             let mut updates = None;
             let mut pairing = None;
             let mut gone = None;
