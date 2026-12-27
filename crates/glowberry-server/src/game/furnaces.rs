@@ -76,7 +76,7 @@ impl Game {
                     let mut level = blocks!(self);
                     let ended = matches!(tick, InventoryTick::SongEnded);
                     if ended {
-                        level.level_event(None, 1011, pos, 0);
+                        crate::block::display::stop(&mut level, pos);
                     }
                     crate::block::display::advance(&mut level, pos);
                     if !level
@@ -123,7 +123,12 @@ impl Game {
                 Some(InventoryTick::Gateway) => self.announce_gateway(pos),
                 Some(InventoryTick::Sculk) => self.spread_sculk(index, pos),
                 Some(InventoryTick::Hive) => self.tick_hive(pos),
-                Some(InventoryTick::Beat) => self.start_dancing(pos),
+                Some(InventoryTick::Beat) => {
+                    if self.world.post_event(&self.rules, glowberry_data::game_event::JUKEBOX_PLAY,
+                        crate::world::vibrations::centre(pos), false, None) {
+                        self.start_dancing(pos);
+                    }
+                }
                 Some(InventoryTick::Idle) => {}
                 Some(InventoryTick::CraftEnded) => {
                     self.world.sleep_inventory(index);

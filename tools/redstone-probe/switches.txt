@@ -1,0 +1,74 @@
+# Contrast a wooden switch, a stone one and both sorts of weighted plate.
+case switch_arrows 96 72 -1 4
+0 0 -1 0 15 -1 15 stone
+0 2 0 3 oak_button[face=floor]
+0 5 0 3 stone_button[face=floor]
+0 8 0 3 oak_pressure_plate
+0 11 0 3 stone_pressure_plate
+0 2 0 8 light_weighted_pressure_plate
+0 5 0 8 heavy_weighted_pressure_plate
+0 8 0 8 stone
+0 8 0 7 oak_button[facing=north]
+0 3 0 3 redstone_lamp
+2 summon arrow 2.5 2.0 3.5 {Motion:[0.0d,-1.0d,0.0d]}
+2 summon arrow 5.5 2.0 3.5 {Motion:[0.0d,-1.0d,0.0d]}
+2 summon arrow 8.5 2.0 3.5 {Motion:[0.0d,-1.0d,0.0d]}
+2 summon arrow 11.5 2.0 3.5 {Motion:[0.0d,-1.0d,0.0d]}
+2 summon arrow 2.5 2.0 8.5 {Motion:[0.0d,-1.0d,0.0d]}
+2 summon arrow 5.5 2.0 8.5 {Motion:[0.0d,-1.0d,0.0d]}
+2 summon arrow 8.5 0.55 5.5 {Motion:[0.0d,0.0d,1.0d]}
+36 kill
+
+case switch_bells 112 30 -1 4
+0 0 -1 0 15 -1 15 stone
+0 2 0 5 bell[facing=north]
+0 5 0 5 bell[facing=east]
+0 8 0 5 bell[facing=north]
+0 11 0 5 target
+0 12 0 5 redstone_lamp
+0 rule projectiles_can_break_blocks false
+1 summon arrow 2.5 0.55 3.5 {Motion:[0.0d,0.0d,1.0d]}
+1 summon arrow 5.5 0.55 3.5 {Motion:[0.0d,0.0d,1.0d]}
+1 summon arrow 8.5 2.5 5.5 {Motion:[0.0d,-1.0d,0.0d]}
+1 summon snowball 11.5 0.55 3.5 {Motion:[0.0d,0.0d,1.0d]}
+5 summon snowball 2.5 0.55 7.5 {Motion:[0.0d,0.0d,-1.0d]}
+14 summon arrow 11.2 0.55 3.5 {Motion:[0.0d,0.0d,1.0d]}
+28 rule projectiles_can_break_blocks true
+29 kill
+
+case switch_heads 128 10 -1 3
+0 0 -1 0 15 -1 15 gold_block
+0 place 1 0 4 8 0 4 note_block
+1 1 1 4 skeleton_skull
+1 2 1 4 wither_skeleton_skull
+1 3 1 4 zombie_head
+1 4 1 4 creeper_head
+1 5 1 4 dragon_head
+1 6 1 4 piglin_head
+1 7 1 4 player_head
+1 run setblock ~8 ~1 ~4 player_head{note_block_sound:"minecraft:entity.cat.ambient"}
+2 1 0 5 8 0 5 redstone_block
+3 1 1 5 8 1 5 redstone_block
+4 1 1 5 8 1 5 air
+5 1 0 5 8 0 5 air
+6 1 1 4 8 1 4 air
+7 1 0 5 8 0 5 redstone_block
+
+case switch_walls 144 8 -1 3
+0 0 -1 0 15 -1 15 stone
+0 2 1 4 9 1 4 stone
+0 place 2 0 3 9 0 3 note_block
+1 2 1 3 skeleton_wall_skull
+1 3 1 3 wither_skeleton_wall_skull
+1 4 1 3 zombie_wall_head
+1 5 1 3 creeper_wall_head
+1 6 1 3 dragon_wall_head
+1 7 1 3 piglin_wall_head
+1 8 1 3 player_wall_head
+1 9 1 3 stone
+2 2 1 2 9 1 2 redstone_block
+3 2 1 2 9 1 2 air
+4 2 0 2 9 0 2 redstone_block
+5 2 0 2 9 0 2 air
+6 2 1 2 9 1 2 redstone_block
+7 place 8 1 3 piglin_head

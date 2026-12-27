@@ -66,7 +66,7 @@ add light 'tools/light-harness/run.sh $D' 'GLOWBERRY_LIGHT_REF=$D' '-p glowberry
 # Redstone: the usual layouts, then the ones kept in files of their own
 add redstone 'tools/redstone-probe/run.sh $D' 'GLOWBERRY_REDSTONE_TRACE=$D/vanilla.txt' redstone_traces
 for plot in containers shelves playlist song-end sparse place double chains long-chain repower creative hoppers pistons \
-    bridge posreset order comparator hopperclock reinsert pots reload sculk-reload wither commands edits; do
+    bridge posreset order comparator hopperclock reinsert pots reload sculk-reload wither commands edits switches; do
     add "redstone-$plot" "tools/redstone-probe/run.sh \$D \$repo/tools/redstone-probe/$plot.txt" \
         "GLOWBERRY_REDSTONE_LAYOUTS=\$repo/tools/redstone-probe/$plot.txt GLOWBERRY_REDSTONE_TRACE=\$D/vanilla.txt" matches_vanilla_redstone_traces
 done
