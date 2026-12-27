@@ -419,6 +419,9 @@ mod tests {
             "iron_shovel" => item_nbt("minecraft:iron_shovel", 1),
             "iron_spear" => item_nbt("minecraft:iron_spear", 1),
             "gold_spear" => item_nbt("minecraft:golden_spear", 1),
+            "gold_ingot" | "gold_nugget" | "gold_block" => {
+                item_nbt(&format!("minecraft:{spec}"), 1)
+            }
             "bow" => item_nbt("minecraft:bow", 1),
             "crossbow" => item_nbt("minecraft:crossbow", 1),
             "trident" => item_nbt("minecraft:trident", 1),
@@ -1210,32 +1213,35 @@ mod tests {
     }
 
     #[test]
-    fn a_piglin_keeps_its_place_when_it_picks_up_gold() {
+    fn a_piglin_stays_for_gold_it_keeps_but_not_for_a_trade() {
         let (_dir, mut game) = setup();
         let pos = [8.5, 80., 8.5];
-        let piglin = game
-            .summon(
-                "minecraft:piglin",
+        for (gold, stays) in [
+            ("minecraft:golden_spear", true),
+            ("minecraft:gold_ingot", false),
+        ] {
+            game.entities.remove_where(|_, _| true);
+            let piglin = game
+                .summon(
+                    "minecraft:piglin",
+                    pos,
+                    Compound::new().with("CanPickUpLoot", true),
+                )
+                .unwrap();
+            assert!(!game.entities.excluded_from_spawn_caps(piglin));
+            game.summon(
+                "minecraft:item",
                 pos,
-                Compound::new().with("CanPickUpLoot", true),
+                Compound::new().with("Item", item_nbt(gold, 1)),
             )
             .unwrap();
-        assert!(!game.entities.excluded_from_spawn_caps(piglin));
-        game.summon(
-            "minecraft:item",
-            pos,
-            Compound::new().with("Item", item_nbt("minecraft:golden_spear", 1)),
-        )
-        .unwrap();
-        game.tick_entities();
-        let mob = game.entities.mob(piglin);
-        assert_eq!(
-            mob.equipment("offhand").item().name(),
-            "minecraft:golden_spear"
-        );
-        assert!(game.entities.excluded_from_spawn_caps(piglin));
-        let saved = StoredEntity::Mob(mob.clone()).into_nbt().unwrap();
-        assert_eq!(saved.bool("PersistenceRequired"), Some(true));
+            game.tick_entities();
+            let mob = game.entities.mob(piglin);
+            assert_eq!(mob.equipment("offhand").item().name(), gold);
+            assert_eq!(game.entities.excluded_from_spawn_caps(piglin), stays);
+            let saved = StoredEntity::Mob(mob.clone()).into_nbt().unwrap();
+            assert_eq!(saved.bool("PersistenceRequired") == Some(true), stays);
+        }
         game.world.shutdown();
     }
 

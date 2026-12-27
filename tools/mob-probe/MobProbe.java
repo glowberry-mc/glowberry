@@ -12601,6 +12601,9 @@ public final class MobProbe {
                 case "elytra" -> new ItemStack(Items.ELYTRA);
                 case "diamond_sword_dmg500" -> { var s = new ItemStack(Items.DIAMOND_SWORD); s.setDamageValue(500); yield s; }
                 case "diamond_sword_dmg100" -> { var s = new ItemStack(Items.DIAMOND_SWORD); s.setDamageValue(100); yield s; }
+                case "gold_ingot" -> new ItemStack(Items.GOLD_INGOT);
+                case "gold_nugget" -> new ItemStack(Items.GOLD_NUGGET);
+                case "gold_block" -> new ItemStack(Items.GOLD_BLOCK);
                 case "diamond_sword_unb" -> { var s = new ItemStack(Items.DIAMOND_SWORD); s.enchant(unbreaking, 1); yield s; }
                 case "diamond_sword_dmg500_sharp1" -> { var s = new ItemStack(Items.DIAMOND_SWORD); s.setDamageValue(500); s.enchant(sharpness, 1); yield s; }
                 case "diamond_sword_named" -> { var s = new ItemStack(Items.DIAMOND_SWORD); s.set(DataComponents.CUSTOM_NAME, Component.literal("Blade")); yield s; }
@@ -12712,7 +12715,10 @@ public final class MobProbe {
             new Cmp("piglin", EquipmentSlot.MAINHAND, "gold_sword", "diamond_sword"),
             new Cmp("piglin", EquipmentSlot.MAINHAND, "diamond_sword", "gold_spear"),
             new Cmp("piglin", EquipmentSlot.MAINHAND, "diamond_sword", "crossbow"),
-            new Cmp("piglin", EquipmentSlot.HEAD, "gold_helm", "diamond_helm")
+            new Cmp("piglin", EquipmentSlot.HEAD, "gold_helm", "diamond_helm"),
+            new Cmp("piglin", EquipmentSlot.OFFHAND, "empty", "gold_ingot"),
+            new Cmp("piglin", EquipmentSlot.OFFHAND, "empty", "gold_nugget"),
+            new Cmp("piglin", EquipmentSlot.OFFHAND, "empty", "gold_block")
         );
         for (var c : cases) {
             clearArenaEntities(world, observer);
