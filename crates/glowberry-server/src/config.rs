@@ -506,7 +506,11 @@ impl Config {
         );
         let broadcast_console_to_ops = boolean(key, &value)?;
         let (key, value) = get("op-permission-level", "4", "GLOWBERRY_OP_PERMISSION_LEVEL");
-        let op_permission_level = parse::<i32>(key, &value)?.clamp(0, 4) as u8;
+        let op_permission_level = match parse::<i32>(key, &value) {
+            Ok(level) => level.clamp(0, 4) as u8,
+            Err(_) if key == "op-permission-level" => 4,
+            Err(error) => return Err(error),
+        };
         let (key, value) = get(
             "function-permission-level",
             "2",
@@ -1320,7 +1324,7 @@ mod tests {
         let config = Config::load_at(&path, true, |_| None).unwrap();
         assert_eq!(config.op_permission_level.get(), 4);
         // Recorded from vanilla, which takes the nearest level.
-        for (saved, level) in [("0", 0), ("-1", 0), ("1", 1), ("5", 4)] {
+        for (saved, level) in [("0", 0), ("-1", 0), ("1", 1), ("5", 4), ("invalid", 4)] {
             config.save_property("op-permission-level", saved).unwrap();
             let config = Config::load_at(&path, true, |_| None).unwrap();
             assert_eq!(config.op_permission_level.get(), level, "{saved}");

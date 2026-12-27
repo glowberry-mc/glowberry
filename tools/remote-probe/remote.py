@@ -538,6 +538,7 @@ def management_lists(server):
     exact = {"id": server.alice, "name": "Alice"}
     for method, *params in [
             ("server/status",), ("players",),
+            ("allowlist/add", [[{"id": None, "name": "Alice"}]]),
             ("allowlist/add", [[person]]), ("allowlist/add", [[exact]]),
             ("allowlist/set", [[person]]), ("allowlist/remove", [[person]]),
             ("allowlist/remove", [[person]]), ("allowlist/set", [[person]]), ("allowlist/clear",),
@@ -644,7 +645,7 @@ def management_notices(server):
 
 def management(work, binary):
     def main():
-        with Server(work / "management", binary, **MANAGEMENT) as server:
+        with Server(work / "management", binary, op_permission_level="invalid", **MANAGEMENT) as server:
             return {
                 "handshakes": management_handshakes(server),
                 "messages": management_messages(server),
