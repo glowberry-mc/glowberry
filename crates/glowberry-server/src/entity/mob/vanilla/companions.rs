@@ -11,7 +11,7 @@ pub enum Companion {
 }
 
 pub fn sitting(mob: &Mob) -> bool {
-    mob.ty.hooks.companion().is_some() && mob.state[0] & SIT != 0
+    mob.ty.hooks.companion().is_some() && mob.state[0] & (SIT | WAITING) != 0
 }
 
 pub const CAT: &str = "minecraft:cat";
@@ -20,6 +20,8 @@ pub const PARROT: &str = "minecraft:parrot";
 pub const OCELOT: &str = "minecraft:ocelot";
 pub const SIT: u8 = 1;
 pub const TRUST: u8 = 2;
+/// A missing owner makes the wolf sit without changing its saved orders.
+pub(crate) const WAITING: u8 = 4;
 
 pub(super) fn register(registry: &mut MobRegistry) {
     registry.register(CAT, &CAT_TYPE);
@@ -116,7 +118,7 @@ fn metadata(mob: &Mob, values: &mut Metadata<'_>) {
     let uuid = owner(mob);
     values.push((
         18,
-        EntityData::Byte((mob.state[0] & SIT) | (u8::from(uuid.is_some()) << 2)),
+        EntityData::Byte(u8::from(sitting(mob)) | (u8::from(uuid.is_some()) << 2)),
     ));
     values.push((19, EntityData::Owner(uuid)));
     let colour = EntityData::VarInt(i32::from(mob.state[1]));
@@ -228,7 +230,17 @@ static CAT_TYPE: MobType = MobType {
     },
     ..BASE
 };
-pub(crate) fn skeleton_prey(prey: &Mob) -> bool {
+// Companions with a tame hunt have no hostile goal. Its first four
+// bytes hold the prey's runtime id, separate from courtship and anger.
+pub(crate) fn hunted_prey(mob: &Mob) -> i32 {
+    i32::from_ne_bytes(*mob.goals.0.first_chunk().unwrap())
+}
+
+pub(crate) fn set_hunted_prey(mob: &mut Mob, id: i32) {
+    mob.goals.0[..4].copy_from_slice(&id.to_ne_bytes());
+}
+
+fn skeleton_prey(prey: &Mob) -> bool {
     matches!(
         prey.type_id.name(),
         "minecraft:skeleton"
@@ -280,6 +292,7 @@ static WOLF_TYPE: MobType = MobType {
             _ => mob.ty.sounds.get(action),
         }),
         item_use: Some(ItemUse::Companion(Companion::Wolf)),
+        tame_prey: Some(skeleton_prey),
         prey: Some(|prey, world| {
             skeleton_prey(prey)
                 || matches!(

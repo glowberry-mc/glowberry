@@ -2280,7 +2280,7 @@ public final class MobProbe {
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
             boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
-                "bee-routes", "noai-motion", "chase", "shulkers", "horse-turns", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
+                "bee-routes", "wolf-hunts", "noai-motion", "chase", "shulkers", "horse-turns", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
             boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider", "falls", "falls-pack").contains(args[0]);
@@ -2358,6 +2358,7 @@ public final class MobProbe {
                     case "first-bees" -> firstBees(server.overworld());
                     case "bee-stings" -> beeStings(server.overworld());
                     case "bee-routes" -> beeRoutes(server.overworld());
+                    case "wolf-hunts" -> wolfHunts(server.overworld());
                     case "flat" -> flat(server.overworld(), args);
                     case "normal" -> normal(server.overworld(), args);
                     case "survey" -> survey(server.overworld(), args);
@@ -4343,6 +4344,76 @@ public final class MobProbe {
             }
         }
         world.getServer().getPlayerList().remove(player);
+    }
+
+    static void wolfHunts(ServerLevel world) throws Exception {
+        flatGround(world);
+        var server = world.getServer();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        cmd(world, "time set midnight");
+        var player = new CombatClient().join(world, "Keeper");
+        for (String mode : List.of("near", "missing", "leash", "leadclose", "spectator",
+                "chase", "wall", "edge", "far", "hidden", "dead")) {
+            int runs = mode.equals("near") ? 128 : 1;
+            for (int seed = 0; seed < runs; seed++) {
+                player.teleportTo(4.5, 80, 9.5);
+                player.setGameMode(mode.equals("spectator") ? GameType.SPECTATOR : GameType.CREATIVE);
+                String owner = mode.equals("missing") ? "Owner:[I;1,2,3,4]" : ownerNbt(player);
+                cmd(world, "summon wolf 4.5 80 4.5 {" + owner + ",Tags:[\"w\"]}");
+                cmd(world, "summon skeleton 9.5 80 4.5 {NoAI:1b,Tags:[\"s\"]}");
+                var wolf = only(world, EntityTypes.WOLF, "w");
+                var prey = only(world, EntityTypes.SKELETON, "s");
+                if (mode.equals("leash") || mode.equals("leadclose")) wolf.setLeashedTo(player, false);
+                if (mode.equals("hidden")) cmd(world, "fill 7 80 -8 7 83 18 stone");
+                if (mode.equals("dead")) player.setHealth(0);
+                wolf.getRandom().setSeed(seed);
+                int first = -1;
+                for (int t = 1; t <= 240; t++) {
+                    wolf.setPos(4.5, 80, 4.5);
+                    wolf.setDeltaMovement(Vec3.ZERO);
+                    // Keep the movement plots on the floor. A vertical reset
+                    // alone can delay the first route as if the wolf fell.
+                    if (!mode.equals("near")) wolf.setOnGround(true);
+                    world.tick(() -> true);
+                    if (wolf.getTarget() == prey) {
+                        first = t;
+                        break;
+                    }
+                }
+                int lost = -1;
+                double furthest = wolf.getX();
+                int hit = -1;
+                if (mode.equals("wall")) cmd(world, "fill 7 80 -8 7 83 18 stone");
+                if (mode.equals("leadclose")) prey.setPos(4.5, 80, 7.5);
+                if (mode.equals("edge")) prey.setPos(20.5, 80, 4.5);
+                if (mode.equals("far")) prey.setPos(20.6, 80, 4.5);
+                int duration = switch (mode) {
+                    case "near", "hidden" -> 0;
+                    case "wall" -> 800;
+                    case "chase" -> 110;
+                    default -> 40;
+                };
+                for (int t = 1; t <= duration; t++) {
+                    if (mode.equals("chase")) prey.setPos(wolf.getX() + 5, 80, 4.5);
+                    if (mode.equals("edge") || mode.equals("far")) {
+                        wolf.setPos(4.5, 80, 4.5);
+                        wolf.setDeltaMovement(Vec3.ZERO);
+                    }
+                    world.tick(() -> true);
+                    furthest = Math.max(furthest, wolf.getX());
+                    if (prey.getHealth() < 20 && hit < 0) hit = t;
+                    if (wolf.getTarget() != prey) {
+                        lost = t;
+                        break;
+                    }
+                }
+                dump.printf("hunt %s %d %d %d %d %.2f %d%n", mode, seed, wolf.getId() & 1, first, lost, furthest, hit);
+                wolf.discard();
+                prey.discard();
+                if (mode.equals("wall") || mode.equals("hidden")) cmd(world, "fill 7 80 -8 7 83 18 air");
+            }
+        }
+        server.getPlayerList().remove(player);
     }
 
     static void beeRoutes(ServerLevel world) throws Exception {

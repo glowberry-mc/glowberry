@@ -1219,6 +1219,21 @@ same Rust test command for each.
   prey stays still and the owner stands five blocks from the wolf. A distant
   owner can trigger a teleport before the wolf notices the skeleton.
 
+Run `wolf-hunts` separately with `GLOWBERRY_WOLF_HUNTS` pointing at
+`mobs.txt` for `wolf_hunts_match_vanilla`. The first 128 tame wolves stand
+still until they acquire a skeleton. Check the first tick count, mean wait
+and alternating goal ticks. The other plots start the wolf on the floor
+to separate target selection from the first failed route in mid air.
+They change one condition after acquisition or put the skeleton behind
+a wall from the start. Sight matters
+when choosing the target. A wolf remembers hidden prey for at least 800
+ticks, keeps it at 16 blocks and loses it at 16.1 on the next goal update.
+A moving target can draw it well beyond ten blocks from its owner.
+A lead or missing owner still allows target selection. The lead guides
+movement but allows a bite along the way. A wolf sits on dry ground
+when its owner is absent. A dead
+or spectating owner still present in the world allows pursuit.
+
 The gift replay checks the table separately from the wake-up chance. Exact
 sleep positioning, path choices and random timings are outside these plots.
 Phantom deterrence needs a live phantom type. Track these limits in #24.
