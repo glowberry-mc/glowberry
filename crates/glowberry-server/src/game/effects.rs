@@ -108,27 +108,37 @@ impl crate::entity::mob::Mob {
 pub(super) enum AttributeUpdate {
     Join,
     Effect(EffectId),
-    Movement,
+    Pair,
 }
 
 impl Player {
     pub(super) fn send_effects_on_join(&self) {
         self.changed_attributes(|body| self.send_bytes(body));
         if self.frozen_ticks > 0 || self.effects.iter().next().is_some() {
-            self.send_effect_attributes(AttributeUpdate::Join);
+            self.effect_attributes(AttributeUpdate::Join, |body| self.send_bytes(body));
             for effect in self.effects.iter() {
                 self.send(&effect.packet(self.entity_id, false));
             }
         }
     }
 
-    pub(super) fn send_effect_attributes(&self, changed: AttributeUpdate) {
+    pub(super) fn effect_attributes(
+        &self,
+        changed: AttributeUpdate,
+        mut send: impl FnMut(bytes::Bytes),
+    ) {
         send_attributes(
             &self.effects,
             self.entity_id,
             changed,
             |name, modifiers| {
                 let entry = attributes::entry(self.attributes.as_deref(), name);
+                // changed_attributes already included the effects on any saved attribute.
+                if matches!(changed, AttributeUpdate::Join | AttributeUpdate::Pair)
+                    && entry.is_some()
+                {
+                    return None;
+                }
                 modifiers.extend(attributes::modifiers(entry));
                 if name == "minecraft:movement_speed" {
                     for modifier in self.location_modifiers("minecraft:movement_speed") {
@@ -148,7 +158,7 @@ impl Player {
             },
             self.frozen_ticks,
             self.sprinting,
-            |packet| self.send(packet),
+            |packet| send(encode(packet)),
         );
     }
 }
@@ -206,15 +216,16 @@ fn send_attributes<'a>(
     let mut ids = SmallVec::<[u16; 6]>::new();
     for row in glowberry_data::EFFECT_MODIFIERS {
         let relevant = match changed {
-            AttributeUpdate::Join => effects.modifiers(row.attribute).next().is_some(),
+            AttributeUpdate::Join | AttributeUpdate::Pair => {
+                effects.modifiers(row.attribute).next().is_some()
+            }
             AttributeUpdate::Effect(id) => id.0 == row.effect,
-            AttributeUpdate::Movement => false,
         };
         if relevant && !ids.contains(&row.attribute) {
             ids.push(row.attribute);
         }
     }
-    if matches!(changed, AttributeUpdate::Movement)
+    if matches!(changed, AttributeUpdate::Pair)
         || matches!(changed, AttributeUpdate::Join) && frozen_ticks > 0
     {
         let speed = glowberry_data::attribute::MOVEMENT_SPEED;
@@ -239,7 +250,7 @@ fn send_attributes<'a>(
             if sprinting {
                 modifiers.push(AttributeModifier {
                     id: "minecraft:sprinting",
-                    amount: 0.3,
+                    amount: f64::from(0.3_f32),
                     operation: 2,
                 });
             }
@@ -353,7 +364,9 @@ impl Game {
             if let Some(id) = changed
                 && !absorption
             {
-                player.send_effect_attributes(AttributeUpdate::Effect(id));
+                player.effect_attributes(AttributeUpdate::Effect(id), |body| {
+                    self.broadcast_player(player.entity_id, body)
+                });
             }
             match change {
                 Change::Updated(packet) | Change::Resend(packet) => player.send(&packet),
@@ -708,7 +721,7 @@ impl Game {
                 let player = &mut self.players[index];
                 player.frozen_ticks = ticks;
                 self.broadcast_player(id, encode(&packet));
-                self.players[index].send_effect_attributes(AttributeUpdate::Movement);
+                self.send_attribute(target, "minecraft:movement_speed");
             }
             Living::Mob(slot) => {
                 self.entities.mob_mut(slot).frozen_ticks = ticks;

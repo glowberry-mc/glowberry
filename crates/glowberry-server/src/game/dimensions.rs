@@ -764,13 +764,9 @@ impl Player {
         let mut packets = vec![encode(&self.add_entity(kind))];
         packets.extend(self.pairing_data());
         self.changed_attributes(|body| packets.push(body));
-        // An effect alone leaves no entry in the player's saved attributes.
-        let name = "minecraft:max_absorption";
-        if self.effects.level("minecraft:absorption") > 0
-            && crate::entity::attributes::entry(self.attributes.as_deref(), name).is_none()
-        {
-            packets.extend(self.attribute_packet(name));
-        }
+        self.effect_attributes(super::effects::AttributeUpdate::Pair, |body| {
+            packets.push(body)
+        });
         let gear: smallvec::SmallVec<[_; 6]> = self
             .equipment()
             .into_iter()
