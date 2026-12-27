@@ -312,6 +312,51 @@ fn only_a_goat_that_has_been_a_kid_saves_its_attack_base() {
 }
 
 #[test]
+fn a_grown_goat_keeps_its_attack_base_after_edits_and_reload() {
+    use crate::{entity::attributes, game::commands::console};
+    let (_dir, mut watch) = staged(
+        "case grown 2
+         0 cmd summon goat 8.5 160 8.5 {NoAI:1b,Age:-1}",
+    );
+    let mut slot = watch.find("E0");
+    let game = &mut watch.replay.game;
+    let attack = "minecraft:attack_damage";
+    for action in [
+        "data merge entity @e[type=goat,limit=1] {HasLeftHorn:0b,IsScreamingGoat:1b}",
+        "reload",
+        "attribute @e[type=goat,limit=1] attack_damage modifier add test:extra 1 add_value",
+        "attribute @e[type=goat,limit=1] attack_damage modifier remove test:extra",
+    ] {
+        if action == "reload" {
+            let nbt = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+            game.entities.remove_where(|_, _| true);
+            slot = game.summon(goat::NAME, [8.5, 160., 8.5], nbt).unwrap();
+        } else {
+            console(game, action);
+        }
+        game.tick_entities();
+        let mob = game.entities.mob(slot);
+        assert!(goat::screams(mob));
+        let modified = action.contains("modifier add");
+        assert_eq!(
+            mob.registered_attribute(attack),
+            Some(if modified { 3. } else { 2. })
+        );
+        assert_eq!(
+            attributes::entry(mob.extra.as_deref(), attack).is_some(),
+            modified
+        );
+        let saved = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+        assert_eq!(
+            attributes::entry(Some(&saved), attack).and_then(attributes::base),
+            Some(2.),
+            "{action}"
+        );
+    }
+    watch.replay.game.world.shutdown();
+}
+
+#[test]
 fn kids_take_after_a_parent_and_have_both_horns() {
     let goat = || Mob::new(crate::entity::mob::test_type(goat::NAME), 1, [0.; 3]);
     let offspring = goat().ty.breeding.as_ref().unwrap().offspring;

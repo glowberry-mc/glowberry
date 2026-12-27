@@ -2159,6 +2159,9 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
         if let Some(anchor) = ty.hooks().anchored {
             (anchor.read_attributes)(&mut mob, attributes.to_mut());
         }
+        if let Some(read) = ty.hooks().read_field {
+            read(&mut mob, "attributes", &attributes);
+        }
         if !inline_attributes(&mut mob, &attributes) {
             extra.insert("attributes", attributes.into_owned());
         }
