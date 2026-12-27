@@ -6,7 +6,7 @@ use crate::{
     game::bows::hand_slot,
     inventory::equipment,
 };
-use glowberry_data::{block, game_event};
+use glowberry_data::game_event;
 use glowberry_protocol::packets::play::{EntityPose, SetEquipment};
 
 /// It has no will, so its goal only looks at what it is standing in.
@@ -96,8 +96,11 @@ impl Game {
 
     /// The dust and noise a floor makes under a fall that hurt.
     pub(in crate::game) fn thud(&mut self, pos: [f64; 3], damage: f32, silent: bool) {
+        if self.block_particle_viewers(pos).next().is_none() {
+            return;
+        }
         let floor = self.world.block(block_at([pos[0], pos[1] - 0.2, pos[2]]));
-        if floor == block::AIR {
+        if floor.data().is_air() {
             return;
         }
         self.landing_dust(pos, floor, damage);

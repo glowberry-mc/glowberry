@@ -251,7 +251,7 @@ impl Game {
         let [x, y, z] = pos;
         let floor = self.world.block(block_at([x, y - 0.2, z]));
         let group = floor.block().data().sound_group();
-        if floor != block::AIR
+        if !floor.data().is_air()
             && let Some(sound) = group.fall_sound
         {
             let (volume, pitch) = (group.volume * 0.5, group.pitch * 0.75);

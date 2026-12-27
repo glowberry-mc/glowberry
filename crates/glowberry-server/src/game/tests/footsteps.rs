@@ -302,12 +302,7 @@ impl Replay {
             return;
         };
         if let Some(landing) = fall.landing {
-            game.mob_landing(slot, landing, &mut fall.damage);
-            let mob = game.entities.mob(slot);
-            let (at, reach) = (mob.pos, mob.dimensions()[0] * 0.5);
-            let event = game_event::HIT_GROUND;
-            game.world
-                .foot_event(&game.rules, event, at, from, reach, false);
+            game.mob_lands(slot, landing, from, &mut fall.damage);
         }
         if let Some((_, amount)) = fall.damage {
             game.mob_crash(slot, amount);
@@ -580,8 +575,17 @@ fn loud_mobs_reach_distant_listeners() {
 
 #[test]
 fn landing_dust_and_sounds_match_vanilla() {
+    check_landings("impacts.txt");
+}
+
+#[test]
+fn fence_dust_matches_vanilla() {
+    check_landings("fence-dust.txt");
+}
+
+fn check_landings(script: &str) {
     use glowberry_protocol::{encode, packets::play::BlockParticles};
-    let Some(trace) = traces("impacts.txt") else {
+    let Some(trace) = traces(script) else {
         return;
     };
     let mut replay = Replay::new(&[
@@ -598,6 +602,9 @@ fn landing_dust_and_sounds_match_vanilla() {
             .find_map(|row| row.strip_prefix("set 0 -1 0 "))
             .unwrap_or("stone");
         console(game, &format!("setblock 0 99 0 {floor} strict"));
+        if let Some(above) = rows.iter().find_map(|row| row.strip_prefix("set 0 0 0 ")) {
+            console(game, &format!("setblock 0 100 0 {above} strict"));
+        }
         console(
             game,
             rows.iter()
