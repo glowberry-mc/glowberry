@@ -390,6 +390,7 @@ fn matches_vanilla_bee_spawns_and_harvests() {
     let mut exits = 0;
     let mut harvests = 0;
     let mut bottles = 0;
+    let mut dispensing = Vec::new();
     for line in std::fs::read_to_string(path).unwrap().lines() {
         let f: Vec<_> = line.split_ascii_whitespace().collect();
         match f[0] {
@@ -463,7 +464,11 @@ fn matches_vanilla_bee_spawns_and_harvests() {
                 check_bottles(&mut game, &f);
                 bottles += 1;
             }
-            "remove" => check_removal(&mut game, &f),
+            "dispense" => dispensing.push(line),
+            "remove" => {
+                check_removal(&mut game, &f, &dispensing);
+                dispensing.clear();
+            }
             "harvest" => {
                 game.discard_entities_for_trace();
                 fill(&mut game, blocks::BEE_NEST, 5, true, &[601]);
@@ -539,6 +544,8 @@ fn check_bottles(game: &mut Game, fields: &[&str]) {
     game.world.rng = Rng::seeded(0);
     let mut level = blocks!(game);
     (level.behaviour(dispenser).scheduled_tick)(&mut level, pos, dispenser);
+    let effects = level.effects;
+    game.apply_effects(effects);
     let items = &game
         .world
         .block_entity(pos)
@@ -553,7 +560,7 @@ fn check_bottles(game: &mut Game, fields: &[&str]) {
     }
 }
 
-fn check_removal(game: &mut Game, f: &[&str]) {
+fn check_removal(game: &mut Game, f: &[&str], dispensing: &[&str]) {
     use crate::block_entity::{StorageBlockEntity, StorageKind};
     game.discard_entities_for_trace();
     let hive = glowberry_data::BlockId::from_name(f[1])
@@ -577,10 +584,38 @@ fn check_removal(game: &mut Game, f: &[&str]) {
             contents.items[0] = ItemStack::new(ItemId::from_name(f[2]).unwrap(), 1, None);
             game.world
                 .set_block_entity(pos, BlockEntityData::Storage(contents));
-            let mut level = blocks!(game);
-            (level.behaviour(dispenser).scheduled_tick)(&mut level, pos, dispenser);
-            let effects = level.effects;
-            game.apply_effects(effects);
+            // The dispenser fires before entities on tick four. A worker
+            // carrying nectar can go straight back in during that same tick.
+            assert_eq!(dispensing.len(), 5);
+            for (tick, expected) in (1..=5).zip(dispensing) {
+                game.world.tick();
+                if tick == 4 {
+                    let mut level = blocks!(game);
+                    (level.behaviour(dispenser).scheduled_tick)(&mut level, pos, dispenser);
+                    let effects = level.effects;
+                    game.apply_effects(effects);
+                }
+                game.tick_entities();
+                game.sweep_entities();
+                game.tick_block_entities();
+                let data = saved(game, HIVE);
+                let residents = data.list("bees").unwrap();
+                let clock = residents
+                    .first()
+                    .and_then(Tag::as_compound)
+                    .and_then(|bee| bee.int("ticks_in_hive"))
+                    .unwrap_or(-1);
+                let outside = game.entities.mob_slots().count();
+                assert_eq!(
+                    format!(
+                        "dispense {} {} {tick} {} {outside} {clock}",
+                        f[1],
+                        f[2],
+                        residents.len()
+                    ),
+                    *expected
+                );
+            }
             let slot = &game
                 .world
                 .block_entity(pos)
@@ -593,7 +628,6 @@ fn check_removal(game: &mut Game, f: &[&str]) {
             } else {
                 assert_eq!(slot.item().name(), "minecraft:honey_bottle");
             }
-            assert_eq!(hive::occupants(&game.world, HIVE).len(), 1);
             game.world.remove_block_entity(pos);
             game.world.set_block(pos, blocks::AIR);
         }

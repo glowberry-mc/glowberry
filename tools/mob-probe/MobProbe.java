@@ -3851,7 +3851,13 @@ public final class MobProbe {
                 if (method.equals("shears") || method.equals("glass_bottle")) {
                     server.getCommands().performPrefixedCommand(source, "setblock 7 81 4 dispenser[facing=east]{Items:[{Slot:0b,id:'minecraft:" + method + "',count:1}]}");
                     world.setBlockAndUpdate(h.west(2), Blocks.REDSTONE_BLOCK.defaultBlockState());
-                    for (int tick = 0; tick < 5; ++tick) world.tick(() -> true);
+                    for (int tick = 1; tick <= 5; ++tick) {
+                        world.tick(() -> true);
+                        var residents = world.getBlockEntity(h).saveWithoutMetadata(world.registryAccess()).getListOrEmpty("bees");
+                        dump.printf("dispense %s %s %d %d %d %d%n", block, method, tick,
+                            residents.size(), world.getEntitiesOfClass(Mob.class, PLOT).size(),
+                            residents.isEmpty() ? -1 : residents.getCompoundOrEmpty(0).getIntOr("ticks_in_hive", -1));
+                    }
                     world.setBlockAndUpdate(h.west(2), Blocks.AIR.defaultBlockState());
                 } else {
                     var axe = new ItemStack(Items.DIAMOND_AXE);
