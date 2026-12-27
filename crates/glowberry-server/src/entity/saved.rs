@@ -2163,13 +2163,15 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
                     .is_some_and(|read| read(&mut mob, key, value))
                 {
                     true
-                } else if value.as_bool() == Some(true) {
+                } else if value.as_bool() == Some(true)
+                    || (value.as_bool() == Some(false)
+                        && mob.villager().is_some()
+                        && nbt.int("InLove") == Some(0))
+                {
                     mob.flags.set_pickup(true);
                     true
                 } else {
-                    value.as_bool() == Some(false)
-                        && (!mob.ty.hooks.picks_up_loot
-                            || (mob.villager().is_some() && nbt.int("InLove") == Some(0)))
+                    value.as_bool() == Some(false) && !mob.ty.hooks.picks_up_loot
                 }
             }
             "ForcedAge" | "InLove" if mob.ty.hostile.is_none() => *value == Tag::Int(0),

@@ -283,6 +283,7 @@ pub(super) static PANDA: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("panda"),
     hooks: MobHooks {
+        pickup_on_spawn: true,
         snarls: true,
         flees_from: Some(tags::damage_type::PANIC_ENVIRONMENTAL_CAUSES),
         spawns_anywhere: true,
