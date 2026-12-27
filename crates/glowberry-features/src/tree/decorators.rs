@@ -1,17 +1,14 @@
 use super::{Growth, NEIGHBOURS, java_shuffle, vine};
 use crate::{
-    block::{Blocks, Direction, is_water, supports_on},
+    block::{Blocks, Direction, is_water},
+    cave::Patch,
     decoration::FeatureWorld,
-    feature::{Placed, Registries},
+    feature::Registries,
     provider::StateProvider,
     random::FeatureRandom,
-    value::IntProvider,
 };
-use glowberry_data::{
-    BlockState,
-    block::{
-        COCOA, CREAKING_HEART, PALE_HANGING_MOSS, PALE_MOSS_CARPET, PALE_OAK_LOG, SHELF_MUSHROOM,
-    },
+use glowberry_data::block::{
+    COCOA, CREAKING_HEART, PALE_HANGING_MOSS, PALE_OAK_LOG, SHELF_MUSHROOM,
 };
 use serde_json::Value;
 
@@ -22,7 +19,7 @@ pub(super) enum ExtraDecorator {
     CreakingHeart(f32),
     PaleMoss {
         ground_chance: f32,
-        ground: Box<PaleGround>,
+        ground: Box<Patch>,
         leaves: f32,
         trunk: f32,
     },
@@ -55,7 +52,11 @@ impl ExtraDecorator {
             "minecraft:creaking_heart" => Self::CreakingHeart(chance("probability")),
             "minecraft:pale_moss" => Self::PaleMoss {
                 ground_chance: chance("ground_probability"),
-                ground: Box::new(PaleGround::parse(registries)),
+                ground: Box::new(Patch::parse(
+                    &registries.features["minecraft:pale_moss_patch"],
+                    registries,
+                    false,
+                )),
                 leaves: chance("leaves_probability"),
                 trunk: chance("trunk_probability"),
             },
@@ -175,7 +176,12 @@ impl ExtraDecorator {
                     if random.next_f32() < *ground_chance
                         && let Some(pos) = ground_order.into_iter().find(|pos| pos[1] == lowest)
                     {
-                        ground.place(growth.level, random, offset(pos, Direction::Up, 1));
+                        ground.place(
+                            growth.level,
+                            random,
+                            offset(pos, Direction::Up, 1),
+                            &|_, _| true,
+                        );
                     }
                 }
                 for pos in logs {
@@ -400,120 +406,5 @@ fn pale_moss(
             break;
         }
         pos = below;
-    }
-}
-
-/// The configured pale moss patch used from a pale oak's base. It replaces a
-/// single layer of ground and plants vegetation in hash bucket order.
-#[derive(Debug)]
-pub(super) struct PaleGround {
-    radius: IntProvider,
-    range: i32,
-    edge_chance: f32,
-    plant_chance: f32,
-    replaceable: Blocks,
-    ground: BlockState,
-    plant: Placed,
-}
-
-impl PaleGround {
-    fn parse(registries: &Registries<'_>) -> Self {
-        let json = &registries.features["minecraft:pale_moss_patch"];
-        Self {
-            radius: IntProvider::parse(&json["xz_radius"]),
-            range: json["vertical_range"]
-                .as_i64()
-                .expect("patch vertical range") as i32,
-            edge_chance: json["extra_edge_column_chance"]
-                .as_f64()
-                .expect("patch edge chance") as f32,
-            plant_chance: json["vegetation_chance"]
-                .as_f64()
-                .expect("patch vegetation chance") as f32,
-            replaceable: Blocks::parse(&json["replaceable"]),
-            ground: crate::block::state(&json["ground_state"]),
-            plant: Placed::parse(&json["vegetation_feature"], registries),
-        }
-    }
-
-    fn place(
-        &self,
-        level: &mut impl FeatureWorld,
-        random: &mut FeatureRandom,
-        [x, y, z]: [i32; 3],
-    ) {
-        let rx = self.radius.sample(random) + 1;
-        let rz = self.radius.sample(random) + 1;
-        let mut columns = super::JavaSet::default();
-        for dx in -rx..=rx {
-            for dz in -rz..=rz {
-                let (edge_x, edge_z) = (dx.abs() == rx, dz.abs() == rz);
-                if edge_x && edge_z || (edge_x || edge_z) && random.next_f32() >= self.edge_chance {
-                    continue;
-                }
-                let (x, z) = (x + dx, z + dz);
-                let mut surface = y;
-                for _ in 0..self.range {
-                    if !level.block(x, surface, z).data().is_air() {
-                        break;
-                    }
-                    surface -= 1;
-                }
-                for _ in 0..self.range {
-                    if level.block(x, surface, z).data().is_air() {
-                        break;
-                    }
-                    surface += 1;
-                }
-                let ground = level.block(x, surface - 1, z);
-                if !level.block(x, surface, z).data().is_air()
-                    || !supports_on(ground, Direction::Up)
-                    || (ground.block() != self.ground.block() && !self.replaceable.contains(ground))
-                {
-                    continue;
-                }
-                if ground.block() != self.ground.block() {
-                    level.set_block(x, surface - 1, z, self.ground);
-                }
-                columns.insert([x, surface - 1, z]);
-            }
-        }
-        for [x, y, z] in columns.iter() {
-            if random.next_f32() < self.plant_chance {
-                let at = [x, y + 1, z];
-                if self.plant.place(level, random, at, &|_, _| true)
-                    && level.block(x, y + 1, z).block() == PALE_MOSS_CARPET.block()
-                {
-                    shape_pale_carpet(level, at);
-                }
-            }
-        }
-    }
-}
-
-fn shape_pale_carpet(level: &mut impl FeatureWorld, at: [i32; 3]) {
-    let [x, y, z] = at;
-    let mut base = PALE_MOSS_CARPET;
-    let mut top = PALE_MOSS_CARPET.with_str("bottom", "false").unwrap();
-    let room_above = level.block(x, y + 1, z).data().is_air();
-    let mut tall = false;
-    for side in Direction::HORIZONTAL {
-        let [sx, sy, sz] = offset(at, side, 1);
-        let faces = side.opposite();
-        if !supports_on(level.block(sx, sy, sz), faces) {
-            continue;
-        }
-        let reaches_up = room_above && supports_on(level.block(sx, sy + 1, sz), faces);
-        if reaches_up {
-            top = top.with_str(side.name(), "low").unwrap();
-            tall = true;
-        }
-        base = base
-            .with_str(side.name(), if reaches_up { "tall" } else { "low" })
-            .unwrap();
-    }
-    level.set_block(x, y, z, base);
-    if tall {
-        level.set_block(x, y + 1, z, top);
     }
 }
