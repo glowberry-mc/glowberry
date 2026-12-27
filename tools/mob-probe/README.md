@@ -2473,6 +2473,15 @@ script with the same directory and `starting_weapons_match_vanilla`.
 
 ## Entity pushing
 
+The `rider-physics` replay follows a pig riding a horse for 40 ticks in
+the open and in a narrow pit. Across 128 seeds it records the horse's
+flags, the seat relative to the horse, both health values and when the
+pig comes off. Separate pools put two pigs in water and two striders in
+lava. Each pair starts with zero movement speed. The recording keeps
+both velocities after both turns for five ticks over 256 seeds.
+Run `tools/replays.sh record <directory> rider-physics` and then
+`tools/replays.sh run <directory> rider-physics`.
+
 The `noai-push` replay isolates one push from a player, pig, occupied
 chest boat or occupied moving cart. Each line records the source's x,
 the pig's x velocity, then its x and velocity after one tick without AI

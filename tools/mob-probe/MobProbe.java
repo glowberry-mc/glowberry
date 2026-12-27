@@ -282,6 +282,61 @@ public final class MobProbe {
         }
     }
 
+    static void riderPhysics(ServerLevel world) throws Exception {
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, world.getServer());
+        forceArea(world, 1);
+        long id = 7000;
+        for (boolean pit : List.of(false, true)) {
+            pushFloor(world, pit);
+            for (String mode : List.of("still", "tame", "wild", "hurt")) {
+                for (int seed = 0; seed < 128; seed++) {
+                    var horse = (net.minecraft.world.entity.animal.equine.AbstractHorse)pushSpawn(world,
+                        EntityTypes.HORSE, 8.5, 100, 8.5, mode.equals("still"), true, false, false, seed * 7919L, id++);
+                    horse.setTamed(mode.equals("tame"));
+                    horse.setYRot(0);
+                    horse.setYHeadRot(0);
+                    horse.yBodyRot = 0;
+                    var pig = pushSpawn(world, EntityTypes.PIG, 8.5, 100, 8.5, true, true, false, false, seed, id++);
+                    pig.startRiding(horse, true, false);
+                    if (!mode.equals("wild")) horse.hurtServer(world, world.damageSources().generic(), 1);
+                    for (int tick = 1; tick <= 40; tick++) {
+                        world.tickNonPassenger(horse);
+                        int flags = 0;
+                        var data = horse.getEntityData().getNonDefaultValues();
+                        if (data != null) for (var field : data) if (field.id() == 18) flags = (byte)field.value();
+                        dump.printf("seat %b %s %d %d %b %s %.1f %.1f %d%n", pit, mode, seed, tick, pig.isPassenger(),
+                            vec12(pig.position().subtract(horse.position())), horse.getHealth(), pig.getHealth(), flags);
+                        if (!pig.isPassenger()) break;
+                    }
+                    pig.discard();
+                    horse.discard();
+                }
+            }
+        }
+        for (boolean water : List.of(true, false)) {
+            pushFloor(world, false);
+            var liquid = water ? Blocks.WATER : Blocks.LAVA;
+            var kind = water ? EntityTypes.PIG : EntityTypes.STRIDER;
+            for (var pos : BlockPos.betweenClosed(4, 100, 4, 12, 102, 12))
+                world.setBlock(pos, liquid.defaultBlockState(), Block.UPDATE_CLIENTS);
+            if (!world.getBlockState(new BlockPos(8, 100, 8)).is(liquid)) throw new IllegalStateException("dry pool");
+            for (boolean still : List.of(false, true)) {
+                for (int seed = 0; seed < 256; seed++) {
+                    var left = pushSpawn(world, kind, 8, 100, 8, still, true, false, false, seed * 7919L, id++);
+                    var right = pushSpawn(world, kind, 8.6, 100, 8, still, true, false, false, seed * 7919L + 1, id++);
+                    for (int tick = 1; tick <= 5; tick++) {
+                        world.tickNonPassenger(left);
+                        world.tickNonPassenger(right);
+                        dump.printf("drift %s %b %d %d %s %s %s %s%n", water ? "pig" : "strider", still, seed, tick,
+                            vec12(left.position()), vec12(left.getDeltaMovement()), vec12(right.position()), vec12(right.getDeltaMovement()));
+                    }
+                    left.discard();
+                    right.discard();
+                }
+            }
+        }
+    }
+
     static void noAiPush(ServerLevel world) throws Exception {
         world.getGameRules().set(GameRules.SPAWN_MOBS, false, world.getServer());
         forceArea(world, 1);
@@ -2161,7 +2216,7 @@ public final class MobProbe {
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
             boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
-                "noai-motion", "chase", "shulkers", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
+                "noai-motion", "chase", "shulkers", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
             boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider", "falls", "falls-pack").contains(args[0]);
@@ -2186,6 +2241,7 @@ public final class MobProbe {
                     case "push" -> push(server.overworld());
                     case "chase" -> chase(server.overworld());
                     case "noai-motion" -> noAiMotion(server.overworld());
+                    case "rider-physics" -> riderPhysics(server.overworld());
                     case "noai-push" -> noAiPush(server.overworld());
                     case "paintings" -> paintings(server.overworld());
                     case "portal-blocks" -> portalBlocks(server.overworld());
