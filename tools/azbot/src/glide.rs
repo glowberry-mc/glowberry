@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
 use super::buckets::{select, wait_for, wait_for_spawn};
 use azalea::{
-    Vec3, WalkDirection,
+    BlockPos, StartWalkEvent, Vec3, WalkDirection,
+    bot::JumpEvent,
     entity::{EntityDataValue, Physics, Pose, metadata::FallFlying},
     packet::game::SendGamePacketEvent,
     prelude::*,
@@ -165,8 +166,26 @@ async fn launch(bot: &Client, seq: u32) -> Result<()> {
     })
     .await?;
     bot.set_direction(0., 0.)?;
-    bot.walk(WalkDirection::Forward);
-    bot.jump();
+    // Decoding the initial chunk batches can stall the pilot for a whole jump.
+    let world = bot.world()?;
+    wait_for(bot, "flight path", || {
+        let world = world.read();
+        Ok((0..=5).all(|z| {
+            world
+                .get_block_state(BlockPos::new(8, -61, z * 16))
+                .is_some()
+        }))
+    })
+    .await?;
+    // Start both inputs on the same tick so we cannot walk off before jumping.
+    {
+        let mut ecs = bot.ecs.write();
+        ecs.write_message(StartWalkEvent {
+            entity: bot.entity,
+            direction: WalkDirection::Forward,
+        });
+        ecs.write_message(JumpEvent { entity: bot.entity });
+    }
     wait_for(bot, "jump never cleared the tower", || {
         Ok(bot.position()?.z > 1.3 && !bot.component::<Physics>()?.on_ground())
     })
