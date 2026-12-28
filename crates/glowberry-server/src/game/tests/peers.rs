@@ -388,6 +388,16 @@ fn a_spectator_dismount_refreshes_viewers_on_the_next_world_step() {
     game.release_camera(1);
     game.sync_peers();
     assert!(game.players[0].peers.contains(&bob));
+    game.set_game_mode(0, GameMode::Creative);
+    game.players[0].chunks.peer_view = None;
+    game.sync_peers();
+    assert!(!game.players[0].peers.contains(&bob));
+    game.set_game_mode(1, GameMode::Survival);
+    game.sync_peers();
+    assert!(!game.players[0].peers.contains(&bob));
+    game.teleport_player(1, [0., 65., 0.], [0.; 2], [false; 5]);
+    game.sync_peers();
+    assert!(game.players[0].peers.contains(&bob));
     game.shutdown();
 }
 

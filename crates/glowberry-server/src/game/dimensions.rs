@@ -697,7 +697,9 @@ impl Game {
             };
             let view = ([x, z], player.view.radius, percentage, mounted);
             let previous = player.chunks.peer_view.replace(view);
-            refresh |= previous != Some(view);
+            // A hidden player can reappear on a teleport even when the
+            // destination has the same horizontal coordinates.
+            refresh |= previous != Some(view) || player.moved;
             if all_paired {
                 all_paired = player.peers.len() + 1 == count
                     && previous.is_some_and(|([px, pz], _, _, was_mounted)| {
@@ -792,6 +794,7 @@ impl Game {
             }
             if updates.is_none() {
                 player.stream = None;
+                player.moved = false;
             }
         }
     }
