@@ -225,6 +225,7 @@ pub enum Feature {
     CoralTree(CoralTree),
     CoralClaw(CoralClaw),
     UnderwaterMagma(UnderwaterMagma),
+    BonusChest,
     MonsterRoom,
     SculkVein(Box<SculkVein>),
     SculkPatch(SculkPatch),
@@ -267,6 +268,7 @@ impl Feature {
             }
         };
         match json["type"].as_str().expect("a feature type") {
+            "minecraft:bonus_chest" => Self::BonusChest,
             "minecraft:no_op" => Self::NoOp,
             "minecraft:simple_block" => Self::SimpleBlock {
                 provider: registries.provider(&json["to_place"]),
@@ -503,6 +505,7 @@ impl Feature {
             Self::CoralTree(tree) => tree.place(level, random, pos, in_biome),
             Self::CoralClaw(claw) => claw.place(level, random, pos, in_biome),
             Self::UnderwaterMagma(magma) => magma.place(level, random, pos),
+            Self::BonusChest => crate::surface::bonus_chest(level, random, pos),
             Self::MonsterRoom => MonsterRoom.place(level, random, pos),
             Self::SculkVein(vein) => vein.place(level, random, pos),
             Self::SculkPatch(patch) => patch.place(level, random, pos),

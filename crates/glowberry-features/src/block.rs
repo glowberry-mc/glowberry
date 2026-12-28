@@ -279,6 +279,15 @@ pub(crate) fn is_full_occluder(state: BlockState) -> bool {
 /// from or stand on it. That is its collision shape covering the face,
 /// apart from the few blocks whose support shape differs.
 pub fn supports_on(state: BlockState, direction: Direction) -> bool {
+    support(state, direction, false)
+}
+
+/// A torch needs only the two central pixels in each direction.
+pub(crate) fn supports_torch(state: BlockState) -> bool {
+    support(state, Direction::Up, true)
+}
+
+fn support(state: BlockState, direction: Direction, centre: bool) -> bool {
     use glowberry_data::block::{CHORUS_FLOWER, HONEY_BLOCK, MUD, SNOW, SOUL_SAND};
     let block = state.block();
     if [SOUL_SAND.block(), MUD.block(), HONEY_BLOCK.block()].contains(&block) {
@@ -290,7 +299,7 @@ pub fn supports_on(state: BlockState, direction: Direction) -> bool {
     if block == CHORUS_FLOWER.block() || tags::LEAVES.contains(block.0) {
         return false;
     }
-    covers_face(state.data().collision.boxes(), direction)
+    covers(state.data().collision.boxes(), direction, centre)
 }
 
 /// Vines and pale moss can also cling to leaves by their collision face.
@@ -342,6 +351,10 @@ pub fn fence_side(
 
 /// Whether `boxes` cover the whole of one face of the block.
 pub fn covers_face(boxes: &[Aabb], direction: Direction) -> bool {
+    covers(boxes, direction, false)
+}
+
+fn covers(boxes: &[Aabb], direction: Direction, centre: bool) -> bool {
     if boxes.is_empty() {
         return false;
     }
@@ -389,7 +402,12 @@ pub fn covers_face(boxes: &[Aabb], direction: Direction) -> bool {
             }
         }
     }
-    covered.iter().all(|&row| row == u16::MAX)
+    if centre {
+        const CENTRE: u16 = 3 << 7;
+        covered[7..9].iter().all(|row| row & CENTRE == CENTRE)
+    } else {
+        covered.iter().all(|&row| row == u16::MAX)
+    }
 }
 
 #[cfg(test)]

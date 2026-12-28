@@ -44,6 +44,8 @@ For `server.properties`, environment overrides, compiled mods, WASM plugins and 
 | Redstone | Vanilla tick order: wire, torches, repeaters, comparators, pistons with slime, honey and quasi-connectivity, observers, rails, dispensers, droppers, hoppers, doors, TNT |
 | Extensibility | Unmodified Fabric server mods through the [Fabric host](docs/fabric-host.md), sandboxed ABI v1 WASM plugins with hot reload, compiled Rust mods in `mods/`, data packs with `/reload` |
 
+`/place feature` accepts registered names. Glowberry deliberately refuses inline feature definitions because validating them safely would need parsers for about 58 feature types.
+
 Full details, `/summon` examples and known limits: [What works](docs/features.md).
 
 ## Docs

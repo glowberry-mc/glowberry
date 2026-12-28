@@ -214,13 +214,21 @@ fn a_completion_replaces_only_the_part_being_typed() {
 
 /// Any other feature that goes missing would leave `/place` half finished.
 #[test]
-fn all_but_two_features_can_be_placed() {
+fn all_named_features_can_be_placed() {
     let worldgen = Worldgen::load();
     let missing: Vec<_> = Worldgen::feature_ids()
         .filter(|id| !worldgen.configured_feature(id).is_built())
         .collect();
-    let known = ["bonus_chest", "desert_well"];
-    assert_eq!(missing, known.map(|name| format!("minecraft:{name}")));
+    assert!(missing.is_empty(), "{missing:?}");
+    let mut replay = open();
+    assert_eq!(count(&mut replay, "place feature desert_well 8 -60 8"), 1);
+    assert!(is(&mut replay, "block 8 -60 8 water"));
+    assert_eq!(count(&mut replay, "place feature bonus_chest 24 0 24"), 1);
+    let chests = (16..32)
+        .flat_map(|x| (16..32).map(move |z| BlockPos::new(x, -60, z)))
+        .filter(|&pos| replay.game.world.block(pos).block() == block::CHEST.block())
+        .count();
+    assert_eq!(chests, 1);
 }
 
 const FLAT: &str = "minecraft:flat";
