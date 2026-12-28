@@ -48,6 +48,11 @@ impl<W: Host> Behaviour<W> {
 
     /// TNT lights when powered: the block goes and primed TNT takes its place.
     pub const TNT: Self = Behaviour {
+        projectile_hit: Some(|level, pos, _, hit| {
+            if hit.burning && hit.may_break && prime(level, pos, hit.shooter) {
+                level.set_block(pos, glowberry_data::block::AIR, flags::DEFAULT);
+            }
+        }),
         on_write: |level, pos, state, old| {
             if old.block() != state.block() && level.is_powered(pos) {
                 ignite(level, pos);

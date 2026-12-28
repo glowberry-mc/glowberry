@@ -28,7 +28,8 @@ pub struct ProjectileHit {
     /// Whether the shooter's permissions (`mob_griefing`, game mode, spawn
     /// protection) allow breaking a block at the hit position.
     pub may_break: bool,
-    /// The entity id of the player who shot it.
+    pub burning: bool,
+    /// The entity id of the shooter, if still present.
     pub shooter: Option<i32>,
 }
 

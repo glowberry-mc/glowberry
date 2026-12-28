@@ -100,7 +100,7 @@ const DELIBERATE: [&str; 11] = [
 const FIREBALL: &str = "side:small_fireball top:small_fireball";
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 27] = [
+const GAPS: [(&str, &str, &str); 25] = [
     (
         "put spider 8.5 85 8.5 ; tick 60",
         "",
@@ -172,13 +172,11 @@ const GAPS: [(&str, &str, &str); 27] = [
         "",
         "its state promises bottles it doesn't hold",
     ),
-    ("S minecraft:tnt", "", "isn't lit by a burning shot"),
     (
         "S minecraft:powder_snow",
         "",
         "doesn't melt for a burning shot",
     ),
-    ("candle", FIREBALL, "isn't lit by a small fireball"),
     ("cauldron", FIREBALL, "doesn't put out a small fireball"),
     (
         "S minecraft:cactus",

@@ -180,6 +180,7 @@ fn tilt(rules: &Rules, f: &[&str]) {
                         entity_type: None,
                         kind: crate::block::ProjectileKind::Arrow,
                         may_break: true,
+                        burning: false,
                         shooter: None,
                     },
                 );
