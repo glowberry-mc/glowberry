@@ -207,8 +207,8 @@ impl CraftingRecipe {
     }
 }
 
-/// Exact bipartite match for up to 9 shapeless ingredients using a bitmask of
-/// used grid items.
+/// Each occupied slot stores the full set of slots its ingredient can use.
+/// Resolve tags once per ingredient and slot, even if a match has to move.
 fn match_shapeless(
     image: &'static Image,
     items: &[ItemId],
@@ -216,22 +216,38 @@ fn match_shapeless(
     ing_index: usize,
     used_mask: u16,
 ) -> bool {
-    if ing_index == ingredients.len() {
+    let mut slots = [0; 9];
+    let mut free = !used_mask;
+    for record in &ingredients[ing_index..] {
+        let ingredient = record.decode(image);
+        let mut choices = 0;
+        for (i, &item) in items.iter().enumerate() {
+            if ingredient.matches(Some(item)) {
+                choices |= 1 << i;
+            }
+        }
+        if choices == 0 || !assign(choices, &mut slots, &mut free, &mut 0) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Prefer a free slot. Otherwise try to move its occupant, visiting each
+/// slot at most once across the whole search for this ingredient.
+fn assign(choices: u16, slots: &mut [u16; 9], free: &mut u16, seen: &mut u16) -> bool {
+    let available = choices & *free;
+    if available != 0 {
+        let i = available.trailing_zeros() as usize;
+        *free &= !(1 << i);
+        slots[i] = choices;
         return true;
     }
-    let ingredient = ingredients[ing_index].decode(image);
-    // Equal unused items leave the same choices for the remaining ingredients.
-    // Try only the first free copy of each, even when the copies are separated.
-    for (i, &item) in items.iter().enumerate() {
-        let bit = 1u16 << i;
-        if used_mask & bit == 0
-            && ingredient.matches(Some(item))
-            && !items[..i]
-                .iter()
-                .enumerate()
-                .any(|(j, &other)| used_mask & (1 << j) == 0 && other == item)
-            && match_shapeless(image, items, ingredients, ing_index + 1, used_mask | bit)
-        {
+    while choices & !*seen != 0 {
+        let i = (choices & !*seen).trailing_zeros() as usize;
+        *seen |= 1 << i;
+        if assign(slots[i], slots, free, seen) {
+            slots[i] = choices;
             return true;
         }
     }
@@ -378,6 +394,26 @@ mod tests {
     use crate::generation::BAKED;
     use glowberry_bake::Writer;
     use serde_json::json;
+
+    #[test]
+    fn shapeless_distinct_planks_leave_one_slot_for_the_last_ingredient() {
+        let image = crafting().image();
+        let mut writer = Writer::new();
+        let [plank, iron, oak] = ["#planks", "iron_ingot", "oak_planks"]
+            .map(|name| IngredientRecord::encode(&BAKED, &mut writer, Some(&json!(name))).unwrap());
+        let planks = crate::tags::item::PLANKS.ids();
+        let items: [ItemId; 9] = std::array::from_fn(|i| ItemId(planks[i]));
+        let mut pattern = [plank; 9];
+        pattern[8] = iron;
+        assert!(!match_shapeless(image, &items, &pattern, 0, 0));
+
+        // The first tag can move off the only oak slot, but two exact
+        // ingredients cannot both take it.
+        pattern[8] = oak;
+        assert!(match_shapeless(image, &items, &pattern, 0, 0));
+        pattern[7] = oak;
+        assert!(!match_shapeless(image, &items, &pattern, 0, 0));
+    }
 
     #[test]
     fn shapeless_bamboo_block_needs_all_nine_copies() {
