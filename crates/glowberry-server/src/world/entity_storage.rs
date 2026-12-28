@@ -94,6 +94,7 @@ pub(crate) struct PlayerWrite {
     pub pass: u64,
     pub leaving: bool,
     /// Other dimensions must attempt these passes before this file replaces its predecessor.
+    #[cfg(not(target_arch = "wasm32"))]
     pub waits: [u64; 3],
 }
 
