@@ -2112,10 +2112,10 @@ impl World {
     }
 
     /// Queues a player's file to be written on the IO thread.
-    pub fn save_player(
+    pub(crate) fn save_player(
         &self,
         uuid: u128,
-        data: PlayerData,
+        data: entity_storage::PlayerWrite,
         statistics: crate::player_data::Statistics,
         advancements: Box<crate::advancements::Saved>,
     ) {
@@ -2170,7 +2170,9 @@ impl World {
         for (pos, write) in writes {
             self.io.send(Request::SaveEntities(pos, Box::new(write)));
         }
-        self.io.send(Request::EndEntities);
+        let files = (self.dimension() != Dimension::Overworld && self.homes.has_player_entities())
+            .then(|| self.state().files.clone());
+        self.io.send(Request::EndEntities(files));
     }
 
     /// Tells the IO thread it has every write of full save `save`.

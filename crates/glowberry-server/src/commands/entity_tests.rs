@@ -1051,11 +1051,17 @@ fn a_block_set_again_tells_its_comparator() {
 /// Record the copies a kill would leave after each write, including the
 /// interval between replacing a player file and writing the next chunk.
 fn watch_mount(replay: &Replay) -> std::sync::Arc<std::sync::Mutex<Vec<usize>>> {
-    use glowberry_anvil::{Compression, EntityChunk, PlayerData, RegionStorage, entities::overworld_folder};
+    use glowberry_anvil::{
+        Compression, EntityChunk, PlayerData, RegionStorage, entities::overworld_folder,
+    };
     use glowberry_nbt::Compound;
     fn contains(tree: &Compound, uuid: u128) -> bool {
         crate::entity::saved::read_uuid(tree, "UUID") == Some(uuid)
-            || tree.list("Passengers").into_iter().flatten().any(|tag| contains(tag.as_compound().unwrap(), uuid))
+            || tree
+                .list("Passengers")
+                .into_iter()
+                .flatten()
+                .any(|tag| contains(tag.as_compound().unwrap(), uuid))
     }
     let (_, uuid, _) = replay.game.entities.identity(replay.tagged("r"));
     let path = replay.dir.path().to_owned();
@@ -1065,7 +1071,11 @@ fn watch_mount(replay: &Replay) -> std::sync::Arc<std::sync::Mutex<Vec<usize>>> 
         let mut copies = 0;
         for owner in [1, 2] {
             if let Some(file) = PlayerData::read(&path, owner).unwrap() {
-                if let Some(tree) = file.data.compound("RootVehicle").and_then(|v| v.compound("Entity")) {
+                if let Some(tree) = file
+                    .data
+                    .compound("RootVehicle")
+                    .and_then(|v| v.compound("Entity"))
+                {
                     copies += usize::from(contains(tree, uuid));
                 }
                 for pearl in file.data.list("ender_pearls").into_iter().flatten() {
@@ -1142,6 +1152,36 @@ fn mount_crash_after_changing_riders() {
     assert!(replay.test("if data entity Bob RootVehicle.Entity"));
     replay.leave("Alice");
     check_mount(&mut replay, writes);
-    let saved = glowberry_anvil::PlayerData::read(replay.dir.path(), 2).unwrap().unwrap();
+    let saved = glowberry_anvil::PlayerData::read(replay.dir.path(), 2)
+        .unwrap()
+        .unwrap();
     assert!(saved.data.contains("RootVehicle"));
+}
+
+#[test]
+fn swapping_mounts_does_not_leave_both_player_files_waiting() {
+    let mut replay = saved_horse();
+    replay.run("summon horse 6 -50 4 {NoAI:1b,Tame:1b,Tags:[second]}");
+    replay.run("ride Bob mount @e[tag=second,limit=1]");
+    replay.game.save_and_flush();
+    let writes = watch_mount(&replay);
+    replay.ride(None);
+    replay.run("ride Bob dismount");
+    replay.ride(Some("second"));
+    replay.run("ride Bob mount @e[tag=r,limit=1]");
+    replay.game.save_and_flush();
+    check_mount(&mut replay, writes);
+    let saved = glowberry_anvil::PlayerData::read(replay.dir.path(), 2)
+        .unwrap()
+        .unwrap();
+    let horse = saved
+        .data
+        .compound("RootVehicle")
+        .unwrap()
+        .compound("Entity")
+        .unwrap();
+    assert_eq!(
+        crate::entity::saved::read_uuid(horse, "UUID"),
+        Some(replay.game.entities.identity(replay.tagged("r")).1)
+    );
 }

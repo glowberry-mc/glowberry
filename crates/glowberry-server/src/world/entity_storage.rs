@@ -63,6 +63,38 @@ fn riders(entity: &Compound) -> impl Iterator<Item = &Compound> {
     riders.filter_map(Tag::as_compound)
 }
 
+/// Mounts and passengers, including riders of player pearls. The pearl
+/// itself can disappear on landing without needing a new home.
+pub(crate) fn player_entities(player: &PlayerData) -> Vec<u128> {
+    let mut ids = Vec::new();
+    if let Some(root) = player
+        .data
+        .compound("RootVehicle")
+        .and_then(|tree| tree.compound("Entity"))
+    {
+        uuids_in(std::slice::from_ref(root), &mut ids);
+    }
+    for pearl in player
+        .data
+        .list("ender_pearls")
+        .into_iter()
+        .flatten()
+        .filter_map(Tag::as_compound)
+    {
+        for rider in riders(pearl) {
+            uuids_in(std::slice::from_ref(rider), &mut ids);
+        }
+    }
+    ids
+}
+
+pub(crate) struct PlayerWrite {
+    pub data: PlayerData,
+    pub ids: Vec<u128>,
+    pub pass: u64,
+    pub leaving: bool,
+}
+
 /// Takes the entities whose UUID is `gone` out of a stored chunk. Riders
 /// that aren't among them stay, without the vehicle they had. Nothing is
 /// rebuilt if there is nothing to take.
@@ -437,8 +469,7 @@ impl EntityStorage {
             self.failing.shrink_to_fit();
         }
         let left = self.hidden.values().map(|hidden| hidden.left.len()).sum();
-        self.homes
-            .report(left, self.unwritten.keys().copied(), ended_pass);
+        self.homes.report(left, self.unwritten.len(), ended_pass);
     }
 
     /// Whether the copy that pass `left` left behind is all there may be on
@@ -613,29 +644,28 @@ impl EntityStorage {
             check();
         }
         self.unwritten.remove(&pos);
-        self.homes.lock().settle(&here, self.seen);
+        self.homes.lock().stored_entities(&here, self.seen, None);
         if let Some(pass) = &mut self.pass {
             pass.written.extend(here);
         }
         Ok(())
     }
 
-    /// Notes that a player's file is written. It is the home of a vehicle
-    /// they ride alone.
-    pub fn player_saved(&self, player: &PlayerData) {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn can_replace(&self, owner: u128, write: &PlayerWrite) -> bool {
+        self.homes.lock().can_replace(owner, &write.ids)
+    }
+
+    pub fn player_saved(&self, owner: u128, write: &PlayerWrite) {
         #[cfg(test)]
         if let Some(check) = self.homes.lock().after_write.clone() {
             check();
         }
-        let mut shared = self.homes.lock();
-        if shared.has_released()
-            && let Some(tree) = player.data.compound("RootVehicle")
-            && let Some(root) = tree.compound("Entity")
-        {
-            let mut uuids = Vec::new();
-            uuids_in(std::slice::from_ref(root), &mut uuids);
-            shared.settle(&uuids, u64::MAX);
-        }
+        self.homes.lock().stored_entities(
+            &write.ids,
+            write.pass,
+            (!write.leaving).then_some(owner),
+        );
     }
 
     fn read_bytes(&mut self, pos: ChunkPos) -> Result<Option<Vec<u8>>, String> {

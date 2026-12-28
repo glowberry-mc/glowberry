@@ -67,10 +67,6 @@ impl Watched {
         }
     }
 
-    pub fn on_duty(&self) -> bool {
-        self.turn.load(Relaxed) & 1 != 0
-    }
-
     /// The game thread starts on something that has to end.
     pub fn begin(&mut self) {
         let rested = self.turn.load(Relaxed) == RESTING;

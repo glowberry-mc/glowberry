@@ -1559,7 +1559,10 @@ fn mount_crash_while_the_new_dimension_cannot_write() {
     game.dismount(0);
     cross(&mut game, 1, Dimension::Nether, HERE);
     let nether = game.world.homes().clone();
-    nether.fail(Failures { writes: true, reads: false });
+    nether.fail(Failures {
+        writes: true,
+        reads: false,
+    });
     game.enter(Dimension::Overworld);
     game.leave(1, None);
     drain(&mut game);
