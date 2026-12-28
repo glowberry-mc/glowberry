@@ -81,6 +81,8 @@ impl StackSpec {
     }
 
     fn roll(&self, roll: &mut Roll<'_>, extra: i32) -> Ran<ItemStack> {
+        // Vanilla wraps both the doubling and the addition before clamping.
+        // A negative total drops the offer (the trade probe's overflow case).
         let count = self
             .count
             .or_zero(roll)?

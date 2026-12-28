@@ -57,6 +57,22 @@ stages = {
             given_item_modifier={"type": "enchant_randomly", "only_compatible": False, "options": ["unbreaking"],
                                  "include_additional_cost_component": True}),
     },
+    "overflow": {
+        FARM: group(["t:stone", "t:huge", "t:sum"], 3),
+        NEW: trade("apple"),
+        "data/t/villager_trade/huge.json": trade("enchanted_book",
+            gives={"id": "enchanted_book", "components": {"stored_enchantments": {"mending": 1}}},
+            double_trade_price_enchantments=["mending"], given_item_modifier={
+                "type": "enchant_with_levels", "levels": 1500000000, "include_additional_cost_component": True}),
+        "data/t/villager_trade/sum.json": trade("iron_sword", wants={"id": "stick", "count": 2147483647},
+            given_item_modifier={"type": "enchant_with_levels", "levels": 8, "include_additional_cost_component": True}),
+    },
+    "clear_cost": {
+        FARM: group(["t:stone"], 1),
+        NEW: trade("iron_sword", given_item_modifier=[
+            {"type": "enchant_with_levels", "levels": 8, "include_additional_cost_component": True},
+            {"type": "set_components", "components": {"!minecraft:additional_trade_cost": {}}}]),
+    },
     "modifier": {NEW: trade("diamond", given_item_modifier="t:two"),
                  FARM: group(["t:stone"]),
                  "data/t/item_modifier/two.json": json.dumps({"type": "set_count", "count": "t:n"}),
@@ -110,7 +126,7 @@ def record(work, out):
         server.watch("kill @e[type=villager,tag=!original]", 1.5)
     finally:
         server.stop()
-    for stage in ("removed", "extended", "empty", "wandering", "inline", "costs", "modifier", "missing", "broken"):
+    for stage in ("removed", "extended", "empty", "wandering", "inline", "costs", "overflow", "clear_cost", "modifier", "missing", "broken"):
         server.files(stage)
         server.row("restart", stage)
         server.entity = None
