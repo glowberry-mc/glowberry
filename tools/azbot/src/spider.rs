@@ -35,7 +35,6 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     bot.write_command_packet("gamerule spawn_mobs false");
     bot.write_command_packet("difficulty normal");
     bot.write_command_packet("weather clear");
-    bot.write_command_packet("give @s iron_sword 1");
     // Newly joined players have brief damage protection.
     bot.wait_ticks(65).await;
     daylight(bot).await?;
@@ -117,7 +116,7 @@ async fn daylight(bot: &Client) -> eyre::Result<()> {
         "a spider in daylight attacked unprovoked"
     );
     // It may have strolled out of reach while it was calm, so close in and
-    // hit again until it bites back.
+    // hit again until it bites back. Keep an empty hand so it survives every try.
     let mut bit = false;
     for _ in 0..4 {
         if spider.distance_to_client()? > 2.5 {
@@ -137,6 +136,8 @@ async fn daylight(bot: &Client) -> eyre::Result<()> {
         "[{}] daylight spider stayed calm until hit, then bit back",
         bot.username()
     );
+    bot.write_command_packet("give @s iron_sword 1");
+    crate::buckets::select(bot, "minecraft:iron_sword").await?;
     kill(bot, &spider).await?;
     // Pick up its drops now, so they don't count for the next spider.
     bot.wait_ticks(40).await;
@@ -196,10 +197,7 @@ async fn climbing(bot: &Client) -> eyre::Result<()> {
         let string = string_count(bot) - strings;
         if gained >= 5 || string > 0 {
             // Chasing an orb can leave the next summon inside the pillar.
-            bot.write_command_packet(&format!(
-                "fill {x} {floor} {z} {x} {} {z} air",
-                floor + 2.0
-            ));
+            bot.write_command_packet(&format!("fill {x} {floor} {z} {x} {} {z} air", floor + 2.0));
             println!(
                 "[{}] killed the spider: {gained} XP and {string} string",
                 bot.username()
