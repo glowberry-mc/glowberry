@@ -921,7 +921,10 @@ fn weapon(name: &str, data: &Compound) -> Option<ComponentValue> {
             optional(data, "knockback_conditions", condition)?,
             optional(data, "damage_conditions", condition)?,
             field("forward_movement", 0.),
-            field("damage_multiplier", 1.),
+            match data.get("damage_multiplier") {
+                Some(_) => float(data.float("damage_multiplier")?),
+                None => float(1.),
+            },
             optional(data, "sound", sound)?,
             optional(data, "hit_sound", sound)?,
         ]

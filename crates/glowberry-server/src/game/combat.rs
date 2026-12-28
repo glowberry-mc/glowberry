@@ -702,6 +702,11 @@ impl Game {
         hit: HitSource,
         weapon: &ItemStack,
     ) -> bool {
+        // Even a finite kinetic multiplier can overflow when scaled by speed.
+        // Reject that hit before armour wear or a zero resistance factor sees it.
+        if !damage.is_finite() {
+            return false;
+        }
         match target {
             Living::Player(i) => self.hurt_with_source(i, kind, damage, hit),
             Living::Mob(slot) => {
