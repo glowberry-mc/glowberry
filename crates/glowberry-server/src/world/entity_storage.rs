@@ -623,6 +623,10 @@ impl EntityStorage {
     /// Notes that a player's file is written. It is the home of a vehicle
     /// they ride alone.
     pub fn player_saved(&self, player: &PlayerData) {
+        #[cfg(test)]
+        if let Some(check) = self.homes.lock().after_write.clone() {
+            check();
+        }
         let mut shared = self.homes.lock();
         if shared.has_released()
             && let Some(tree) = player.data.compound("RootVehicle")

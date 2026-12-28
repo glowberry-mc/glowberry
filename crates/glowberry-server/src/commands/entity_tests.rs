@@ -1047,3 +1047,101 @@ fn a_block_set_again_tells_its_comparator() {
     replay.wait(0.5);
     assert!(replay.test("if block 4 -60 3 comparator[powered=true]"));
 }
+
+/// Record the copies a kill would leave after each write, including the
+/// interval between replacing a player file and writing the next chunk.
+fn watch_mount(replay: &Replay) -> std::sync::Arc<std::sync::Mutex<Vec<usize>>> {
+    use glowberry_anvil::{Compression, EntityChunk, PlayerData, RegionStorage, entities::overworld_folder};
+    use glowberry_nbt::Compound;
+    fn contains(tree: &Compound, uuid: u128) -> bool {
+        crate::entity::saved::read_uuid(tree, "UUID") == Some(uuid)
+            || tree.list("Passengers").into_iter().flatten().any(|tag| contains(tag.as_compound().unwrap(), uuid))
+    }
+    let (_, uuid, _) = replay.game.entities.identity(replay.tagged("r"));
+    let path = replay.dir.path().to_owned();
+    let writes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let record = writes.clone();
+    replay.game.world.homes().observe_writes(move || {
+        let mut copies = 0;
+        for owner in [1, 2] {
+            if let Some(file) = PlayerData::read(&path, owner).unwrap() {
+                if let Some(tree) = file.data.compound("RootVehicle").and_then(|v| v.compound("Entity")) {
+                    copies += usize::from(contains(tree, uuid));
+                }
+                for pearl in file.data.list("ender_pearls").into_iter().flatten() {
+                    copies += usize::from(contains(pearl.as_compound().unwrap(), uuid));
+                }
+            }
+        }
+        let mut region = RegionStorage::new(overworld_folder(&path), Compression::default(), 1);
+        if let Some(bytes) = region.read(0, 0).unwrap() {
+            let chunk = EntityChunk::from_bytes(&bytes).unwrap();
+            copies += chunk.entities.iter().filter(|e| contains(e, uuid)).count();
+        }
+        record.lock().unwrap().push(copies);
+    });
+    writes
+}
+
+fn saved_horse() -> Replay {
+    let mut replay = Replay::open_on_threads(tempfile::tempdir().unwrap(), FLAT);
+    replay.join("Alice");
+    replay.join("Bob");
+    replay.arrive();
+    replay.run("gamerule spawn_mobs false");
+    replay.run("summon horse 4 -50 4 {NoAI:1b,Tame:1b,Tags:[r]}");
+    replay.ride(Some("r"));
+    replay.game.save_and_flush();
+    assert!(replay.test("if data entity Alice RootVehicle.Entity"));
+    replay
+}
+
+fn check_mount(replay: &mut Replay, writes: std::sync::Arc<std::sync::Mutex<Vec<usize>>>) {
+    replay.game.flush_dimensions();
+    let copies = writes.lock().unwrap().clone();
+    assert!(copies.iter().all(|n| (1..=2).contains(n)), "{copies:?}");
+    assert_eq!(copies.last(), Some(&1));
+    after_kill(replay);
+}
+
+#[test]
+fn mount_crash_after_dismount_and_logout() {
+    let mut replay = saved_horse();
+    let writes = watch_mount(&replay);
+    replay.ride(None);
+    replay.leave("Alice");
+    check_mount(&mut replay, writes);
+}
+
+#[test]
+fn mount_crash_after_dismount_and_autosave() {
+    let mut replay = saved_horse();
+    let writes = watch_mount(&replay);
+    replay.ride(None);
+    replay.game.save();
+    check_mount(&mut replay, writes);
+}
+
+#[test]
+fn mount_crash_after_pearl_lands() {
+    let mut replay = ridden_pearl();
+    replay.run("data merge entity @e[tag=v,limit=1] {Motion:[0d,1.8d,0d]}");
+    replay.wait(0.2);
+    assert!(!replay.test("if entity @e[tag=v]"));
+    let writes = watch_mount(&replay);
+    replay.leave("Bob");
+    check_mount(&mut replay, writes);
+}
+
+#[test]
+fn mount_crash_after_changing_riders() {
+    let mut replay = saved_horse();
+    let writes = watch_mount(&replay);
+    replay.ride(None);
+    replay.run("ride Bob mount @e[tag=r,limit=1]");
+    assert!(replay.test("if data entity Bob RootVehicle.Entity"));
+    replay.leave("Alice");
+    check_mount(&mut replay, writes);
+    let saved = glowberry_anvil::PlayerData::read(replay.dir.path(), 2).unwrap().unwrap();
+    assert!(saved.data.contains("RootVehicle"));
+}
