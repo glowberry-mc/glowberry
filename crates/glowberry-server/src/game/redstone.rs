@@ -33,6 +33,11 @@ pub struct Present<'a> {
     pub(super) players: &'a [Player],
 }
 
+pub(super) struct ShotPermissions {
+    pub(super) may_interact: bool,
+    may_break: bool,
+}
+
 /// How far a dispenser's throws stray from their line.
 const DISPENSER_SPREAD: f64 = 0.103365;
 
@@ -295,6 +300,25 @@ impl super::Game {
         )
     }
 
+    pub(super) fn shot_permissions(&self, owner: u128, pos: BlockPos) -> ShotPermissions {
+        let shooter = self.players.iter().position(|p| p.uuid.as_u128() == owner);
+        let may_interact = if let Some(index) = shooter {
+            !self.spawn_protects(index, pos)
+        } else {
+            owner == 0
+                || self
+                    .world
+                    .game_rules()
+                    .get_bool("minecraft:mob_griefing", true)
+                || self.entities.find_mob_by_uuid(owner).is_none()
+        };
+        ShotPermissions {
+            may_interact,
+            may_break: may_interact
+                && shooter.is_none_or(|i| self.players[i].game_mode.may_build()),
+        }
+    }
+
     fn hit_target_block_with(
         &mut self,
         (pos, face): (BlockPos, Direction),
@@ -307,15 +331,10 @@ impl super::Game {
         let mut score = None;
         let state = self.world.block(pos);
         let (kind, name, owner) = projectile;
-        let shooter = self.players.iter().position(|p| p.uuid.as_u128() == owner);
-        let may_break = !((!self
-            .world
-            .game_rules()
-            .get_bool("minecraft:mob_griefing", true)
-            && self.entities.find_mob_by_uuid(owner).is_some())
-            || shooter.is_some_and(|i| {
-                !self.players[i].game_mode.may_build() || self.spawn_protects(i, pos)
-            }));
+        let ShotPermissions {
+            may_interact,
+            may_break,
+        } = self.shot_permissions(owner, pos);
         let hit = crate::block::ProjectileHit {
             face,
             point,
@@ -326,7 +345,10 @@ impl super::Game {
             shooter: self.fireball_shooter(owner).map(|(id, _)| id),
         };
         let mut level = blocks!(self);
-        if burning && crate::block::interactions::lightable(state) {
+        if burning
+            && crate::block::interactions::lightable(state)
+            && (may_interact || !glowberry_data::tags::block::CAMPFIRES.contains(state.block().0))
+        {
             let lit = state.with(glowberry_data::property::LIT, true).unwrap();
             level.set_block(pos, lit, crate::block::flags::DEFAULT);
         } else if let Some(on_hit) = level.behaviour(state).projectile_hit {

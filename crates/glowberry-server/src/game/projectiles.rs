@@ -611,8 +611,9 @@ impl Game {
             self.press_in_flight(slot, before);
             let arrow = self.entities.arrow_mut(slot);
             if arrow.fire > 0 {
+                let owner = arrow.owner;
                 let bounds = arrow.hitbox();
-                if self.douse_shot(bounds, before, stop) {
+                if self.douse_shot(owner, bounds, before, stop) {
                     self.entities.arrow_mut(slot).fire = 0;
                     self.cauldron_extinguish_sound(stop, 6);
                 }

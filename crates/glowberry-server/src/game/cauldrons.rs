@@ -376,15 +376,29 @@ impl Game {
         }
     }
 
+    // Even a shot that cannot change the contents goes out on contact.
+    fn douse_contact(&mut self, mut contact: BlockContact, owner: u128) {
+        contact
+            .water
+            .retain(|(at, _)| self.shot_permissions(owner, *at).may_interact);
+        self.use_cauldron_water(contact, None);
+    }
+
     /// The last stretch ends at impact, before the shot backs out or disappears.
-    pub(super) fn douse_shot(&mut self, bounds: Aabb, from: [f64; 3], to: [f64; 3]) -> bool {
+    pub(super) fn douse_shot(
+        &mut self,
+        owner: u128,
+        bounds: Aabb,
+        from: [f64; 3],
+        to: [f64; 3],
+    ) -> bool {
         let contact = self
             .world
             .swept_block_contact(Contact::Projectile, bounds, from, to);
         if contact.water.is_empty() {
             return false;
         }
-        self.use_cauldron_water(contact, None);
+        self.douse_contact(contact, owner);
         true
     }
 
@@ -398,13 +412,14 @@ impl Game {
             return false;
         }
         let burning = arrow.fire > 0;
+        let owner = arrow.owner;
         let pos = arrow.pos;
         let contact =
             self.world
                 .swept_block_contact(Contact::Projectile, arrow.hitbox(), before, pos);
         let queued = self.entity_portal(slot, contact.portal);
         let fire = if burning && !contact.water.is_empty() {
-            self.use_cauldron_water(contact, None);
+            self.douse_contact(contact, owner);
             self.cauldron_extinguish_sound(pos, 6);
             0
         } else if contact.lava {

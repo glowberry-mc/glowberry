@@ -1526,3 +1526,68 @@ fn bamboo_rays_shift_by_column_and_icicles_stay_centred() {
         }
     }
 }
+
+#[test]
+fn burning_shots_respect_the_rules_of_each_block() {
+    let mut replay = Replay::new();
+    for (shot, source) in [
+        ("arrow", "survival"),
+        ("arrow", "adventure"),
+        ("arrow", "skeleton"),
+        ("arrow", "dispenser"),
+        ("small_fireball", "blaze"),
+        ("small_fireball", "dispenser"),
+    ] {
+        for griefing in [true, false] {
+            replay.step("plot");
+            replay.step(&format!("cmd gamerule mob_griefing {griefing}"));
+            let mob = matches!(source, "skeleton" | "blaze");
+            let owner = if mob {
+                replay.step(&format!("cmd summon {source} 1.5 80 2.5 {{NoAI:1b}}"));
+                let entities = &replay.game.entities;
+                entities
+                    .identity(entities.by_id(replay.newest().unwrap()).unwrap())
+                    .1
+            } else if source == "dispenser" {
+                0
+            } else {
+                replay.step(&format!("cmd gamemode {source} Alice"));
+                replay.game.players[0].uuid.as_u128()
+            };
+            let [a, b, c, d] = crate::world::scoreboard::uuid_words(Uuid::from_u128(owner));
+            let fire = if shot == "arrow" { "Fire:200s," } else { "" };
+            let interacts = !mob || griefing;
+            let melted = if shot == "arrow" { "air" } else { "fire" };
+            let cases = [
+                ("powder_snow", melted, griefing),
+                (
+                    "water_cauldron[level=3]",
+                    "water_cauldron[level=2]",
+                    interacts,
+                ),
+                (
+                    "powder_snow_cauldron[level=3]",
+                    "water_cauldron[level=2]",
+                    interacts,
+                ),
+                ("candle", "candle[lit=true]", true),
+                ("candle_cake", "candle_cake[lit=true]", true),
+                ("campfire[lit=false]", "campfire[lit=true]", interacts),
+                ("tnt", "air", interacts && source != "adventure"),
+            ];
+            let columns = [2, 4, 6, 8, 10, 12, 14];
+            for (x, (start, _, _)) in columns.into_iter().zip(cases) {
+                replay.step(&format!("cmd setblock {x} 80 8 {start}"));
+                replay.step(&format!("cmd summon {shot} {x}.5 82.2 8.5 {{{fire}Owner:[I;{a},{b},{c},{d}],NoGravity:1b,Motion:[0d,-1d,0d]}}"));
+            }
+            replay.step("tick 4");
+            for (x, (start, end, changes)) in columns.into_iter().zip(cases) {
+                assert_eq!(
+                    replay.game.world.block(BlockPos { x, ..AT }),
+                    probe_block(if changes { end } else { start }),
+                    "{shot} from {source}, mob_griefing {griefing}, {start}"
+                );
+            }
+        }
+    }
+}
