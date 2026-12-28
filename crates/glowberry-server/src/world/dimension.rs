@@ -27,6 +27,8 @@ use super::preset::Source;
 use std::sync::OnceLock;
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod biomes;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod pack;
 
 struct Extra {
@@ -37,6 +39,8 @@ struct Extra {
     ceiling: bool,
     terrain: Dimension,
     source: Source,
+    #[cfg(not(target_arch = "wasm32"))]
+    biomes: Option<Box<biomes::List>>,
     border: String,
 }
 
@@ -70,6 +74,11 @@ impl Dimension {
 
     fn extra(self) -> &'static Extra {
         &PACKS.get().expect("registered pack dimension").extra[self as usize - Self::ALL.len()]
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn biomes(self) -> Option<&'static biomes::List> {
+        self.extra().biomes.as_deref()
     }
 
     pub(super) fn source(self) -> &'static Source {

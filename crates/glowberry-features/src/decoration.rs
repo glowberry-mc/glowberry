@@ -318,6 +318,18 @@ impl Worldgen {
         self.sorted_features(seed, &biomes)
     }
 
+    /// A pack source lists possible biomes in first occurrence order.
+    pub fn listed_features(&self, seed: i64, ids: &[u16]) -> Features {
+        let mut biomes = Vec::new();
+        for &id in ids {
+            let name = biome_name(id);
+            if !biomes.iter().any(|(b, _)| *b == name) {
+                biomes.push((name, self.biome_steps(name)));
+            }
+        }
+        self.sorted_features(seed, &biomes)
+    }
+
     /// The features of a world with one biome everywhere, by registry id.
     pub fn single_biome_features(&self, seed: i64, biome: u16) -> Features {
         let biome = biome_name(biome);

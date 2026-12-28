@@ -281,6 +281,12 @@ impl Structures {
         Self::new(seed, seed, false, in_overworld)
     }
 
+    pub fn listed_biomes(seed: i64, ids: &[u16]) -> Self {
+        Self::new(seed, seed, false, |tag| {
+            ids.iter().any(|&id| tag.contains(id))
+        })
+    }
+
     /// The structures of a world with one biome everywhere.
     pub fn single_biome(seed: i64, biome: u16) -> Self {
         Self::new(seed, seed, false, |tag| tag.contains(biome))

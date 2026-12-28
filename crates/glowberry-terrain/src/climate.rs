@@ -290,10 +290,14 @@ impl ColumnClimate {
     /// Whether any depth band in this column could ever select a biome
     /// accepted by `f` (when called with no tie-breaking `last` entry).
     #[inline]
-    pub fn any_possible_biome(&self, mut f: impl FnMut(usize) -> bool) -> bool {
+    pub fn any_possible_biome(
+        &self,
+        search: &BiomeSearch,
+        mut f: impl FnMut(usize) -> bool,
+    ) -> bool {
         self.bands[..usize::from(self.count)]
             .iter()
-            .any(|b| b.d5 != i64::MAX && f(BiomeSearch::biome_of(b.entry)))
+            .any(|b| b.d5 != i64::MAX && f(search.entry_biome(b.entry)))
     }
 }
 
@@ -349,6 +353,16 @@ impl BiomeSearch {
     pub fn nether() -> &'static Self {
         static SEARCH: OnceLock<BiomeSearch> = OnceLock::new();
         SEARCH.get_or_init(|| Self::build(nether::ENTRIES))
+    }
+
+    /// A validated pack list has at most 64 rows. Use the ordinary
+    /// tie-breaking tree directly, without building a column index.
+    pub fn pack(entries: &'static [[i16; 14]]) -> Self {
+        let bounds = entries.iter().map(Bounds::of).collect::<Vec<_>>();
+        Self {
+            entries,
+            index: Index::Tree(Self::tree(&bounds)),
+        }
     }
 
     fn build(table: &'static [[i16; 14]]) -> Self {
@@ -569,11 +583,6 @@ impl BiomeSearch {
                 return;
             }
         }
-    }
-
-    /// The index into [`NAMES`] of an entry's biome.
-    pub fn biome_of(entry: u16) -> usize {
-        table::ENTRIES[usize::from(entry)][13] as usize
     }
 
     /// The index into [`NAMES`] of the biome for a climate. See

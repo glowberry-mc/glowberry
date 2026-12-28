@@ -600,15 +600,18 @@ impl Overworld {
         preset: Preset,
         generator: Generator,
     ) -> Self {
+        let structures =
+            generate_structures.then(|| match (preset.biome, generator.listed_biomes()) {
+                (Some(biome), _) => Structures::single_biome(seed, biome),
+                (_, Some(ids)) => Structures::listed_biomes(seed, ids),
+                _ => Structures::overworld(seed),
+            });
         Self {
             generator,
             #[cfg(any(test, feature = "embedded"))]
             preset,
             stages: OnceLock::new(),
-            structures: generate_structures.then(|| match preset.biome {
-                Some(biome) => Structures::single_biome(seed, biome),
-                None => Structures::overworld(seed),
-            }),
+            structures,
             level_randoms: LevelRandoms::new(seed),
             seed,
             peaceful: AtomicBool::new(false),
@@ -620,6 +623,13 @@ impl Overworld {
     fn stages(&self) -> &OverworldFeatures {
         self.stages.get_or_init(|| {
             let data = glowberry_features::Worldgen::load();
+            if let Some(ids) = self.generator.listed_biomes() {
+                // Registration requires the same ordered carver list in every biome.
+                return OverworldFeatures {
+                    carvers: data.single_biome_carvers(ids[0]),
+                    features: data.listed_features(self.seed, ids),
+                };
+            }
             match self.generator.single_biome() {
                 Some(biome) => OverworldFeatures {
                     carvers: data.single_biome_carvers(biome),
