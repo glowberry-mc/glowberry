@@ -149,3 +149,28 @@ pub fn place(
         },
     );
 }
+
+/// /place loads the chunks under the turned hull. Vanilla samples the
+/// unturned floor, so a shorter wreck or a different pivot could need more.
+#[test]
+fn every_ground_sample_is_in_a_chunk_under_the_turned_ship() {
+    for ship in AT_SEA.iter().chain(&BEACHED) {
+        for rotation in Rotation::ALL {
+            let (ship, hull) = placed(
+                &format!("minecraft:shipwreck/{ship}"),
+                rotation,
+                [0; 3],
+                PIVOT,
+            );
+            let [width, _, depth] = ship.template.get().size.map(i32::from);
+            for x in 0..width {
+                for z in 0..depth {
+                    assert!(
+                        hull.touches(&Bounds::of_chunk((x >> 4, z >> 4))),
+                        "{ship:?} at {x},{z}"
+                    );
+                }
+            }
+        }
+    }
+}
