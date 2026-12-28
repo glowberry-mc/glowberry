@@ -23,6 +23,12 @@ The recording samples `usercache.json` on startup, after an offline join, consol
 
 Vanilla can retain an old alias in memory until restart and writes two UUIDs when a name changes hands. Glowberry removes both kinds of stale mapping and also caps the in-memory list at 1,000. Offline mode only accepts cached UUIDs derived from the exact stored name.
 
+### Removing players without a cached name
+
+Run `python3 tools/admin-probe/removals.py "$ref/removals"` and then `python3 tools/admin-probe/removals.py "$ref/removals" "$server"`. This uses the same isolated offline setup and accepts the EULA. The first two starts report startup rewrites, case-only renames and the order before and after shutdown. The third records completions and successful removals from each list in `trace.json`. Each operation has its own player so one lookup cannot prime the next.
+
+All three lists suggest their entries. With no cache row, only lowercase names resolve to the original offline UUID. Commands treat a UUID as a name and cannot remove the entry. Management accepts a UUID with or without a name if the cache still has that UUID, even on an expired row. Name lookups discard expired rows. A different UUID in the list prevents removal by the newly resolved name.
+
 ## Damaged lists
 
 Run `python3 tools/admin-probe/lists.py "$ref"` with a fresh absolute directory outside the checkout, then `GLOWBERRY_LIST_TRACE="$ref" cargo test -p glowberry-server --lib damaged_lists_match_vanilla`. The script writes `ops.json`, `whitelist.json`, `banned-players.json` and `banned-ips.json` with one damaged entry or a damaged document per case. The probe loads each with Mojang's list classes, records who is listed and any error in `vanilla.json`, adds one entry and leaves the saved file under `after/`. No server starts.
