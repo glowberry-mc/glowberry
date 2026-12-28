@@ -316,9 +316,8 @@ impl Game {
                         let eye_distance =
                             distance_squared([x, y + mob.dimensions()[2], z], player.position);
                         let min_sq = hostile.targeting.min_range * hostile.targeting.min_range;
-                        ((min_sq == 0. || distance > min_sq)
-                            && distance <= visible_range.max(2.0).powi(2))
-                        .then_some((eye_distance, index))
+                        ((min_sq == 0. || distance > min_sq) && distance <= visible_range.powi(2))
+                            .then_some((eye_distance, index))
                     })
                     .filter(|&(_, index)| can_see(&self.world, mob, &self.players[index]))
                     .min_by(|a, b| {
@@ -864,7 +863,7 @@ pub(in crate::game) fn visible_range(player: &Player, range: f64, observer: Enti
             visible_range *= f64::from(scale);
         }
     }
-    visible_range
+    visible_range.max(2.)
 }
 
 fn visibility(stack: &glowberry_protocol::item::ItemStack, observer: EntityTypeId) -> Option<f32> {
