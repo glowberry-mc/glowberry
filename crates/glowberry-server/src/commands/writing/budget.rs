@@ -15,8 +15,12 @@ pub(super) struct Budget {
 
 impl Budget {
     pub fn new() -> Self {
+        Self::limited(usize::MAX)
+    }
+
+    pub fn limited(bytes: usize) -> Self {
         Self {
-            bytes: 1024 * 1024,
+            bytes: bytes.min(1024 * 1024),
             lookups: 128,
         }
     }

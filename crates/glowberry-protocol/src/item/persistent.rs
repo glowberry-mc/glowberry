@@ -505,7 +505,9 @@ fn text_value(tag: &Tag) -> Option<Persistent> {
             for (key, value) in fields.iter() {
                 let hash = match key {
                     "text" | "translate" | "fallback" | "keybind" | "selector" | "nbt"
-                    | "block" | "entity" | "color" | "insertion" => string(value.as_str()?),
+                    | "source" | "block" | "entity" | "color" | "insertion" => {
+                        string(value.as_str()?)
+                    }
                     "font" | "storage" => identifier(value.as_str()?),
                     "shadow_color" => int(value.as_int()?),
                     "bold" | "italic" | "underlined" | "strikethrough" | "obfuscated"

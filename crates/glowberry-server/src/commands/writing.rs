@@ -801,8 +801,9 @@ pub(in crate::game) fn nbt_words(
     path: &Path,
     plain: bool,
     interpret: bool,
+    bytes: usize,
 ) -> Option<Vec<Tag>> {
-    let mut budget = Budget::new();
+    let mut budget = Budget::limited(bytes);
     path.find(root)
         .unwrap_or_default()
         .into_iter()

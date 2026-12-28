@@ -190,6 +190,13 @@ def broken(work, binary, out, only=None):
 # A stack behind each `=`, and modifiers that are tried on it one after another.
 MODIFIERS = r"""
 = stone
+set_name,name:{nbt:"Tags",entity:"@s",interpret:true},entity:this|set_name,name:{nbt:"Pos",entity:"@s",interpret:true},entity:this
+set_name,name:{nbt:"SelectedItem",entity:"@s",interpret:true},entity:this|set_name,name:{nbt:"SelectedItem.components.minecraft:custom_data",entity:"@s",interpret:true},entity:this
+set_name,name:{nbt:"Tags[]",source:"entity",entity:"@s"},entity:this|set_name,name:{nbt:"Tags[]",entity:"@s",block:"~ ~ ~"},entity:this
+set_name,name:{nbt:"Tags[]",entity:"@s",storage:"p:d"},entity:this|set_name,name:{nbt:"Tags[]",source:"storage",entity:"@s",storage:"p:d"},entity:this
+= stone[custom_data={rows:[{text:"ok"},{x:1},{text:"later"}]}]
+set_name,name:{nbt:"SelectedItem.components.'minecraft:custom_data'.rows[]",entity:"@s",interpret:true},entity:this
+= stone
 set_name,name:{nbt:"Tags[]",entity:"@s"},entity:this|set_name,name:{nbt:"Tags[0]",entity:"@s",plain:true},entity:this
 set_name,name:{nbt:"SelectedItem.id",entity:"@s"},entity:this|set_name,name:{nbt:"XpLevel",entity:"@s"},entity:this
 set_name,name:{nbt:"Missing",entity:"@s"},entity:this|set_name,name:{nbt:"Tags[]",entity:"@s",interpret:true},entity:this
@@ -345,6 +352,7 @@ def modifiers(p):
     """Every item modifier written out in place, and the stack it leaves."""
     p.freeze()
     p.do("tag Alice add who")
+    p.do("tag Alice add second")
     p.do(f"data merge storage p:d {DOC}")
     for line in MODIFIERS.strip().splitlines():
         if line.startswith("= "):
@@ -509,7 +517,7 @@ def players(p):
         ("wolf", "CollarColor:11b", {"collar": "blue"}),
         ("shulker", "Color:14b", {"color": "red"}),
         ("salmon", 'type:"large"', {"size": "large"}),
-        ("tropical_fish", "Variant:235077632", {"pattern": "kob", "base_color": "blue", "pattern_color": "red"}),
+        ("tropical_fish", "Variant:235601920", {"pattern": "kob", "base_color": "blue", "pattern_color": "red"}),
     ):
         p.do(f"summon {mob} 4 -60 3 {{Tags:[test_{mob}],NoAI:1b,{data}}}")
         for field, expected in components.items():
