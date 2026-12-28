@@ -100,7 +100,7 @@ const DELIBERATE: [&str; 11] = [
 const FIREBALL: &str = "side:small_fireball top:small_fireball";
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 16] = [
+const GAPS: [(&str, &str, &str); 15] = [
     (
         "put spider 8.5 85 8.5 ; tick 60",
         "",
@@ -128,11 +128,6 @@ const GAPS: [(&str, &str, &str); 16] = [
         "side:arrow{Fire:200s,HasVisualFire:1b} side:arrow{Fire:200s,HasVisualFire:1b}! \
          top:arrow{Fire:200s,HasVisualFire:1b} top:arrow{Fire:200s,HasVisualFire:1b}!",
         "puts a burning arrow out once it has landed",
-    ),
-    (
-        "fill 5 80 8 11 80 8 powder_snow",
-        "",
-        "sinks through powder snow faster",
     ),
     (
         "put ravager 8.5 85 8.5",

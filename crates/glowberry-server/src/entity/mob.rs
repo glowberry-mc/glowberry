@@ -2968,11 +2968,20 @@ impl Mob {
             self.vel = self.effects.web_motion(self.vel);
             self.fall = 0.;
         }
-        // Other mobs don't sink in powder snow yet.
+        // A living mob has to step into the snow. For an armour stand
+        // contact with any part of the body is enough.
         let sinks = |mob: &Self| {
             alive
-                && mob.ty.hooks.lifeless
-                && physics::touches_block(terrain, mob.bbox(), block::POWDER_SNOW)
+                && if mob.ty.hooks.lifeless {
+                    physics::touches_block(terrain, mob.bbox(), block::POWDER_SNOW)
+                } else {
+                    // A stationary body pressing down on solid ground has
+                    // no momentum to lose. Avoid a block lookup at rest.
+                    let [x, y, z] = mob.vel;
+                    !snow_walker
+                        && (!mob.on_ground || x != 0. || z != 0. || y > 0.)
+                        && terrain.block(block_at(mob.pos)) == block::POWDER_SNOW
+                }
         };
         let sunk = !web && !caught && sinks(self);
         if sunk {

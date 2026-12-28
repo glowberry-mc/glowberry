@@ -163,12 +163,11 @@ impl ChangeLog {
     }
 }
 
-/// Whether a body moving up or down here counts it towards its steps. That
-/// goes by what is just below its feet, as a step's sound does.
+/// Vertical travel counts towards a stride on a ladder just underfoot,
+/// or once the feet are inside powder snow.
 pub fn has_footholds(world: &dyn Terrain, [x, y, z]: [f64; 3]) -> bool {
     let floor = [x, y - 0.2, z];
-    is_climbable(world, floor)
-        || world.block(super::mob::block_at(floor)).block() == block::POWDER_SNOW.block()
+    is_climbable(world, floor) || world.block(super::mob::block_at([x, y, z])) == block::POWDER_SNOW
 }
 
 /// Whether feet at `pos` are on something to climb.
