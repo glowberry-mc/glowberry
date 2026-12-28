@@ -168,7 +168,9 @@ case earned_bat 10
 2 cmd summon bat 8.5 160 5.5
 4 cmd damage @e[type=bat,limit=1] 1000 minecraft:player_attack by P0
 
+# A daylight burn just before the hit would protect the zombie from it.
 case earned_late 20
+0 cmd time set midnight
 0 at 0 8.5 162 12.5
 0 mode 0 survival
 0 chart
@@ -176,6 +178,7 @@ case earned_late 20
 2 cmd summon zombie 8.5 160 5.5
 4 cmd damage @e[type=zombie,limit=1] 1 minecraft:player_attack by P0
 8 kill
+9 cmd time set noon
 
 each 0 1 5 14 15 30
 case player_levels_% 6
