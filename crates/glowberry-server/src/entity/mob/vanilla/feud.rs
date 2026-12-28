@@ -155,21 +155,11 @@ pub fn set_look_about(mob: &mut Mob, updates: u8) {
     mob.goals.0[2] = if updates == 0 { 0 } else { updates | ABOUT };
 }
 
-/// Counts the ticks since it had company. It stops strolling after 100.
-pub fn lonely(mob: &mut Mob, company: bool) {
-    let ticks = &mut mob.goals.0[3];
-    *ticks = if company { 0 } else { ticks.saturating_add(1) };
-}
-
-pub fn strolls(mob: &Mob) -> bool {
-    mob.goals.0[3] < 100
-}
-
 /// Ticks until it next thinks of going for its foe.
 pub fn patience(mob: &Mob) -> u8 {
-    mob.goals.0[4]
+    mob.goals.0[3]
 }
 
 pub fn set_patience(mob: &mut Mob, ticks: u8) {
-    mob.goals.0[4] = ticks;
+    mob.goals.0[3] = ticks;
 }

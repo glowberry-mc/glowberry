@@ -122,7 +122,7 @@ pub(super) static ENDERMAN: MobType = MobType {
             _ => mob.ty.sounds.get(action),
         }),
         speed_bonus: Some(|mob| if creepy(mob) { 0.15 } else { 0.0 }),
-        land_stroll: true,
+        land_stroll: LandStroll::Climb,
         water_sensitive: true,
         attack: Some(AttackGoal::Gaze),
         persistent: Some(|mob| carried(mob).is_some()),

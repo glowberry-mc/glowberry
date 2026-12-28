@@ -66,6 +66,7 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
         ..sounds!("zombified_piglin")
     },
     hooks: MobHooks {
+        land_stroll: LandStroll::Climb,
         suffer: Some(crate::game::Game::hurt_reinforcing_mob),
         raids_eggs: true,
         breaks_doors: true,
@@ -247,6 +248,8 @@ pub(super) const HOGLIN_TYPE: MobType = MobType {
         ..sounds!("hoglin")
     },
     hooks: MobHooks {
+        land_stroll: LandStroll::Roam,
+        stroll_interval: 20,
         comfort: Some(Comfort::Anywhere),
         social: true,
         sound: Some(company::hoglin_sound),
@@ -287,6 +290,8 @@ pub(super) static ZOGLIN_TYPE: MobType = MobType {
     food: None,
     sounds: &sounds!("zoglin"),
     hooks: MobHooks {
+        land_stroll: LandStroll::Roam,
+        stroll_interval: 20,
         attack: Some(AttackGoal::TuskedHunt),
         lit_spawner: true,
         knockback_resistance: 0.6_f32 as f64,
@@ -427,6 +432,8 @@ pub(super) const PIGLIN_TYPE: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("piglin"),
     hooks: MobHooks {
+        land_stroll: LandStroll::Roam,
+        stroll_interval: 20,
         pockets: 8,
         social: true,
         sound: Some(company::piglin_sound),
@@ -638,6 +645,8 @@ pub(super) static BRUTE_TYPE: MobType = MobType {
     natural_spawn: None,
     sounds: &sounds!("piglin_brute"),
     hooks: MobHooks {
+        land_stroll: LandStroll::Roam,
+        stroll_interval: 20,
         lit_spawner: true,
         metadata: Some(|mob, values| {
             values.push((16, EntityData::Bool(immune_to_conversion(mob))))

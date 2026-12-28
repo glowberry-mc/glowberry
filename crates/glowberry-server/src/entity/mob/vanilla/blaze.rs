@@ -72,6 +72,8 @@ pub(super) static BLAZE: MobType = MobType {
         ..MobSounds::BLOCK
     },
     hooks: MobHooks {
+        land_stroll: LandStroll::Climb,
+        always_bright: true,
         metadata: Some(|mob, values| {
             values.push((16, EntityData::Byte(u8::from(is_charged(mob)))));
         }),

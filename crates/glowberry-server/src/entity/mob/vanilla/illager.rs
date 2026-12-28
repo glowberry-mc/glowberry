@@ -78,6 +78,8 @@ fn raider_metadata(mob: &Mob, values: &mut Metadata<'_>) {
 }
 
 pub(super) const RAIDER: MobHooks = MobHooks {
+    always_bright: true,
+    land_stroll: LandStroll::Level,
     metadata: Some(raider_metadata),
     persistent: Some(|mob| raid(mob).is_some()),
     spawn_gear: Some(|mob, _| equip(mob)),
@@ -277,6 +279,7 @@ const RAVAGER: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("ravager"),
     hooks: MobHooks {
+        land_stroll: LandStroll::Climb,
         attack: Some(AttackGoal::Raider(Role::Ravager)),
         elbows_in: true,
         knockback_resistance: 0.75,
@@ -312,6 +315,8 @@ const IRON_GOLEM: MobType = MobType {
         ..MobSounds::OWN
     },
     hooks: MobHooks {
+        land_stroll: LandStroll::Roam,
+        stroll_interval: 120,
         comfort: Some(Comfort::Footing),
         experience: Some(|_, _| 0),
         neutral: Some(NeutralAnger {
@@ -366,6 +371,7 @@ const GIANT: MobType = MobType {
         ..MobSounds::BLOCK
     },
     hooks: MobHooks {
+        land_stroll: LandStroll::Never,
         comfort: Some(Comfort::Light),
         ..MobHooks::DEFAULT
     },
@@ -564,6 +570,7 @@ const SNOW_GOLEM: MobType = MobType {
         ..MobSounds::BLOCK
     },
     hooks: MobHooks {
+        land_stroll: LandStroll::Climb,
         no_young: true,
         experience: Some(|_, _| 0),
         water_sensitive: true,

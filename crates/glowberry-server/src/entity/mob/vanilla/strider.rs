@@ -76,6 +76,8 @@ pub(super) static STRIDER: MobType = MobType {
         ..sounds!("strider")
     },
     hooks: MobHooks {
+        land_stroll: LandStroll::Level,
+        stroll_interval: 30,
         comfort: Some(Comfort::Anywhere),
         read_field: Some(read_boost),
         write_fields: Some(write_boost),

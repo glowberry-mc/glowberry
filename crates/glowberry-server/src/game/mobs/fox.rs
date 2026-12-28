@@ -106,10 +106,6 @@ impl Game {
         if mob.no_ai || mob.health <= 0. {
             return None;
         }
-        let company = self.players.iter().any(|p| {
-            p.game_mode != GameMode::Spectator && distance_squared(p.position, mob.pos) < 32. * 32.
-        });
-        fox::lonely(mob, company);
         if mob.ticks == 0 {
             mob.state[fox::DROWSE] = self.rng.below(DROWSE) as u8;
             mob.state[fox::SHELTER] = SHELTER / 2;
@@ -872,7 +868,7 @@ impl Game {
             }
             turns_to(mob, Act::Idle, 0);
         }
-        if !fox::strolls(mob) || self.rng.below(60) != 0 {
+        if mob.idle_ticks() >= 100 || self.rng.below(60) != 0 {
             return false;
         }
         let Some(to) = self.stroll_place(slot, [10, 7]) else {

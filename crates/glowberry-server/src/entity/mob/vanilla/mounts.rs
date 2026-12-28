@@ -343,6 +343,11 @@ pub(super) const UNDEAD_FOAL: [f64; 3] = [0.97753906, 1.12, 1.064];
 
 const fn hooks(kind: Kind) -> MobHooks {
     MobHooks {
+        land_stroll: if kind.camel() {
+            LandStroll::Roam
+        } else {
+            LandStroll::Climb
+        },
         comfort: Some(Comfort::Home(glowberry_data::block::GRASS_BLOCK)),
         alert: kind.camel(),
         summoned: if kind.camel() {
@@ -601,6 +606,7 @@ static WANDERING_TRADER: MobType = MobType {
     translation: "entity.minecraft.wandering_trader",
     sounds: &sounds!("wandering_trader", BLOCK),
     hooks: MobHooks {
+        land_stroll: LandStroll::Climb,
         experience: Some(|_, _| 0),
         pockets: 8,
         read_field: Some(|mob, key, value| {

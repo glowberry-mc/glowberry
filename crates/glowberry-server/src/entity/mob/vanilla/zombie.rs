@@ -57,7 +57,7 @@ pub(super) const ZOMBIE: MobType = MobType {
     initial_state: [1, 0, 1, 0, 0],
     sounds: &sounds!("zombie"),
     hooks: MobHooks {
-        land_stroll: true,
+        land_stroll: LandStroll::Climb,
         suffer: Some(crate::game::Game::hurt_reinforcing_mob),
         raids_eggs: true,
         breaks_doors: true,
@@ -289,6 +289,7 @@ pub(super) static DROWNED: MobType = MobType {
         ..ZOMBIE.hostile.unwrap()
     }),
     hooks: MobHooks {
+        land_stroll: LandStroll::Level,
         suffer: Some(crate::game::Game::hurt_reinforcing_mob),
         raids_eggs: true,
         breaks_doors: true,
@@ -408,6 +409,7 @@ pub(super) static CAMEL: MobType = MobType {
         ..mounts::CAMEL_RIDING
     },
     hooks: MobHooks {
+        land_stroll: LandStroll::Roam,
         comfort: Some(Comfort::Home(glowberry_data::block::GRASS_BLOCK)),
         heavy_landing: Some(mounts::LANDING),
         write_fields: Some(|_, nbt| {

@@ -7,8 +7,7 @@ use glowberry_anvil::Difficulty;
 use glowberry_data::Aabb;
 use hostile::{attackable, melee_reach, sees};
 use vanilla::feud::{
-    self, Cause, Feud, GRUDGE, feud, feud_mut, give_up, heeds, patience, prey, set_patience,
-    turn_on,
+    Cause, Feud, GRUDGE, feud, feud_mut, give_up, heeds, patience, prey, set_patience, turn_on,
 };
 use wander::TETHER;
 
@@ -22,10 +21,6 @@ impl Game {
     /// Runs its clocks for the tick.
     pub(super) fn keeps_time(&mut self, slot: Slot) {
         let mob = self.entities.mob_mut(slot);
-        let company = self.players.iter().any(|p| {
-            p.game_mode != GameMode::Spectator && distance_squared(p.position, mob.pos) < 32. * 32.
-        });
-        feud::lonely(mob, company);
         set_patience(mob, patience(mob).saturating_sub(1));
     }
 
@@ -33,7 +28,7 @@ impl Game {
     /// has no use for a guess inside the ground.
     pub(super) fn whim_to_stroll(&mut self, slot: Slot, climb: bool) -> Option<BlockPos> {
         let mob = self.entities.mob(slot);
-        if !feud::strolls(mob) || self.rng.below(STROLL) != 0 {
+        if mob.idle_ticks() >= 100 || self.rng.below(STROLL) != 0 {
             return None;
         }
         if climb {

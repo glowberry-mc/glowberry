@@ -748,6 +748,27 @@ pub struct Anchor {
     pub snap: fn([f64; 3]) -> [f64; 3],
 }
 
+/// How a free mob picks an ordinary walk. Dedicated goals can still supply
+/// a destination while its ordinary walks are idle.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LandStroll {
+    /// The navigation type supplies its own rules.
+    Other,
+    /// A supported guess can rise out of solid ground.
+    Climb,
+    /// Only a guess already at the surface works.
+    Level,
+    /// Like Climb, but keeps walking without a nearby player.
+    Roam,
+    Never,
+}
+
+impl LandStroll {
+    pub fn checks_idle(self) -> bool {
+        matches!(self, Self::Climb | Self::Level)
+    }
+}
+
 pub struct MobHooks {
     /// Living, but with no will of its own: nothing to steer, lead, age or
     /// despawn, and none of the data only a mob has.
@@ -807,8 +828,11 @@ pub struct MobHooks {
     pub data: Option<fn() -> Box<dyn MobData>>,
     /// Width, height and eye height of a baby, when it isn't half the adult.
     pub baby_dimensions: Option<[f64; 3]>,
-    /// Pick a supported destination for a land stroll and stop starting walks when idle.
-    pub land_stroll: bool,
+    pub land_stroll: LandStroll,
+    /// One chance per this many goal updates, unless a goal forces the walk.
+    pub stroll_interval: u32,
+    /// Gains the bright light bonus even in darkness.
+    pub always_bright: bool,
     /// The speed modifier for an idle stroll, 1 unless the type says.
     pub stroll_speed: Option<f64>,
     /// Continue a visit beyond the follow range in several short paths.
@@ -1239,7 +1263,9 @@ impl MobHooks {
         death_drop: None,
         data: None,
         baby_dimensions: None,
-        land_stroll: false,
+        land_stroll: LandStroll::Other,
+        stroll_interval: 60,
+        always_bright: false,
         stroll_speed: None,
         partial_visits: false,
         // Animal navigation requires at least 16 blocks of path length even
@@ -2404,6 +2430,9 @@ impl Mob {
             damage - self.last_damage
         };
         self.last_damage = damage;
+        if self.ty.hooks.land_stroll.checks_idle() || self.despawn_clock() {
+            self.set_idle_ticks(0);
+        }
         if self.ty.hooks.flight == Some(FlightGoal::Roost) {
             vanilla::bat::set_roosting(self, false);
         }
@@ -2469,6 +2498,31 @@ impl Mob {
             self.reset_navigation();
         }
         self.frighten(self.ty.hooks.panic_ticks);
+    }
+
+    /// Despawning needs the full two-byte clock, even for a chicken or
+    /// ocelot that only becomes eligible later. Other walkers have one
+    /// spare byte after their own goals, including a tame hunt's prey id.
+    fn despawn_clock(&self) -> bool {
+        self.ty.hostile.is_some()
+            || self.ty.hooks.swimmer.is_some()
+            || self.ty.riding.despawn_when_far.is_some()
+    }
+
+    pub(crate) fn idle_ticks(&self) -> u16 {
+        if self.despawn_clock() {
+            self.goals.hostile().idle_ticks
+        } else {
+            u16::from(self.goals.0[4])
+        }
+    }
+
+    pub(crate) fn set_idle_ticks(&mut self, ticks: u16) {
+        if self.despawn_clock() {
+            self.goals.0[..2].copy_from_slice(&ticks.to_ne_bytes());
+        } else {
+            self.goals.0[4] = ticks.min(255) as u8;
+        }
     }
 
     pub fn goal_update(&self) -> bool {

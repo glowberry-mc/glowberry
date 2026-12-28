@@ -300,6 +300,7 @@ const PIG: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("pig"),
     hooks: MobHooks {
+        land_stroll: LandStroll::Climb,
         initial_metadata: Some(|mob, values| {
             values.extend([
                 (19, EntityData::PigVariant(mob.variant)),
@@ -356,6 +357,7 @@ pub(crate) const COW: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("cow"),
     hooks: MobHooks {
+        land_stroll: LandStroll::Climb,
         initial_metadata: Some(|mob, values| {
             values.extend([
                 (18, EntityData::CowVariant(mob.variant)),
@@ -406,6 +408,7 @@ static SHEEP: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("sheep"),
     hooks: MobHooks {
+        land_stroll: LandStroll::Climb,
         metadata: Some(|mob, values| {
             use glowberry_protocol::packets::play::SHEEP_WOOL;
             values.push((SHEEP_WOOL, EntityData::Byte(mob.state[0])));
@@ -473,6 +476,7 @@ static CHICKEN: MobType = MobType {
     },
     sounds: &sounds!("chicken"),
     hooks: MobHooks {
+        land_stroll: LandStroll::Climb,
         initial_metadata: Some(|mob, values| {
             values.extend([
                 (18, EntityData::ChickenVariant(mob.variant)),
