@@ -8,6 +8,21 @@ Run `GLOWBERRY_ADMIN_PROBE="$ref" cargo test -p glowberry-server -- game::tests:
 
 Vanilla asks Mojang for names even in offline mode and uses the premium UUID when available. Glowberry derives the offline login UUID locally. The transcript compares the unknown UUID reply separately because vanilla can log it after shutdown starts. Online tests use a loopback fixture.
 
+## User cache
+
+Run these from the repository root with a fresh absolute directory in `$ref`. The server run accepts the Minecraft EULA. It uses loopback, a localhost-only hosts file and a blocked HTTPS proxy. The resolver probe uses a fake repository.
+
+```sh
+mkdir "$ref"
+tools/run-java.sh tools/admin-probe/CacheProbe.java "$ref/resolver" > "$ref/resolver.log"
+tools/replays.sh record "$ref" usercache
+tools/replays.sh run "$ref" usercache
+```
+
+The recording samples `usercache.json` on startup, after an offline join, console and management calls, a flush and shutdown. Replay waits for asynchronous writes and compares order, spelling and UUIDs. It checks the date format and that hits leave expiry unchanged. The resolver log covers both modes, renamed players, name reuse, expiry by name versus UUID, damaged input and the 1,000 most recent rows out of 1,002 additions.
+
+Vanilla can retain an old alias in memory until restart and writes two UUIDs when a name changes hands. Glowberry removes both kinds of stale mapping and also caps the in-memory list at 1,000. Offline mode only accepts cached UUIDs derived from the exact stored name.
+
 ## Damaged lists
 
 Run `python3 tools/admin-probe/lists.py "$ref"` with a fresh absolute directory outside the checkout, then `GLOWBERRY_LIST_TRACE="$ref" cargo test -p glowberry-server --lib damaged_lists_match_vanilla`. The script writes `ops.json`, `whitelist.json`, `banned-players.json` and `banned-ips.json` with one damaged entry or a damaged document per case. The probe loads each with Mojang's list classes, records who is listed and any error in `vanilla.json`, adds one entry and leaves the saved file under `after/`. No server starts.
