@@ -325,3 +325,21 @@ in a custom level even with the built-in Nether type. Reopening after a
 skylight change succeeds in both directions. At the sample above the floor,
 switching skylight off gives zero and switching it on in the saved dark
 chunk still gives zero. Glowberry recalculates incompatible imported light.
+
+### Missing biomes
+
+Run in fresh directories. The first two commands edit the same chunk over
+three starts. The last checks two decorated noise chunks with fixed pack
+biomes in vanilla's recorded decoration order.
+
+```sh
+python3 tools/datapack-probe/missing_biome.py /tmp/vanilla-missing
+python3 tools/datapack-probe/missing_biome.py /tmp/gb-missing "$server"
+python3 tools/datapack-probe/dimension_chunks.py ordered /tmp/biomes "$server" meadow frozen
+```
+
+With the pack removed, both servers report plains even though the new
+generator names desert. Vanilla 26.4 writes plains into all eight sections
+and keeps plains after the pack returns. Glowberry preserves the saved
+names so that restoring the pack restores the biome. The two fixed sources
+use a copy of meadow and one with temperature -0.75.

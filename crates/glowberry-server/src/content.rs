@@ -15,7 +15,7 @@ use std::{
 use glowberry_bake::{DirSource, JarSource, LayeredSource, MemorySource, Source, Spec};
 use glowberry_data::{SERVER_JAR_SHA1, VERSION_NAME};
 
-/// How many of the images packs can change. They come first.
+/// Ordinary registry packs only affect data. Biomes also supply terrain and features.
 const DATA: usize = 1;
 const IMAGES: &[Spec] = &[
     glowberry_data::IMAGE,
@@ -85,6 +85,13 @@ fn mod_zip(linked: &crate::LinkedBuild) -> io::Result<ModZip> {
     )
 }
 
+pub(crate) fn pack_images() -> &'static [Spec] {
+    let biomes =
+        glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").expect("biome registry");
+    let changed = (0..biomes.entries.len()).any(|id| !biomes.is_vanilla(id));
+    &IMAGES[..if changed { 3 } else { DATA }]
+}
+
 pub fn open(
     eula: AcceptedEula,
     explicit_jar: Option<OsString>,
@@ -123,8 +130,9 @@ pub fn open(
         return check(IMAGES, id, None);
     };
     let with_packs = LayeredSource::<JarSource<fs::File>, MemorySource>::identity(id, packs.id());
-    check(&IMAGES[DATA..], id, None)?;
-    check(&IMAGES[..DATA], with_packs, Some(packs))
+    let affected = pack_images();
+    check(&IMAGES[affected.len()..], id, None)?;
+    check(affected, with_packs, Some(packs))
 }
 
 /// Keep the jar reader's stack off the cached startup path.
@@ -188,9 +196,10 @@ fn open_generated(
     let Some(packs) = packs else {
         return check(IMAGES, source, None);
     };
-    check(&IMAGES[DATA..], source, None)?;
+    let affected = pack_images();
+    check(&IMAGES[affected.len()..], source, None)?;
     let source = DirSource::new(data).map_err(|e| e.to_string())?;
-    check(&IMAGES[..DATA], source, Some(packs))
+    check(affected, source, Some(packs))
 }
 
 pub fn require_eula() -> Result<AcceptedEula, String> {

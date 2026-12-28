@@ -348,6 +348,11 @@ impl Registries {
         let entries = self.packs.keys().filter_map(|path| {
             let (namespace, rest) = path.strip_prefix("data/")?.split_once('/')?;
             let (kind, name) = rest.strip_suffix(".json")?.split_once('/')?;
+            if kind == "worldgen" {
+                return name
+                    .strip_prefix("biome/")
+                    .map(|id| ("worldgen/biome", format!("{namespace}:{id}")));
+            }
             // Game tests share the startup image but have no network ids.
             if matches!(kind, "test_instance" | "test_environment" | "dimension") {
                 return None;
@@ -395,6 +400,7 @@ impl Loaded {
             let Some(pack) = pack else {
                 // A pack placed below vanilla can still add new names.
                 if !entries.is_empty() {
+                    generation::apply_vanilla(&mut entries, &mut loaded.registries.packs)?;
                     for path in glowberry_data::registries::stock_files() {
                         entries.remove(&path);
                         loaded.registries.packs.remove(&path);
