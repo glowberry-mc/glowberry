@@ -72,6 +72,41 @@ To repeat the comparison, set distinct first join, private first join, returning
 
 ## Memory with the guest loaded
 
+### Paired comparison on 26.4
+
+[measured] With five stationary bots and the three mods plus JamLib, mean settled server RSS was **50.67 MiB on Glowberry**, **1,105.40 MiB on stock Fabric** with JVM defaults and **711.50 MiB on stock Fabric** with a 256 MiB heap cap. The guest added 14.71 MiB over plain Glowberry. Stock Fabric with default settings averaged less than vanilla at five bots. Their ranges overlap.
+
+Each cell gives the arithmetic mean in MiB followed by the minimum and maximum of three fresh processes. Peak is the mean of the three process high water marks. The smoke run and heap search probes are excluded.
+
+| Bots | Server | Settled RSS (MiB) | Peak RSS (MiB) |
+| ---: | --- | ---: | ---: |
+| 0 | Glowberry | 23.16 (23.05 to 23.36) | 23.16 (23.05 to 23.36) |
+| 0 | Glowberry guest | 35.90 (30.32 to 38.84) | 38.58 (38.36 to 38.84) |
+| 0 | Vanilla defaults | 731.73 (723.57 to 740.73) | 731.73 (723.57 to 740.73) |
+| 0 | Vanilla `-Xmx160m` | 472.45 (467.91 to 477.20) | 472.45 (467.91 to 477.20) |
+| 0 | Fabric defaults | 785.52 (743.16 to 814.99) | 785.52 (743.16 to 814.99) |
+| 0 | Fabric `-Xmx160m` | 490.30 (482.27 to 501.84) | 490.30 (482.27 to 501.84) |
+| 1 | Glowberry | 29.53 (28.96 to 30.03) | 29.53 (28.96 to 30.03) |
+| 1 | Glowberry guest | 44.75 (44.28 to 45.33) | 44.75 (44.28 to 45.33) |
+| 1 | Vanilla defaults | 900.12 (803.08 to 1025.93) | 900.12 (803.08 to 1025.93) |
+| 1 | Vanilla `-Xmx192m` | 544.38 (535.24 to 554.55) | 544.38 (535.24 to 554.55) |
+| 1 | Fabric defaults | 954.19 (890.18 to 1025.52) | 954.19 (890.18 to 1025.52) |
+| 1 | Fabric `-Xmx224m` | 627.71 (599.96 to 649.80) | 627.71 (599.96 to 649.80) |
+| 5 | Glowberry | 35.96 (35.79 to 36.29) | 35.96 (35.79 to 36.29) |
+| 5 | Glowberry guest | 50.67 (50.40 to 51.00) | 50.67 (50.40 to 51.00) |
+| 5 | Vanilla defaults | 1160.22 (1107.11 to 1189.52) | 1160.22 (1107.11 to 1189.52) |
+| 5 | Vanilla `-Xmx256m` | 604.04 (598.49 to 612.15) | 604.04 (598.49 to 612.15) |
+| 5 | Fabric defaults | 1105.40 (1038.76 to 1160.51) | 1105.40 (1038.76 to 1160.51) |
+| 5 | Fabric `-Xmx256m` | 711.50 (691.57 to 746.20) | 711.50 (691.57 to 746.20) |
+
+Each process started a fresh offline, peaceful plains flat world with seed 1, structures off, both distances 10 and the empty-server pause at 120 seconds. Creative Azbot clients teleported to y 320 on a grid spaced 192 blocks apart. The benchmark waited for each inner 13 by 13 square and four edge chunks, ten seconds without chunk arrivals and another 45 seconds. Glowberry also had to report its player and chunk counts. Both Glowberry runs held 0, 385 and 1,267 chunks respectively. Linux `/proc/<pid>/status` supplied `VmRSS` and `VmHWM` at the end of the wait, including startup in the peak. Client processes and compilation are excluded.
+
+The Java rows used OpenJDK 25.0.5.1+2 with either defaults or only the indicated maximum heap. The benchmark searches in 32 MiB steps and confirms each candidate with three trials. These are the smallest caps that passed this workload. At five bots Fabric's 224 MiB probe hit the watchdog. A heap cap excludes native JVM memory and is smaller than process RSS.
+
+The run used Glowberry release code from `d9ae6e617` on a shared Linux x86_64 i7-6700K with 32 GiB RAM. The one-minute load average rose from 0.70 to 13.10. Fabric closed some connections before chunk delivery. We stopped the search and resumed only the affected one-bot and five-bot Fabric heap searches, allowing three seconds for mod startup after vanilla's ready line before connecting. Load went from 4.55 to 11.38 during that run. The earlier 320 MiB one-bot candidate also passed (702.91 MiB mean RSS), but the corrected search found a smaller passing cap. The benchmark now allows that startup time on stock Fabric with bots. Sampling waits are the same throughout.
+
+Only a handful of mods work in this guest. GraalVM CE 25.0.2 Native Image reported **1 minute 56 seconds and 1.36 GB peak RSS** to build the library once for this pack. Measured launches reused the cache. These figures cover stationary views on this machine. They say nothing about larger packs, sustained gameplay, throughput or general Fabric compatibility.
+
 ### Checking the paired pack
 
 [measured] Before measuring RAM, a protocol 778 client joined fresh flat worlds on both servers. Both logs contained `Initializing JamLib on Fabric`, `Initializing Right Click Harvest on FABRIC`, `Simple Warp TPA Home Back 已初始化！` and `[joinleavemessages] Enabled`. JamLib wrote the harvest configuration on both. The guest reported four mods and 15 command roots.
