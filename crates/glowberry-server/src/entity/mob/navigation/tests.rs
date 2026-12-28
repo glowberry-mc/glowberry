@@ -579,8 +579,25 @@ const _: () = {
     assert!(size_of::<Mob>() <= 280);
 };
 
+#[test]
+fn crossing_lava_in_one_step_still_burns() {
+    let mut map = Layout::platform();
+    map.set(8, Y, 8, block::LAVA);
+    let mut mob = pig();
+    mob.pos[0] = 7.5;
+    mob.vel[0] = 3.5;
+    let turn = mob.tick(&map, None, None, &mut Rng::seeded(42));
+    assert_eq!(mob.pos[0], 11.);
+    assert_eq!(mob.fire, 300);
+    assert!(matches!(
+        turn.damage,
+        Some((super::super::Hazard::Lava, 4.))
+    ));
+}
+
 #[derive(Debug)]
 struct ProbeResult {
+    burns: Vec<(usize, f64, f32)>,
     pos: [f64; 3],
     ticks: Vec<usize>,
     detoured: bool,
@@ -592,7 +609,16 @@ fn parse_path_trace(path: &std::ffi::OsStr) -> HashMap<String, ProbeResult> {
     let text = std::fs::read_to_string(path).unwrap();
     assert!(!text.is_empty(), "empty vanilla path trace");
     let mut map = HashMap::new();
+    let mut burns = Vec::new();
     for line in text.lines() {
+        if let Some(burn) = line.trim_start().strip_prefix("burn ") {
+            let mut fields = burn.split_whitespace();
+            burns.push((
+                fields.next().unwrap().parse().unwrap(),
+                fields.next().unwrap().parse().unwrap(),
+                fields.next().unwrap().parse().unwrap(),
+            ));
+        }
         let Some(rest) = line.strip_prefix("result ") else {
             continue;
         };
@@ -632,6 +658,7 @@ fn parse_path_trace(path: &std::ffi::OsStr) -> HashMap<String, ProbeResult> {
         map.insert(
             name,
             ProbeResult {
+                burns: std::mem::take(&mut burns),
                 pos,
                 ticks,
                 detoured,
@@ -848,7 +875,7 @@ fn path_recompute_matches_vanilla_probe() {
         let mut recompute_ticks = Vec::new();
         let mut detoured = false;
         let mut fell = false;
-        let mut unhurt_until = 0;
+        let mut burns = Vec::new();
 
         let apply_edit =
             |world: &mut World, changes: &mut Changes, pos: BlockPos, state: BlockState| {
@@ -1045,12 +1072,11 @@ fn path_recompute_matches_vanilla_probe() {
                 step = mob.follow_path(&world, 1.0);
             }
             let result = mob.tick(&world, None, step, &mut rng);
-            // The pig near_lava dies on its third burn.
-            if t >= unhurt_until
-                && let Some((_, amount)) = result.damage
+            if let Some((_, amount)) = result.damage
+                && mob.hurt(amount, false).is_some()
+                && scenario == "near_lava"
             {
-                mob.health -= amount;
-                unhurt_until = t + 10;
+                burns.push((t, mob.pos[0], mob.health));
             }
             if (mob.pos[2] - 8.5).abs() > 1.5 {
                 detoured = true;
@@ -1060,6 +1086,21 @@ fn path_recompute_matches_vanilla_probe() {
             }
         }
         let done = mob.path.is_none();
+        if scenario == "near_lava" {
+            let recorded = [(54, 9.673077, 6.), (64, 9.913270, 2.), (74, 10.013407, 0.)];
+            let wanted = expected
+                .get(scenario)
+                .map(|trace| trace.burns.as_slice())
+                .unwrap_or(&recorded);
+            assert_eq!(burns.len(), wanted.len(), "lava damage: {burns:?}");
+            for (&(tick, x, health), &(time, pos, hp)) in burns.iter().zip(wanted) {
+                assert_eq!((tick, health), (time, hp));
+                assert!(
+                    (x - pos).abs() <= 0.02,
+                    "burn {tick}: x {x} vs vanilla {pos}"
+                );
+            }
+        }
         if let Some(vanilla) = expected.get(scenario) {
             assert_eq!(
                 recompute_ticks, vanilla.ticks,

@@ -4,6 +4,7 @@ use glowberry_data::block;
 use super::*;
 use crate::{
     checks::{Checked, compare, smaller},
+    entity::current::Immersion,
     rng::Rng,
     world::{World, chunk::ChunkPos, tests::scratch_world},
 };
@@ -24,11 +25,13 @@ enum Step {
     },
 }
 
-const BLOCKS: [BlockState; 11] = [
+const BLOCKS: [BlockState; 13] = [
     block::BUBBLE_COLUMN,
     block::HONEY_BLOCK,
     block::SLIME_BLOCK,
     block::WATER,
+    block::LAVA,
+    block::KELP,
     block::SOUL_SAND,
     block::STONE,
     block::STONE_SLAB,
@@ -40,12 +43,20 @@ const BLOCKS: [BlockState; 11] = [
 
 /// Around a corner where four chunks and two sections meet.
 fn draw(rng: &mut Rng, heights: [i32; 3]) -> Vec<Step> {
-    let low = [-3, heights[rng.below(3) as usize] - 3, -3];
+    let low = [-35, heights[rng.below(3) as usize] - 3, -35];
     let puts = 1 + rng.below(12);
     let mut steps: Vec<_> = (0..puts)
         .map(|_| Step::Put {
             at: low.map(|low| low + rng.below(6) as i32),
-            block: BLOCKS[rng.below(BLOCKS.len() as u32) as usize],
+            block: match BLOCKS[rng.below(BLOCKS.len() as u32) as usize] {
+                block::STONE_SLAB if rng.below(2) == 0 => {
+                    "stone_slab[waterlogged=true]".parse().unwrap()
+                }
+                block::LAVA => block::LAVA
+                    .with_str("level", &rng.below(16).to_string())
+                    .unwrap(),
+                other => other,
+            },
         })
         .collect();
     steps.extend((0..20).map(|i| {
@@ -143,8 +154,8 @@ fn plain_footing(
 }
 
 fn run(world: &mut World, steps: &[Step]) -> Checked {
-    // The fourth isn't loaded.
-    for (x, z) in [(-1, -1), (0, -1), (-1, 0)] {
+    // Outside the scratch world’s preloaded chunks, leaving (-2, -2) unloaded.
+    for (x, z) in [(-3, -3), (-2, -3), (-3, -2)] {
         world.add_test_chunk(ChunkPos { x, z }, 0);
     }
     for step in steps {
@@ -168,6 +179,14 @@ fn run(world: &mut World, steps: &[Step]) -> Checked {
             }
         };
         let world: &World = world;
+        let [delta, wanted] = path;
+        let before = Immersion::of(world, bounds);
+        if before.lava().is_none()
+            && before.enters_lava(world, bounds, delta, wanted)
+                != Immersion::plain_lava(world, bounds, delta, wanted)
+        {
+            return Err(format!("{step:?} disagrees on lava contact"));
+        }
         let falls = velocity[1] < SLIDE_FROM;
         let acts = |state| column_or_honey(world, state, falls);
         let [mut quick, mut plain] = [velocity; 2];

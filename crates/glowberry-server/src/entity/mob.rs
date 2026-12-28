@@ -3044,6 +3044,15 @@ impl Mob {
         let down = wanted[1];
         self.on_ground = moved.landed(down);
         moved.apply_to(&mut self.pos, self.vel);
+        // Lava burns on contact, even before it slows the next step.
+        if self.health > 0.
+            && !self.ty.hooks.fire_immune
+            && around.lava().is_none()
+            && around.enters_lava(terrain, b, moved.delta, wanted)
+        {
+            self.ignite(15 * 20);
+            result.damage = Some((Hazard::Lava, 4.));
+        }
         // Water breaks a fall as soon as the mob reaches it.
         let mut descent = moved.delta[1];
         let webbed = |mob: &Self| {
