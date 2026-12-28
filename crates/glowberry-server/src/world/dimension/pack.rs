@@ -23,6 +23,7 @@ pub(crate) struct File {
     pub id: String,
     pub is_type: bool,
     pub value: Value,
+    pub custom: Option<Value>,
 }
 
 const SLOTS: [Dimension; 5] = [
@@ -398,7 +399,14 @@ pub(crate) fn register(files: Vec<File>, world: &Path) -> Result<Vec<Marker>, St
             .map(Kind::stock)
             .or_else(|| types.get(name.as_str()).copied())
             .ok_or_else(|| fail(format!("unknown dimension type {name}")))?;
-        let (terrain, source) = generator(&file.value["generator"], kind).map_err(fail)?;
+        let mut spec = file.value["generator"].clone();
+        if file.custom.is_some() {
+            spec["settings"] = "minecraft:overworld".into();
+        }
+        let (terrain, mut source) = generator(&spec, kind).map_err(fail)?;
+        if let (Some(settings), Source::Noise(preset)) = (&file.custom, &source) {
+            source = Source::Custom(*preset, Box::new(settings.clone()));
+        }
         extents.push((world.join(&folder), kind, &file.file));
         let id = file.id.clone().leak();
         names.push(id);

@@ -273,3 +273,85 @@ fn graph_agrees_with_explicit_expansion() {
         },
     );
 }
+
+#[test]
+fn density_limits_apply_before_baking() {
+    let server = Server::new("terrain-limits");
+    let folder = "world/datapacks/rock";
+    let path = "data/test/worldgen/density_function/root.json";
+    let mut wide = json!(1);
+    for _ in 0..8 {
+        wide = json!({"type":"minecraft:add","left":wide,"right":wide});
+    }
+    for (body, why) in [
+        (json!("test:root"), "cycle"),
+        (json!({"type":"minecraft:abs","input":"test:gone"}), "input"),
+        (json!({"type":"minecraft:upscale","input":1}), "cell_size"),
+        (wide, "expanded work"),
+    ] {
+        server.pack(folder, &[(path, &body.to_string())]);
+        let error = server.open(None).unwrap_err();
+        assert!(
+            error.contains("file/rock") && error.contains(path) && error.contains(why),
+            "{error}"
+        );
+        std::fs::remove_file(server.0.join(folder).join(path)).unwrap();
+    }
+    server.pack(
+        folder,
+        &[(
+            "data/test/worldgen/noise/bad.json",
+            r#"{"base_octave":-5,"base_amplitude":1,"octave_count":32}"#,
+        )],
+    );
+    assert!(server.open(None).unwrap_err().contains("octave_count"));
+}
+
+#[test]
+fn pack_surface_matches_harness() {
+    let Some(root) = std::env::var_os("GLOWBERRY_PACK_TERRAIN_REF").map(std::path::PathBuf::from)
+    else {
+        return;
+    };
+    if !crate::packs::tests::alone() {
+        return;
+    }
+    let server = Server::new("terrain-ref");
+    let rows = std::fs::read_to_string(root.join("raw/overrides.tsv")).unwrap();
+    for row in rows.lines() {
+        let mut fields = row.split('\t');
+        let path = resource_path(fields.next().unwrap(), fields.next().unwrap());
+        let body = std::fs::read_to_string(root.join("input").join(&path)).unwrap();
+        server.pack("world/datapacks/terrain", &[(&path, &body)]);
+    }
+    let world = crate::world::World::open(&server.config()).unwrap();
+    let chunk = glowberry_terrain::Generator::new(42).generate(0, 0);
+    let bytes = std::fs::read(root.join("raw/chunk_42_0_0.bin")).unwrap();
+    let values = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(u16::from_be_bytes)
+        .collect::<Vec<_>>();
+    let names = std::fs::read_to_string(root.join("raw/biomes.txt")).unwrap();
+    let names = names.lines().collect::<Vec<_>>();
+    let registry = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+    let start = 384 * 4 + 384 * 256 + 256;
+    for (i, section) in chunk.sections.iter().enumerate() {
+        for (j, &id) in section.biomes.iter().enumerate() {
+            assert_eq!(
+                registry.entries[id as usize],
+                names[values[i * 64 + j] as usize]
+            );
+        }
+        for (j, &block) in section.blocks.iter().enumerate() {
+            assert_eq!(
+                block,
+                values[start + 4096 * i + j],
+                "section {i}, block {j}"
+            );
+        }
+    }
+    world.shutdown();
+}

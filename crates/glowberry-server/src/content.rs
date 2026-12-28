@@ -101,6 +101,7 @@ impl Overlay {
                 .and_then(|(_, p)| p.strip_prefix("worldgen/"))
                 .and_then(|p| p.split_once('/'))
             {
+                Some(("noise_settings" | "density_function" | "noise", _)) => count = count.max(2),
                 Some(("feature" | "placed_feature" | "biome" | "carver", _)) => {
                     count = count.max(3)
                 }
