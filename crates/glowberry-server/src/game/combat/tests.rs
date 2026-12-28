@@ -385,7 +385,21 @@ fn death(r: &mut Reader<'_>) -> String {
     if key == "death.attack.magic" {
         return format!("death:{}_was_killed_by_magic", name(0));
     }
+    if matches!(key, "death.attack.magic.item" | "death.attack.cactus.item") {
+        return format!("death:{key}");
+    }
+    if key == "death.attack.badRespawnPoint.message" {
+        assert_eq!(
+            args[1].as_compound().unwrap().list("with").unwrap()[0]
+                .as_compound()
+                .unwrap()
+                .str("translate"),
+            Some("death.attack.badRespawnPoint.link")
+        );
+        return format!("death:{}_was_killed_by_[Intentional_Game_Design]", name(0));
+    }
     let verb = match key {
+        "death.attack.spear" | "death.attack.spear.item" => "was_speared_by",
         "death.attack.player" | "death.attack.player.item" => "was_slain_by",
         "death.fell.assist.item" => "was_doomed_to_fall_by",
         _ => panic!("unexpected death key {key}"),
@@ -445,14 +459,16 @@ fn packets(
                     registry.entries[r.varint().unwrap() as usize].trim_start_matches("minecraft:");
                 let (cause, direct) = match name {
                     "explosion" => (0, 1000),
-                    "arrow" => (attacker + 1, 1000),
+                    "arrow" if arrow_motion.is_some() => (attacker + 1, 1000),
                     _ => (attacker + 1, attacker + 1),
                 };
                 assert_eq!(r.varint().unwrap(), cause);
                 assert_eq!(r.varint().unwrap(), direct);
                 format!(
                     "damage:{}",
-                    if name == "player_attack" {
+                    if name == "bad_respawn_point" {
+                        "badRespawnPoint"
+                    } else if name == "player_attack" {
                         "player"
                     } else {
                         name
@@ -883,7 +899,30 @@ fn replay_vanilla_combat() {
                 ),
             );
         }
+        let other = name
+            .ends_with("BothOff")
+            .then(|| stack(lines.next().unwrap().strip_prefix("other ").unwrap()));
+        let spikes = name
+            .ends_with("Thorns")
+            .then(|| stack(lines.next().unwrap().strip_prefix("spikes ").unwrap()));
+        if spikes.is_some() {
+            use crate::effects::{Effect, EffectId};
+            game.add_effect(
+                Living::Player(0),
+                Effect::new(
+                    EffectId::named("minecraft:resistance").unwrap(),
+                    200,
+                    4,
+                    true,
+                ),
+            );
+        }
         let slot_mob = game.summon(ty, vector(mob_pos), nbt).unwrap();
+        if name == "mobThorns" {
+            game.entities
+                .mob_mut(slot_mob)
+                .set_equipment("chest", spikes.as_ref().unwrap(), None);
+        }
         let mob = game.entities.mob_mut(slot_mob);
         if name == "zombieMagic" {
             mob.set_equipment("mainhand", &stack(weapon), None);
@@ -905,6 +944,9 @@ fn replay_vanilla_combat() {
         }
         a.inventory
             .set_slot(if off { 45 } else { 36 }, stack(weapon));
+        if let Some(other) = other {
+            a.inventory.set_slot(36, other);
+        }
         a.update_attack_item(game.ticks - charge.parse::<u64>().unwrap());
         a.sprinting = sprint == "true";
         a.vitals.fall_distance = fall.parse().unwrap();
@@ -921,7 +963,8 @@ fn replay_vanilla_combat() {
         b.on_ground = ground == "true";
         let slot = if main == "true" { 36 } else { 45 };
         if chest == "true" {
-            b.inventory.set_slot(6, item("iron_chestplate"));
+            b.inventory
+                .set_slot(6, spikes.unwrap_or_else(|| item("iron_chestplate")));
         }
         let defender = b.entity_id;
         if let Ok(ticks) = guard.parse::<u64>() {
@@ -951,6 +994,50 @@ fn replay_vanilla_combat() {
         }
         for line in lines {
             let row = line.split_whitespace().collect::<Vec<_>>();
+            if let ["loot", count, alive, level] = row[..] {
+                let pigs = (0..count.parse::<usize>().unwrap())
+                    .map(|_| {
+                        let slot = game
+                            .summon("minecraft:pig", [8., 101., 7.], Compound::new())
+                            .unwrap();
+                        game.entities.mob_mut(slot).health = 1.;
+                        slot
+                    })
+                    .collect::<Vec<_>>();
+                for _ in 0..12 {
+                    game.ticks += 1;
+                    game.players[0].known_movement = [0., 0., 0.3];
+                    game.finish_combat_tick();
+                }
+                assert_eq!(
+                    pigs.iter()
+                        .filter(|&&s| game.entities.mob(s).health > 0.)
+                        .count(),
+                    alive.parse::<usize>().unwrap()
+                );
+                let max = game
+                    .entities
+                    .all_slots()
+                    .filter(|s| s.pool() == crate::entity::ITEMS)
+                    .map(|s| &game.entities.item(s).stack)
+                    .filter(|s| s.item().name() == "minecraft:porkchop")
+                    .map(ItemStack::count)
+                    .max()
+                    .unwrap();
+                // Looting 0, X and L have distinct upper bounds over 48 kills.
+                assert_eq!(
+                    if max > 13 {
+                        50
+                    } else if max > 3 {
+                        10
+                    } else {
+                        0
+                    },
+                    level.parse::<i32>().unwrap(),
+                    "{name} max drop {max}"
+                );
+                continue;
+            }
             if let ["reach", held, position, expected] = row[..] {
                 let bounds = game.players[1].hitbox();
                 let mob = game.entities.mob_mut(slot_mob);
@@ -995,7 +1082,7 @@ fn replay_vanilla_combat() {
                 using,
                 disabled,
                 sprinting,
-                _,
+                recoil,
                 motion,
                 velocity,
                 left,
@@ -1108,6 +1195,14 @@ fn replay_vanilla_combat() {
             ] {
                 assert_eq!(value, expected == "true", "{name} {tick}");
             }
+            if name.ends_with("Thorns") && tick == "0" {
+                for (actual, expected) in a.motion.velocity().into_iter().zip(vector(recoil)) {
+                    assert!(
+                        (actual - expected).abs() < 1e-5,
+                        "{name}: {actual} != {expected}"
+                    );
+                }
+            }
             for (actual, expected) in mob.vel.into_iter().zip(vector(velocity)) {
                 assert!(
                     (actual - expected).abs() < 1e-5,
@@ -1122,7 +1217,13 @@ fn replay_vanilla_combat() {
                 let actual = packets(
                     rx,
                     own,
-                    if action == "zombie" { mob_id } else { attacker },
+                    if action == "zombie" || name == "mobThorns" {
+                        mob_id
+                    } else if name == "magicThorns" && own == attacker {
+                        defender
+                    } else {
+                        attacker
+                    },
                     expected,
                     (action == "arrow").then_some(motion),
                 );

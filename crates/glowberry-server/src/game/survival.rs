@@ -1661,13 +1661,15 @@ impl Game {
             return false;
         }
         let facing = attacker.map(Player::forward);
-        let weapon = if matches!(kind, DamageKind::Arrow | DamageKind::Trident) {
+        let projectile = attack.melee_weapon.is_none()
+            && matches!(kind, DamageKind::Arrow | DamageKind::Trident);
+        let weapon = if projectile {
             attack
                 .direct
                 .and_then(|id| self.entities.by_id(id))
                 .filter(|s| s.pool() == crate::entity::ARROWS)
                 .map(|s| self.entities.arrow(s).weapon_stack().clone())
-        } else if attack.direct == attack.cause.map(|c| c.0) {
+        } else if attack.melee_weapon.is_none() && attack.direct == attack.cause.map(|c| c.0) {
             attacker.map(|p| p.inventory.main_hand().clone())
         } else {
             None
@@ -1707,7 +1709,7 @@ impl Game {
         let context = EnchantContext {
             target: Some("minecraft:player"),
             attacker: facing.map(|_| "minecraft:player"),
-            direct: if matches!(kind, DamageKind::Arrow | DamageKind::Trident) {
+            direct: if projectile {
                 Some(kind.registry_name())
             } else {
                 facing.map(|_| "minecraft:player")
@@ -1765,7 +1767,7 @@ impl Game {
             let hit = if helmet_hit { hit * 0.75 } else { hit };
             let mut armour = vitals::armour_fraction(hit, defence[0], defence[1]);
             if armour > 0.0
-                && let Some(weapon) = weapon.as_ref().or(attack.enchanted_weapon)
+                && let Some(weapon) = weapon.as_ref().or(attack.melee_weapon)
             {
                 armour = enchanting::modify(
                     weapon,
@@ -1869,10 +1871,10 @@ impl Game {
                     kind.player_hurt_sound()
                 };
                 let pos = player.position;
+                self.combat_sound_except(index, sound);
                 if kind == DamageKind::Thorns {
                     self.entity_sound_from("minecraft:enchant.thorns.hit", pos, 1., 1., 7);
                 }
-                self.combat_sound_except(index, sound);
             }
         }
         let thrust = attack.thrust.or(facing).or_else(|| {
@@ -1913,6 +1915,7 @@ impl Game {
         }
         if let Some((id, _)) = attack.cause
             && kind != DamageKind::Thorns
+            && (attack.melee_weapon.is_none() || facing.is_none())
         {
             self.player_thorns(index, id);
         }
@@ -1954,7 +1957,7 @@ impl Game {
                 kind,
                 DamageKind::Arrow | DamageKind::Trident | DamageKind::Fireworks
             ))
-            .then_some(weapon.as_ref())
+            .then_some(weapon.as_ref().or(attack.melee_weapon))
             .flatten();
             self.die(
                 index,
@@ -1963,7 +1966,10 @@ impl Game {
                 attack.direct.is_some(),
             );
         }
-        if attack.sync_motion.unwrap_or(motion != [0.; 3]) {
+        if attack
+            .sync_motion
+            .unwrap_or(motion != [0.; 3] && kind != DamageKind::Thorns)
+        {
             self.players[index].set_motion(motion);
         } else if motion != [0.; 3] {
             self.players[index].nudge(motion);

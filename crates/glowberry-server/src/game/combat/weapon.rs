@@ -1,10 +1,13 @@
 //! A patch replaces one component at a time. The generated spear table
 //! supplies the defaults without constructing or decoding a component.
 use super::*;
-use glowberry_protocol::item::{Component, ComponentValue as V};
+use glowberry_protocol::item::{Component, ComponentType, ComponentValue as V};
+use std::sync::LazyLock;
 
 pub(in crate::game) fn damage_kind(stack: &ItemStack, fallback: DamageKind) -> DamageKind {
-    match enchantments::component(stack, "minecraft:damage_type") {
+    static ID: LazyLock<ComponentType> =
+        LazyLock::new(|| ComponentType::from_name("minecraft:damage_type").unwrap());
+    match stack.patch().and_then(|patch| patch.get(*ID)) {
         None if stack.item().spear().is_some() => DamageKind::Spear,
         Some(Some(Component::Other(V::VarInt(id)))) => DamageKind::from_id(*id).unwrap_or(fallback),
         _ => fallback,
@@ -27,7 +30,9 @@ pub(in crate::game) struct Range {
 }
 
 pub(in crate::game) fn range(stack: &ItemStack, creative: bool) -> Option<Range> {
-    match enchantments::component(stack, "minecraft:attack_range") {
+    static ID: LazyLock<ComponentType> =
+        LazyLock::new(|| ComponentType::from_name("minecraft:attack_range").unwrap());
+    match stack.patch().and_then(|patch| patch.get(*ID)) {
         None => {
             let s = stack.item().spear()?;
             Some(Range {
@@ -135,9 +140,8 @@ pub(in crate::game) struct Kinetic {
 }
 
 pub(in crate::game) fn kinetic(stack: &ItemStack) -> Option<Kinetic> {
-    use glowberry_protocol::item::ComponentType;
-    static ID: std::sync::LazyLock<ComponentType> =
-        std::sync::LazyLock::new(|| ComponentType::from_name("minecraft:kinetic_weapon").unwrap());
+    static ID: LazyLock<ComponentType> =
+        LazyLock::new(|| ComponentType::from_name("minecraft:kinetic_weapon").unwrap());
     match stack.patch().and_then(|patch| patch.get(*ID)) {
         None => {
             let s = stack.item().spear()?;

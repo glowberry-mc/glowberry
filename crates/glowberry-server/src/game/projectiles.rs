@@ -42,8 +42,8 @@ pub(super) struct Shot {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct HitSource<'a> {
-    /// Borrow the mob's attacking stack through mitigation, before retaliation can change it.
-    pub enchanted_weapon: Option<&'a ItemStack>,
+    /// Borrow the attacker's weapon through mitigation, before retaliation can change it.
+    pub melee_weapon: Option<&'a ItemStack>,
     pub cause: Option<(i32, [f64; 3])>,
     pub direct: Option<i32>,
     pub direction: Option<[f64; 2]>,
