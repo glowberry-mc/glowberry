@@ -134,6 +134,7 @@ fn illagers_replay_vanilla() {
     assert!((seat[1] - 80. - expected).abs() < 1e-6);
     for row in trace.lines().filter(|l| l.starts_with("stun ")) {
         let mut fields = row.split_whitespace().skip(2);
+        illager::ravager_speed(game.entities.mob_mut(beast));
         game.ravager_busy(beast);
         let state = game.entities.mob(beast).state;
         assert_eq!(game.entities.mob(beast).speed(), 0.);
@@ -655,6 +656,7 @@ fn illager_encounters_replay_vanilla() {
         game.entities.mob_mut(beast).state = [0, 0, 11, 0, 0];
         game.ravager_blocked(id, 0);
         assert!(packets.try_recv().is_err());
+        illager::ravager_speed(game.entities.mob_mut(beast));
         game.ravager_busy(beast);
         let event = encode(&play::EntityEvent {
             entity_id: id,
@@ -676,6 +678,7 @@ fn illager_encounters_replay_vanilla() {
             mob.state[0] = 10;
             mob.goal_target = game.players[0].entity_id;
         }
+        illager::ravager_speed(game.entities.mob_mut(beast));
         game.ravager_busy(beast);
         let mob = game.entities.mob(beast);
         assert_eq!(mob.state[0], fields[2].parse::<u8>().unwrap());
@@ -699,6 +702,7 @@ fn illager_encounters_replay_vanilla() {
             let mob = game.entities.mob_mut(beast);
             mob.pos = pos;
             mob.state = mob.ty.initial_state;
+            mob.set_attribute("minecraft:movement_speed", mob.ty.speed);
             mob.goal_target = game.players[0].entity_id;
             mob.on_ground = true;
             mob.vel = [0., -0.1, 0.3];

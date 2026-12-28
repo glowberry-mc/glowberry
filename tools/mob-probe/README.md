@@ -1289,6 +1289,14 @@ and summoned vexes as it records them so they cannot kill the target or
 change the next attack. The ravager plot ends when the roar ends, before
 ordinary melee resumes. The vex has three ticks of life remaining.
 
+A ravager with zero movement speed eases its base towards 0.3 before
+choosing a target. With AI off, the viewer sees 0.03 on tick 1, 0.10317
+on tick 4 and 0.15651093 on tick 7. Chasing raises the goal to 0.35.
+Attacking, being stunned and roaring hold the base at zero. In 128 drops
+from five blocks up, 118 vanilla ravagers took a step within 40 ticks.
+The first step varied from tick 29 to 32, so the exact position and tick
+remain listed in the event comparison.
+
 ```sh
 tools/mob-probe/run.sh "$ref" illagers
 GLOWBERRY_ILLAGER_TRACE="$ref/mobs.txt" cargo test -p glowberry-server --lib game::mobs::illager

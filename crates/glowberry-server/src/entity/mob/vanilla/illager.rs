@@ -222,9 +222,32 @@ const ILLUSIONER: MobType = MobType {
     ..EVOKER
 };
 
-// Fixed point keeps the full 0 to 0.35 range in two bytes.
-pub const RAVAGER_WALK: u16 = 54_000;
-pub const RAVAGER_CHASE: u16 = 63_000;
+// The base changes before target selection, including with AI disabled.
+// State byte 3 remembers a change until the next tracking update.
+pub(crate) fn ravager_speed(mob: &mut Mob) -> Option<MobAction> {
+    let [attack, stun, roar, ..] = mob.state;
+    let goal = if mob.goal_target == 0 {
+        mob.ty.speed
+    } else {
+        0.35
+    };
+    if mob.extra.is_none() && goal == mob.ty.speed && attack | stun | roar == 0 {
+        return None;
+    }
+    let name = "minecraft:movement_speed";
+    let current = mob.saved_attribute(name, mob.ty.speed).0;
+    let next = if attack | stun | roar != 0 {
+        0.
+    } else {
+        current + (goal - current) * 0.1
+    };
+    if next != current {
+        mob.set_attribute(name, next);
+        mob.state[3] = 1;
+    }
+    None
+}
+
 const RAVAGER: MobType = MobType {
     attributes: &[
         (Attribute::AttackKnockback, 1.5),
@@ -251,18 +274,13 @@ const RAVAGER: MobType = MobType {
         experience: 20,
         ..HOSTILE
     }),
-    initial_state: {
-        let [a, b] = RAVAGER_WALK.to_ne_bytes();
-        [0, 0, 0, a, b]
-    },
+    initial_state: [0; 5],
     sounds: &sounds!("ravager"),
     hooks: MobHooks {
         attack: Some(AttackGoal::Raider(Role::Ravager)),
         elbows_in: true,
         knockback_resistance: 0.75,
-        speed_bonus: Some(|m| {
-            f64::from(u16::from_ne_bytes([m.state[3], m.state[4]])) / 180_000. - m.ty.speed
-        }),
+        before_tick: Some(ravager_speed),
         ..RAIDER
     },
     ..VINDICATOR
