@@ -1772,6 +1772,50 @@ pub(crate) struct RuleBlocks {
     pub fluids: [State; 2],
 }
 
+impl RuleBlocks {
+    /// Count solid blocks down to air or fluid, up to the depth the rule needs.
+    fn stone_depth(
+        &self,
+        column: &impl ColumnBlocks,
+        y: i32,
+        min_y: i32,
+        max_sb: Option<i32>,
+        run_bottom: &mut Option<i32>,
+    ) -> i32 {
+        let fluid = |b: u16| self.fluids.contains(&b);
+        match max_sb {
+            Some(0) => i32::MAX,
+            Some(1) => {
+                if y > min_y && matches!(column.get(y - 1), b if b == 0 || fluid(b)) {
+                    1
+                } else {
+                    2
+                }
+            }
+            _ => {
+                let bottom = *run_bottom.get_or_insert_with(|| {
+                    // The bottom of this run of solid blocks.
+                    let mut bottom = y;
+                    while bottom > min_y
+                        && !matches!(column.get(bottom - 1), b if b == 0 || fluid(b))
+                    {
+                        bottom -= 1;
+                    }
+                    bottom
+                });
+                if y == bottom {
+                    *run_bottom = None;
+                }
+                if bottom == min_y {
+                    i32::MAX
+                } else {
+                    y - bottom + 1
+                }
+            }
+        }
+    }
+}
+
 /// Runs material rules down the `heights` of one column, top to bottom.
 pub(crate) fn run_rules(
     material: &Rule,
@@ -1858,35 +1902,7 @@ fn run_rules_split(
                     }
                     _ => above_rule,
                 };
-                let sb = match max_sb {
-                    Some(0) => i32::MAX,
-                    Some(1) => {
-                        if y > min_y && matches!(column.get(y - 1), b if b == 0 || fluid(b)) {
-                            1
-                        } else {
-                            2
-                        }
-                    }
-                    _ => {
-                        let bottom = *stone_below.get_or_insert_with(|| {
-                            let mut bottom = y;
-                            while bottom > min_y
-                                && !matches!(column.get(bottom - 1), b if b == 0 || fluid(b))
-                            {
-                                bottom -= 1;
-                            }
-                            bottom
-                        });
-                        if y == bottom {
-                            stone_below = None;
-                        }
-                        if bottom == min_y {
-                            i32::MAX
-                        } else {
-                            y - bottom + 1
-                        }
-                    }
-                };
+                let sb = blocks.stone_depth(column, y, min_y, max_sb, &mut stone_below);
                 let here = Here {
                     y,
                     stone_above,
@@ -1940,36 +1956,7 @@ fn run_rules_split(
             continue;
         }
         stone_above += 1;
-        let sb = match max_sb {
-            Some(0) => i32::MAX,
-            Some(1) => {
-                if y > min_y && matches!(column.get(y - 1), b if b == 0 || fluid(b)) {
-                    1
-                } else {
-                    2
-                }
-            }
-            _ => {
-                let bottom = *stone_below.get_or_insert_with(|| {
-                    // The bottom of this run of solid blocks.
-                    let mut bottom = y;
-                    while bottom > min_y
-                        && !matches!(column.get(bottom - 1), b if b == 0 || fluid(b))
-                    {
-                        bottom -= 1;
-                    }
-                    bottom
-                });
-                if y == bottom {
-                    stone_below = None;
-                }
-                if bottom == min_y {
-                    i32::MAX
-                } else {
-                    y - bottom + 1
-                }
-            }
-        };
+        let sb = blocks.stone_depth(column, y, min_y, max_sb, &mut stone_below);
         if block != blocks.default_block {
             continue;
         }
@@ -2283,17 +2270,9 @@ impl World for Surface<'_> {
     }
 
     fn noise_2d(&mut self, id: u32, x: i32, z: i32) -> f32 {
-        let sample =
-            || self.generator.graph.noises[id as usize].sample(f64::from(x), 0.0, f64::from(z));
-        if self.column != [x, z] {
-            return sample();
-        }
-        if let Some(&(_, v)) = self.noises.iter().find(|n| n.0 == id) {
-            return v;
-        }
-        let v = sample();
-        self.noises.push((id, v));
-        v
+        self.generator
+            .graph
+            .column_noise(id, [x, z], self.column, &mut self.noises)
     }
 
     fn may_have_any_biome(&self, ids: &[u16], x: i32, z: i32) -> bool {
