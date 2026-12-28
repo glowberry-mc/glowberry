@@ -782,6 +782,17 @@ damage reduction and the item and duration of a cooldown. Named weapons
 are checked on a direct kill and an assisted fall. The two networked bots
 exercise tracking in `tools/azbot/run-e2e.sh combat <server> <bot>`.
 
+The patched weapon plots add jabs and charges to sticks and remove each
+weapon component from an iron spear. A jab uses the main hand. A charge
+uses and wears the raised stack in either hand. The first accepted iron
+spear jab after a reset is at tick 14. Its damage uses 14.5 ticks of
+charge. A sword at tick 7 passes a minimum of 0.95 and fails at 0.96.
+The range plots cover both game modes, the extra three blocks allowed
+for ordinary attack packets and the minimum distance for a jab. The
+`reach` rows check a zombie holding a spear or a patched stick.
+`magicArmour`, `magicKill` and `zombieMagic` check magic damage, armour
+wear, motion and the death message.
+
 `ride` records a mounted attacker. The pig has a pending
 velocity but its seat has not moved, so the charge does no damage.
 In `rider` the defender starts on the pig. The first hit at tick 13
@@ -2132,8 +2143,8 @@ GLOWBERRY_CUBE_TRACE="$ref" cargo test -p glowberry-server --lib cubes_match_van
 In a separate knockback-only check, give the stationary attacker
 `iron_spear[kinetic_weapon={delay_ticks:1,damage_conditions:{min_relative_speed:100.0,max_duration_ticks:225},knockback_conditions:{min_speed:0.0,max_duration_ticks:135},damage_multiplier:0.95}]`.
 A laden cube plays its hit sound on ticks 2 and 12 without moving. Each
-contact wears the spear. The combat test supplies these speed conditions
-directly because the server reads them from the item type.
+contact wears the spear. The combat test loads those conditions from the saved stack and starts
+use through the main hand.
 
 Set `GLOWBERRY_CUBE_FAULTS` to a file for the full list of differences.
 `rules` tries 64 seeds to see whether one may spawn in a block. `move` is a

@@ -440,8 +440,10 @@ pub fn generate(
                 )
             };
             assert_eq!(range["min_reach"], range["min_creative_reach"]);
-            spears.push(format!("({id}, Spear {{ duration: {}, min: {:?}, max: {:?}, creative: {:?}, margin: {:?}, delay: {}, contact_cooldown: {}, damage: {}, knockback: {}, dismount: {}, multiplier: {:?}, jab_sound: {}, charge_sound: {}, hit_sound: {} }})",
-                parts["minecraft:attack_animation"]["duration"], range["min_reach"].as_f64().unwrap(), range["max_reach"].as_f64().unwrap(),
+            assert_eq!(parts["minecraft:damage_type"], "minecraft:spear");
+            assert_eq!(parts["minecraft:minimum_attack_charge"].as_f64(), Some(1.));
+            spears.push(format!("({id}, Spear {{ mob_factor: {:?}, duration: {}, min: {:?}, max: {:?}, creative: {:?}, margin: {:?}, delay: {}, contact_cooldown: {}, damage: {}, knockback: {}, dismount: {}, multiplier: {:?}, jab_sound: {}, charge_sound: {}, hit_sound: {} }})",
+                range["mob_factor"].as_f64().unwrap(), parts["minecraft:attack_animation"]["duration"], range["min_reach"].as_f64().unwrap(), range["max_reach"].as_f64().unwrap(),
                 range["max_creative_reach"].as_f64().unwrap(), range["hitbox_margin"].as_f64().unwrap(),
                 charge["delay_ticks"], charge["contact_cooldown_ticks"].as_u64().unwrap_or(10),
                 condition("damage_conditions", "min_relative_speed"), condition("knockback_conditions", "min_speed"),

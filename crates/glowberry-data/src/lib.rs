@@ -216,6 +216,12 @@ impl DamageKind {
         SyncedRegistry::get("minecraft:damage_type").unwrap()
     }
 
+    pub fn from_id(id: i32) -> Option<Self> {
+        let index = u16::try_from(id).ok()?;
+        Self::registry().entries.get(usize::from(index))?;
+        Some(Self::from_index(index))
+    }
+
     pub fn named(name: &str) -> Option<Self> {
         Some(Self::from_index(
             Self::registry().id_of(name)?.try_into().ok()?,

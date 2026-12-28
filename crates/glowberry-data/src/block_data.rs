@@ -599,6 +599,7 @@ pub struct Blocking {
 
 #[derive(Debug)]
 pub struct Spear {
+    pub mob_factor: f64,
     pub duration: i32,
     pub min: f64,
     pub max: f64,

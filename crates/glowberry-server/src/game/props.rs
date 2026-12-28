@@ -117,10 +117,7 @@ impl Game {
         let player = &mut self.players[index];
         let prop = self.entities.prop_mut(slot);
         // A hit reaches the exact boundary. A use must be inside it.
-        if prop.is(flag::REMOVED)
-            || super::mobs::distance_to_box(player.actor().eye_position(), prop.bounds())
-                > player.entity_reach().powi(2)
-        {
+        if prop.is(flag::REMOVED) || !player.attack_reaches(prop.bounds()) {
             return true;
         }
         player.update_attack_item(self.ticks);

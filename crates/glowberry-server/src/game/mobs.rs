@@ -1741,7 +1741,7 @@ impl Game {
     }
 
     pub(super) fn interact_mob(&mut self, index: usize, id: i32, hand: Hand) {
-        if let Some(slot) = self.reachable_vehicle(index, id) {
+        if let Some(slot) = self.reachable_vehicle(index, id, false) {
             if self.players[index].game_mode == GameMode::Spectator {
                 if self.entities.cargo(slot).kind.is_some() {
                     self.open_vehicle(index, slot);

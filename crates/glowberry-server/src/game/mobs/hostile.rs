@@ -577,7 +577,7 @@ impl Game {
         let (target, eyes, bounds) = self.melee_target(victim);
         let mob = self.entities.mob_mut(slot);
         let can_see = || sees(mob, eyes, &self.world);
-        let in_reach = melee_reach(mob.bbox(), bounds, melee.reach);
+        let in_reach = armed_reach(mob, bounds, melee.reach);
 
         state.melee_ticks = state.melee_ticks.saturating_add(1);
         state.attack_cooldown = state.attack_cooldown.saturating_sub(1);
@@ -696,7 +696,7 @@ impl Game {
         let kind = if smash {
             DamageKind::MaceSmash
         } else {
-            mob.ty.hooks.melee_kind
+            combat::weapon::damage_kind(&weapon, mob.ty.hooks.melee_kind)
         };
         let enchanted = !enchantments::list(&weapon, false).is_empty();
         let context = enchanted.then(|| Context {
@@ -898,6 +898,17 @@ pub(super) fn attackable(player: &Player) -> bool {
     matches!(player.game_mode, GameMode::Survival | GameMode::Adventure)
         && !player.vitals.is_dead()
         && !player.credits_pending
+}
+
+pub(in crate::game) fn armed_reach(mob: &Mob, target: Aabb, reach: f64) -> bool {
+    let bounds = mob.bbox();
+    let stack = mob.equipment("mainhand");
+    let Some(range) = combat::weapon::range(&stack, false) else {
+        return melee_reach(bounds, target, reach);
+    };
+    // Mobs measure from the sides of their box, without the player's ray margin.
+    melee_reach(bounds, target, range.max * range.mob_factor)
+        && (range.min == 0. || !melee_reach(bounds, target, range.min * range.mob_factor))
 }
 
 pub(super) fn melee_reach(mob: Aabb, player: Aabb, reach: f64) -> bool {

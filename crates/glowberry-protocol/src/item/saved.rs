@@ -191,6 +191,9 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
             ))
         }
         "break_sound" => Component::Other(sound(tag)?),
+        "attack_range" | "piercing_weapon" | "kinetic_weapon" => {
+            Component::Other(weapon(name, tag.as_compound()?)?)
+        }
         "blocks_attacks" => Component::Other(blocks_attacks(tag.as_compound()?)?),
         "enchantable" => Component::Other(ComponentValue::VarInt(tag.as_compound()?.int("value")?)),
         "mob_visibility" => {
@@ -573,7 +576,7 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         "dispense_behavior" => {
             Component::Other(ComponentValue::Nbt(super::dispense::canonical(tag)?))
         }
-        "potion_duration_scale" => {
+        "minimum_attack_charge" | "potion_duration_scale" => {
             Component::Other(ComponentValue::Float(tag.as_float()?.to_bits()))
         }
         "rarity" => {
@@ -849,6 +852,54 @@ fn registry_selection(tag: &Tag, registry: &str) -> Option<ComponentValue> {
             .map(|tag| Some(V::VarInt(registry_id(registry, tag.as_str()?)?)))
             .collect::<Option<_>>()?,
     ))
+}
+
+fn weapon(name: &str, data: &Compound) -> Option<ComponentValue> {
+    use ComponentValue as V;
+    let float = |n: f32| V::Float(n.to_bits());
+    let field = |key, default| float(data.float(key).unwrap_or(default));
+    let condition = |tag: &Tag| {
+        let rule = tag.as_compound()?;
+        Some(V::Record(
+            [
+                V::VarInt(rule.int("max_duration_ticks")?),
+                float(rule.float("min_speed").unwrap_or(0.)),
+                float(rule.float("min_relative_speed").unwrap_or(0.)),
+            ]
+            .into(),
+        ))
+    };
+    Some(V::Record(match name {
+        "attack_range" => [
+            field("min_reach", 0.),
+            field("max_reach", 3.),
+            field("min_creative_reach", 0.),
+            field("max_creative_reach", 5.),
+            field("hitbox_margin", 0.3),
+            field("mob_factor", 1.),
+        ]
+        .into(),
+        "piercing_weapon" => [
+            V::Bool(data.bool("deals_knockback").unwrap_or(true)),
+            V::Bool(data.bool("dismounts").unwrap_or(false)),
+            optional(data, "sound", sound)?,
+            optional(data, "hit_sound", sound)?,
+        ]
+        .into(),
+        "kinetic_weapon" => [
+            V::VarInt(data.int("contact_cooldown_ticks").unwrap_or(10)),
+            V::VarInt(data.int("delay_ticks").unwrap_or(0)),
+            optional(data, "dismount_conditions", condition)?,
+            optional(data, "knockback_conditions", condition)?,
+            optional(data, "damage_conditions", condition)?,
+            field("forward_movement", 0.),
+            field("damage_multiplier", 1.),
+            optional(data, "sound", sound)?,
+            optional(data, "hit_sound", sound)?,
+        ]
+        .into(),
+        _ => return None,
+    }))
 }
 
 fn blocks_attacks(data: &Compound) -> Option<ComponentValue> {

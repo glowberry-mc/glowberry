@@ -22,7 +22,7 @@ struct Block {
     disabled_sound: Option<&'static str>,
 }
 
-fn sound(value: &Value) -> Option<&'static str> {
+pub(super) fn sound(value: &Value) -> Option<&'static str> {
     let Value::Optional(Some(sound)) = value else {
         return None;
     };
