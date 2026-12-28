@@ -1760,6 +1760,117 @@ public final class MobProbe {
         world.getServer().getPlayerList().remove(listener);
     }
 
+    static void eggComponents(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        var server = world.getServer();
+        server.setDifficulty(Difficulty.NORMAL, true);
+        var p = anchor(world, 1, 8.5, 81, 6, false);
+        p.setGameMode(GameType.SURVIVAL);
+        var source = server.createCommandSourceStack().withLevel(world).withEntity(p).withSuppressedOutput();
+        var hand = InteractionHand.MAIN_HAND;
+        var pos = new BlockPos(8, 80, 8);
+        var area = new net.minecraft.world.phys.AABB(pos).inflate(10);
+        var hit = new net.minecraft.world.phys.BlockHitResult(Vec3.atCenterOf(pos), net.minecraft.core.Direction.UP, pos, false);
+        // An entity tag is not an item. Check the same key on a direct summon.
+        server.getCommands().performPrefixedCommand(source, "summon sheep 8 81 8 {components:{'minecraft:sheep/color':'red'}}");
+        for (var mob : world.getEntitiesOfClass(Mob.class, area)) {
+            dump.println("summon sheep Color sheep=" + saveMob(world, mob).get("Color"));
+            mob.discard();
+        }
+        // Component, item value, saved field, conflicting entity data, optional related mob.
+        for (String row : """
+                axolotl/variant blue Variant 2
+                cat/collar blue CollarColor 3b
+                cat/variant jellie variant 'minecraft:white'
+                cat/sound_variant royal sound_variant 'minecraft:classic'
+                chicken/variant cold variant 'minecraft:warm'
+                chicken/sound_variant picky sound_variant 'minecraft:classic'
+                cow/variant cold variant 'minecraft:warm'
+                cow/sound_variant moody sound_variant 'minecraft:classic'
+                cow/variant cold variant 'minecraft:warm' mooshroom
+                cow/sound_variant moody sound_variant 'minecraft:classic' mooshroom
+                cushion/color blue Color 3b
+                fox/variant snow Type 'red'
+                frog/variant cold variant 'minecraft:warm'
+                horse/variant black Variant 258
+                llama/variant gray Variant 2
+                llama/variant gray Variant 2 trader_llama
+                mooshroom/variant brown Type 'red'
+                painting/variant kebab variant 'minecraft:aztec'
+                parrot/variant green Variant 3
+                pig/variant cold variant 'minecraft:warm'
+                pig/sound_variant mini sound_variant 'minecraft:big'
+                rabbit/variant evil RabbitType 4
+                salmon/size large type 'small'
+                sheep/color red Color 3b
+                shulker/color blue Color 3b
+                tropical_fish/base_color red Variant 0
+                tropical_fish/pattern clayfish Variant 0
+                tropical_fish/pattern_color blue Variant 0
+                villager/variant swamp VillagerData {type:'minecraft:desert',profession:'minecraft:none',level:1}
+                villager/variant swamp VillagerData {type:'minecraft:desert',profession:'minecraft:none',level:1} zombie_villager
+                wolf/collar blue CollarColor 3b
+                wolf/variant snowy variant 'minecraft:woods'
+                wolf/sound_variant cute sound_variant 'minecraft:angry'
+                zombie_nautilus/variant warm variant 'minecraft:temperate'
+                """.strip().split("\\n")) {
+            String[] f = row.split(" ");
+            String kind = f.length == 5 ? f[4] : f[0].split("/")[0];
+            boolean egg = BuiltInRegistries.ITEM.getOptional(net.minecraft.resources.Identifier.withDefaultNamespace(kind + "_spawn_egg")).isPresent();
+            for (String mode : List.of("invalid", "wrong", "hand", "dispense", "data", "dispense-data", "spawner", "baby", "baby-data")) {
+                if (!egg && !List.of("wrong", "invalid").contains(mode)) continue;
+                String target = mode.equals("wrong") || !egg ? "creeper" : kind;
+                String conflict = ",entity_data={id:'minecraft:" + target + "'," + f[2] + ":" + f[3] + "}";
+                String item = target + "_spawn_egg[" + f[0] + "=" + (mode.equals("invalid") ? "bogus" : f[1])
+                    + (mode.endsWith("data") || mode.equals("spawner") ? conflict : "") + "]";
+                p.setItemInHand(hand, ItemStack.EMPTY);
+                server.getCommands().performPrefixedCommand(source, "item replace entity @s weapon.mainhand with " + item);
+                var held = p.getItemInHand(hand);
+                dump.printf("%s %s %s", mode, item, f[2]);
+                if (held.isEmpty()) {
+                    dump.println(" rejected");
+                    continue;
+                }
+                world.setBlockAndUpdate(pos, Blocks.STONE.defaultBlockState());
+                Mob adult = null;
+                switch (mode) {
+                    case "baby", "baby-data" -> {
+                        var type = BuiltInRegistries.ENTITY_TYPE.getOptional(net.minecraft.resources.Identifier.withDefaultNamespace(kind)).orElseThrow();
+                        adult = placeMob(world, (Mob)type.create(world, EntitySpawnReason.COMMAND), 8.5, 81, 8.5);
+                        adult.finalizeSpawn(world, world.getCurrentDifficultyAt(pos), EntitySpawnReason.COMMAND, null);
+                        p.interactOn(adult, hand, Vec3.ZERO);
+                        p.stopRiding();
+                        if (p.containerMenu != p.inventoryMenu) p.closeContainer();
+                    }
+                    case "dispense", "dispense-data" -> {
+                        var state = Blocks.DISPENSER.defaultBlockState();
+                        world.setBlockAndUpdate(pos, state);
+                        var box = (net.minecraft.world.Container)world.getBlockEntity(pos);
+                        box.setItem(0, held.copy());
+                        state.tick(world, pos, world.getRandom());
+                        box.clearContent();
+                    }
+                    case "spawner" -> {
+                        world.setBlockAndUpdate(pos, Blocks.SPAWNER.defaultBlockState());
+                        p.gameMode.useItemOn(p, world, held, hand, hit);
+                        var tag = world.getBlockEntity(pos).saveWithoutMetadata(world.registryAccess());
+                        dump.print(" " + tag.getCompoundOrEmpty("SpawnData").getCompoundOrEmpty("entity"));
+                    }
+                    default -> p.gameMode.useItemOn(p, world, held, hand, hit);
+                }
+                for (var mob : world.getEntitiesOfClass(Mob.class, area)) {
+                    if (mob != adult) {
+                        var tag = saveMob(world, mob);
+                        var value = f[2].equals("VillagerData") ? tag.getCompoundOrEmpty(f[2]).get("type") : tag.get(f[2]);
+                        dump.printf(" %s=%s", BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).getPath(), value);
+                    }
+                    mob.discard();
+                }
+                dump.println();
+            }
+        }
+    }
+
     static void eggUse(ServerLevel world) throws Exception {
         forceArea(world, 0);
         var p = anchor(world, 1, 8.5, 82, 8.5, false);
@@ -1816,19 +1927,27 @@ public final class MobProbe {
         p.setPos(8.5, 81, 6);
         for (var egg : List.of(Items.ZOMBIE_HORSE_SPAWN_EGG, Items.HUSK_SPAWN_EGG,
                 Items.DROWNED_SPAWN_EGG, Items.SPIDER_SPAWN_EGG, Items.STRIDER_SPAWN_EGG)) {
-            int groups = 0;
-            int trials = 1024;
-            for (int i = 0; i < trials; i++) {
-                var held = new ItemStack(egg);
-                p.setItemInHand(hand, held);
-                p.gameMode.useItemOn(p, world, held, hand, hit);
-                var spawned = world.getEntities(p, area, e -> e instanceof Mob);
-                if (spawned.isEmpty()) throw new AssertionError(egg);
-                // A baby can find a chicken independently of a mounted group.
-                if (spawned.stream().filter(e -> e.getType() != EntityTypes.CHICKEN).count() > 1) groups++;
-                spawned.forEach(e -> e.discard());
+            var server = world.getServer();
+            var source = server.createCommandSourceStack().withLevel(world).withEntity(p).withSuppressedOutput();
+            for (String suffix : List.of("", "[chicken/variant=cold]")) {
+                String item = BuiltInRegistries.ITEM.getKey(egg).getPath() + suffix;
+                server.getCommands().performPrefixedCommand(source, "item replace entity @s weapon.mainhand with " + item);
+                var stack = p.getItemInHand(hand);
+                if (!stack.is(egg)) throw new AssertionError(item);
+                int groups = 0;
+                int trials = 1024;
+                for (int i = 0; i < trials; i++) {
+                    var held = stack.copy();
+                    p.setItemInHand(hand, held);
+                    p.gameMode.useItemOn(p, world, held, hand, hit);
+                    var spawned = world.getEntities(p, area, e -> e instanceof Mob);
+                    if (spawned.isEmpty()) throw new AssertionError(egg);
+                    // A baby can find a chicken independently of a mounted group.
+                    if (spawned.stream().filter(e -> e.getType() != EntityTypes.CHICKEN).count() > 1) groups++;
+                    spawned.forEach(e -> e.discard());
+                }
+                dump.printf("group %s %d %d%n", item, trials, groups);
             }
-            dump.printf("group %s %d %d%n", BuiltInRegistries.ITEM.getKey(egg).getPath(), trials, groups);
         }
         for (int x = 3; x <= 13; x++) for (int z = 3; z <= 13; z++)
             world.setBlockAndUpdate(new BlockPos(x, 80, z), Blocks.STONE.defaultBlockState());
@@ -2296,7 +2415,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = args[0].equals("walk-surfaces") || args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
+            boolean live = args[0].equals("walk-surfaces") || args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "egg-components", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
                 "bee-routes", "wolf-hunts", "noai-motion", "chase", "shulkers", "horse-turns", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -2329,6 +2448,7 @@ public final class MobProbe {
                     case "portal-blocks" -> portalBlocks(server.overworld());
                     case "placement-clicks" -> placementClicks(server.overworld());
                     case "egg-use" -> eggUse(server.overworld());
+                    case "egg-components" -> eggComponents(server.overworld());
                     case "utility", "egg-spawners" -> utility(server.overworld(), args[0].equals("egg-spawners"));
                     case "portal-spawns" -> portalSpawns(server.overworld());
                     case "portals" -> portals(server.overworld());
