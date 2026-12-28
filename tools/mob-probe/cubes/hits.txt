@@ -675,3 +675,7 @@ tick 1
 cmd data merge entity @e[type=sulfur_cube,limit=1] {Motion:[0.12d,-0.4d,0.01d]}
 Alice sprint true
 Alice hit e1
+# Vanilla keeps the players between scripts. Leave later spear and TNT plots a stock attacker.
+cmd attribute Alice attack_damage base set 1
+cmd attribute Alice attack_knockback base set 0
+cmd attribute Alice attack_speed base set 4
