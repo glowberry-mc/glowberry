@@ -472,6 +472,11 @@ pub(crate) fn bonus_chest(
             if !level.block(x, y, z).data().collision.boxes().is_empty() {
                 continue;
             }
+            // Vanilla accepts the first clear spot even above the ceiling,
+            // where neither the chest nor its torches can be placed.
+            if !level.bounds().contains(y) {
+                return true;
+            }
             level.set_block(x, y, z, CHEST);
             let data = glowberry_nbt::Compound::new()
                 .with("LootTable", "minecraft:chests/spawn_bonus_chest")

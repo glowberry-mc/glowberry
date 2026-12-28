@@ -231,6 +231,45 @@ fn all_named_features_can_be_placed() {
     assert_eq!(chests, 1);
 }
 
+/// Vanilla reports success at the ceiling even when the chest would
+/// be outside the dimension. One lower, all four torches fit too.
+#[test]
+fn bonus_chest_at_the_build_limit() {
+    let mut replay = flat();
+    let game = &mut replay.game;
+    let features = Worldgen::load();
+    let chest = features.configured_feature("minecraft:bonus_chest");
+    for dimension in Dimension::ALL {
+        game.enter(dimension);
+        for x in 0..3 {
+            for z in 0..3 {
+                game.world.add_test_chunk(ChunkPos { x, z }, 0);
+            }
+        }
+        let top = game.world.max_y();
+        let layer = |y| (15..=32).flat_map(move |x| (15..=32).map(move |z| BlockPos::new(x, y, z)));
+        for (floor, expected) in [(top, [0, 0, 0]), (top - 1, [1, 4, 1])] {
+            for pos in layer(top) {
+                game.world.set_block(pos, block::AIR);
+            }
+            for pos in layer(floor) {
+                game.world.set_block(pos, block::STONE);
+            }
+            assert!(place::draw(game, false, |canvas, random| {
+                chest.place(canvas, random, [24, 100, 24], &|_, _| true)
+            }));
+            let mut found = [0; 3];
+            for pos in layer(floor + 1) {
+                let state = game.world.block(pos).block();
+                found[0] += i32::from(state == block::CHEST.block());
+                found[1] += i32::from(state == block::TORCH.block());
+                found[2] += i32::from(game.world.block_entity(pos).is_some());
+            }
+            assert_eq!(found, expected, "{dimension:?} floor {floor}");
+        }
+    }
+}
+
 const FLAT: &str = "minecraft:flat";
 const CHEST: &str = "chest{Items:[{Slot:0b,id:\"minecraft:diamond\",count:3}]}";
 

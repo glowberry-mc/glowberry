@@ -2747,6 +2747,9 @@ impl World {
     }
 
     pub fn set_block_entity(&mut self, pos: BlockPos, mut data: BlockEntityData) {
+        if !(self.height.min_y..self.height.max_y()).contains(&pos.y) {
+            return;
+        }
         let Some(local) = crate::block_entity::LocalPos::from_block(pos) else {
             return;
         };
