@@ -390,6 +390,8 @@ def client_commands(Server, work, binary):
         }
         predicates = [
             'damage:{damage:{min:2},durability:5}',
+            'damage:{damage:{min:3,max:2}}',
+            'attribute_modifiers:{modifiers:{contains:[{amount:{min:2.5d,max:1.5d}}]}}',
             'enchantments:{enchantments:"sharpness",levels:2}',
             'custom_data:{a:1}',
             'enchantments:[{enchantments:"sharpness",levels:2}]',

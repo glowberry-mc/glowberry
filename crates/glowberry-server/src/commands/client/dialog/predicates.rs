@@ -138,10 +138,22 @@ fn bounds(value: &Tag, number: Codec) -> Checked<Tag> {
     }
     let range = record(value, &[("min", number), ("max", number)])?;
     let data = range.as_compound().unwrap();
-    if let Some(min) = data.get("min")
-        && Some(min) == data.get("max")
-    {
-        return Ok(min.clone());
+    if let (Some(min), Some(max)) = (data.get("min"), data.get("max")) {
+        if min == max {
+            return Ok(min.clone());
+        }
+        if min.as_double() > max.as_double() {
+            let display = |v: &Tag| match v {
+                Tag::Int(n) => n.to_string(),
+                Tag::Double(n) => format!("{n:?}"),
+                _ => unreachable!("range codec returned a non-number"),
+            };
+            return Err(format!(
+                "Swapped bounds in range: Optional[{}] is higher than Optional[{}]",
+                display(min),
+                display(max)
+            ));
+        }
     }
     Ok(range)
 }
