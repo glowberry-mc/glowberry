@@ -405,7 +405,7 @@ fn component_limits_match_vanilla() {
                 } else {
                     subject.take_effect(PLAYER, &stack);
                 }
-                for (tick, sample) in values.chunks_exact(4).enumerate() {
+                for (tick, sample) in values.as_chunks::<4>().0.iter().enumerate() {
                     if tick > 0 {
                         subject.tick_player_effects(0);
                     }
@@ -418,7 +418,7 @@ fn component_limits_match_vanilla() {
                             v.saturation,
                             player.effects.iter().count() as f32
                         ],
-                        std::array::from_fn(|i| sample[i].parse::<f32>().unwrap()),
+                        sample.map(|v| v.parse::<f32>().unwrap()),
                         "{line} tick {tick}"
                     );
                 }
