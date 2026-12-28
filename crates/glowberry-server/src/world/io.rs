@@ -63,7 +63,7 @@ use super::{
     Dimension, View,
     chunk::{Chunk, ChunkPos},
     entity_homes::Homes,
-    entity_storage::{EntityRead, EntityStorage, EntityWrite},
+    entity_storage::{EntityRead, EntityStorage, EntityWrite, PlayerWrite},
     generation::{Done, Pool, Quick, Terrain},
     maps,
     pipeline::{Pipeline, Stage, Stored},
@@ -152,7 +152,8 @@ pub enum Request {
     BeginEntities(Vec<u128>, u64),
     ProbeEntities(ChunkPos, Sender<bool>),
     SaveEntities(ChunkPos, Box<EntityWrite>),
-    EndEntities,
+    EndEntities(Option<Sender<Request>>),
+    RetryPlayers,
     /// Every entity and player write of this full save has been sent.
     EntitiesSaved(u64),
     #[cfg(not(target_arch = "wasm32"))]
@@ -176,7 +177,7 @@ pub enum Request {
     },
     SavePlayer {
         uuid: u128,
-        data: Box<PlayerData>,
+        data: Box<PlayerWrite>,
         statistics: Statistics,
         advancements: Box<crate::advancements::Saved>,
     },
@@ -776,8 +777,8 @@ struct Worker {
     retry_borders: Vec<LevelFile>,
     #[cfg(not(target_arch = "wasm32"))]
     unreadable: Vec<&'static str>,
-    /// The latest failed snapshot, including mounts that left with a player.
-    pending_players: HashMap<u128, Box<PlayerData>>,
+    /// The latest snapshot waiting for another home or a failed write.
+    pending_players: HashMap<u128, Box<PlayerWrite>>,
     /// Sticky through flush and shutdown, including writes of unloaded chunks.
     failed: bool,
     loaded: Sender<Loaded>,
@@ -1147,28 +1148,44 @@ impl Worker {
         true
     }
 
-    /// A failed logout has no live player to send the file again. Store it
-    /// before checking whether this save can retire spare entity copies.
-    fn retry_storage(&mut self, save: Option<u64>) {
+    /// One player write can free another. Stop when only failed writes
+    /// and files still waiting for a new home remain.
+    fn retry_players(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        if !self.pending_players.is_empty() {
-            self.pending_players.retain(|&uuid, data| {
-                if data.write(&self.world, uuid).is_err() {
+        while !self.pending_players.is_empty() {
+            let before = self.pending_players.len();
+            self.pending_players.retain(|&uuid, write| {
+                if !self.entities.can_replace(uuid, write) {
                     return true;
                 }
-                self.entities.player_saved(data);
+                if let Err(e) = write.data.write(&self.world, uuid) {
+                    if !self.failed {
+                        error!(uuid = %uuid::Uuid::from_u128(uuid), "saving pending player data: {e}");
+                    }
+                    self.failed = true;
+                    return true;
+                }
+                self.entities.player_saved(uuid, write);
                 false
             });
+            if self.pending_players.len() == before {
+                break;
+            }
             if self.pending_players.is_empty() {
                 self.pending_players.shrink_to_fit();
             }
         }
+    }
+
+    fn retry_storage(&mut self, save: Option<u64>) {
+        self.retry_players();
         if let Some(save) = save
             && self.pending_players.is_empty()
         {
             self.entities.reached(save);
         }
         self.failed |= !self.entities.retry();
+        self.retry_players();
     }
 
     fn handle(&mut self, request: Request) {
@@ -1179,10 +1196,10 @@ impl Worker {
         }
         // Files held in memory can't fail to write.
         #[cfg(any(test, feature = "embedded"))]
-        if let Request::SavePlayer { data, .. } = &request
+        if let Request::SavePlayer { uuid, data, .. } = &request
             && self.storage.memory().is_some()
         {
-            self.entities.player_saved(data);
+            self.entities.player_saved(*uuid, data);
         }
         #[cfg(any(test, feature = "embedded"))]
         let request = match self.storage.handle_file(request, &self.loaded) {
@@ -1337,7 +1354,15 @@ impl Worker {
                 let _ = reply.send(self.entities.readable(pos));
             }
             Request::BeginEntities(live, pass) => self.entities.begin(live, pass),
-            Request::EndEntities => self.failed |= !self.entities.end(),
+            Request::EndEntities(files) => {
+                self.failed |= !self.entities.end();
+                if let Some(files) = files {
+                    let _ = files.send(Request::RetryPlayers);
+                } else {
+                    self.retry_players();
+                }
+            }
+            Request::RetryPlayers => self.retry_players(),
             Request::EntitiesSaved(save) => self.retry_storage(Some(save)),
             #[cfg(not(target_arch = "wasm32"))]
             Request::Protect(file) => self.unreadable.push(file),
@@ -1394,7 +1419,7 @@ impl Worker {
             #[cfg(not(target_arch = "wasm32"))]
             Request::LoadPlayer { conn, uuid } => {
                 let data = match self.pending_players.get(&uuid) {
-                    Some(pending) => Ok(Some((**pending).clone())),
+                    Some(pending) => Ok(Some(pending.data.clone())),
                     None => PlayerData::read(&self.world, uuid).map_err(|e| e.to_string()),
                 };
                 let statistics = Statistics::read(&self.world, uuid);
@@ -1421,10 +1446,16 @@ impl Worker {
                     self.failed = true;
                     error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player statistics: {e}");
                 }
-                match data.write(&self.world, uuid) {
+                // A pending snapshot is also what an immediate rejoin reads.
+                if !self.entities.can_replace(uuid, &data) {
+                    self.pending_players.insert(uuid, data);
+                    return;
+                }
+                match data.data.write(&self.world, uuid) {
                     Ok(()) => {
                         self.pending_players.remove(&uuid);
-                        self.entities.player_saved(&data);
+                        self.entities.player_saved(uuid, &data);
+                        self.retry_players();
                     }
                     Err(e) => {
                         self.failed = true;

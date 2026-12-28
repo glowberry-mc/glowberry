@@ -1605,6 +1605,12 @@ impl Game {
             .as_ref()
             .map(|_| (player.conn, player.uuid, player.name.clone()));
         player.out.release_login();
+        if let Some(data) = &player.data {
+            let ids = crate::world::entity_storage::player_entities(data);
+            self.world
+                .homes()
+                .player_snapshot(player.uuid.as_u128(), &ids, &[]);
+        }
         self.restore_pearls(&mut player);
         self.notices.send_with("players/joined", || {
             notices::player(player.uuid, &player.name)
@@ -1926,7 +1932,7 @@ impl Game {
             let uuids = tree.map(|slot| self.entities.identity(slot).1);
             self.world.homes().release(uuids);
         }
-        if let Some(root) = self.save_player(&mut player) {
+        if let Some(root) = self.queue_player(&mut player, true) {
             let gone = self
                 .entities
                 .remove_where(|entities, slot| entities.root(slot) == root);
@@ -2044,6 +2050,11 @@ impl Game {
     /// Queues a player's file to be written, unless their file couldn't be
     /// read this session.
     fn save_player(&mut self, player: &mut Player) -> Option<crate::entity::Slot> {
+        self.queue_player(player, false)
+    }
+
+    fn queue_player(&mut self, player: &mut Player, leaving: bool) -> Option<crate::entity::Slot> {
+        use crate::world::entity_storage::{PlayerWrite, player_entities};
         let vehicle = Self::save_vehicle(&self.entities, player);
         let Some(mut data) = player.data.take() else {
             warn!(name = %player.name, "not saving this player: their file couldn't be read");
@@ -2058,9 +2069,27 @@ impl Game {
             snapshot.data.insert("RootVehicle", tree);
             root
         });
+        let owner = player.uuid.as_u128();
+        let ids = player_entities(&snapshot);
+        let homes = self.world.homes();
+        let mut outgoing = homes.player_entities(owner);
+        outgoing.retain(|id| !ids.contains(id));
+        if !outgoing.is_empty() {
+            if !ids.is_empty() && homes.swapping(owner, &ids, &outgoing) {
+                self.spare_mounts(&ids);
+            }
+            let live = self.live_uuids();
+            outgoing.retain(|id| !live.contains(id));
+        }
+        let pass = self.world.homes().player_snapshot(owner, &ids, &outgoing);
         self.world.save_player(
-            player.uuid.as_u128(),
-            snapshot,
+            owner,
+            PlayerWrite {
+                data: snapshot,
+                ids,
+                pass,
+                leaving,
+            },
             player.statistics.clone(),
             Box::new(player.progress.saved.clone()),
         );
@@ -3667,16 +3696,30 @@ impl Game {
     fn flush_dimensions(&mut self) {
         let here = self.dimension();
         let mut flushed = Vec::new();
+        // The overworld retries pending player files. A flush must let
+        // the other dimensions finish their handovers before that retry.
+        let files_last = !self.parked.is_empty() && self.world.homes().has_player_entities();
         for dimension in Dimension::ALL {
+            if files_last && dimension == Dimension::Overworld {
+                continue;
+            }
             if self.is_open(dimension) {
                 self.enter(dimension);
                 flushed.push(self.world.flush_save());
             }
         }
         self.enter(here);
-        for flushed in flushed {
+        #[cfg(any(test, feature = "embedded"))]
+        let embedded = self.world.is_embedded();
+        let files = files_last.then_some(()).into_iter().map(|()| {
+            self.enter(Dimension::Overworld);
+            let done = self.world.flush_save();
+            self.enter(here);
+            done
+        });
+        for flushed in flushed.into_iter().chain(files) {
             #[cfg(any(test, feature = "embedded"))]
-            if self.world.is_embedded() {
+            if embedded {
                 flushed
                     .try_recv()
                     .expect("inline flush must finish before returning");

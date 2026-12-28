@@ -163,8 +163,8 @@ impl Io {
                     statistics,
                     advancements,
                 } => {
-                    driver.worker.entities.player_saved(&data);
-                    files.save_player(uuid, *data, statistics, *advancements);
+                    driver.worker.entities.player_saved(uuid, &data);
+                    files.save_player(uuid, data.data, statistics, *advancements);
                 }
                 other => driver.deferred.push_back(other),
             }
@@ -510,7 +510,7 @@ impl RegionStorage {
                 data,
                 statistics,
                 advancements,
-            } => files.save_player(uuid, *data, statistics, *advancements),
+            } => files.save_player(uuid, data.data, statistics, *advancements),
             other => return Some(other),
         }
         None

@@ -9,7 +9,7 @@ use std::{
 
 use glowberry_anvil::RegionOptions;
 
-use super::{Dimension, chunk::ChunkPos};
+use super::Dimension;
 
 /// One dimension's handle on the record its world shares. An idle world
 /// keeps nothing in it.
@@ -29,6 +29,9 @@ pub(super) struct Shared {
     /// Entities the game has let go of, each with the pass that takes it to
     /// its new home, until its bytes are on disk there.
     released: HashMap<u128, u64>,
+    /// A player file may be the last copy of these entities. Include
+    /// queued snapshots, since the next save can overtake the disk.
+    players: Vec<PlayerHome>,
     /// Numbers the passes and full saves in the order the game sends them.
     sent: u64,
     /// The last full save sent and the last one whose entities are all on
@@ -43,6 +46,12 @@ pub(super) struct Shared {
     failures: [Failures; 3],
     #[cfg(test)]
     pub(super) after_write: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+struct PlayerHome {
+    owner: u128,
+    entity: u128,
+    pass: u64,
 }
 
 /// What a test makes go wrong.
@@ -61,7 +70,7 @@ pub(super) struct Counts {
     /// Copies left behind by entities that are stored somewhere else next.
     pub left: usize,
     /// Chunks with something they have yet to store after a failure.
-    pub unwritten: Box<[ChunkPos]>,
+    pub unwritten: usize,
 }
 
 impl Homes {
@@ -138,19 +147,50 @@ impl Homes {
         self.lock().dimensions[self.dimension].queued > 0
     }
 
-    /// A successful player write settles the root UUID. After a failed
-    /// handover the game still has the mount and answers for it again.
-    pub fn take_unstored_mount(&self, uuid: u128) -> bool {
-        let mut shared = self.lock();
-        let pending = shared.released.contains_key(&uuid);
-        shared.settle(&[uuid], u64::MAX);
-        pending
+    pub fn has_player_entities(&self) -> bool {
+        !self.lock().players.is_empty()
     }
 
-    pub fn unwritten(&self, pos: ChunkPos) -> bool {
-        self.lock().dimensions[self.dimension]
-            .unwritten
-            .contains(&pos)
+    pub fn player_entities(&self, owner: u128) -> Vec<u128> {
+        self.lock()
+            .players
+            .iter()
+            .filter(|home| home.owner == owner)
+            .map(|home| home.entity)
+            .collect()
+    }
+
+    /// If another queued file already claims a mount this player is
+    /// leaving behind, both writes may be waiting for each other.
+    pub fn swapping(&self, owner: u128, incoming: &[u128], outgoing: &[u128]) -> bool {
+        let shared = self.lock();
+        let claimed = |ids: &[u128]| {
+            shared
+                .players
+                .iter()
+                .any(|home| home.owner != owner && ids.contains(&home.entity))
+        };
+        claimed(outgoing) && claimed(incoming)
+    }
+
+    /// Called on join and before queuing a save. A dead entity needs no
+    /// replacement. An unloaded one still waiting for disk does.
+    pub fn player_snapshot(&self, owner: u128, ids: &[u128], gone: &[u128]) -> u64 {
+        let mut shared = self.lock();
+        shared.sent += 1;
+        let pass = shared.sent;
+        shared.players.retain(|home| {
+            home.owner != owner || (!gone.contains(&home.entity) && !ids.contains(&home.entity))
+        });
+        shared.players.extend(ids.iter().map(|&entity| PlayerHome {
+            owner,
+            entity,
+            pass,
+        }));
+        if shared.players.is_empty() {
+            shared.players.shrink_to_fit();
+        }
+        pass
     }
 
     /// Whether the IO thread has no entity work left, so nothing is lost by
@@ -161,7 +201,7 @@ impl Homes {
             left,
             unwritten,
         } = &self.lock().dimensions[self.dimension];
-        queued + left == 0 && unwritten.is_empty()
+        queued + left == 0 && *unwritten == 0
     }
 
     /// Begins a full save's last step once its writes are sent. Each open
@@ -187,16 +227,11 @@ impl Homes {
     }
 
     /// Notes what is left after a pass, if one just ended.
-    pub(super) fn report(
-        &self,
-        left: usize,
-        unwritten: impl Iterator<Item = ChunkPos>,
-        ended_pass: bool,
-    ) {
+    pub(super) fn report(&self, left: usize, unwritten: usize, ended_pass: bool) {
         let counts = &mut self.lock().dimensions[self.dimension];
         counts.queued -= usize::from(ended_pass);
         counts.left = left;
-        counts.unwritten = unwritten.collect();
+        counts.unwritten = unwritten;
     }
 
     #[cfg(test)]
@@ -221,17 +256,28 @@ impl Homes {
     pub fn outstanding(&self) -> [usize; 3] {
         let shared = self.lock();
         let sum = |count: fn(&Counts) -> usize| shared.dimensions.iter().map(count).sum();
-        [
-            shared.released.len(),
-            sum(|c| c.left),
-            sum(|c| c.unwritten.len()),
-        ]
+        [shared.released.len(), sum(|c| c.left), sum(|c| c.unwritten)]
     }
 }
 
 impl Shared {
-    pub(super) fn has_released(&self) -> bool {
-        !self.released.is_empty()
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn can_replace(&self, owner: u128, ids: &[u128]) -> bool {
+        self.players
+            .iter()
+            .all(|home| home.owner != owner || ids.contains(&home.entity))
+    }
+
+    /// Only a newer write elsewhere can retire a player file's copy.
+    /// On logout its own saved tree is safe until the next login.
+    pub(super) fn stored_entities(&mut self, ids: &[u128], pass: u64, keep: Option<u128>) {
+        self.players.retain(|home| {
+            Some(home.owner) == keep || home.pass > pass || !ids.contains(&home.entity)
+        });
+        if self.players.is_empty() {
+            self.players.shrink_to_fit();
+        }
+        self.settle(ids, pass);
     }
 
     /// These are on disk as of pass `at`. One let go of since then still has
