@@ -310,6 +310,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn column_offsets_change_whether_a_stalk_fits_beside_a_player() {
+        for (x, z, clear) in [(0, 0, false), (7, 9, false), (-8, 3, true)] {
+            let player = bounding_box([f64::from(x) + 0.2, 100., f64::from(z) + 0.5], 1.8);
+            assert_eq!(
+                clear_of(block::BAMBOO, BlockPos::new(x, 100, z), &[player]),
+                clear
+            );
+        }
+    }
+
+    #[test]
     fn column_offsets_for_placement_match_vanilla() {
         let Some(file) = std::env::var_os("GLOWBERRY_OFFSET_TRACE") else {
             return;

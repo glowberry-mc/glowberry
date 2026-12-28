@@ -56,6 +56,21 @@ use super::{
 pub use glowberry_block_updates::block::vanilla::{Family, has, snow_rests_on};
 use simple::VEGETATION;
 
+/// Both smoke and drips test the central four pixels of the column.
+fn blocks_centre(pos: BlockPos, state: BlockState) -> bool {
+    let cell = [pos.x, pos.y, pos.z];
+    let origin = state.data().shape_origin(cell);
+    state.data().collision.boxes().iter().any(|bounds| {
+        bounds.min[1] < 1.
+            && bounds.max[1] > 0.
+            && [0, 2].into_iter().all(|axis| {
+                let centre = f64::from(cell[axis]) + 0.5;
+                bounds.min[axis] + origin[axis] < centre + 0.125
+                    && bounds.max[axis] + origin[axis] > centre - 0.125
+            })
+    })
+}
+
 static WITHER_ROSE: Behaviour = Behaviour {
     interior_effect: Some(|_| {
         Some(crate::block::InsideEffect {

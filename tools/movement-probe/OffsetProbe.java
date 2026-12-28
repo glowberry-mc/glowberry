@@ -90,4 +90,47 @@ final class OffsetProbe {
             }
         }
     }
+
+    static void support(ServerLevel world, PrintWriter out) {
+        var air = Blocks.AIR.defaultBlockState();
+        var tip = Blocks.POINTED_DRIPSTONE.defaultBlockState().setValue(
+            net.minecraft.world.level.block.PointedDripstoneBlock.TIP_DIRECTION, net.minecraft.core.Direction.DOWN);
+        for (var pos : new BlockPos[]{new BlockPos(0, 100, 0), new BlockPos(7, 100, 9),
+                new BlockPos(-8, 100, 3), new BlockPos(15, 100, -2)}) {
+            int x = pos.getX(), z = pos.getZ();
+            for (var block : new Block[]{Blocks.BAMBOO, Blocks.POINTED_DRIPSTONE, Blocks.SULFUR_SPIKE, Blocks.DANDELION}) {
+                var state = block.defaultBlockState();
+                put(world, pos, state);
+                double top = 100 + state.getShape(world, pos).bounds().maxY;
+                out.printf("seat %d %d %s %s", x, z, BuiltInRegistries.BLOCK.getKey(block), top);
+                for (double u : new double[]{-.25, .5, 1, 1.25}) {
+                    var seat = EntityTypes.CUSHION.create(world, EntitySpawnReason.COMMAND);
+                    seat.setPos(x + u, top, z + .5);
+                    for (int i = 0; i < 105 && !seat.isRemoved(); i++) seat.tick();
+                    out.print(" " + !seat.isRemoved());
+                    seat.discard();
+                }
+                out.println();
+            }
+            put(world, pos, Blocks.BAMBOO.defaultBlockState());
+            for (double u : new double[]{-.25, 1.25}) {
+                var boat = EntityTypes.OAK_BOAT.create(world, EntitySpawnReason.COMMAND);
+                boat.setPos(x + u, 101, z + .5);
+                boat.setDeltaMovement(0, 0, .1);
+                boat.tick();
+                out.printf("boat %d %d %s %s%n", x, z, u, boat.getDeltaMovement().z);
+                boat.discard();
+            }
+            put(world, pos.below(2), Blocks.CAMPFIRE.defaultBlockState());
+            boolean smoke = net.minecraft.world.level.block.CampfireBlock.isSmokeyPos(world, pos.above());
+            var pot = pos.below(2);
+            put(world, pot, Blocks.CAULDRON.defaultBlockState());
+            put(world, pos.above(2), tip);
+            put(world, pos.above(3), Blocks.DRIPSTONE_BLOCK.defaultBlockState());
+            put(world, pos.above(4), Blocks.WATER.defaultBlockState());
+            world.getBlockState(pot).tick(world, pot, world.getRandom());
+            out.printf("bamboo %d %d smoke %s drip %s%n", x, z, smoke, world.getBlockState(pot).is(Blocks.WATER_CAULDRON));
+            for (int i = -2; i <= 4; i++) put(world, pos.above(i), air);
+        }
+    }
 }

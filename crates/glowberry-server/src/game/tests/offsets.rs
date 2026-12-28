@@ -100,3 +100,70 @@ fn column_offsets_match_vanilla() {
     assert_eq!(counts, [20, 375, 125]);
     game.shutdown();
 }
+
+#[test]
+fn column_offsets_for_items_arrows_boats_and_cushions() {
+    use crate::entity::boat::{Boat, Kind, Pilot};
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    for x in -1..=1 {
+        for z in -1..=0 {
+            game.world.add_test_chunk(ChunkPos { x, z }, 0);
+        }
+    }
+    // Drop the item and fire the arrow at the centre. The boat and cushion
+    // straddle the east edge of the column at different distances.
+    for (x, z, lands, embeds, grip, held) in [
+        (0, 0, false, false, false, false),
+        (7, 9, true, false, true, true),
+        (-8, 3, true, false, true, true),
+        (15, -2, true, true, false, true),
+    ] {
+        let pos = BlockPos::new(x, 100, z);
+        let (x, z) = (f64::from(x), f64::from(z) + 0.5);
+        game.world.set_block(pos, block::BAMBOO);
+        let item = Aabb {
+            min: [x + 0.375, 102., z - 0.125],
+            max: [x + 0.625, 102.25, z + 0.125],
+        };
+        assert_eq!(
+            physics::collide(&game.world, &item, [0., -2., 0.]).collided[1],
+            lands,
+            "{pos:?}"
+        );
+        let arrow = game
+            .entities
+            .add_arrow(Arrow::new(100, [x + 0.5, 100.3, z], [0., 0.01, 0.]));
+        game.tick_arrow(arrow);
+        assert_eq!(game.entities.arrow(arrow).in_ground, embeds, "{pos:?}");
+        game.entities.discard(arrow);
+        let mut boat = Boat::new(
+            Kind::parse("minecraft:oak_boat").unwrap(),
+            1,
+            [x + 1.25, 101., z],
+            [0.; 2],
+        );
+        boat.velocity[2] = 0.1;
+        boat.advance(&game.world, Pilot::Free, &[]);
+        assert_eq!(
+            boat.velocity[2],
+            0.1 * f64::from(if grip { 0.6_f32 } else { 0.9_f32 }),
+            "{pos:?}"
+        );
+        for (state, height) in [
+            (block::BAMBOO, 1.),
+            (block::DANDELION, 0.625),
+            (block::POINTED_DRIPSTONE, 0.6875),
+            (block::SULFUR_SPIKE, 0.6875),
+        ] {
+            game.world.set_block(pos, state);
+            let expected = held || matches!(state, block::POINTED_DRIPSTONE | block::SULFUR_SPIKE);
+            assert_eq!(
+                game.cushion_held([x + 1., 100. + height, z]),
+                Some(expected),
+                "{pos:?} {state:?}"
+            );
+        }
+    }
+    game.shutdown();
+}

@@ -129,11 +129,7 @@ pub(crate) fn smoke_from(mut pos: BlockPos, block: impl Fn(BlockPos) -> BlockSta
             return true;
         }
         // A cover directly over the fire still lets the smoke through.
-        if state.data().collision.boxes().iter().any(|bounds| {
-            [0, 2]
-                .into_iter()
-                .all(|axis| bounds.max[axis] > 6.0 / 16.0 && bounds.min[axis] < 10.0 / 16.0)
-        }) {
+        if super::blocks_centre(pos, state) {
             return lit(block(relative(pos, Direction::Down)));
         }
     }
