@@ -271,3 +271,31 @@ fn overlay_keeps_piece_order_and_expands_only_the_start() {
     assert_eq!(pieces, boxes);
     assert_eq!(bounds, Bounds::spanning([-15, -10, -10], [24, 18, 22]));
 }
+
+#[test]
+fn saved_overlay_bounds_reject_inversion_and_saturate_at_the_limits() {
+    use glowberry_nbt::Tag;
+    use glowberry_structures::Bounds;
+    let read = |bounds: Bounds| {
+        let child = Compound::new().with("BB", bounds.nbt());
+        let tag = Compound::new()
+            .with("ChunkX", 0)
+            .with("ChunkZ", 0)
+            .with("Children", Tag::list([Tag::from(child)]));
+        Start::saved_bounds("minecraft:stronghold", &tag, |b| b)
+    };
+    let bounds = Bounds::spanning([i32::MIN, 0, 1], [2, 3, i32::MAX]);
+    let (outer, pieces) = read(bounds).unwrap();
+    assert_eq!(
+        outer,
+        Bounds::spanning([i32::MIN, -12, -11], [14, 15, i32::MAX])
+    );
+    assert_eq!(pieces, [bounds]);
+    assert!(
+        read(Bounds {
+            min: [0, 1, 0],
+            max: [0; 3]
+        })
+        .is_none()
+    );
+}
