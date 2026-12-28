@@ -1438,7 +1438,10 @@ search, the dig, getting up and being pleased. Its plots cover the ground under
 its nose, places it already remembers, and a hit, fire, food, water, a lead, a
 minecart and a save partway through each stage. Others cover feeding, breeding,
 names, deaths and what two viewers are sent. The replay takes the lengths of a
-dig and of a good mood from the recording. A plot that forces a search can start
+dig and of a good mood from the recording. A sniff can cut that mood short
+or give a sniffer a new destination after an interrupted walk. The replay
+takes that destination from memory and checks the walk that follows.
+A plot that forces a search can start
 in the middle of a scent. Vanilla then shows the sniffer as idle when the scent
 ends and no seed comes up, and the replay allows for that. It skips the four
 plots that send a sniffer where it would never choose to go or up a step.

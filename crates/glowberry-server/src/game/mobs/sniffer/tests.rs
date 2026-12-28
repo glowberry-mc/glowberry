@@ -299,16 +299,27 @@ impl Stage {
                     .push(format!("=== {} t {tick}\n{wrong}", plot.name));
                 return;
             }
-            // It sets off on its next turn.
-            if let Some(slot) = self.sniffer()
-                && let Some(f) = verb(tick, "send")
+            // After an interrupted walk it can sniff out a new destination
+            // on its own. Use that roll, then let it walk there as usual.
+            let sent = verb(tick, "send");
+            let target = sent
+                .as_ref()
+                .map(|f| [1, 2, 3].map(|i| f[i].parse().unwrap()))
+                .or_else(|| {
+                    let at = rows
+                        .iter()
+                        .find_map(|row| row.strip_prefix("thinks E0 sniffer_sniffing_target "))?;
+                    let mut coords = at.split(',');
+                    (at != "-")
+                        .then(|| std::array::from_fn(|_| coords.next().unwrap().parse().unwrap()))
+                });
+            if let Some([x, y, z]) = target
+                && let Some(slot) = self.sniffer()
             {
-                let [x, y, z] = [1, 2, 3].map(|i| f[i].parse::<i32>().unwrap());
                 let game = &mut self.watch.replay.game;
                 begin(game.entities.mob_mut(slot), Act::Search, 0);
-                if z > 9 {
-                    let to = BlockPos::new(x, y, z);
-                    game.sets_off(slot, to, Errand::Visit);
+                if sent.is_none() || z > 9 {
+                    game.sets_off(slot, BlockPos::new(x, y, z), Errand::Visit);
                 }
             }
         }
@@ -330,7 +341,9 @@ impl Stage {
                 } else {
                     next_shown(ticks, tick, &["FEELING_HAPPY"])
                 };
-                let mut end = from.and_then(|from| next_shown(ticks, from, &["IDLING"]));
+                // A new sniff can replace the happy pose before its memory expires.
+                let mut end = from
+                    .and_then(|from| next_shown(ticks, from, &["IDLING", "SNIFFING", "SCENTING"]));
                 if state
                     .scenting
                     .is_some_and(|since| end.is_some_and(|end| end - since > 40))
