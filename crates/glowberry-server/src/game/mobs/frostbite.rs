@@ -21,14 +21,18 @@ impl Game {
         let feet = target.feet;
         let mob = self.entities.mob(slot);
         let melee = mob.ty.hostile.as_ref().unwrap().melee.as_ref().unwrap();
-        let weapon = mob.equipment("mainhand");
         let distance = distance_squared(mob.pos, feet);
         let was_throwing = mob.state[4] & frostbite::THROWING != 0;
         let switch_distance = if was_throwing { 9.0 } else { 25.0 };
-        let reachable = super::hostile::armed_reach(mob, bounds, melee.reach);
-        let throws = weapon.item().name() == crate::entity::fireball::ICE_NAME
+        let throws = mob
+            .equipment_data("mainhand")
+            .and_then(|held| held.str("id"))
+            .and_then(glowberry_data::ItemId::from_name)
+            .is_some_and(|id| id.name() == crate::entity::fireball::ICE_NAME)
             && distance <= 16.0 * 16.0
-            && (distance >= switch_distance || !reachable && mob.partial_path_to(block_at(feet)));
+            && (distance >= switch_distance
+                || mob.partial_path_to(block_at(feet))
+                    && !super::hostile::armed_reach(mob, bounds, melee.reach));
         let mut memory = mob.goals.hostile();
         let mob = self.entities.mob_mut(slot);
         if throws != was_throwing {
@@ -65,6 +69,7 @@ impl Game {
         let silent = mob.flags.silent();
         let owner = (mob.id, mob.uuid.as_u128());
         if release {
+            let weapon = mob.equipment("mainhand");
             let direction = [
                 feet[0] - position[0],
                 feet[1] + (bounds.max[1] - feet[1]) / 3.0 - position[1]

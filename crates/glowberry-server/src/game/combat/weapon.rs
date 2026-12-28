@@ -135,7 +135,10 @@ pub(in crate::game) struct Kinetic {
 }
 
 pub(in crate::game) fn kinetic(stack: &ItemStack) -> Option<Kinetic> {
-    match enchantments::component(stack, "minecraft:kinetic_weapon") {
+    use glowberry_protocol::item::ComponentType;
+    static ID: std::sync::LazyLock<ComponentType> =
+        std::sync::LazyLock::new(|| ComponentType::from_name("minecraft:kinetic_weapon").unwrap());
+    match stack.patch().and_then(|patch| patch.get(*ID)) {
         None => {
             let s = stack.item().spear()?;
             let moving = |(last, speed): (u16, f64)| {

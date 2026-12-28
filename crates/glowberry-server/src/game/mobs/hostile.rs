@@ -577,11 +577,12 @@ impl Game {
         let (target, eyes, bounds) = self.melee_target(victim);
         let mob = self.entities.mob_mut(slot);
         let can_see = || sees(mob, eyes, &self.world);
-        let in_reach = armed_reach(mob, bounds, melee.reach);
 
         state.melee_ticks = state.melee_ticks.saturating_add(1);
         state.attack_cooldown = state.attack_cooldown.saturating_sub(1);
-        let attacks = state.attack_cooldown == 0 && in_reach && sight.unwrap_or_else(can_see);
+        let attacks = state.attack_cooldown == 0
+            && armed_reach(mob, bounds, melee.reach)
+            && sight.unwrap_or_else(can_see);
         if attacks {
             state.attack_cooldown = if super::nether::is_tusked(mob) && mob.age < 0 {
                 15
@@ -902,7 +903,29 @@ pub(super) fn attackable(player: &Player) -> bool {
 
 pub(in crate::game) fn armed_reach(mob: &Mob, target: Aabb, reach: f64) -> bool {
     let bounds = mob.bbox();
-    let stack = mob.equipment("mainhand");
+    let Some(held) = mob.equipment_data("mainhand") else {
+        return melee_reach(bounds, target, reach);
+    };
+    // Chasing a target can leave the cooldown at zero for many ticks.
+    // Only decode a patch when it can change reach.
+    let stack = if held.compound("components").is_some_and(|patch| {
+        patch.iter().any(|(key, _)| {
+            matches!(
+                key,
+                "attack_range"
+                    | "minecraft:attack_range"
+                    | "!attack_range"
+                    | "!minecraft:attack_range"
+            )
+        })
+    }) {
+        mob.equipment("mainhand")
+    } else {
+        let Some(item) = held.str("id").and_then(glowberry_data::ItemId::from_name) else {
+            return melee_reach(bounds, target, reach);
+        };
+        glowberry_protocol::item::ItemStack::new(item, 1, None)
+    };
     let Some(range) = combat::weapon::range(&stack, false) else {
         return melee_reach(bounds, target, reach);
     };

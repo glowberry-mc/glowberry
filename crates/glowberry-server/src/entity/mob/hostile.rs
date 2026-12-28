@@ -366,11 +366,15 @@ impl Mob {
         stacks
     }
 
-    pub fn equipment(&self, slot: &str) -> glowberry_protocol::item::ItemStack {
+    pub(crate) fn equipment_data(&self, slot: &str) -> Option<&glowberry_nbt::Compound> {
         self.extra
             .as_ref()
             .and_then(|nbt| nbt.compound("equipment"))
             .and_then(|equipment| equipment.compound(slot))
+    }
+
+    pub fn equipment(&self, slot: &str) -> glowberry_protocol::item::ItemStack {
+        self.equipment_data(slot)
             .and_then(|stack| glowberry_protocol::item::ItemStack::from_nbt(stack).ok())
             .unwrap_or_default()
     }
