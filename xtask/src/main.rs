@@ -9,7 +9,7 @@
 //!
 //! `client <address> [username]` downloads the vanilla client into
 //! `data/client` and launches it in offline mode, joining `address` straight
-//! away. It is a strict test client: see the rig section in AGENTS.md.
+//! away. It is a strict test client: see Test clients in AGENTS.md.
 
 use std::{
     env, fs,

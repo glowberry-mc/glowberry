@@ -22,4 +22,4 @@ Add a screenshot or short clip if the change can be seen in game.
 - [ ] `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass
 - [ ] No code copied or translated from Mojang, and no GPL or AGPL sources consulted
 - [ ] No Mojang jars, assets or generated data committed
-- [ ] Docs and AGENTS.md updated if behaviour or layout changed
+- [ ] Any guidance this change makes inaccurate has been corrected or removed
