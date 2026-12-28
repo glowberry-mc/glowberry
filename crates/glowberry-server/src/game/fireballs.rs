@@ -274,7 +274,7 @@ impl Game {
             || player.vitals.is_dead()
             || fireball.removed
             || !player.tracking.contains(&id)
-            || !player.reaches(fireball.hitbox())
+            || !player.attack_reaches(fireball.hitbox())
         {
             return true;
         }

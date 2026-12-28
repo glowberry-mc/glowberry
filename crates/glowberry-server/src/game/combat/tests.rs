@@ -158,13 +158,15 @@ fn use_hand(game: &mut Game, index: usize, hand: Hand) {
 fn a_spear_with_only_knockback_takes_wear_without_launching_a_laden_cube() {
     let (_dir, mut game, _clients) = arena();
     game.players[1].position[0] = 1.;
-    let weapon = item("iron_spear");
-    // The probe sets the kinetic weapon component to push at rest.
-    let spear = glowberry_data::Spear {
-        damage: (225, 100.),
-        knockback: (135, 0.),
-        ..*weapon.item().spear().unwrap()
-    };
+    let weapon = ItemStack::from_nbt(
+        &crate::game::commands::saved_compound(
+            "{id:'minecraft:iron_spear',components:{'minecraft:kinetic_weapon':{
+            delay_ticks:1,damage_conditions:{max_duration_ticks:225,min_relative_speed:100f},
+            knockback_conditions:{max_duration_ticks:135},damage_multiplier:0.95f}}}",
+        )
+        .unwrap(),
+    )
+    .unwrap();
     game.players[0].inventory.set_slot(36, weapon);
     let mut data = Compound::new();
     data.insert("Size", 2_i32);
@@ -178,7 +180,8 @@ fn a_spear_with_only_knockback_takes_wear_without_launching_a_laden_cube() {
     use_hand(&mut game, 0, Hand::Main);
     game.players[0].pitch = 10.;
     assert!(game.players[0].draw.is_some());
-    game.spear_attack(0, &spear, Some(0));
+    game.ticks += 2;
+    game.tick_spear(0);
     game.tick_entities();
     assert_eq!(damage(game.players[0].inventory.main_hand()), 1);
     assert_eq!(game.entities.mob(slot).vel[2], 0.);
@@ -308,6 +311,9 @@ fn death(r: &mut Reader<'_>) -> String {
     let key = text.str("translate").unwrap();
     let args = text.list("with").unwrap();
     let name = |i: usize| args[i].as_compound().unwrap().str("text").unwrap();
+    if key == "death.attack.magic" {
+        return format!("death:{}_was_killed_by_magic", name(0));
+    }
     let verb = match key {
         "death.attack.player" | "death.attack.player.item" => "was_slain_by",
         "death.fell.assist.item" => "was_doomed_to_fall_by",
@@ -808,6 +814,9 @@ fn replay_vanilla_combat() {
         }
         let slot_mob = game.summon(ty, vector(mob_pos), nbt).unwrap();
         let mob = game.entities.mob_mut(slot_mob);
+        if name == "zombieMagic" {
+            mob.set_equipment("mainhand", &stack(weapon), None);
+        }
         mob.on_ground = true;
         let mob_id = mob.id;
         if riding == "true" {
@@ -819,7 +828,12 @@ fn replay_vanilla_combat() {
         }
         let a = &mut game.players[0];
         a.tracking.insert(mob_id);
-        a.inventory.set_slot(36, stack(weapon));
+        let off = name.ends_with("Off");
+        if name.contains("Creative") {
+            a.game_mode = GameMode::Creative;
+        }
+        a.inventory
+            .set_slot(if off { 45 } else { 36 }, stack(weapon));
         a.update_attack_item(game.ticks - charge.parse::<u64>().unwrap());
         a.sprinting = sprint == "true";
         a.vitals.fall_distance = fall.parse().unwrap();
@@ -866,6 +880,20 @@ fn replay_vanilla_combat() {
         }
         for line in lines {
             let row = line.split_whitespace().collect::<Vec<_>>();
+            if let ["reach", held, position, expected] = row[..] {
+                let bounds = game.players[1].hitbox();
+                let mob = game.entities.mob_mut(slot_mob);
+                mob.pos = vector(position);
+                mob.set_equipment("mainhand", &stack(held), None);
+                assert_eq!(
+                    crate::game::mobs::hostile::armed_reach(mob, bounds, 0.8),
+                    expected == "true",
+                    "{line}"
+                );
+                mob.pos = vector(mob_pos);
+                mob.set_equipment("mainhand", &stack(weapon), None);
+                continue;
+            }
             if let ["landing", y, hp] = row[..] {
                 let p = &mut game.players[0];
                 p.vitals.fall_distance = 0.;
@@ -956,9 +984,11 @@ fn replay_vanilla_combat() {
                     );
                 }
                 "start" => {
-                    use_hand(&mut game, 0, Hand::Main);
-                    // Vanilla starts use directly, skipping the item's use sound.
-                    while clients[1].try_recv().is_ok() {}
+                    use_hand(&mut game, 0, if off { Hand::Off } else { Hand::Main });
+                    // The original plots bypass the item's use sound.
+                    if !off {
+                        while clients[1].try_recv().is_ok() {}
+                    }
                 }
                 "tick" => {
                     game.ticks += 1;
@@ -991,7 +1021,7 @@ fn replay_vanilla_combat() {
             close(mob.health, health_mob);
             close(a.vitals.fall_distance as f32, fall);
             for (value, expected) in [
-                (damage(a.inventory.main_hand()), weapon),
+                (damage(a.inventory.slot(if off { 45 } else { 36 })), weapon),
                 (damage(b.inventory.slot(slot)), shield),
                 (damage(b.inventory.slot(6)), armour),
                 (b.vitals.invulnerable_ticks, immunity),
@@ -1021,7 +1051,7 @@ fn replay_vanilla_combat() {
                 let actual = packets(
                     rx,
                     own,
-                    attacker,
+                    if action == "zombie" { mob_id } else { attacker },
                     expected,
                     (action == "arrow").then_some(motion),
                 );

@@ -4,6 +4,7 @@ mod blocking;
 mod spear;
 #[cfg(test)]
 mod tests;
+pub(super) mod weapon;
 
 pub(crate) use blocking::can_block;
 
@@ -85,9 +86,9 @@ impl Player {
         matches!(self.combat.spin, Some(ticks) if ticks.get() < SPIN_TICKS)
     }
 
-    fn charge(&self, tick: u64) -> f32 {
+    fn attack_speed(&self) -> f32 {
         let weapon = self.inventory.main_hand();
-        let speed = self.combat_attribute("minecraft:attack_speed", || {
+        self.combat_attribute("minecraft:attack_speed", || {
             f64::from(
                 melee_attribute(
                     weapon,
@@ -97,9 +98,36 @@ impl Player {
                     1024.0,
                 ) * self.effects.attack_speed_multiplier(),
             )
-        }) as f32;
-        self.last_attack
-            .map_or(1.0, |last| attack_charge(tick.saturating_sub(last), speed))
+        }) as f32
+    }
+
+    fn charge(&self, tick: u64) -> f32 {
+        self.last_attack.map_or(1.0, |last| {
+            attack_charge(tick.saturating_sub(last), self.attack_speed())
+        })
+    }
+
+    pub(super) fn attack_reaches(&self, bounds: Aabb) -> bool {
+        let range = weapon::range(
+            self.inventory.main_hand(),
+            self.game_mode == GameMode::Creative,
+        );
+        let reach = range.map_or_else(|| self.entity_reach(), |r| r.max + r.margin + 3.);
+        super::mobs::distance_to_box(self.actor().eye_position(), bounds) <= reach.powi(2)
+    }
+
+    fn ready_to_attack(&mut self, tick: u64) -> bool {
+        let limit = weapon::minimum_charge(self.inventory.main_hand());
+        if limit <= 0. {
+            return true;
+        }
+        self.update_attack_item(tick);
+        // The server allows five ticks of latency when admitting the attack.
+        // Damage still uses the actual charge at half a tick.
+        self.last_attack.is_none_or(|last| {
+            let delay = (20. / f64::from(self.attack_speed())) as f32;
+            (tick.saturating_sub(last) as f32 + 5.) / delay >= limit
+        })
     }
 
     pub(super) fn forward(&self) -> [f64; 2] {
@@ -366,7 +394,8 @@ impl Game {
         let player = &mut self.players[index];
         if !player.can_attack()
             || player.entity_id == id
-            || player.inventory.main_hand().item().spear().is_some()
+            || weapon::jab(player.inventory.main_hand()).is_some()
+            || !player.ready_to_attack(self.ticks)
         {
             return;
         }
@@ -381,7 +410,7 @@ impl Game {
                     | crate::entity::CUSHIONS
             )
             && let Some(bounds) = self.entities.bounds(slot)
-            && player.reaches(bounds)
+            && player.attack_reaches(bounds)
         {
             player.update_attack_item(self.ticks);
             player.last_attack = Some(self.ticks);
@@ -403,7 +432,7 @@ impl Game {
         if self.hit_prop(index, id) {
             return;
         }
-        if let Some(slot) = self.reachable_vehicle(index, id) {
+        if let Some(slot) = self.reachable_vehicle(index, id, true) {
             let player = &mut self.players[index];
             player.update_attack_item(self.ticks);
             let charge = player.charge(self.ticks);
@@ -448,7 +477,7 @@ impl Game {
         } else {
             return;
         };
-        if target.health(self) <= 0.0 || !player.reaches(self.struck(target, part)) {
+        if target.health(self) <= 0. || !player.attack_reaches(self.struck(target, part)) {
             return;
         }
 
@@ -512,7 +541,7 @@ impl Game {
             damage += smash_damage(&weapon, fall, context);
             DamageKind::MaceSmash
         } else {
-            DamageKind::PlayerAttack
+            weapon::damage_kind(&weapon, DamageKind::PlayerAttack)
         };
         if critical {
             damage *= 1.5;
@@ -536,7 +565,7 @@ impl Game {
         self.swing(index, Hand::Main);
         let health = target.health(self);
         let extra = if whole { knockback } else { 0. };
-        if !self.melee_hit(index, target, part, kind, damage, extra, &weapon) {
+        if !self.melee_hit(index, target, part, kind, damage, Some(extra), &weapon) {
             self.dull_thud(pos);
             return;
         }
@@ -572,15 +601,7 @@ impl Game {
                 {
                     continue;
                 }
-                self.melee_hit(
-                    index,
-                    other,
-                    0,
-                    DamageKind::PlayerAttack,
-                    collateral,
-                    0.4,
-                    &weapon,
-                );
+                self.melee_hit(index, other, 0, kind, collateral, Some(0.4), &weapon);
             }
             self.attack_particles(
                 "minecraft:sweep_attack",
@@ -616,7 +637,7 @@ impl Game {
         if !self.players[index].flying {
             self.wind_burst(&weapon, pos, fall);
         }
-        self.after_attack(index, target, whole, &weapon, health);
+        self.after_attack(index, target, whole, &weapon, health, Hand::Main);
     }
 
     pub(super) fn nearby(&self, index: usize, area: Aabb) -> SmallVec<[Living; 8]> {
@@ -657,13 +678,14 @@ impl Game {
         part: u8,
         kind: DamageKind,
         damage: f32,
-        knockback: f64,
+        knockback: Option<f64>,
         weapon: &ItemStack,
     ) -> bool {
         let player = &self.players[index];
         let mut hit = HitSource::melee(Some((player.entity_id, player.position)));
         hit.part = part;
-        hit.melee_knockback = knockback;
+        hit.melee_knockback = knockback.unwrap_or_default();
+        hit.sync_motion = Some(knockback.is_some());
         hit.thrust = Some(player.forward());
         let landed = self.apply_melee_hit(target, kind, damage, hit, weapon);
         if landed && let Living::Stand(slot) = target {
@@ -754,12 +776,14 @@ impl Game {
         whole: bool,
         weapon: &ItemStack,
         previous: f32,
+        hand: Hand,
     ) {
         self.weapon_effects(target, weapon, target.melee_context(self), whole);
         let wear = weapon.item().melee().durability;
-        if wear > 0 && self.players[index].inventory.main_hand().item() == weapon.item() {
+        let slot = super::bows::hand_slot(&self.players[index], hand);
+        if wear > 0 && self.players[index].inventory.slot(slot).item() == weapon.item() {
             self.players[index].statistics.used(weapon.item());
-            self.damage_held_item(index, false, u16::from(wear));
+            self.damage_held_item(index, hand == Hand::Off, u16::from(wear));
         }
         self.players[index].add_exhaustion(0.1);
         if !whole {

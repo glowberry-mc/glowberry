@@ -25,7 +25,7 @@ impl Game {
         let distance = distance_squared(mob.pos, feet);
         let was_throwing = mob.state[4] & frostbite::THROWING != 0;
         let switch_distance = if was_throwing { 9.0 } else { 25.0 };
-        let reachable = super::hostile::melee_reach(mob.bbox(), bounds, melee.reach);
+        let reachable = super::hostile::armed_reach(mob, bounds, melee.reach);
         let throws = weapon.item().name() == crate::entity::fireball::ICE_NAME
             && distance <= 16.0 * 16.0
             && (distance >= switch_distance || !reachable && mob.partial_path_to(block_at(feet)));

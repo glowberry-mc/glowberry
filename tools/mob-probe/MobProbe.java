@@ -3759,6 +3759,11 @@ public final class MobProbe {
                 "charge238", "charge239", "chargeSlow", "chargeExact", "chargeHigh", "chargeMiddle",
                 "smash", "short", "mace5", "mace6", "heavy", "long", "air", "smashWeak", "smashBlock",
                 "wind1", "wind2", "wind3", "windLow", "windShort", "windBlock", "tnt", "tntBack",
+                "jabReady", "jabEarly", "gate95", "gate96", "magicArmour", "magicKill", "zombieMagic", "jabStick", "jabStickWeak", "jabRemoved",
+                "ordinarySpear", "jabNoRange", "jabNoType", "jabNoMinimumWeak", "chargeRemoved",
+                "chargeStick", "chargeStill", "chargeHalf", "chargeOff", "jabOff", "jabShort", "jabLong", "jabCreativeShort",
+                "jabCreativeLong", "rangeShort", "rangeLong", "rangeCreativeLong",
+                "jabFull", "rangeEdge", "rangeOver", "chargeSpearOff", "jabNoPush", "chargeEmpty", "chargeMagic",
                 "zombie", "zombieAxe", "named", "namedFall", "kill")) {
             if (b.isDeadOrDying()) {
                 server.getPlayerList().remove(b);
@@ -3802,14 +3807,49 @@ public final class MobProbe {
             boolean axe = name.startsWith("axe") || name.startsWith("custom") && name.endsWith("Axe");
             var item = spear || kinetic ? Items.IRON_SPEAR : mace ? Items.MACE :
                 axe ? Items.IRON_AXE : name.equals("fist") ? Items.AIR : Items.IRON_SWORD;
-            var weapon = new ItemStack(item);
+            String spec = switch (name) {
+                case "magicArmour", "magicKill", "zombieMagic" -> "iron_sword,components:{damage_type:'minecraft:magic'}";
+                case "jabStick", "jabStickWeak", "jabOff" -> "stick,components:{piercing_weapon:{}}";
+                case "chargeStick", "chargeStill", "chargeHalf", "chargeOff" -> "stick,components:{kinetic_weapon:{delay_ticks:1,damage_conditions:{max_duration_ticks:20}}}";
+                case "jabRemoved", "ordinarySpear" -> "iron_spear,components:{'!piercing_weapon':{}}";
+                case "chargeRemoved" -> "iron_spear,components:{'!kinetic_weapon':{}}";
+                case "jabNoRange" -> "iron_spear,components:{'!attack_range':{}}";
+                case "jabNoType" -> "iron_spear,components:{'!damage_type':{}}";
+                case "jabNoMinimumWeak" -> "iron_spear,components:{'!minimum_attack_charge':{}}";
+                case "jabShort", "jabLong", "jabCreativeShort", "jabCreativeLong" ->
+                    "iron_spear,components:{attack_range:{min_reach:3,max_reach:7,min_creative_reach:4,max_creative_reach:9}}";
+                case "rangeShort", "rangeLong", "rangeCreativeLong" ->
+                    "iron_sword,components:{attack_range:{min_reach:3,max_reach:7,min_creative_reach:4,max_creative_reach:9}}";
+                case "rangeEdge", "rangeOver" -> "iron_sword,components:{attack_range:{max_reach:7}}";
+                case "jabFull" -> "stick,components:{piercing_weapon:{},minimum_attack_charge:1.0}";
+                case "jabNoPush" -> "stick,components:{piercing_weapon:{deals_knockback:false}}";
+                case "chargeEmpty" -> "stick,components:{kinetic_weapon:{}}";
+                case "chargeMagic" -> "stick,components:{kinetic_weapon:{damage_conditions:{max_duration_ticks:20}},damage_type:magic}";
+                case "gate95", "gate96" -> "iron_sword,components:{minimum_attack_charge:0." + name.substring(4) + "}";
+                default -> null;
+            };
+            var weapon = spec == null ? new ItemStack(item) : ItemStack.CODEC.parse(
+                world.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE),
+                net.minecraft.nbt.TagParser.parseCompoundFully("{id:" + spec + "}")).getOrThrow();
+            boolean off = name.endsWith("Off");
+            a.setGameMode(name.contains("Creative") ? GameType.CREATIVE : GameType.SURVIVAL);
+            if (name.startsWith("gate")) recharge = 7;
+            if (name.equals("jabEarly")) recharge = 13;
+            if (name.equals("jabReady")) recharge = 14;
+            if (name.equals("jabFull")) recharge = 0;
+            if (name.equals("rangeEdge")) distance = 10.59;
+            if (name.equals("rangeOver")) distance = 10.61;
+            if (name.endsWith("Short") && spear) distance = name.contains("Creative") ? 3 : 2;
+            if (name.endsWith("Long")) distance = name.contains("Creative") ? 8.5 : 6.8;
+            if (name.equals("jabNoRange")) distance = 1.5;
             if (name.equals("sweep") || name.equals("sprintSweep")) weapon.enchant(enchantments.getOrThrow(Enchantments.SWEEPING_EDGE), 3);
             if (name.equals("breach") || name.equals("unarmouredBreach")) weapon.enchant(enchantments.getOrThrow(Enchantments.BREACH), 4);
             if (name.startsWith("density")) weapon.enchant(enchantments.getOrThrow(Enchantments.DENSITY), 3);
             if (wind) weapon.enchant(enchantments.getOrThrow(Enchantments.WIND_BURST),
                 name.equals("wind2") ? 2 : name.equals("wind3") ? 3 : 1);
             if (name.startsWith("named")) weapon.set(DataComponents.CUSTOM_NAME, Component.literal("Excalibur"));
-            a.setItemSlot(EquipmentSlot.MAINHAND, weapon);
+            a.setItemSlot(EquipmentSlot.MAINHAND, off ? ItemStack.EMPTY : weapon);
+            a.setItemSlot(EquipmentSlot.OFFHAND, off ? weapon : ItemStack.EMPTY);
             b.getCooldowns().removeCooldown(Identifier.parse("shield"));
             b.getCooldowns().removeCooldown(Identifier.parse("iron_sword"));
             b.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
@@ -3828,8 +3868,8 @@ public final class MobProbe {
             if (name.equals("broken")) shield.setDamageValue(335);
             boolean main = name.equals("main");
             if (block) b.setItemSlot(main ? EquipmentSlot.MAINHAND : EquipmentSlot.OFFHAND, shield);
-            if (name.equals("armour") || name.equals("breach")) b.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
-            b.setHealth(name.equals("kill") || name.equals("named") ? 1 : mace || kinetic || tnt ? 100 : 20);
+            if (name.equals("armour") || name.equals("magicArmour") || name.equals("breach")) b.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+            b.setHealth(name.equals("magicKill") || name.equals("kill") || name.equals("named") ? 1 : mace || kinetic || tnt ? 100 : 20);
             a.setHealth(20);
             a.setOnGround(true);
             b.setOnGround(true);
@@ -3865,6 +3905,7 @@ public final class MobProbe {
                 : placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 9, 100, tnt ? 4 : 6);
             if (zombie) {
                 mob.setNoAi(true);
+                if (name.equals("zombieMagic")) mob.setItemSlot(EquipmentSlot.MAINHAND, weapon.copy());
                 if (name.equals("zombieAxe")) mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_AXE));
                 mob.tick(); // Apply equipment attributes before the attack.
                 mob.setDeltaMovement(Vec3.ZERO);
@@ -3906,9 +3947,23 @@ public final class MobProbe {
                 name, stackBytes(world, weapon), b.getZ(), b.getYRot(), b.getHealth(),
                 vector(mob.position()), a.fallDistance, vector(a.getKnownMovement()), a.isSprinting(),
                 b.onGround(), b.isUsingItem() ? b.getTicksUsingItem() : -1, main, stackBytes(world, shield),
-                name.equals("armour") || name.equals("breach"), name.equals("armourSwap"), name.equals("swap"),
+                name.equals("armour") || name.equals("magicArmour") || name.equals("breach"), name.equals("armourSwap"), name.equals("swap"),
                 world.getGameRules().get(GameRules.PVP), allies, team.isAllowFriendlyFire(), recharge, a.isPassenger(), b.isPassenger());
-            if (kinetic) a.startUsingItem(InteractionHand.MAIN_HAND);
+            if (name.equals("zombieMagic")) {
+                var ranged = ItemStack.CODEC.parse(world.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE),
+                    net.minecraft.nbt.TagParser.parseCompoundFully("{id:stick,components:{attack_range:{min_reach:3,max_reach:7,mob_factor:0.5,hitbox_margin:0.2}}}")).getOrThrow();
+                for (var test : List.of(new ItemStack(Items.IRON_SPEAR), ranged)) {
+                    mob.setItemSlot(EquipmentSlot.MAINHAND, test);
+                    for (double gap : new double[] {1.59, 1.61, 2.09, 2.11, 2.84, 2.86, 4.09, 4.11}) {
+                        mob.setPos(9, 100, b.getZ() - gap);
+                        dump.printf("reach %s %s %s%n", stackBytes(world, test), vector(mob.position()), mob.isWithinMeleeAttackRange(b));
+                    }
+                }
+                mob.setPos(8, 100, 5);
+                mob.setItemSlot(EquipmentSlot.MAINHAND, weapon.copy());
+            }
+            if (kinetic && (spec != null || off)) weapon.use(world, a, off ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND);
+            else if (kinetic) a.startUsingItem(InteractionHand.MAIN_HAND);
             boolean repeat = name.equals("repeat") || name.equals("shieldAgain");
             // The numbered cases bring Bob into reach for the first time
             // on this tick. In chargeLate he stays in reach as Alice speeds up.
@@ -3950,6 +4005,8 @@ public final class MobProbe {
                 } else if (tick > 0) {
                     action = "tick";
                     double speed = switch (name) {
+                        case "chargeStill" -> 0;
+                        case "chargeHalf" -> 0.5;
                         case "slow" -> 0.2;
                         case "chargeExact" -> 0.23;
                         case "chargeHigh" -> 1.0;
@@ -3985,7 +4042,7 @@ public final class MobProbe {
                 }
                 dump.printf("%s %d %s %s %s %s %s %s %d %d %d %d %s %s %s %s %s %s %s %s %s %s %s %s %s %s%n",
                     name, tick, charge, a.getAttackStrengthScale(0.5f), a.getHealth(), b.getHealth(),
-                    mob.getHealth(), a.fallDistance, a.getMainHandItem().getDamageValue(),
+                    mob.getHealth(), a.fallDistance, a.getItemBySlot(off ? EquipmentSlot.OFFHAND : EquipmentSlot.MAINHAND).getDamageValue(),
                     b.getItemBySlot(main ? EquipmentSlot.MAINHAND : EquipmentSlot.OFFHAND).getDamageValue(),
                     b.getItemBySlot(EquipmentSlot.CHEST).getDamageValue(), b.damageCooldownTime, b.isUsingItem(),
                     b.getCooldowns().isOnCooldown(shield), a.isSprinting(), vector(a.getDeltaMovement()),

@@ -142,7 +142,7 @@ impl Player {
 }
 
 impl Game {
-    pub(super) fn reachable_vehicle(&self, index: usize, id: i32) -> Option<Slot> {
+    pub(super) fn reachable_vehicle(&self, index: usize, id: i32, attack: bool) -> Option<Slot> {
         let player = &self.players[index];
         let slot = self.entities.by_id(id)?;
         if !matches!(slot.pool(), CARTS | BOATS)
@@ -152,7 +152,13 @@ impl Game {
         {
             return None;
         }
-        player.reaches(self.entities.bounds(slot)?).then_some(slot)
+        let bounds = self.entities.bounds(slot)?;
+        let reaches = if attack {
+            player.attack_reaches(bounds)
+        } else {
+            player.reaches(bounds)
+        };
+        reaches.then_some(slot)
     }
 
     pub(super) fn eject_vehicle(&mut self, id: i32) {

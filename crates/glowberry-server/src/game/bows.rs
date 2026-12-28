@@ -24,7 +24,7 @@ use crate::{
     vitals::DamageKind,
 };
 
-type Contacts = smallvec::SmallVec<[(i32, u16); 4]>;
+type Contacts = smallvec::SmallVec<[(i32, u32); 4]>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum UseAction {
@@ -458,7 +458,7 @@ impl Game {
             }
             if super::combat::can_block(stack) {
                 UseAction::Block
-            } else if held.spear().is_some() {
+            } else if super::combat::weapon::kinetic(stack).is_some() {
                 UseAction::Spear
             } else {
                 self.use_raycast_item(index, packet);
@@ -477,7 +477,6 @@ impl Game {
                 draw.slot == slot && draw.action == UseAction::Shoot && draw.still_held(player)
             });
         if !(can_start || firing)
-            || action == UseAction::Spear && packet.hand != Hand::Main
             || !usable
             || action == UseAction::Shoot
                 && !trident
@@ -506,9 +505,11 @@ impl Game {
         };
         self.begin_use(index, draw);
         if action == UseAction::Spear
-            && let Some(spear) = held.spear()
+            && let Some(sound) =
+                super::combat::weapon::kinetic(self.players[index].inventory.slot(slot))
+                    .and_then(|k| k.sound)
         {
-            self.combat_sound_except(index, spear.charge_sound);
+            self.combat_sound_except(index, sound);
         }
         if action == UseAction::Spyglass {
             self.combat_sound_except(index, "minecraft:item.spyglass.use");
