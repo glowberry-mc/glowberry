@@ -78,6 +78,9 @@ Run `tools/azbot/run-e2e.sh sculk <server> <bot>` to walk past a sensor,
 watch its lamp, sneak back and blow a goat horn while crouching.
 The ignored `vibration_dispatch_benchmark` times step dispatch for 1,000 pigs
 in 108 chunks with no sensors, one distant sensor and 16 nearby sensors.
+The ignored `idle_listener_benchmark` times the listener work of a quiet tick
+with 10, 100 and 500 mobs. It includes expiry, taking pending vibrations and
+updating positions. Run it in release mode with `--ignored --nocapture`.
 
 Shriekers are recorded with the [wardens](../spawn-probe/README.md#wardens)
 they call.

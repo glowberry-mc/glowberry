@@ -389,9 +389,17 @@ pub(super) struct Listeners {
     // A loaded flight also waits one turn, but cannot be replaced.
     starts: HashMap<BlockPos, Start>,
     /// Listeners that move share the counts above, but not the positions.
-    ears: Vec<Ear>,
+    ears: Option<Box<MobListeners>>,
     /// Who kept something from hearing them by sneaking.
     slipped: Vec<u128>,
+}
+
+/// Dispatch in registration order. Only a mob's own turn uses the index.
+#[derive(Default)]
+struct MobListeners {
+    ordered: Vec<Ear>,
+    slots: HashMap<u128, usize>,
+    prey: usize,
 }
 
 /// What a mob has ears for.
@@ -452,7 +460,7 @@ impl Default for Listeners {
             chunks: HashMap::default(),
             nearby: [0; 256],
             starts: HashMap::new(),
-            ears: Vec::new(),
+            ears: None,
             slipped: Vec::new(),
         }
     }
@@ -476,25 +484,37 @@ impl Listeners {
         }
     }
 
+    fn ordered(&self) -> &[Ear] {
+        self.ears.as_ref().map_or(&[], |ears| &ears.ordered)
+    }
+
     pub(super) fn begin_tick(&mut self, time: i64) {
         self.starts.clear();
-        if self.ears.iter().any(|ear| ear.seen + 1 < time) {
+        if self.ordered().iter().any(|ear| ear.seen + 1 < time) {
             self.keep_ears(|ear| ear.seen + 1 >= time);
         }
     }
 
     fn keep_ears(&mut self, keep: impl Fn(&Ear) -> bool) {
-        let mut ears = std::mem::take(&mut self.ears);
-        ears.retain(|ear| {
-            let kept = keep(ear);
-            if !kept {
+        let Some(mut ears) = self.ears.take() else {
+            return;
+        };
+        // Stable compaction moves the survivors. Reindex them as we go.
+        ears.slots.clear();
+        ears.prey = 0;
+        ears.ordered.retain(|ear| {
+            if keep(ear) {
+                ears.slots.insert(ear.entity, ears.slots.len());
+                ears.prey += usize::from(ear.listens == Listens::Prey);
+                true
+            } else {
                 self.count(ear.chunk, false);
+                false
             }
-            kept
         });
-        // The last one takes the list's memory with it.
-        if !ears.is_empty() {
-            self.ears = ears;
+        // Free both tables when the last listener goes.
+        if !ears.ordered.is_empty() {
+            self.ears = Some(ears);
         }
     }
 
@@ -556,7 +576,7 @@ impl Listeners {
 
 impl World {
     pub(crate) fn listening(&self) -> bool {
-        !self.listeners.chunks.is_empty() || !self.listeners.ears.is_empty()
+        !self.listeners.chunks.is_empty() || self.listeners.ears.is_some()
     }
 
     /// Files a mob's ears where it now stands.
@@ -570,9 +590,11 @@ impl World {
         let time = self.game_time();
         let chunk = ChunkPos::containing(eyes[0], eyes[2]);
         let listeners = &mut self.listeners;
-        let Some(index) = listeners.ears.iter().position(|ear| ear.entity == entity) else {
-            listeners.count(chunk, true);
-            listeners.ears.push(Ear {
+        let ears = listeners.ears.get_or_insert_default();
+        let Some(&index) = ears.slots.get(&entity) else {
+            ears.slots.insert(entity, ears.ordered.len());
+            ears.prey += usize::from(listens == Listens::Prey);
+            ears.ordered.push(Ear {
                 entity,
                 id,
                 eyes,
@@ -583,28 +605,32 @@ impl World {
                 hearing,
                 heard: None,
             });
+            listeners.count(chunk, true);
             return;
         };
-        if listeners.ears[index].chunk != chunk {
-            listeners.count(listeners.ears[index].chunk, false);
-            listeners.count(chunk, true);
-        }
-        let ear = &mut listeners.ears[index];
+        let ear = &mut ears.ordered[index];
+        let old = ear.chunk;
         ear.id = id;
         (ear.eyes, ear.chunk, ear.seen, ear.hearing) = (eyes, chunk, time, hearing);
+        if old != chunk {
+            listeners.count(old, false);
+            listeners.count(chunk, true);
+        }
     }
 
     /// How many mobs are listening and whether that takes any memory.
     #[cfg(test)]
     pub(crate) fn ears(&self) -> (usize, bool) {
-        let ears = &self.listeners.ears;
-        (ears.len(), ears.capacity() > 0)
+        (
+            self.listeners.ordered().len(),
+            self.listeners.ears.is_some(),
+        )
     }
 
     /// The network ids of those who can hear the jukebox at `pos`.
     pub(crate) fn audience(&self, pos: BlockPos) -> Vec<i32> {
         const EARSHOT: u8 = 10;
-        let ears = self.listeners.ears.iter();
+        let ears = self.listeners.ordered().iter();
         ears.filter(|ear| ear.listens == Listens::Tunes)
             .filter(|ear| within(pos, crate::entity::mob::block_at(ear.eyes), EARSHOT))
             .map(|ear| ear.id)
@@ -613,7 +639,12 @@ impl World {
 
     /// Entities that have left the world hear nothing more.
     pub(crate) fn close_ears(&mut self, gone: &[i32]) {
-        if self.listeners.ears.iter().any(|ear| gone.contains(&ear.id)) {
+        if self
+            .listeners
+            .ordered()
+            .iter()
+            .any(|ear| gone.contains(&ear.id))
+        {
             self.listeners.keep_ears(|ear| !gone.contains(&ear.id));
         }
     }
@@ -634,11 +665,8 @@ impl World {
     /// What a mob caught before this tick, now that it turns to it.
     pub(crate) fn take_heard(&mut self, entity: u128) -> Option<Flight> {
         let time = self.game_time();
-        let ear = self
-            .listeners
-            .ears
-            .iter_mut()
-            .find(|ear| ear.entity == entity)?;
+        let ears = self.listeners.ears.as_mut()?;
+        let ear = &mut ears.ordered[*ears.slots.get(&entity)?];
         let (_, flight) = ear.heard.take_if(|(at, _)| *at < time)?;
         Some(flight)
     }
@@ -725,7 +753,7 @@ impl World {
             }
         }
         if let Some(queue) = &mut self.debug_events
-            && (!targets.is_empty() || !self.listeners.ears.is_empty())
+            && (!targets.is_empty() || self.listeners.ears.is_some())
         {
             queue.push(glowberry_protocol::packets::play::DebugEvent::Game(
                 event.id,
@@ -738,19 +766,22 @@ impl World {
                 receive(self, rules, pos, state, event);
             }
         }
-        if !self.listeners.ears.is_empty() {
-            self.reach_ears(rules, event);
-        }
+        self.reach_ears(rules, event);
     }
 
     fn reach_ears(&mut self, rules: &Rules, event: GameEvent) {
-        let ears = &self.listeners.ears;
-        if !ears.iter().any(|ear| ear.listens.hears(event.id)) {
+        let Some(ears) = &self.listeners.ears else {
+            return;
+        };
+        let count = ears.ordered.len();
+        let prey = ears.prey > 0 && Listens::Prey.hears(event.id);
+        let tunes = ears.prey < count && Listens::Tunes.hears(event.id);
+        if !prey && !tunes {
             return;
         }
         if event.quiet() {
-            for index in 0..self.listeners.ears.len() {
-                let ear = &self.listeners.ears[index];
+            for index in 0..count {
+                let ear = &self.listeners.ordered()[index];
                 if ear.listens != Listens::Prey {
                     continue;
                 }
@@ -768,16 +799,20 @@ impl World {
         }
         let time = self.game_time();
         let freq = rules.frequency(event.id);
-        for index in 0..self.listeners.ears.len() {
-            let ear = &self.listeners.ears[index];
+        for index in 0..count {
+            let ear = &self.listeners.ordered()[index];
             let at = crate::entity::mob::block_at(ear.eyes);
             let attentive = match ear.hearing {
                 Hearing::Open => true,
                 Hearing::Only(place) => place == event.origin,
                 Hearing::Waiting | Hearing::Shut => false,
             };
+            let interested = match ear.listens {
+                Listens::Prey => prey,
+                Listens::Tunes => tunes,
+            };
             if !attentive
-                || !ear.listens.hears(event.id)
+                || !interested
                 || ear.listens == Listens::Prey && event.cause.hushed
                 || ear.entity == event.cause.entity
                 || !event.in_range(at, ear.range)
@@ -793,7 +828,8 @@ impl World {
             {
                 continue;
             }
-            self.listeners.ears[index].heard = Some((time, event.flight(distance)));
+            self.listeners.ears.as_mut().unwrap().ordered[index].heard =
+                Some((time, event.flight(distance)));
         }
     }
 
@@ -1049,6 +1085,139 @@ pub(crate) struct Listened {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn moving_listeners_match_an_ordered_list() {
+        use crate::checks::compare;
+
+        #[derive(Clone, Copy, Debug)]
+        enum Step {
+            File(i32, i32),
+            Remove(i32),
+            Play(u16, i32),
+        }
+        let kind = |id: i32| {
+            if id % 2 == 0 {
+                Listens::Tunes
+            } else {
+                Listens::Prey
+            }
+        };
+        let eyes = |x: i32| [f64::from(x) + 0.5, 64.5, 0.5];
+        let rules = Rules::vanilla();
+        super::super::tests::scratch_world("moving-listeners", |world| {
+            compare(
+                0..48,
+                |rng| {
+                    (0..160)
+                        .map(|_| {
+                            let id = rng.below(16) as i32 + 1;
+                            let x = rng.below(48) as i32 - 16;
+                            match rng.below(12) {
+                                0 => Step::Remove(id),
+                                1 => Step::Play(STEP, x),
+                                2 => Step::Play(NOTE_BLOCK_PLAY, x),
+                                _ => Step::File(id, x),
+                            }
+                        })
+                        .collect()
+                },
+                |_| vec![],
+                |steps| {
+                    world.listeners = Listeners::default();
+                    let mut plain = Vec::<(i32, i32, i64)>::new();
+                    for &step in steps {
+                        match step {
+                            Step::File(id, x) => {
+                                world.file_ears(
+                                    (id, id as u128),
+                                    eyes(x),
+                                    16,
+                                    (kind(id), Hearing::Open),
+                                );
+                                let entry = (id, x, world.game_time());
+                                if let Some(old) = plain.iter_mut().find(|old| old.0 == id) {
+                                    *old = entry;
+                                } else {
+                                    plain.push(entry);
+                                }
+                            }
+                            Step::Remove(id) => {
+                                world.close_ears(&[id]);
+                                plain.retain(|ear| ear.0 != id);
+                            }
+                            Step::Play(event, x) => {
+                                world.game_event(&rules, event, eyes(x), false, None);
+                                let expected: Vec<_> = plain
+                                    .iter()
+                                    .filter(|&&(id, at, _)| {
+                                        kind(id).hears(event) && at.abs_diff(x) <= 16
+                                    })
+                                    .map(|ear| ear.0)
+                                    .collect();
+                                let actual: Vec<_> = world
+                                    .listeners
+                                    .ordered()
+                                    .iter()
+                                    .filter(|ear| ear.heard.is_some())
+                                    .map(|ear| ear.id)
+                                    .collect();
+                                assert_eq!(actual, expected);
+                                world.begin_tick(world.game_time() + 1);
+                                plain.retain(|ear| ear.2 + 1 >= world.game_time());
+                                for &(id, _, _) in &plain {
+                                    let heard =
+                                        world.take_heard(id as u128).map(|flight| flight.event);
+                                    assert_eq!(heard, expected.contains(&id).then_some(event));
+                                }
+                            }
+                        }
+                        assert_eq!(world.ears(), (plain.len(), !plain.is_empty()));
+                    }
+                    Ok(())
+                },
+            );
+        });
+    }
+
+    /// Only the listener work of an idle tick, without AI or world generation.
+    #[test]
+    #[ignore = "timing, run in release mode"]
+    fn idle_listener_benchmark() {
+        use std::{
+            hint::black_box,
+            time::{Duration, Instant},
+        };
+        eprintln!("Mob: {} bytes", size_of::<crate::entity::mob::Mob>());
+        super::super::tests::scratch_world("idle-listeners", |world| {
+            for count in [10, 100, 500] {
+                let mut tick = || {
+                    world.begin_tick(world.game_time() + 1);
+                    for id in 1..=count {
+                        let uuid = id as u128;
+                        black_box(world.take_heard(uuid));
+                        world.file_ears(
+                            (id, uuid),
+                            [f64::from(id % 16), 64., f64::from(id / 16)],
+                            16,
+                            (Listens::Tunes, Hearing::Open),
+                        );
+                    }
+                };
+                tick();
+                let start = Instant::now();
+                let mut ticks = 0;
+                while start.elapsed() < Duration::from_secs(9) {
+                    for _ in 0..100 {
+                        tick();
+                    }
+                    ticks += 100;
+                }
+                let elapsed = start.elapsed();
+                eprintln!("{count} idle listeners: {:?} per tick", elapsed / ticks);
+            }
+        });
+    }
 
     #[test]
     fn registered_blocks_receive_events_independently_of_sensor_filters() {
