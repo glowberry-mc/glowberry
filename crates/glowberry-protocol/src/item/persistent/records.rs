@@ -63,34 +63,8 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
         | "sheep/color"
         | "shulker/color"
         | "cushion/color" => dye(value),
-        "fox/variant" => enum_value(value, &["red", "snow"]),
-        "salmon/size" => enum_value(value, super::SALMON_SIZES),
-        "parrot/variant" => {
-            enum_value(value, &["red_blue", "blue", "green", "yellow_blue", "gray"])
-        }
+        "rabbit/variant" if matches!(value, Value::VarInt(99)) => Some(string("evil")),
         "tropical_fish/pattern" => tropical_fish(value),
-        "mooshroom/variant" => enum_value(value, &["red", "brown"]),
-        "rabbit/variant" => match value {
-            Value::VarInt(99) => Some(string("evil")),
-            _ => enum_value(
-                value,
-                &["brown", "white", "black", "white_splotched", "gold", "salt"],
-            ),
-        },
-        "horse/variant" => enum_value(
-            value,
-            &[
-                "white",
-                "creamy",
-                "chestnut",
-                "brown",
-                "black",
-                "gray",
-                "dark_brown",
-            ],
-        ),
-        "llama/variant" => enum_value(value, &["creamy", "white", "brown", "gray"]),
-        "axolotl/variant" => enum_value(value, super::AXOLOTL_VARIANTS),
         "villager/variant" => registry_value(value, "minecraft:villager_type"),
         "wolf/variant" => registry_value(value, "minecraft:wolf_variant"),
         "wolf/sound_variant" => registry_value(value, "minecraft:wolf_sound_variant"),
@@ -449,7 +423,7 @@ pub(super) fn record_component(name: &str, value: &Value) -> Option<Persistent> 
             ]))
         }
         "map_decorations" => map_decorations(value),
-        _ => None,
+        _ => enum_value(value, super::animal_values(name)?),
     }
 }
 
