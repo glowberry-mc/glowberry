@@ -25,6 +25,7 @@ use glowberry_protocol::packets::block::BlockPos;
 use super::Dimension;
 use super::{
     ChunkHasher,
+    border::Border,
     chunk::{Chunk, ChunkPos},
 };
 
@@ -222,27 +223,48 @@ impl Portals {
     /// those equally near.
     #[cfg(test)]
     pub(super) fn nearest(&self, to: BlockPos, radius: i32) -> Option<BlockPos> {
-        self.nearest_inside(to, radius, super::border::Border::default())
+        self.nearest_inside(to, radius, Border::default())
     }
 
-    pub fn nearest_inside(
-        &self,
-        to: BlockPos,
-        radius: i32,
-        border: super::border::Border,
-    ) -> Option<BlockPos> {
-        let distance = |pos: &BlockPos| {
-            let [x, y, z] = [pos.x - to.x, pos.y - to.y, pos.z - to.z].map(i64::from);
-            x * x + y * y + z * z
-        };
-        self.chunks
-            .values()
-            .flatten()
-            .filter(|pos| (pos.x - to.x).abs() <= radius && (pos.z - to.z).abs() <= radius)
-            .filter(|pos| border.contains(**pos))
-            .min_by_key(|pos| (distance(pos), pos.y, pos.x, pos.z))
-            .copied()
+    pub fn nearest_inside(&self, to: BlockPos, radius: i32, border: Border) -> Option<BlockPos> {
+        if radius < 0 || self.chunks.is_empty() {
+            return None;
+        }
+        let [(x0, x1), (z0, z1)] =
+            [to.x, to.z].map(|v| (v.saturating_sub(radius) >> 4, v.saturating_add(radius) >> 4));
+        // Never probe more chunks than a scan would visit, even for a huge radius.
+        let area = ((x1 - x0 + 1) as usize).saturating_mul((z1 - z0 + 1) as usize);
+        if area >= self.chunks.len() {
+            return nearest_in(self.chunks.values(), to, radius, border);
+        }
+        let nearby = (z0..=z1)
+            .flat_map(|z| (x0..=x1).filter_map(move |x| self.chunks.get(&ChunkPos { x, z })));
+        nearest_in(nearby, to, radius, border)
     }
+}
+
+fn nearest_in<'a>(
+    chunks: impl Iterator<Item = &'a Vec<BlockPos>>,
+    to: BlockPos,
+    radius: i32,
+    border: Border,
+) -> Option<BlockPos> {
+    let radius = radius as u32;
+    let distance = |pos: &BlockPos| {
+        let [x, y, z] = [
+            pos.x.abs_diff(to.x),
+            pos.y.abs_diff(to.y),
+            pos.z.abs_diff(to.z),
+        ]
+        .map(u128::from);
+        x * x + y * y + z * z
+    };
+    chunks
+        .flatten()
+        .filter(|pos| pos.x.abs_diff(to.x) <= radius && pos.z.abs_diff(to.z) <= radius)
+        .filter(|pos| border.contains(**pos))
+        .min_by_key(|pos| (distance(pos), pos.y, pos.x, pos.z))
+        .copied()
 }
 
 #[cfg(test)]
@@ -264,6 +286,54 @@ mod tests {
         portals.block_changed(BlockPos::new(0, 70, 16), lit, block::AIR);
         assert_eq!(portals.nearest(from, 16), None);
         assert_eq!(portals.nearest(from, 20), Some(BlockPos::new(0, 64, -17)));
+    }
+
+    #[test]
+    fn portal_chunk_lookups_match_a_full_scan() {
+        let scan = |blocks: &[BlockPos], to: BlockPos, radius: i32, border: Border| {
+            blocks
+                .iter()
+                .copied()
+                .filter(|p| (p.x - to.x).abs() <= radius && (p.z - to.z).abs() <= radius)
+                .filter(|p| border.contains(*p))
+                .min_by_key(|p| {
+                    let [x, y, z] = [p.x - to.x, p.y - to.y, p.z - to.z].map(i64::from);
+                    (x * x + y * y + z * z, p.y, p.x, p.z)
+                })
+        };
+        let mut border = Border::default();
+        border.packet.size = 257.;
+        crate::checks::compare(
+            0..32,
+            |rng| {
+                (0..512)
+                    .map(|_| {
+                        let [x, z] = [(); 2].map(|_| rng.between(-256, 256) as i32);
+                        BlockPos::new(x, rng.between(50, 80) as i32, z)
+                    })
+                    .collect()
+            },
+            |_| Vec::new(),
+            |blocks| {
+                let mut portals = Portals::default();
+                for &pos in blocks {
+                    portals.insert(pos);
+                }
+                for x in [-129, -17, -16, -1, 0, 15, 128] {
+                    let to = BlockPos::new(x, 64, -17);
+                    for radius in [-1, 0, 15, 16, 128, i32::MAX] {
+                        let expected = scan(blocks, to, radius, border);
+                        let found = portals.nearest_inside(to, radius, border);
+                        if found != expected {
+                            return Err(format!(
+                                "{to:?} radius {radius}: {found:?} vs {expected:?}"
+                            ));
+                        }
+                    }
+                }
+                Ok(())
+            },
+        );
     }
 
     #[test]
