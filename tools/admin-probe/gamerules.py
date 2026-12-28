@@ -129,6 +129,9 @@ def normalise_chat(nbt):
 
 
 class Client:
+    # Overlay recordings need the full view, including chunks sent after the first batch.
+    chunks = None
+
     def __init__(self, port, name):
         self.name = name
         self.entity_id = None
@@ -205,7 +208,11 @@ class Client:
                 self.rule_values.append(parse_game_rule_values(body))
             elif name == "system_chat":
                 self.chats.append(normalise_chat(read_network_nbt(io.BytesIO(body))))
-            elif name == "chunk_batch_finished" and getattr(self, "ack_chunks", False):
+            elif name == "level_chunk_with_light" and self.chunks is not None:
+                self.chunks.add(struct.unpack(">ii", body[:8]))
+            elif name == "respawn" and self.chunks is not None:
+                self.chunks.clear()
+            elif name == "chunk_batch_finished" and self.chunks is not None:
                 self.send("chunk_batch_received", struct.pack(">f", 64))
             elif name == "debug_sample" or name.startswith("debug/"):
                 self.reactive.append([name, body.hex()])
