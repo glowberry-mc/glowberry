@@ -29,3 +29,26 @@ position delivery separately from the client's rendering and interpolation.
 Compare horizontal movement relative to the first moving tick for wandering,
 since the two servers choose different routes. The height of the turf also
 differs between the two flat worlds.
+
+## Column offsets
+
+```sh
+work="$(mktemp -d)"
+tools/movement-probe/run.sh "$work" offset
+GLOWBERRY_OFFSET_TRACE="$work/vanilla.txt" cargo test --locked \
+    -p glowberry-block-updates -p glowberry-server --lib -- column_offsets
+```
+
+The probe scans every block state for an offset and a nonempty collision
+shape. In 26.4 bamboo shifts by up to a quarter of a block on each horizontal
+axis. Pointed dripstone and sulfur spikes cap the shift at an eighth. Bamboo
+saplings have an empty collision shape and icicles stay centred.
+
+Five columns include negative coordinates and chunk boundaries. Each
+`block` starts a group. The `box` coordinates are local to the block.
+Each `move` records width, height, start, finish and ground contact for
+a player, pig or loose item. A `point` records local X, whether a player
+allows placement and whether an arrow embeds there. Both checks follow
+the shifted boxes. Each `path` gives reachability and relative nodes for
+a pig on a one-block-wide lane. In every column the pig steps up one block
+over bamboo and stays at lane height for the other four blocks.
