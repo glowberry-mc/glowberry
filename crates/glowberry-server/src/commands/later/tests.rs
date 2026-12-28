@@ -3,7 +3,8 @@ use std::path::Path;
 
 use super::*;
 use crate::{
-    game::entity_chunks::tests::{load, open_game, open_game_on_threads},
+    entity::mob::MobRegistry,
+    game::entity_chunks::tests::{load, open_game, open_game_on_threads, open_game_with_mobs},
     net::OutboundReceiver,
     world::chunk::ChunkPos,
 };
@@ -99,7 +100,8 @@ fn regions(dir: &Path, found: &mut Vec<[i32; 2]>) {
 fn spreads_stay_in_the_world() {
     const HUGE: &str = "100000000000000000000";
     let dir = tempfile::tempdir().unwrap();
-    let mut game = open_game(dir.path());
+    // A village can put a roof or a log above the flat ground at a random destination.
+    let mut game = open_game_with_mobs(dir.path(), MobRegistry::vanilla(), false);
     let mut packets = join(&mut game, 1, "Alice");
     game.tick();
     // A mob stays inside, in a chunk that is loaded.
