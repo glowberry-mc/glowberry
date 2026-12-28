@@ -533,6 +533,9 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
                     Some(id) => (component_type(id)?, None),
                     None => (component_type(name)?, Some(fitting(name, value)?)),
                 };
+                if id == price_component() {
+                    return Err(format!("{name} is not a persistent component"));
+                }
                 patch.push((id.name(), value));
             }
             on(move |stack, _| {
