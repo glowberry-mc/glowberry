@@ -572,7 +572,10 @@ impl Game {
         if mob.death_ticks >= 20 || !self.world.has_entity_chunk(ChunkPos::containing(x, z)) {
             return;
         }
-        if mob.effects.has_removed_gear() {
+        if mob.effects.previous_gear().is_some() {
+            self.entities.mob_mut(slot).effects.apply_gear();
+        }
+        if self.entities.mob(slot).effects.has_removed_gear() {
             self.finish_gear_edit(super::effects::Living::Mob(slot));
         }
         let mob = self.entities.mob(slot);
@@ -1296,7 +1299,7 @@ impl Game {
                 return false;
             }
             let barding = mob.ty.hooks.mount.is_some() || mob.ty.riding.swims();
-            if uses_armour && ((2..=5).contains(&slot) || slot == 6 && barding) {
+            if uses_armour && mob.ticks != 0 && ((2..=5).contains(&slot) || slot == 6 && barding) {
                 let group = if slot == 6 { 9 } else { i32::from(slot) + 2 };
                 let [points, toughness] = armour(&equipment, group);
                 defence[0] += points;

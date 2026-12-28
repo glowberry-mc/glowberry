@@ -503,6 +503,9 @@ fn adopt_mob(live: &mut Mob, mut old: Mob, mut new: Mob, attributes: bool, now: 
         }
     }
     let cooldown = [old.portal_cooldown(), new.portal_cooldown()];
+    if live.ticks != 0 && old.gear() != new.gear() {
+        live.effects.remember_gear(old.gear());
+    }
     if live.effects.has_removed_gear() {
         for (slot, name, stack) in old.equipped() {
             if !crate::inventory::same_stack(&stack, &new.equipment(name)) {

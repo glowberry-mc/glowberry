@@ -131,6 +131,8 @@ fn armour_resists_knockback_from_the_first_turn() {
         if after_tick {
             game.tick_entities();
         }
+        let armour = Living::Mob(slot).attribute(&game, "minecraft:armor");
+        assert_eq!(armour, Some(if after_tick { 10. } else { 2. }));
         let resistance = crate::game::effects::Living::Mob(slot)
             .attribute(&game, "minecraft:knockback_resistance")
             .unwrap();
@@ -733,11 +735,15 @@ fn replay_vanilla_weapons() {
                     .unwrap();
                 let mob = game.entities.mob_mut(slot);
                 mob.set_attribute("minecraft:max_health", 100.);
-                mob.health = initial;
-                mob.on_ground = true;
                 if !chest.is_empty() {
                     mob.set_equipment("chest", &chest, None);
+                    game.tick_entities();
                 }
+                let mob = game.entities.mob_mut(slot);
+                mob.pos = feet;
+                mob.vel = [0.; 3];
+                mob.health = initial;
+                mob.on_ground = true;
                 Living::Mob(slot)
             }
         };
@@ -1443,6 +1449,8 @@ fn replay_vanilla_damage() {
                     Compound::new().with("equipment", equipment),
                 )
                 .unwrap();
+            game.tick_entities();
+            game.entities.mob_mut(slot).vel = [0.; 3];
             game.entities.mob_mut(slot).on_ground = true;
             game.damage_mob(slot, 8., kind.registry_name(), attacker, 0, false);
             let mob = game.entities.mob(slot);
@@ -2147,4 +2155,108 @@ fn soul_speed_follows_the_wearer_and_stops_on_unequip() {
     game.players[0].inventory.set_slot(8, ItemStack::EMPTY);
     game.tick_boots(0, false);
     assert_eq!(game.players[0].location_groups, 0);
+}
+
+#[test]
+fn armour_timing_matches_vanilla() {
+    use crate::{
+        entity::saved::StoredEntity,
+        game::{commands, effects::Living},
+    };
+    let Some(path) = std::env::var_os("GLOWBERRY_ARMOUR_TIMING") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game, _clients) = arena();
+    let gear = "equipment:{chest:{id:netherite_chestplate},mainhand:{id:iron_sword}}";
+    let who = "@e[tag=target,limit=1]";
+    commands::console(&mut game, "time set midnight");
+    assert_eq!(trace.lines().count(), 30);
+    for line in trace.lines() {
+        let mut fields = line.split_whitespace();
+        let mode = fields.next().unwrap();
+        let frozen = fields.next().unwrap() == "true";
+        let age = fields.next().unwrap().parse::<usize>().unwrap();
+        commands::console(&mut game, "tick unfreeze");
+        let initial = if matches!(mode, "data" | "item") {
+            String::new()
+        } else {
+            format!(",{gear}")
+        };
+        commands::console(
+            &mut game,
+            &format!("summon zombie 8 100 8 {{Tags:[target],NoAI:1b,NoGravity:1b{initial}}}"),
+        );
+        let slot = game.entities.at(0);
+        if mode != "summon" {
+            game.tick();
+            game.tick();
+        }
+        match mode {
+            "summon" => (),
+            "item" => {
+                commands::console(
+                    &mut game,
+                    &format!("item replace entity {who} armor.chest with netherite_chestplate"),
+                );
+                commands::console(
+                    &mut game,
+                    &format!("item replace entity {who} weapon.mainhand with iron_sword"),
+                );
+            }
+            "data" => {
+                commands::console(&mut game, &format!("data merge entity {who} {{{gear}}}"));
+            }
+            "remove" => {
+                commands::console(
+                    &mut game,
+                    &format!("item replace entity {who} armor.chest with air"),
+                );
+            }
+            "load" => {
+                let tag = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+                let StoredEntity::Mob(mut restored) = StoredEntity::read_counting(
+                    tag,
+                    game.world.mob_registry(),
+                    &mut Default::default(),
+                )
+                .unwrap() else {
+                    panic!()
+                };
+                restored.id = game.entities.mob(slot).id;
+                *game.entities.mob_mut(slot) = restored;
+            }
+            _ => panic!("{line}"),
+        }
+        if frozen {
+            commands::console(&mut game, "tick freeze");
+        }
+        for _ in 0..age {
+            game.tick();
+        }
+        for name in [
+            "armor",
+            "armor_toughness",
+            "knockback_resistance",
+            "attack_damage",
+        ] {
+            let actual = Living::Mob(slot)
+                .attribute(&game, &format!("minecraft:{name}"))
+                .unwrap();
+            assert_eq!(
+                actual as f32,
+                fields.next().unwrap().parse::<f32>().unwrap(),
+                "{name} {line}"
+            );
+        }
+        let before = game.entities.mob(slot).health;
+        commands::console(&mut game, &format!("damage {who} 8 minecraft:mob_attack"));
+        assert_eq!(
+            before - game.entities.mob(slot).health,
+            fields.next().unwrap().parse::<f32>().unwrap(),
+            "{line}"
+        );
+        game.entities.remove_where(|_, _| true);
+    }
+    game.world.shutdown();
 }

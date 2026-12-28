@@ -344,6 +344,8 @@ struct Active {
     location_speed: f32,
     location_efficiency: f32,
     body_scale: f32,
+    // Commands change stacks straight away, but modifiers last until the next turn.
+    previous_gear: Option<Box<Compound>>,
     // Only allocated after removing a modifier from an equipped item.
     removed: Option<Box<SmallVec<[Removed; 1]>>>,
 }
@@ -455,6 +457,7 @@ impl Effects {
         };
         active.body_scale = 0.;
         active.flower_ticks = 0;
+        active.previous_gear = None;
         active.removed = None;
         for effect in &mut active.effects {
             effect.flags &= !REMOVED;
@@ -623,6 +626,7 @@ impl Effects {
                 && active.flower_ticks == 0
                 && active.location_groups == 0
                 && active.body_scale == 0.
+                && active.previous_gear.is_none()
                 && active.removed.is_none()
         }) {
             self.0 = None;
@@ -693,6 +697,25 @@ impl Effects {
                 attribute,
                 id: id.into(),
             });
+    }
+
+    pub(crate) fn remember_gear(&mut self, gear: Option<&Compound>) {
+        self.0
+            .get_or_insert_default()
+            .previous_gear
+            .get_or_insert_with(|| Box::new(gear.cloned().unwrap_or_default()));
+    }
+
+    pub(crate) fn previous_gear(&self) -> Option<&Compound> {
+        self.0.as_ref()?.previous_gear.as_deref()
+    }
+
+    pub(crate) fn apply_gear(&mut self) {
+        if let Some(active) = &mut self.0
+            && active.previous_gear.take().is_some()
+        {
+            self.trim();
+        }
     }
 
     pub fn has_removed_gear(&self) -> bool {

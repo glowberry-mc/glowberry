@@ -530,10 +530,8 @@ impl Living {
             }
             Self::Mob(slot) => {
                 let mob = game.entities.mob(slot);
-                if mob.equipment_applies(name) {
-                    for (slot, _, stack) in mob.equipped() {
-                        all.wear(&mob.effects, usize::from(slot), &stack, name);
-                    }
+                for (slot, _, stack) in mob.attribute_gear() {
+                    all.wear(&mob.effects, usize::from(slot), &stack, name);
                 }
                 all.saved(mob.own_modifiers(name).0.iter().map(Modifier::view));
             }
@@ -609,11 +607,11 @@ impl crate::entity::mob::Mob {
     }
 
     pub(super) fn defence(&self, name: &str, usual: f32) -> f32 {
-        if !self.effects.gear_removed(name, None) {
+        if self.effects.previous_gear().is_none() && !self.effects.gear_removed(name, None) {
             return usual;
         }
         let mut all = Gathered::default();
-        for (slot, _, stack) in self.equipped() {
+        for (slot, _, stack) in self.attribute_gear() {
             all.wear(&self.effects, usize::from(slot), &stack, name);
         }
         all.saved(self.own_modifiers(name).0.iter().map(Modifier::view));

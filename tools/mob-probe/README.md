@@ -1144,6 +1144,11 @@ tools/mob-probe/run.sh "$ref" damage
 GLOWBERRY_DAMAGE_TRACE="$ref/mobs.txt" cargo test -p glowberry-server --lib replay_vanilla_damage
 ```
 
+`armour-timing` compares damage and four attributes at zero, one and two
+world ticks, running and frozen. It summons, equips by command, removes
+a chestplate and restores a saved zombie. Replay with
+`tools/replays.sh run "$ref" armour-timing` after recording the same case.
+
 Each damage type hits a grounded player and pig for eight points on Normal.
 Both wear an iron helmet and a Protection III iron chestplate. The trace
 includes the original chestplate bytes, health, wear, exhaustion and velocity.

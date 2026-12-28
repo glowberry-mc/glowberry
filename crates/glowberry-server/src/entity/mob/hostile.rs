@@ -367,10 +367,11 @@ impl Mob {
     }
 
     pub(crate) fn equipment_data(&self, slot: &str) -> Option<&glowberry_nbt::Compound> {
-        self.extra
-            .as_ref()
-            .and_then(|nbt| nbt.compound("equipment"))
-            .and_then(|equipment| equipment.compound(slot))
+        self.gear()?.compound(slot)
+    }
+
+    pub(crate) fn gear(&self) -> Option<&glowberry_nbt::Compound> {
+        self.extra.as_ref()?.compound("equipment")
     }
 
     pub fn equipment(&self, slot: &str) -> glowberry_protocol::item::ItemStack {
@@ -382,11 +383,25 @@ impl Mob {
     pub fn equipped(
         &self,
     ) -> impl Iterator<Item = (u8, &'static str, glowberry_protocol::item::ItemStack)> {
+        Self::stacks(self.gear())
+    }
+
+    pub(crate) fn attribute_gear(
+        &self,
+    ) -> impl Iterator<Item = (u8, &'static str, glowberry_protocol::item::ItemStack)> {
+        let gear = self.effects.previous_gear().or_else(|| self.gear());
+        Self::stacks(gear.filter(|_| self.ticks != 0))
+    }
+
+    fn stacks(
+        gear: Option<&glowberry_nbt::Compound>,
+    ) -> impl Iterator<Item = (u8, &'static str, glowberry_protocol::item::ItemStack)> {
         EQUIPMENT
             .into_iter()
             .enumerate()
-            .filter_map(|(index, slot)| {
-                let stack = self.equipment(slot);
+            .filter_map(move |(index, slot)| {
+                let stack =
+                    glowberry_protocol::item::ItemStack::from_nbt(gear?.compound(slot)?).ok()?;
                 (!stack.is_empty()).then_some((index as u8, slot, stack))
             })
     }

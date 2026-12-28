@@ -2415,7 +2415,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = args[0].equals("walk-surfaces") || args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "egg-components", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
+            boolean live = args[0].equals("armour-timing") || args[0].equals("walk-surfaces") || args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "egg-components", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
                 "bee-routes", "wolf-hunts", "noai-motion", "chase", "shulkers", "horse-turns", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -2477,6 +2477,7 @@ public final class MobProbe {
                     case "effects-reactions" -> effectReactions(server.overworld());
                     case "tuning" -> tuning(server.overworld());
                     case "attributes" -> attributes(server.overworld());
+                    case "armour-timing" -> armourTiming(server.overworld());
                     case "damage" -> damage(server.overworld());
                     case "falls", "falls-pack" -> falls(server.overworld());
                     case "bee-spawns" -> nestSpawns(server.overworld());
@@ -3405,6 +3406,51 @@ public final class MobProbe {
         server.getCommands().performPrefixedCommand(src, "damage @e[type=item,limit=1] 5 fall");
         dump.println("item fall " + item.isAlive());
         server.getPlayerList().remove(player);
+    }
+
+    static void armourTiming(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        cmd(world, "time set midnight");
+        var clock = world.getServer().tickRateManager();
+        String gear = "equipment:{chest:{id:netherite_chestplate},mainhand:{id:iron_sword}}";
+        String who = "@e[tag=target,limit=1]";
+        for (String mode : List.of("summon", "item", "data", "load", "remove")) {
+            for (boolean frozen : List.of(false, true)) {
+                for (int age = 0; age <= 2; age++) {
+                    clock.setFrozen(false);
+                    clock.tick();
+                    boolean bare = mode.equals("item") || mode.equals("data");
+                    cmd(world, "summon zombie 8 80 8 {Tags:[target],NoAI:1b,NoGravity:1b" + (bare ? "" : "," + gear) + "}");
+                    var mob = only(world, EntityTypes.ZOMBIE, "target");
+                    if (!mode.equals("summon")) tickN(world, 2);
+                    switch (mode) {
+                        case "item" -> {
+                            cmd(world, "item replace entity " + who + " armor.chest with netherite_chestplate");
+                            cmd(world, "item replace entity " + who + " weapon.mainhand with iron_sword");
+                        }
+                        case "data" -> cmd(world, "data merge entity " + who + " {" + gear + "}");
+                        case "remove" -> cmd(world, "item replace entity " + who + " armor.chest with air");
+                        case "load" -> {
+                            var saved = saveMob(world, mob);
+                            mob.discard();
+                            mob = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.LOAD);
+                            mob.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), saved));
+                            if (!world.addFreshEntity(mob)) throw new IllegalStateException();
+                        }
+                    }
+                    clock.setFrozen(frozen);
+                    clock.tick();
+                    tickN(world, age);
+                    float before = mob.getHealth();
+                    cmd(world, "damage " + who + " 8 minecraft:mob_attack");
+                    dump.printf("%s %b %d %s %s %s %s %s%n", mode, frozen, age,
+                        mob.getAttributeValue(Attributes.ARMOR), mob.getAttributeValue(Attributes.ARMOR_TOUGHNESS),
+                        mob.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE), mob.getAttributeValue(Attributes.ATTACK_DAMAGE),
+                        before - mob.getHealth());
+                    mob.discard();
+                }
+            }
+        }
     }
 
     static void damage(ServerLevel world) throws Exception {
