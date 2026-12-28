@@ -212,7 +212,7 @@ impl Ray {
             // The block data currently supplies collision boxes. Powder snow
             // has no ordinary collision but is fully selectable.
             let mut snow = UNIT_BOX;
-            let boxes = if shape == Shape::Vibration {
+            let mut boxes = if shape == Shape::Vibration {
                 if glowberry_data::tags::block::OCCLUDES_VIBRATION_SIGNALS.contains(state.block().0)
                 {
                     std::slice::from_ref(&UNIT_BOX)
@@ -243,20 +243,25 @@ impl Ray {
             };
             let origin = cell.map(f64::from);
             let mut solid = origin;
-            if !boxes.is_empty()
-                && shape != Shape::Vibration
+            if shape != Shape::Vibration
+                && (!boxes.is_empty() || shape == Shape::Selection && !state.data().is_air())
                 && let Some(world) = world.world()
-                && matches!(
-                    world.block_rules.behaviour(state).family,
-                    Family::PointedDripstone | Family::Spike
-                )
+                && let Some(limit) = match world.block_rules.behaviour(state).family {
+                    Family::PointedDripstone | Family::Spike => Some(0.125),
+                    Family::Bamboo | Family::BambooSapling => {
+                        if shape == Shape::Selection {
+                            boxes = state.outline().boxes();
+                        }
+                        Some(0.25)
+                    }
+                    _ => None,
+                }
             {
-                // The baked shape is from (0, 0), where both offsets are -1/8.
-                // A column shares one horizontal offset at every height.
+                // Shapes are baked at (0, 0), the most negative offset on both axes.
                 let seed = glowberry_terrain::random::hash::block_seed(x, 0, z);
                 let shift = |bits: i64| {
-                    let offset = (bits & 15) as f64 / 30. - 0.25;
-                    offset.clamp(-0.125, 0.125) + 0.125
+                    let offset = f64::from((bits & 15) as f32 / 15. - 0.5) * 0.5;
+                    offset.clamp(-limit, limit) + limit
                 };
                 solid[0] += shift(seed);
                 solid[2] += shift(seed >> 8);
