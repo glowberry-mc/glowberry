@@ -835,9 +835,9 @@ impl World {
             carts,
         } = crate::packs::open(&folders, saved.as_ref(), config)?;
         let pack_entries = loaded.registries.id();
-        let dimensions = loaded.registries.dimensions()?;
+        let dimensions = loaded.registries.dimensions(dir)?;
         loaded.registries.open(open)?;
-        let markers = dimension::pack::register(dimensions, dir)?;
+        let markers = dimension::pack::register(dimensions)?;
         let functions = loaded.functions;
         // The commands these can name tags in aren't there to check yet.
         let mut missing = None;
@@ -1146,6 +1146,7 @@ impl World {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let staged = terrain.staged();
+            let overworld = terrain.overworld();
             let sea_level = terrain.sea_level();
             let io = Io::start(
                 self.dir.clone(),
@@ -1172,6 +1173,7 @@ impl World {
                 world.fight = Fight::open(&self.dir, state.seed);
             }
             world.staged = staged;
+            world.overworld = overworld;
             world.sea_level = sea_level;
             world.time = self.time;
             world

@@ -271,16 +271,21 @@ pub(super) fn decode(registry: &str, v: &Value, stock: &BTreeSet<String>) -> Res
                     Some("minecraft:height_range") => {
                         keys(modifier, &["type", "height"])?;
                         let h = &modifier["height"];
-                        keys(h, &["type", "min_inclusive", "max_inclusive"])?;
+                        keys(h, &["type", "min_inclusive", "max_inclusive"])
+                            .map_err(|e| format!("placement[{i}].height: {e}"))?;
                         let anchor = |field: &str| -> Result<i64, String> {
-                            keys(&h[field], &["absolute"])?;
+                            keys(&h[field], &["absolute"])
+                                .map_err(|e| format!("placement[{i}].height.{field}: {e}"))?;
                             h[field]["absolute"].as_i64().filter(|n|(-64..=319).contains(n)).ok_or_else(||format!("placement[{i}].height.{field}.absolute: expected -64 to 319"))
                         };
-                        if h["type"] != "minecraft:uniform"
-                            || anchor("min_inclusive")? > anchor("max_inclusive")?
-                        {
+                        if h["type"] != "minecraft:uniform" {
                             return Err(format!(
-                                "placement[{i}].height: expected ordered uniform range"
+                                "placement[{i}].height.type: expected minecraft:uniform"
+                            ));
+                        }
+                        if anchor("min_inclusive")? > anchor("max_inclusive")? {
+                            return Err(format!(
+                                "placement[{i}].height.max_inclusive: below min_inclusive"
                             ));
                         }
                     }
