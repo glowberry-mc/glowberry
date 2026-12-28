@@ -136,7 +136,7 @@ impl<'a> GridBox<'a> {
             }
             CraftingKind::Shapeless => {
                 recipe.pattern.len() == items.len()
-                    && match_shapeless(image, items, image.slice(recipe.pattern), 0, 0)
+                    && match_shapeless(image, items, image.slice(recipe.pattern))
             }
             _ => true,
         }
@@ -207,18 +207,44 @@ impl CraftingRecipe {
     }
 }
 
-/// Each occupied slot stores the full set of slots its ingredient can use.
-/// Resolve tags once per ingredient and slot, even if a match has to move.
+/// Take the first free match. Only a tag or a list can have taken the
+/// wrong kind of item from a later ingredient.
 fn match_shapeless(
     image: &'static Image,
     items: &[ItemId],
     ingredients: &[IngredientRecord],
-    ing_index: usize,
-    used_mask: u16,
+) -> bool {
+    let mut free = (1u16 << items.len()) - 1;
+    let mut flexible = false;
+    'next: for record in ingredients {
+        let ingredient = record.decode(image);
+        let mut remaining = free;
+        while remaining != 0 {
+            let i = remaining.trailing_zeros() as usize;
+            if ingredient.matches(Some(items[i])) {
+                free &= !(1 << i);
+                flexible |= matches!(ingredient, Ingredient::Tag(_) | Ingredient::Items(_));
+                continue 'next;
+            }
+            remaining &= remaining - 1;
+        }
+        return flexible
+            && items.iter().any(|&item| ingredient.matches(Some(item)))
+            && match_overlapping(image, items, ingredients);
+    }
+    true
+}
+
+/// Each occupied slot stores the full set of slots its ingredient can use,
+/// so moving an ingredient never needs another tag lookup.
+fn match_overlapping(
+    image: &'static Image,
+    items: &[ItemId],
+    ingredients: &[IngredientRecord],
 ) -> bool {
     let mut slots = [0; 9];
-    let mut free = !used_mask;
-    for record in &ingredients[ing_index..] {
+    let mut free = (1u16 << items.len()) - 1;
+    for record in ingredients {
         let ingredient = record.decode(image);
         let mut choices = 0;
         for (i, &item) in items.iter().enumerate() {
@@ -408,14 +434,14 @@ mod tests {
         let items: [ItemId; 9] = std::array::from_fn(|i| ItemId(planks[i]));
         let mut pattern = [plank; 9];
         pattern[8] = iron;
-        assert!(!match_shapeless(image, &items, &pattern, 0, 0));
+        assert!(!match_shapeless(image, &items, &pattern));
 
         // The first tag can move off the only oak slot, but two exact
         // ingredients cannot both take it.
         pattern[8] = oak;
-        assert!(match_shapeless(image, &items, &pattern, 0, 0));
+        assert!(match_shapeless(image, &items, &pattern));
         pattern[7] = oak;
-        assert!(!match_shapeless(image, &items, &pattern, 0, 0));
+        assert!(!match_shapeless(image, &items, &pattern));
     }
 
     #[test]
@@ -460,7 +486,7 @@ mod tests {
                     });
                     let items = [a, b, c];
                     assert_eq!(
-                        match_shapeless(image, &items, &pattern, 0, 0),
+                        match_shapeless(image, &items, &pattern),
                         expected,
                         "{items:?}"
                     );
