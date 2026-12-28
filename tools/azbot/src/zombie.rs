@@ -49,7 +49,9 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     let id = zombie.minecraft_id()?;
     let mut approached = false;
     let mut raised_arms = false;
-    for _ in 0..100 {
+    // Spotting the player and setting off are both rolls, so now and then the
+    // chase starts seconds late. The loop ends on the first hit.
+    for _ in 0..300 {
         raised_arms |= zombie.component::<Aggressive>()?.0;
         approached |= zombie.position()?.distance_to(origin) > 2.0;
         if raised_arms && approached && bot.health()? < health {
