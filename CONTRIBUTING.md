@@ -9,10 +9,14 @@ it much quicker to fix. Pick a template when you open one.
 
 ## Pull requests
 
-Glowberry is kept deliberately narrow, so most pull requests won't be merged.
-That isn't a judgement on the work. If you'd like to send one anyway, open an
-issue first and wait for a yes before you start. Small fixes to docs, typos and
-clear bugs are the most likely to land.
+Help is welcome. Glowberry is kept deliberately narrow, so please check first:
+open an issue or start a
+[Discussion](https://github.com/glowberry-mc/glowberry/discussions) and wait for
+a yes before you start, so you don't spend time on something that won't fit.
+Small fixes to docs, typos and clear bugs are the easiest to accept. Keep each
+pull request to one change.
+
+If you have a fork with something useful in it, come and say hello.
 
 Pull requests to lighting, world generation, fluids, features, structures,
 spawning or redstone can't be accepted at all. Those parts are written clean
