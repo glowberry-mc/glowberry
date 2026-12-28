@@ -1860,3 +1860,215 @@ fn mount_crash_no_saved_pig_disappears_between_writes() {
         },
     );
 }
+
+#[derive(Clone, Copy, Debug)]
+enum Transfer {
+    Parked,
+    Carried,
+    Unreadable,
+}
+
+/// Each run varies who leaves first and which save finishes the handover.
+/// Use real workers so one dimension can be held behind the other.
+fn transfer_case(case: Transfer, order: [usize; 3], shutdown: bool, changes: u32) {
+    let dir = world("mount-transfer");
+    let vary = |bit: u32| changes & (1u32 << bit) != 0;
+    let mut game = open(&dir);
+    let mut readers = std::array::from_fn::<_, 3, _>(|_| join_probe(&mut game, HERE));
+    let owners = std::array::from_fn::<_, 3, _>(|i| game.players[i].uuid);
+    let [a, b, c] = order;
+    let conn = |i: usize| i as u64 + 1;
+    let mut expected = [None; 3];
+    match case {
+        Transfer::Parked => {
+            for i in 0..3 {
+                let index = game.locate(conn(i)).unwrap();
+                game.change_dimension(index, Dimension::Nether, HERE, None, false);
+            }
+            for i in 0..3 {
+                pig(&mut game, i + 1, HERE);
+                board(&mut game, i as usize, (i + 1) as u128);
+            }
+            game.save_and_flush();
+            game.dismount(a);
+            game.dismount(b);
+            board(&mut game, a, conn(b).into());
+            board(&mut game, b, conn(a).into());
+            if vary(0) {
+                game.leave(conn(c), None);
+            }
+            game.enter(Dimension::Overworld);
+            if shutdown {
+                game.shutdown();
+            } else {
+                game.save_and_flush();
+                game.shutdown();
+            }
+            assert_eq!(mount_on_disk(&dir, owners[a]), Some(conn(b) as u32));
+            assert_eq!(mount_on_disk(&dir, owners[b]), Some(conn(a) as u32));
+            assert_eq!(mount_on_disk(&dir, owners[c]), Some(conn(c) as u32));
+            assert!(on_disk(&dir).is_empty());
+            return;
+        }
+        Transfer::Carried => {
+            game.world.add_test_chunk(FAR, 0);
+            for id in 1..=3 {
+                pig(&mut game, id, HERE);
+            }
+            board(&mut game, a, 2);
+            board(&mut game, b, 3);
+            game.save_and_flush();
+            assert_eq!(stored(&dir, FAR), [1]);
+            game.dismount(a);
+            game.dismount(b);
+            cross(&mut game, 3, Dimension::Nether, HERE);
+            let resume = game.world.pause_io();
+            game.enter(Dimension::Overworld);
+            board(&mut game, b, 1);
+            expected[b] = Some(1);
+            game.leave(conn(b), None);
+            game.leave(conn(a), None);
+            game.world.flush_save().recv().unwrap();
+            // The write for pig 2 carried pig 1 over from disk. Its only
+            // new home is a player file still waiting for the Nether.
+            assert!(game.world.homes().is_writing());
+            if vary(0) {
+                game.unload_chunks();
+            } else {
+                game.save();
+            }
+            game.world.flush_save().recv().unwrap();
+            let saved = stored(&dir, FAR);
+            let file = mount_on_disk(&dir, owners[b]);
+            drop(resume);
+            assert_eq!(file, Some(3));
+            assert_eq!(saved, [1, 2]);
+            game.leave(conn(c), None);
+        }
+        Transfer::Unreadable => {
+            for i in 0..3 {
+                pig(&mut game, i + 1, HERE);
+                board(&mut game, i as usize, (i + 1) as u128);
+            }
+            game.save_and_flush();
+            game.world.homes().fail(Failures {
+                reads: true,
+                writes: false,
+            });
+            for i in order {
+                let index = game.locate(conn(i)).unwrap();
+                game.dismount(index);
+                game.leave(conn(i), None);
+                if i != c && vary(1 + i as u32) {
+                    game.save();
+                }
+            }
+            drain(&mut game);
+            assert_eq!(game.world.homes().outstanding()[2], 1);
+            if vary(0) {
+                game.world.homes().fail(WRITES);
+                drain(&mut game);
+                assert_eq!(game.world.homes().outstanding()[2], 1);
+            }
+            game.world.homes().fail(Failures::default());
+            drain(&mut game);
+            assert_eq!(stored(&dir, FAR), [1, 2, 3]);
+        }
+    }
+    drain(&mut game);
+    let mut rejoin = order;
+    if vary(4) {
+        rejoin.reverse();
+    }
+    for i in rejoin {
+        if vary(5 + i as u32) {
+            game.save();
+        }
+        game.world.load_player(conn(i), owners[i].as_u128());
+        game.world.flush_save().recv().unwrap();
+        game.world.tick();
+        let file = game.world.players_read().pop().unwrap();
+        let (out, rx) = crate::net::play_channel();
+        readers[i] = rx;
+        game.join(
+            crate::game::Joining {
+                conn: conn(i),
+                ip: std::net::Ipv4Addr::LOCALHOST.into(),
+                uuid: owners[i],
+                name: format!("Rider{i}"),
+                properties: Vec::new(),
+                client: Default::default(),
+                out,
+            },
+            file.data,
+        );
+        let index = game.locate(conn(i)).unwrap();
+        let seat = game.players[index].controls.vehicle;
+        assert_eq!(
+            game.entities
+                .by_id(seat)
+                .map(|s| game.entities.identity(s).1 as u32),
+            expected[i]
+        );
+    }
+    for p in &mut game.players {
+        p.view.center = ORIGIN;
+    }
+    game.unload_chunks();
+    drain(&mut game);
+    load(&mut game, FAR);
+    if vary(8) {
+        game.unload_chunks();
+        drain(&mut game);
+        load(&mut game, FAR);
+    }
+    if !shutdown {
+        game.save_and_flush();
+    }
+    game.shutdown();
+    let mut disk: Vec<_> = on_disk(&dir).into_iter().map(|(_, _, id)| id).collect();
+    for (i, uuid) in owners.into_iter().enumerate() {
+        assert_eq!(mount_on_disk(&dir, uuid), expected[i]);
+        disk.extend(expected[i]);
+    }
+    disk.sort_unstable();
+    assert_eq!(disk, [1, 2, 3]);
+}
+
+#[test]
+fn mount_crash_parked_nether_swap() {
+    transfer_case(Transfer::Parked, [0, 1, 2], true, 0);
+}
+#[test]
+fn mount_crash_carried_copy_is_not_a_handover() {
+    transfer_case(Transfer::Carried, [0, 1, 2], false, 0);
+}
+#[test]
+fn mount_crash_an_unreadable_chunk_keeps_each_spare() {
+    transfer_case(Transfer::Unreadable, [0, 1, 2], false, 0);
+}
+
+#[test]
+fn mount_crash_random_transfers() {
+    crate::checks::compare(
+        77..79,
+        |rng| {
+            [Transfer::Parked, Transfer::Carried, Transfer::Unreadable]
+                .into_iter()
+                .map(|case| {
+                    let mut order = [0, 1, 2];
+                    order.swap(2, rng.below(3) as usize);
+                    order.swap(1, rng.below(2) as usize);
+                    (case, order, rng.below(2) == 0, rng.below(512))
+                })
+                .collect()
+        },
+        |_| vec![],
+        |steps| {
+            for &(case, order, shutdown, changes) in steps {
+                transfer_case(case, order, shutdown, changes);
+            }
+            Ok(())
+        },
+    );
+}

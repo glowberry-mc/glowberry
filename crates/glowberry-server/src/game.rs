@@ -2081,6 +2081,8 @@ impl Game {
                 pass,
                 #[cfg(not(target_arch = "wasm32"))]
                 waits,
+                #[cfg(not(target_arch = "wasm32"))]
+                pending: Some(self.world.homes().writing_player()),
                 leaving,
             },
             player.statistics.clone(),
@@ -3686,9 +3688,9 @@ impl Game {
         self.watch(Watched::end);
         self.save();
         self.flush_dimensions();
+        self.drop_left_copies();
         #[cfg(not(target_arch = "wasm32"))]
         self.watch(Watched::begin);
-        self.drop_left_copies();
     }
 
     /// Waits until every dimension has written all it has been sent.

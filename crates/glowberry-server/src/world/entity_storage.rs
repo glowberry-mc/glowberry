@@ -45,6 +45,8 @@ pub enum WriteMode {
     Whole,
     /// Adds copies of entities the game keeps, in case it is killed.
     Spare,
+    /// A single player's trees, leaving other spare copies alone.
+    Mounts,
     /// Adds entities the game is letting go of.
     HandOver,
 }
@@ -96,6 +98,8 @@ pub(crate) struct PlayerWrite {
     /// Other dimensions must attempt these passes before this file replaces its predecessor.
     #[cfg(not(target_arch = "wasm32"))]
     pub waits: [u64; 3],
+    #[cfg(not(target_arch = "wasm32"))]
+    pub pending: Option<super::entity_homes::PendingPlayer>,
 }
 
 /// Takes the entities whose UUID is `gone` out of a stored chunk. Riders
@@ -180,22 +184,44 @@ struct Pass {
 /// here until its bytes are on disk.
 enum Unwritten {
     /// The disk didn't take this. Loads read it instead.
-    Chunk(Tag),
+    Chunk(Tag, HashMap<u128, u64>),
     /// The stored chunk can't be read, so it is left alone and these wait to
     /// be merged into it, in order.
-    Writes(Vec<EntityWrite>),
+    Writes(Vec<(u64, EntityWrite)>),
 }
 
 impl Unwritten {
     /// Adds a write to those that wait. The game's own list of what a chunk
     /// holds replaces the one before it.
-    fn wait(writes: &mut Vec<EntityWrite>, write: EntityWrite) {
+    fn wait(writes: &mut Vec<(u64, EntityWrite)>, number: u64, write: EntityWrite) {
         match write.mode {
             WriteMode::Whole => writes.clear(),
-            WriteMode::Spare => writes.retain(|w| w.mode != WriteMode::Spare),
+            WriteMode::Spare => {
+                writes.retain(|(_, w)| !matches!(w.mode, WriteMode::Spare | WriteMode::Mounts))
+            }
+            WriteMode::Mounts => {
+                // Several players can leave while the chunk is unreadable.
+                // Replace only the UUIDs supplied, including individual riders.
+                let mut ids = Vec::new();
+                for (_, entry) in &write.entries {
+                    entry.uuids(&mut ids);
+                }
+                ids.sort_unstable();
+                writes.retain_mut(|(_, older)| {
+                    if !matches!(older.mode, WriteMode::Spare | WriteMode::Mounts) {
+                        return true;
+                    }
+                    let mut kept = Vec::new();
+                    for (order, entry) in std::mem::take(&mut older.entries) {
+                        entry.keep(&mut |id| ids.binary_search(&id).is_err(), &mut kept);
+                        older.entries.extend(kept.drain(..).map(|e| (order, e)));
+                    }
+                    older.mode == WriteMode::Spare || !older.entries.is_empty()
+                });
+            }
             WriteMode::HandOver => {}
         }
-        writes.push(write);
+        writes.push((number, write));
     }
 }
 
@@ -253,7 +279,7 @@ impl EntityStorage {
     /// The chunk and the bytes on disk it came from.
     fn read_chunk(&mut self, pos: ChunkPos) -> Result<Option<(EntityChunk, Vec<u8>)>, String> {
         let (chunk, bytes) = match self.unwritten.get(&pos) {
-            Some(Unwritten::Chunk(nbt)) => {
+            Some(Unwritten::Chunk(nbt, _)) => {
                 let nbt = nbt.as_compound().cloned().unwrap_or_default();
                 (EntityChunk::from_nbt(nbt), Vec::new())
             }
@@ -297,7 +323,7 @@ impl EntityStorage {
             && let Some(at) = pass.waiting.iter().position(|&(p, _)| p == pos)
         {
             let (_, write) = pass.waiting.swap_remove(at);
-            let result = self.write(pos, write, true);
+            let result = self.write(pos, write, true, self.seen);
             self.check(pos, result.map(drop));
         }
         if let Some(Unwritten::Writes(_)) = self.unwritten.get(&pos) {
@@ -354,7 +380,7 @@ impl EntityStorage {
     }
 
     pub fn save(&mut self, pos: ChunkPos, write: EntityWrite) -> bool {
-        let result = self.write(pos, write, false).map(|waits| {
+        let result = self.write(pos, write, false, self.seen).map(|waits| {
             if let (Some(write), Some(pass)) = (waits, &mut self.pass) {
                 pass.waiting.push((pos, write));
             }
@@ -371,7 +397,7 @@ impl EntityStorage {
             .map(|pass| std::mem::take(&mut pass.waiting));
         let mut ok = true;
         for (pos, write) in waiting.into_iter().flatten() {
-            let result = self.write(pos, write, true);
+            let result = self.write(pos, write, true, self.seen);
             ok &= self.check(pos, result.map(drop));
         }
         ok &= self.drop_left_copies();
@@ -424,13 +450,13 @@ impl EntityStorage {
             self.unwritten.remove(&pos);
             // If the first can't be merged yet, the rest go back behind it.
             let mut result = Ok(());
-            for write in writes {
-                result = self.write(pos, write, true).map(drop);
+            for (number, write) in writes {
+                result = self.write(pos, write, true, number).map(drop);
             }
             result
         } else {
             self.read_chunk(pos).and_then(|chunk| match chunk {
-                Some((chunk, _)) => self.store(pos, chunk, &[]),
+                Some((chunk, _)) => self.store(pos, chunk, &[], Vec::new(), self.seen),
                 None => Ok(()),
             })
         };
@@ -510,7 +536,7 @@ impl EntityStorage {
                     return Ok(());
                 };
                 take_out(&mut chunk.entities, &|uuid| uuid.is_some_and(gone));
-                self.store(pos, chunk, &before)
+                self.store(pos, chunk, &before, Vec::new(), self.seen)
             });
             ok &= self.check(pos, result);
         }
@@ -525,9 +551,10 @@ impl EntityStorage {
         pos: ChunkPos,
         mut write: EntityWrite,
         last: bool,
+        number: u64,
     ) -> Result<Option<EntityWrite>, String> {
         if let Some(Unwritten::Writes(writes)) = self.unwritten.get_mut(&pos) {
-            Unwritten::wait(writes, write);
+            Unwritten::wait(writes, number, write);
             return Err("it still can't be read".into());
         }
         let whole = write.mode == WriteMode::Whole;
@@ -544,7 +571,7 @@ impl EntityStorage {
             match self.read_chunk(pos) {
                 Ok(stored) => stored,
                 Err(error) => {
-                    let writes = Unwritten::Writes(vec![write]);
+                    let writes = Unwritten::Writes(vec![(number, write)]);
                     self.unwritten.insert(pos, writes);
                     return Err(error);
                 }
@@ -555,7 +582,16 @@ impl EntityStorage {
         if let Some(chunk) = &mut chunk {
             let hidden = self.hidden.get(&pos);
             // The game never read anything else a chunk stores.
-            let has_left = |uuid| whole || hidden.is_some_and(|hidden| hidden.contains(uuid));
+            let has_left = |uuid| {
+                whole
+                    || hidden.is_some_and(|hidden| {
+                        if write.mode == WriteMode::Mounts {
+                            hidden.left(uuid).is_some()
+                        } else {
+                            hidden.contains(uuid)
+                        }
+                    })
+            };
             let mut stored = Vec::new();
             uuids_in(&chunk.entities, &mut stored);
             stored.sort_unstable();
@@ -596,8 +632,15 @@ impl EntityStorage {
             // encoded here.
             chunk.entities.push(entry.into_nbt().expect("our own NBT"));
         }
-        let spares: Box<[u128]> = if write.mode == WriteMode::Spare {
-            here.into()
+        let spares = if matches!(write.mode, WriteMode::Spare | WriteMode::Mounts) {
+            if write.mode == WriteMode::Mounts
+                && let Some(old) = self.hidden.get(&pos)
+            {
+                here.extend_from_slice(&old.spares);
+                here.sort_unstable();
+                here.dedup();
+            }
+            std::mem::take(&mut here).into_boxed_slice()
         } else {
             Box::default()
         };
@@ -606,25 +649,31 @@ impl EntityStorage {
         } else {
             self.hidden.insert(pos, Hidden { spares, left });
         }
-        self.store(pos, chunk, &before.unwrap_or_default())
+        self.store(pos, chunk, &before.unwrap_or_default(), here, number)
             .map(|()| None)
     }
 
-    /// The entities a chunk is about to be the home of: all but the copies
-    /// left behind.
-    fn at_home(&self, pos: ChunkPos, chunk: &EntityChunk) -> Vec<u128> {
-        let mut here = Vec::new();
-        uuids_in(&chunk.entities, &mut here);
-        if let Some(hidden) = self.hidden.get(&pos) {
-            here.retain(|&uuid| hidden.left(uuid).is_none());
+    /// Only explicit arrivals settle a release. A carried copy or a spare
+    /// may still be waiting for its real home on a different IO thread.
+    fn store(
+        &mut self,
+        pos: ChunkPos,
+        chunk: EntityChunk,
+        before: &[u8],
+        here: Vec<u128>,
+        number: u64,
+    ) -> Result<(), String> {
+        let mut pending = HashMap::new();
+        if let Some(Unwritten::Chunk(_, arrivals)) = self.unwritten.get_mut(&pos) {
+            pending = std::mem::take(arrivals);
+            let mut ids = Vec::new();
+            uuids_in(&chunk.entities, &mut ids);
+            ids.sort_unstable();
+            pending.retain(|&id, _| {
+                ids.binary_search(&id).is_ok()
+                    && !self.hidden.get(&pos).is_some_and(|h| h.contains(id))
+            });
         }
-        here
-    }
-
-    /// Puts a chunk on disk unless that has it already, as `before`. Only then
-    /// do its entities count as stored.
-    fn store(&mut self, pos: ChunkPos, chunk: EntityChunk, before: &[u8]) -> Result<(), String> {
-        let here = self.at_home(pos, &chunk);
         let empty = chunk.entities.is_empty() && chunk.extra.is_empty();
         let nbt = Tag::compound(chunk.into_nbt());
         let written = if empty {
@@ -640,7 +689,8 @@ impl EntityStorage {
             })
         };
         if written.is_err() {
-            self.unwritten.insert(pos, Unwritten::Chunk(nbt));
+            pending.extend(here.into_iter().map(|id| (id, number)));
+            self.unwritten.insert(pos, Unwritten::Chunk(nbt, pending));
             return written;
         }
         #[cfg(test)]
@@ -648,8 +698,14 @@ impl EntityStorage {
             check();
         }
         self.unwritten.remove(&pos);
-        self.homes.lock().settle(&here, self.seen);
-        if let Some(pass) = &mut self.pass {
+        let mut shared = self.homes.lock();
+        for (id, pass) in pending {
+            shared.settle(&[id], pass);
+        }
+        shared.settle(&here, number);
+        if number == self.seen
+            && let Some(pass) = &mut self.pass
+        {
             pass.written.extend(here);
         }
         Ok(())
