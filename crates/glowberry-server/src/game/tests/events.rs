@@ -99,7 +99,7 @@ const DELIBERATE: [&str; 11] = [
 
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 10] = [
+const GAPS: [(&str, &str, &str); 9] = [
     (
         "put spider 8.5 85 8.5 ; tick 60",
         "",
@@ -124,11 +124,6 @@ const GAPS: [(&str, &str, &str); 10] = [
     ),
     ("S minecraft:trial_spawner", "", "wakes up meanwhile"),
     ("S minecraft:potent_sulfur", "", "erupts by its own clock"),
-    (
-        "S minecraft:brewing_stand",
-        "",
-        "its state promises bottles it doesn't hold",
-    ),
     (
         "S ",
         "side:egg top:egg",
@@ -265,7 +260,7 @@ impl Replay {
 
     fn put(&mut self, pos: BlockPos, state: BlockState) {
         self.changed.insert((pos.x, pos.y, pos.z));
-        self.game.world.set_block(pos, state);
+        crate::block::Blocks::set_block(&mut self.game.world, pos, state);
     }
 
     /// Alice as each try finds her.
