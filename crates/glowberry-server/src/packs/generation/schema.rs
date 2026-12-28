@@ -113,18 +113,14 @@ pub(super) fn supported(
                 return Err("feature: expected full resource id".into());
             }
             let target = resource_path("worldgen/feature", id);
-            if !files.contains_key(target.as_str()) {
-                // An unmodified checked tree has a single survival filter.
-                let list = v["placement"]
-                    .as_array()
-                    .ok_or("placement: expected array")?;
-                if list.len() != 1
-                    || list[0]["type"] != "minecraft:block_predicate_filter"
-                    || list[0]["predicate"]["type"] != "minecraft:would_survive"
+            if checked_tree(v) {
+                if files.contains_key(target.as_str())
                     || stock(&target)?.is_none_or(|f| f["type"] != "minecraft:tree")
                 {
-                    return Err("feature: expected a pack feature or a shipped checked tree".into());
+                    return Err("feature: expected an unmodified shipped tree".into());
                 }
+            } else if !files.contains_key(target.as_str()) {
+                return Err("feature: expected a pack feature".into());
             }
         }
         "structure" => {
@@ -185,6 +181,14 @@ pub(super) fn supported(
     Ok(())
 }
 
+fn checked_tree(v: &Value) -> bool {
+    v["placement"].as_array().is_some_and(|list| {
+        list.len() == 1
+            && list[0]["type"] == "minecraft:block_predicate_filter"
+            && list[0]["predicate"]["type"] == "minecraft:would_survive"
+    })
+}
+
 fn grid(v: &Value) -> Result<(), String> {
     keys(v, &["placement", "structures"])?;
     let p = &v["placement"];
@@ -238,24 +242,7 @@ pub(super) fn decode(registry: &str, v: &Value, stock: &BTreeSet<String>) -> Res
             }
         }
         "feature" if v["type"] == "minecraft:no_op" => keys(v, &["type"])?,
-        "feature"
-            if !trusted
-                && matches!(
-                    v["type"].as_str(),
-                    Some(
-                        "minecraft:sequence"
-                            | "minecraft:simple_random_selector"
-                            | "minecraft:overlay"
-                    )
-                ) =>
-        {
-            keys(v, &["type", "features"])?;
-            ids(&v["features"], "features", 64)?;
-            if v["features"] == serde_json::json!([]) {
-                return Err("features: empty selection".into());
-            }
-        }
-        "placed_feature" if !trusted => {
+        "placed_feature" if !(trusted && checked_tree(v)) => {
             keys(v, &["feature", "placement"])?;
             if !v["feature"].is_string() {
                 return Err("feature: expected a named feature".into());

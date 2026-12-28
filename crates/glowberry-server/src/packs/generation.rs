@@ -21,7 +21,6 @@ const KINDS: &[&str] = &[
     "template_pool",
     "processor_list",
 ];
-const MAX_FILES: usize = 1024;
 const MAX_BYTES: usize = 8 << 20;
 const MAX_DEPTH: usize = 16;
 const MAX_WORK: usize = 65_536;
@@ -84,11 +83,8 @@ pub(super) fn validate(
         if !KINDS.contains(&registry) {
             return Err(format!("{}: unsupported worldgen/{registry}", blame()));
         }
-        if files.len() >= MAX_FILES || bytes.len() > room {
-            return Err(format!(
-                "{}: generation files exceed {MAX_FILES} entries or 8 MiB",
-                blame()
-            ));
+        if bytes.len() > room {
+            return Err(format!("{}: generation files exceed 8 MiB", blame()));
         }
         room -= bytes.len();
         let value: Value =

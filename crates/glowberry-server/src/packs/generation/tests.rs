@@ -5,34 +5,55 @@ use serde_json::json;
 #[test]
 fn across_packs_and_stock() {
     let server = Server::new("generation-links");
+    let base = crate::content::generation_source().unwrap();
+    let mut biome = base
+        .json("data/minecraft/worldgen/biome/plains.json")
+        .unwrap();
+    biome["features"][10] = json!(["minecraft:freeze_top_layer", "test:first", "test:second"]);
+    let first = biome.to_string();
+    biome["features"][10] = json!(["minecraft:freeze_top_layer", "test:second", "test:first"]);
+    let placement = r#"{"feature":"test:block","placement":[]}"#;
     server.pack(
         "world/datapacks/a",
-        &[(
-            "data/test/worldgen/feature/loop.json",
-            r#"{"type":"minecraft:sequence","features":["minecraft:trees_plains"]}"#,
-        )],
+        &[
+            ("data/test/worldgen/biome/a.json", &first),
+            (
+                "data/test/worldgen/feature/block.json",
+                r#"{"type":"minecraft:no_op"}"#,
+            ),
+            ("data/test/worldgen/placed_feature/first.json", placement),
+            ("data/test/worldgen/placed_feature/second.json", placement),
+        ],
     );
     server.pack(
         "world/datapacks/b",
-        &[
-            (
-                "data/minecraft/worldgen/feature/trees_plains.json",
-                r#"{"type":"minecraft:sequence","features":["test:loop"]}"#,
-            ),
-            (
-                "data/test/worldgen/placed_feature/loop.json",
-                r#"{"feature":"test:loop","placement":[]}"#,
-            ),
-        ],
+        &[("data/test/worldgen/biome/b.json", &biome.to_string())],
     );
     let error = server.open(None).unwrap_err();
-    for part in [
-        "file/b",
-        "worldgen/feature/trees_plains.json",
-        "features",
-        "cycle",
-    ] {
+    for part in ["file/b", "worldgen/biome/b.json", "features", "cycle"] {
         assert!(error.contains(part), "{error}");
+    }
+}
+
+#[test]
+fn copied_placements_cannot_bypass_modifier_checks() {
+    let base = crate::content::generation_source().unwrap();
+    for name in ["vines", "glowstone_extra", "delta"] {
+        let placement = base
+            .json(&format!(
+                "data/minecraft/worldgen/placed_feature/{name}.json"
+            ))
+            .unwrap();
+        let path = format!("data/minecraft/worldgen/feature/{name}.json");
+        let files = BTreeMap::from([
+            (path.as_str(), json!({"type":"minecraft:no_op"})),
+            ("data/test/worldgen/placed_feature/copy.json", placement),
+        ]);
+        let (file, why) = check(&*base, &files).unwrap_err();
+        assert!(
+            file.ends_with("copy.json") && why.contains("placement["),
+            "{file}: {why}"
+        );
     }
 }
 
