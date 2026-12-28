@@ -29,7 +29,7 @@ pub(super) fn fixed_fields(registry: &str, value: &Value) -> String {
     fixed.to_string()
 }
 
-fn keys(v: &Value, allowed: &[&str]) -> Result<(), String> {
+pub(super) fn keys(v: &Value, allowed: &[&str]) -> Result<(), String> {
     let obj = v.as_object().ok_or("expected object")?;
     if let Some(field) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
         return Err(format!("unsupported field {field}"));
@@ -47,7 +47,7 @@ fn ids(value: &Value, field: &str, max: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn number(v: &Value, field: &str, min: f64, max: f64) -> Result<(), String> {
+pub(super) fn number(v: &Value, field: &str, min: f64, max: f64) -> Result<(), String> {
     if !v[field].as_f64().is_some_and(|n| (min..=max).contains(&n)) {
         return Err(format!("{field}: expected {min} to {max}"));
     }

@@ -2,6 +2,7 @@
 //! baker. A stock entry may point back into an override, so checking only
 //! the files supplied by packs misses cycles.
 mod schema;
+mod terrain;
 #[cfg(test)]
 mod tests;
 
@@ -40,7 +41,7 @@ pub(super) fn apply_vanilla(
     packs: &mut BTreeMap<String, String>,
 ) -> Result<(), String> {
     let mut base = None;
-    for registry in KINDS {
+    for registry in KINDS.iter().chain(terrain::KINDS) {
         let Some(path) = entries.keys().find(|p| kind(p) == Some(registry)) else {
             continue;
         };
@@ -80,7 +81,7 @@ pub(super) fn validate(
         {
             return Err(format!("{}: invalid generation id", blame()));
         }
-        if !KINDS.contains(&registry) {
+        if !KINDS.contains(&registry) && !terrain::KINDS.contains(&registry) {
             return Err(format!("{}: unsupported worldgen/{registry}", blame()));
         }
         if bytes.len() > room {
@@ -102,6 +103,7 @@ pub(super) fn validate(
         let n = counts.entry(registry).or_insert(0);
         *n += 1;
         let limit = match registry {
+            "noise_settings" => 8,
             "biome" => 48,
             "structure" | "structure_set" => 16,
             "carver" => 8,
@@ -112,6 +114,8 @@ pub(super) fn validate(
         }
     }
     let source = crate::content::generation_source().map_err(|e| blame(first, e))?;
+    terrain::check(&*source, &files).map_err(|(path, error)| blame(path, error))?;
+    files.retain(|p, _| !terrain::KINDS.contains(&kind(p).unwrap()));
     check(&*source, &files).map_err(|(path, error)| blame(path, error))?;
     Ok(())
 }

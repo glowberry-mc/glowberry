@@ -549,7 +549,18 @@ impl Generator {
     }
 
     pub fn with_preset(seed: i64, preset: Preset) -> Self {
-        let mut generator = Self::with_worldgen(seed, &Worldgen::shaped(preset.shape));
+        Self::from_preset(seed, preset, &Worldgen::shaped(preset.shape))
+    }
+
+    /// Compile a validated overworld settings entry from a pack-only level.
+    pub fn with_settings(seed: i64, preset: Preset, settings: &Value) -> Self {
+        let mut worldgen = Worldgen::shaped(preset.shape);
+        worldgen.0["noise_settings"] = settings.clone();
+        Self::from_preset(seed, preset, &worldgen)
+    }
+
+    fn from_preset(seed: i64, preset: Preset, worldgen: &Worldgen) -> Self {
+        let mut generator = Self::with_worldgen(seed, worldgen);
         if let Some(biome) = preset.biome {
             generator.biome_ids.fill(biome);
             generator.single_biome = Some(biome);

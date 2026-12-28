@@ -25,6 +25,8 @@ pub(crate) enum Source {
     /// The terrain vanilla gives the dimension. Only the overworld's can be
     /// anything but the default preset.
     Noise(Preset),
+    #[cfg(not(target_arch = "wasm32"))]
+    Custom(Preset, Box<serde_json::Value>),
     Flat(FlatGenerator),
     Debug,
 }
@@ -207,6 +209,8 @@ impl Source {
                     None => noise_generator(settings, "minecraft:overworld"),
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Custom(..) => unreachable!("pack dimensions are never written to the preset"),
             Self::Flat(flat) => flat.settings(),
             Self::Debug => Compound::new().with("type", "minecraft:debug"),
         }
@@ -217,6 +221,14 @@ impl Source {
         match (self, dimension.terrain()) {
             (Self::Flat(flat), _) => Terrain::flat(flat.clone(), seed, structures),
             (Self::Debug, _) => Terrain::Quick(Quick::Debug(DebugGenerator::new(dimension))),
+            #[cfg(not(target_arch = "wasm32"))]
+            (Self::Custom(preset, settings), Dimension::Overworld) => {
+                let generator =
+                    glowberry_terrain::Generator::with_settings(seed, *preset, settings);
+                Terrain::Normal(Arc::new(Overworld::with_generator(
+                    seed, structures, *preset, generator,
+                )))
+            }
             (Self::Noise(preset), Dimension::Overworld) => {
                 Terrain::Normal(Arc::new(Overworld::with_preset(seed, structures, *preset)))
             }

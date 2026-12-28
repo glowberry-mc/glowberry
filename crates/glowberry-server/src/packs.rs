@@ -327,7 +327,37 @@ impl Registries {
                 .unwrap()
                 .json(path)
                 .map_err(|error| format!("{file}: {error}"))?;
+            let mut custom = None;
+            if kind == "dimension"
+                && matches!(
+                    value["generator"]["type"].as_str(),
+                    Some("noise" | "minecraft:noise")
+                )
+            {
+                let name = value["generator"]["settings"]
+                    .as_str()
+                    .ok_or_else(|| format!("{file}: generator.settings: expected name"))?;
+                if !matches!(
+                    name.strip_prefix("minecraft:").unwrap_or(name),
+                    "overworld" | "amplified" | "large_biomes" | "nether" | "end"
+                ) {
+                    let path = glowberry_bake::resource_path("worldgen/noise_settings", name);
+                    if !self.packs.contains_key(&path) {
+                        return Err(format!(
+                            "{file}: generator.settings: unknown noise settings {name}"
+                        ));
+                    }
+                    custom = Some(
+                        self.files
+                            .as_ref()
+                            .unwrap()
+                            .json(&path)
+                            .map_err(|e| format!("{file}: generator.settings: {e}"))?,
+                    );
+                }
+            }
             dimensions.push(crate::world::dimension::pack::File {
+                custom,
                 file,
                 id: format!("{namespace}:{name}"),
                 is_type: kind == "dimension_type",

@@ -586,8 +586,22 @@ impl Overworld {
     }
 
     pub fn with_preset(seed: i64, generate_structures: bool, preset: Preset) -> Self {
+        Self::with_generator(
+            seed,
+            generate_structures,
+            preset,
+            Generator::with_preset(seed, preset),
+        )
+    }
+
+    pub(super) fn with_generator(
+        seed: i64,
+        generate_structures: bool,
+        preset: Preset,
+        generator: Generator,
+    ) -> Self {
         Self {
-            generator: Generator::with_preset(seed, preset),
+            generator,
             #[cfg(any(test, feature = "embedded"))]
             preset,
             stages: OnceLock::new(),
