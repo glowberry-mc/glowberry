@@ -8,7 +8,7 @@ use glowberry_protocol::{
     },
 };
 
-use super::{Game, Player, effects::Living};
+use super::{Game, Player, effects::Living, projectiles::HitSource};
 use crate::{
     block::flags,
     enchantments::{self, FEET, HEAD, MAIN},
@@ -384,6 +384,13 @@ impl Game {
         true
     }
 
+    /// Reflected damage nudges the attacker without a separate velocity packet.
+    pub(super) fn reflect_thorns(&mut self, player: usize, damage: f32, defender: (i32, [f64; 3])) {
+        let mut hit = HitSource::melee(Some(defender));
+        hit.sync_motion = Some(false);
+        self.hurt_with_source(player, DamageKind::Thorns, damage, hit);
+    }
+
     pub(super) fn player_thorns(&mut self, index: usize, attacker: i32) {
         let enemy = self
             .entities
@@ -413,12 +420,7 @@ impl Game {
                 }
                 if let Some(player) = player {
                     let defender = &self.players[index];
-                    self.hurt_from(
-                        player,
-                        DamageKind::Thorns,
-                        damage,
-                        Some((defender.entity_id, defender.position)),
-                    );
+                    self.reflect_thorns(player, damage, (defender.entity_id, defender.position));
                 }
                 self.wear_equipment(index, slot, wear, event);
             }

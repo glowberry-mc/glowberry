@@ -1704,7 +1704,7 @@ impl Game {
             );
         }
         for (piece, name, damage, wear) in thorns {
-            self.hurt_from(index, DamageKind::Thorns, damage, Some((id, pos)));
+            self.reflect_thorns(index, damage, (id, pos));
             self.wear_mob_armour(slot, piece, name, wear);
         }
     }
