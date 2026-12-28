@@ -279,6 +279,7 @@ fn folderless(game: &mut Game, source: Option<Sender>, ask: Ask) -> Outcome {
         Ask::Reload => {
             hold_load(game);
             functions::rerun_load(game);
+            game.world.structures().reload();
             game.resend_tables();
             Ok(0)
         }

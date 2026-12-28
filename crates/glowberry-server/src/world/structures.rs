@@ -322,6 +322,7 @@ impl Shelf {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn set_templates(&mut self, templates: BTreeMap<String, Vec<u8>>) {
         self.templates = (!templates.is_empty()).then(|| Arc::new(templates));
+        self.reload();
     }
 
     fn ask<T>(&self, errand: impl FnOnce(Sender<T>) -> Errand) -> Receiver<T> {
