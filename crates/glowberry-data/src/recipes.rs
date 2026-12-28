@@ -372,6 +372,9 @@ pub fn find_smithing_recipe(items: [Option<ItemId>; 3]) -> Option<(u16, Smithing
     })
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod bench;
+
 #[cfg(test)]
 mod tests {
     use super::*;
