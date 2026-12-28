@@ -6,7 +6,7 @@ import sys
 from gamerules import connect_when_ready, data, free_port, start_server, stop_server, sync_all, var
 
 
-def record(work, server=None):
+def record(work, server=None, *, wires=False):
     registry = json.loads((data / "reports/registries.json").read_text())
     entries = registry["minecraft:debug_subscription"]["entries"]
     skip = {"minecraft:dedicated_server_tick_time", "minecraft:neighbor_updates", "minecraft:game_events"}
@@ -15,7 +15,10 @@ def record(work, server=None):
              ("brains", "goal_selectors", "entity_paths", "entity_block_intersections")}
     work.mkdir(parents=True)
     port = free_port()
-    proc, log = start_server(work, port, server, "generate-structures=true\n")
+    props = "generate-structures=true\n"
+    if wires:
+        props += "initial-enabled-packs=vanilla,redstone_experiments\n"
+    proc, log = start_server(work, port, server, props)
     try:
         client = connect_when_ready(port, "Op4", proc, work)
         client.chunks = set()
@@ -45,6 +48,15 @@ def record(work, server=None):
 
             sample("arrive", "effect give Op4 resistance infinite 4", "tp @a 0 -60 0",
                    "gamerule spawn_mobs false", ticks=25)
+            if wires:
+                wire = entries["minecraft:redstone_wire_orientations"]["protocol_id"]
+                sample("subscribe", subscribe=[wire])
+                sample("wire", "fill 3 -60 0 10 -60 0 redstone_wire",
+                       "setblock 2 -60 0 redstone_block")
+                sample("remove", "setblock 2 -60 0 air")
+                client.close()
+                print(work / "values.tsv")
+                return
             sample("setup", "kill @e[type=!player]",
                    "setblock 1 -60 1 beehive", "setblock 3 -60 3 sculk_sensor",
                    "summon bee 2 -58 2", "summon breeze 3 -60 2", "summon villager 4 -60 2",
@@ -92,4 +104,6 @@ def record(work, server=None):
 
 
 if __name__ == "__main__":
-    record(Path(sys.argv[1]).resolve(), *sys.argv[2:])
+    args = sys.argv[2:]
+    record(Path(sys.argv[1]).resolve(), *(arg for arg in args if arg != "--wires"),
+           wires="--wires" in args)

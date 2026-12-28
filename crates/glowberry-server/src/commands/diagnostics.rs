@@ -529,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn idle_breeze_overlay_matches_vanilla() {
+    fn idle_bee_and_breeze_overlays_match_vanilla() {
         use glowberry_data::{debug_subscription, packets::play::clientbound};
         use glowberry_protocol::Reader;
         let Some(root) = std::env::var_os("GLOWBERRY_OVERLAY_TRACE") else {
@@ -547,13 +547,15 @@ mod tests {
             0,
             play::DebugSubscriptions {
                 breezes: true,
+                bees: true,
                 ..Default::default()
             },
         );
         replay.seen = Some(Vec::new());
+        replay.run("summon bee 4 -59 6 {NoAI:1b,hive_pos:[I;1,-60,1],flower_pos:[I;4,-60,6],TicksSincePollination:720}");
         replay.run("summon breeze 3 -60 4 {NoAI:1b}");
         replay.wait(0.5);
-        let actual: Vec<_> = replay
+        let mut actual: Vec<_> = replay
             .seen
             .take()
             .unwrap()
@@ -568,19 +570,109 @@ mod tests {
             })
             .collect();
         // Network ids vary with the other mobs spawned in the plot.
-        let expected = rows
+        let mut expected: Vec<_> = rows
             .lines()
             .filter_map(|line| {
                 let body = hex(line.strip_prefix("listeners\tdebug/entity_value\t")?);
                 let mut reader = Reader::new(&body);
                 reader.varint().unwrap();
                 let value = reader.bytes(reader.remaining()).unwrap();
-                (i32::from(value[0]) == debug_subscription::BREEZES && value[2] == 0)
-                    .then(|| value.to_vec())
+                match i32::from(value[0]) {
+                    debug_subscription::BEES
+                        if value.get(2) == Some(&1) && value.get(11) == Some(&1) =>
+                    {
+                        Some(value.to_vec())
+                    }
+                    debug_subscription::BREEZES if value.get(2) == Some(&0) => Some(value.to_vec()),
+                    _ => None,
+                }
             })
-            .next()
+            .collect();
+        expected.sort();
+        actual.sort();
+        assert_eq!(expected.len(), 2);
+        assert_eq!(actual, expected);
+        replay.game.shutdown();
+    }
+
+    #[test]
+    fn village_and_intersection_markers_match_vanilla() {
+        use crate::entity::mob::villager::Place;
+        use glowberry_data::{debug_subscription as debug, packets::play::clientbound};
+        use glowberry_protocol::Reader;
+        use glowberry_protocol::packets::block::BlockPos;
+
+        let Some(root) = std::env::var_os("GLOWBERRY_OVERLAY_TRACE") else {
+            return;
+        };
+        let rows = fs::read_to_string(std::path::Path::new(&root).join("values.tsv")).unwrap();
+        let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+        replay.join("Alice");
+        replay.arrive();
+        replay.run("op Alice");
+        replay.run("tp Alice 0 -60 0");
+        replay.wait(0.5);
+        replay.run("summon villager 4 -60 2 {NoAI:1b}");
+        replay.wait(0.5);
+        let slot = replay
+            .game
+            .entities
+            .mob_slots()
+            .find(|&s| replay.game.entities.mob(s).villager().is_some())
             .unwrap();
-        assert_eq!(actual, [expected]);
+        let villager = replay.game.entities.mob_mut(slot).villager_mut().unwrap();
+        villager.memories.home = Some(Place {
+            dimension: 0,
+            pos: BlockPos::new(6, -60, 2),
+        });
+        replay.game.subscribe_chart(
+            0,
+            play::DebugSubscriptions {
+                villages: true,
+                intersections: true,
+                brains: true,
+                ..Default::default()
+            },
+        );
+        replay.seen = Some(Vec::new());
+        replay.tick();
+        let mut actual = Vec::new();
+        let mut brain = false;
+        for (_, body) in replay.seen.take().unwrap() {
+            let mut r = Reader::new(&body);
+            match r.varint().unwrap() {
+                clientbound::DEBUG_BLOCK_VALUE => {
+                    actual.push(r.bytes(r.remaining()).unwrap().to_vec())
+                }
+                clientbound::DEBUG_ENTITY_VALUE => {
+                    r.varint().unwrap();
+                    assert_eq!(r.varint().unwrap(), debug::BRAINS);
+                    assert!(r.bool().unwrap());
+                    assert_eq!(
+                        r.string(64).unwrap(),
+                        replay.game.entities.mob(slot).uuid.to_string()
+                    );
+                    assert_eq!(r.string(64).unwrap(), "minecraft:none");
+                    brain = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(brain);
+        let mut expected = rows
+            .lines()
+            .filter_map(|line| {
+                let body = hex(line.strip_prefix("subscribe\tdebug/block_value\t")?);
+                (i32::from(body[8]) == debug::VILLAGE_SECTIONS).then_some(body)
+            })
+            .collect::<Vec<_>>();
+        expected.sort();
+        expected.dedup();
+        assert_eq!(expected.len(), 27);
+        assert!(actual.contains(&hex("0000000000000fc4060102")));
+        actual.retain(|body| i32::from(body[8]) == debug::VILLAGE_SECTIONS);
+        actual.sort();
+        assert_eq!(actual, expected);
         replay.game.shutdown();
     }
 

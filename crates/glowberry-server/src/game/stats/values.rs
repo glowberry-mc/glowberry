@@ -6,18 +6,19 @@ use glowberry_data::property::HONEY_LEVEL;
 use glowberry_protocol::packets::{
     block::BlockPos,
     play::{
-        BreezeValue, DebugBreeze, DebugHive, DebugRaids, DebugStructure, DebugStructures,
-        DebugSubscriptions, HiveValue,
+        BeeValue, BrainValue, BreezeValue, DebugBee, DebugBrain, DebugBreeze, DebugHive,
+        DebugIntersection, DebugRaids, DebugStructure, DebugStructures, DebugSubscriptions,
+        DebugVillage, HiveValue, Intersection,
     },
 };
 
 use crate::{
     block_entity::{BlockEntityData, LocalPos},
-    entity::{
-        Entities,
-        mob::{AttackGoal, vanilla::breeze::Phase},
+    entity::mob::{
+        AttackGoal, FlightGoal, Mob,
+        vanilla::{bee, breeze::Phase},
     },
-    game::Player,
+    game::{Game, Player},
     world::{FastSet, World, chunk::ChunkPos},
 };
 
@@ -28,6 +29,9 @@ pub(super) struct Values {
     raid_chunks: FastSet<ChunkPos>,
     raids: HashMap<ChunkPos, Vec<BlockPos>>,
     hives: HashMap<BlockPos, HiveValue>,
+    bees: HashMap<i32, BeeValue>,
+    brains: HashMap<i32, BrainValue>,
+    villages: FastSet<BlockPos>,
     breezes: HashMap<i32, BreezeValue>,
 }
 
@@ -50,18 +54,23 @@ impl Values {
         if !request.hives {
             self.hives = HashMap::new();
         }
+        if !request.bees {
+            self.bees = HashMap::new();
+        }
+        if !request.brains {
+            self.brains = HashMap::new();
+        }
+        if !request.villages {
+            self.villages = FastSet::default();
+        }
         if !request.breezes {
             self.breezes = HashMap::new();
         }
     }
 
-    pub(super) fn send(
-        &mut self,
-        request: DebugSubscriptions,
-        player: &Player,
-        world: &World,
-        entities: &Entities,
-    ) {
+    pub(super) fn send(&mut self, request: DebugSubscriptions, player: &Player, game: &Game) {
+        let world = &game.world;
+        let entities = &game.entities;
         let mut budget = 512;
         // A listener appears after the chunk packet and before its hive
         // values. Resume large chunks at the first unsent block entity.
@@ -87,14 +96,46 @@ impl Values {
             }
             self.listeners.pop_front();
         }
-        if request.breezes {
+        if request.bees || request.brains || request.breezes {
+            self.bees.retain(|id, _| player.tracking.contains(id));
+            self.brains.retain(|id, _| player.tracking.contains(id));
             self.breezes.retain(|id, _| player.tracking.contains(id));
             for &id in &player.tracking {
                 let Some(slot) = entities.by_id(id).filter(|s| s.is_mob()) else {
                     continue;
                 };
                 let mob = entities.mob(slot);
-                if mob.ty.hooks.attack != Some(AttackGoal::Gusts) {
+                if request.bees && mob.ty.hooks.flight == Some(FlightGoal::Pollinate) {
+                    let value = BeeValue {
+                        home: bee::home(mob),
+                        flower: bee::flower(mob),
+                        travel: if bee::has(mob, bee::NECTAR) && !bee::has(mob, bee::STUNG) {
+                            bee::Flight::of(mob).progress
+                        } else {
+                            0
+                        },
+                    };
+                    if self.bees.get(&id) != Some(&value) {
+                        if budget == 0 || !player.out.can_send_bulk() {
+                            return;
+                        }
+                        player.send(&DebugBee(id, value));
+                        self.bees.insert(id, value);
+                        budget -= 1;
+                    }
+                }
+                if request.brains
+                    && let Some(value) = brain(mob, world)
+                    && self.brains.get(&id) != Some(&value)
+                {
+                    if budget == 0 || !player.out.can_send_bulk() {
+                        return;
+                    }
+                    player.send(&DebugBrain(id, &value));
+                    self.brains.insert(id, value);
+                    budget -= 1;
+                }
+                if !request.breezes || mob.ty.hooks.attack != Some(AttackGoal::Gusts) {
                     continue;
                 }
                 let value = BreezeValue {
@@ -108,6 +149,29 @@ impl Values {
                     }
                     player.send(&DebugBreeze(id, value));
                     self.breezes.insert(id, value);
+                    budget -= 1;
+                }
+            }
+        }
+        if request.villages {
+            let sections = village_sections(game, player);
+            self.villages.retain(|&pos| {
+                if !player.chunks.sent.contains(&ChunkPos::of_block(pos)) {
+                    return false;
+                }
+                if !sections.contains(&pos) && budget > 0 && player.out.can_send_bulk() {
+                    player.send(&DebugVillage(pos, false));
+                    budget -= 1;
+                    return false;
+                }
+                true
+            });
+            for pos in sections {
+                if budget == 0 || !player.out.can_send_bulk() {
+                    return;
+                }
+                if self.villages.insert(pos) {
+                    player.send(&DebugVillage(pos, true));
                     budget -= 1;
                 }
             }
@@ -170,6 +234,11 @@ impl Values {
                 self.structures.insert(pos);
             }
         }
+        if request.intersections {
+            // These repeat every tick. Reserve room for pending hive changes.
+            let limit = if request.hives { budget / 2 } else { budget };
+            budget -= intersections(game, player, limit);
+        }
         if !request.hives {
             return;
         }
@@ -228,6 +297,138 @@ impl Values {
             );
         }
     }
+}
+
+fn brain(mob: &Mob, world: &World) -> Option<BrainValue> {
+    let v = mob.villager()?;
+    let memory = &v.memories;
+    let here = |site: crate::entity::mob::villager::Place| {
+        (site.dimension == world.dimension() as u8).then_some(site.pos)
+    };
+    let mut memories = Vec::new();
+    for (key, value) in [
+        ("last_slept", memory.last_slept),
+        ("last_woken", memory.last_woken),
+        ("last_worked_at_poi", memory.last_worked_at_poi),
+    ] {
+        if let Some(tick) = value {
+            memories.push(format!("{key}: {tick}"));
+        }
+    }
+    for (key, place) in [
+        ("home", memory.home),
+        ("job_site", memory.job_site),
+        ("meeting_point", memory.meeting_point),
+        ("potential_job_site", memory.potential_job_site),
+    ] {
+        if let Some(pos) = place.and_then(here) {
+            memories.push(format!("{key}: {}, {}, {}", pos.x, pos.y, pos.z));
+        }
+    }
+    let inventory = v
+        .inventory
+        .slots()
+        .iter()
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("{} {}", s.count(), s.item().name()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let activity = glowberry_data::villagers::activity(world.day_time(), mob.age < 0);
+    Some(BrainValue {
+        name: mob.uuid.to_string(),
+        profession: v.profession_name(),
+        xp: v.xp,
+        health: mob.health,
+        max_health: mob.max_health(),
+        inventory,
+        wants_golem: mob.wants_golem(world.game_time()),
+        activity: format!("schedule: {activity:?}"),
+        memories,
+        gossips: v
+            .gossips
+            .iter()
+            .map(|g| {
+                format!(
+                    "{}: {:?} {}",
+                    uuid::Uuid::from_u128(g.target),
+                    g.kind,
+                    g.value
+                )
+            })
+            .collect(),
+        sites: [memory.home, memory.job_site, memory.meeting_point]
+            .into_iter()
+            .flatten()
+            .filter_map(here)
+            .collect(),
+        potential: memory.potential_job_site.and_then(here),
+    })
+}
+
+fn village_sections(game: &Game, player: &Player) -> FastSet<BlockPos> {
+    let mut sites = Vec::new();
+    game.claimed_sites(&mut sites, |_| true);
+    let mut sections = FastSet::default();
+    for site in sites {
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                let chunk = ChunkPos {
+                    x: (site.x >> 4) + dx,
+                    z: (site.z >> 4) + dz,
+                };
+                if !player.chunks.sent.contains(&chunk) {
+                    continue;
+                }
+                for dy in -1..=1 {
+                    sections.insert(BlockPos::new(
+                        chunk.x * 16 + 8,
+                        ((site.y >> 4) + dy) * 16 + 8,
+                        chunk.z * 16 + 8,
+                    ));
+                }
+            }
+        }
+    }
+    sections
+}
+
+// Vanilla refreshes these ephemeral markers even for stationary bodies.
+fn intersections(game: &Game, player: &Player, limit: usize) -> usize {
+    let mut sent = 0;
+    let players = game
+        .players
+        .iter()
+        .filter(|p| p.conn == player.conn || player.tracking.contains(&p.entity_id))
+        .map(Player::hitbox);
+    let entities = player
+        .tracking
+        .iter()
+        .filter_map(|&id| game.entities.bounds(game.entities.by_id(id)?));
+    for bounds in players.chain(entities) {
+        let [x0, y0, z0] = bounds.min.map(|n| (n + 1e-7).floor() as i32);
+        let [x1, y1, z1] = bounds.max.map(|n| (n - 1e-7).floor() as i32);
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                for z in z0..=z1 {
+                    if sent == limit || !player.out.can_send_bulk() {
+                        return sent;
+                    }
+                    let pos = BlockPos::new(x, y, z);
+                    let data = game.world.block(pos).data();
+                    let kind = if data.is_air() {
+                        Intersection::Air
+                    } else if !data.fluid.is_empty() {
+                        Intersection::Fluid
+                    } else {
+                        Intersection::Block
+                    };
+                    player.send(&DebugIntersection(pos, kind));
+                    sent += 1;
+                }
+            }
+        }
+    }
+    sent
 }
 
 // Starts belong to their origin chunk. Neighbouring references do not

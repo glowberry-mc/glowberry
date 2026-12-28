@@ -1026,6 +1026,15 @@ impl Mob {
     pub fn golem_memory(&self) -> u16 {
         u16::from_le_bytes([self.state[0], self.state[1]])
     }
+    pub fn wants_golem(&self, now: i64) -> bool {
+        self.health > 0.
+            && self.villager().is_some_and(|v| {
+                v.memories
+                    .last_slept
+                    .is_some_and(|t| now.saturating_sub(t) < 24000)
+            })
+            && self.golem_memory() == 0
+    }
     pub fn remember_golem(&mut self, ticks: u16) {
         self.state[..2].copy_from_slice(&ticks.to_le_bytes());
     }

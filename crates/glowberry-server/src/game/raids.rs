@@ -327,7 +327,7 @@ impl Game {
     }
 
     /// Gathers the claimed sites that pass, each of them once.
-    fn claimed_sites(&self, sites: &mut Vec<BlockPos>, near: impl Fn(BlockPos) -> bool) {
+    pub(super) fn claimed_sites(&self, sites: &mut Vec<BlockPos>, near: impl Fn(BlockPos) -> bool) {
         sites.clear();
         sites.extend(
             self.claims()

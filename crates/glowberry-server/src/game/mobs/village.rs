@@ -719,15 +719,7 @@ impl Game {
     pub(in crate::game) fn summon_defender(&mut self, slot: Slot, needed: usize) {
         let now = self.world.game_time();
         let centre = self.entities.mob(slot).pos;
-        let ready = |m: &Mob| {
-            m.health > 0.
-                && m.villager().is_some_and(|v| {
-                    v.memories
-                        .last_slept
-                        .is_some_and(|t| now.saturating_sub(t) < 24000)
-                })
-                && m.golem_memory() == 0
-        };
+        let ready = |m: &Mob| m.wants_golem(now);
         if !ready(self.entities.mob(slot)) {
             return;
         }

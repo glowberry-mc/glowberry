@@ -133,23 +133,26 @@ impl Game {
     }
 
     pub(super) fn send_debug_values(&mut self) {
-        let Some(chart) = &mut self.tick_chart else {
+        let Some(mut chart) = self.tick_chart.take() else {
             return;
         };
         for viewer in &mut chart.viewers {
             if (viewer.request.listeners
                 || viewer.request.hives
+                || viewer.request.bees
+                || viewer.request.brains
+                || viewer.request.intersections
+                || viewer.request.villages
                 || viewer.request.breezes
                 || viewer.request.structures
                 || viewer.request.raids)
                 && let Some(player) = self.players.iter().find(|p| p.conn == viewer.conn)
                 && self.shared.admin.read().unwrap().is_operator(player.uuid)
             {
-                viewer
-                    .values
-                    .send(viewer.request, player, &self.world, &self.entities);
+                viewer.values.send(viewer.request, player, self);
             }
         }
+        self.tick_chart = Some(chart);
     }
 
     pub(super) fn send_debug_events(&mut self) {
