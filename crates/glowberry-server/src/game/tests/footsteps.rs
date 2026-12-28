@@ -1426,11 +1426,8 @@ fn simultaneous_impacts_match_vanilla() {
                 let mut reader = Reader::new(&body);
                 if reader.varint().unwrap() == play::DamageEvent::ID {
                     assert_eq!(reader.varint().unwrap(), id);
-                    let index = reader.varint().unwrap() as usize;
-                    let name = glowberry_data::SyncedRegistry::get("minecraft:damage_type")
-                        .unwrap()
-                        .entries[index];
-                    let kind = glowberry_data::DamageKind::named(name).unwrap();
+                    let kind =
+                        glowberry_data::DamageKind::from_id(reader.varint().unwrap()).unwrap();
                     assert_eq!(damage.pop(), Some(kind.death_message().0), "{label}");
                 }
                 if let Some((name, source, at, [volume, _])) = read_sound(&body) {
