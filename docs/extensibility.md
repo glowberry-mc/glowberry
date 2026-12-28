@@ -67,7 +67,9 @@ Strings are UTF-8. URLs take up to 2,048 bytes, hashes 40 hexadecimal digits, pr
 
 The host writes the key followed by the value to `glowberry_client_buffer`. The last argument to `on_client` counts both together. Pack replies have a UUID key, empty value and kind 0 to 7 for loaded, declined, download failed, accepted, downloaded, invalid URL, reload failed and discarded respectively. Cookie replies have a UTF-8 key and kind 8 for missing or 9 for present, including an empty value. Only the requesting plugin instance gets the reply. Reloading a plugin drops its interest in old requests.
 
-Native mods use `Registrar::on_client` in `glowberry-mod-api` 0.1.1. Keep the returned handle to send actions from an existing break hook through `BlockBreak::client`. The callback gets the player's UUID, a `ClientEvent` and a function that submits a `ClientAction`. Start work on `Joined`, handle `Pack` and `Cookie` replies and distinguish a return with `Returned`. Configuration replies are delivered on return to play. On a failed configuration, callbacks can observe replies but their writes are discarded.
+Native mods use `Registrar::on_client` in `glowberry-mod-api` 0.1.1. Keep the returned handle to send actions from an existing break hook through `BlockBreak::client`. The callback gets the player's UUID, a `ClientEvent` and a function that submits a `ClientAction`. Start work on `Joined`, handle `Pack` and `Cookie` replies and distinguish a return with `Returned`. Configuration replies are delivered on return to play. On a failed configuration, callbacks can observe replies and attempts to change the player return refusal.
+
+The switch applies to the whole connection. Once one extension queues it, updates from any extension before departure run during configuration in queue order. Empty slices need no exported memory.
 
 ### Events and queued actions
 

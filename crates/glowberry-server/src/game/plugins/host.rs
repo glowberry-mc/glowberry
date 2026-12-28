@@ -166,7 +166,7 @@ impl Plugin {
         Ok((cancel, std::mem::take(&mut store.data_mut().actions)))
     }
 
-    fn reply(&mut self, player: i32, event: ClientEvent<'_>) -> Result<Vec<Action>> {
+    fn reply(&mut self, player: i32, online: bool, event: ClientEvent<'_>) -> Result<Vec<Action>> {
         let Some(client) = &self.client else {
             return Ok(Vec::new());
         };
@@ -185,7 +185,7 @@ impl Plugin {
         client
             .memory
             .write(&mut self.store, ptr + key.len(), value)?;
-        self.store.data_mut().player = Some(player);
+        self.store.data_mut().player = online.then_some(player);
         client.call.call(
             &mut self.store,
             (
@@ -412,11 +412,17 @@ impl Host {
         result
     }
 
-    pub(super) fn reply(&mut self, id: u64, player: i32, event: ClientEvent<'_>) -> Dispatch {
+    pub(super) fn reply(
+        &mut self,
+        id: u64,
+        player: i32,
+        online: bool,
+        event: ClientEvent<'_>,
+    ) -> Dispatch {
         let Some(slot) = self.plugins.iter().position(|p| p.store.data().id == id) else {
             return Dispatch::default();
         };
-        let result = self.plugins[slot].reply(player, event);
+        let result = self.plugins[slot].reply(player, online, event);
         self.finish(slot, result)
     }
 
@@ -459,12 +465,15 @@ fn client_update(
     if !caller.data().can_queue(player) || key_len > 256 || value_len > 5120 {
         return 1;
     }
-    let Some(memory) = caller.get_export("memory").and_then(|m| m.into_memory()) else {
-        return 1;
+    let memory = caller.get_export("memory").and_then(|m| m.into_memory());
+    let slice = |ptr: u32, len: u32| {
+        if len == 0 {
+            return Some(&[][..]);
+        }
+        memory?
+            .data(&caller)
+            .get(ptr as usize..(ptr as usize).checked_add(len as usize)?)
     };
-    let data = memory.data(&caller);
-    let slice =
-        |ptr: u32, len: u32| data.get(ptr as usize..(ptr as usize).checked_add(len as usize)?);
     let Some(action) = slice(key, key_len)
         .zip(slice(value, value_len))
         .and_then(|(k, v)| decode_action(kind, k, v))
