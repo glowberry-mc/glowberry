@@ -517,6 +517,15 @@ settled state and queues the delayed replan for once the 20-tick cooldown has
 elapsed, matching vanilla's replan sequence. Set `GLOWBERRY_PATH_TRACE` to the
 resulting `mobs.txt` when running `path_recompute_matches_vanilla_probe`.
 
+The pig stops at X 8.46 before the missing floor and X 13.30 past the water.
+In lava, the `burn` rows record its X position and health after each hit.
+It has 6, 2 and 0 health on ticks 54, 64 and 74 and comes to rest at X 10.02.
+
+A pig dropped from Y 85 with vertical velocity -6 and fall distance 6 onto
+a level 7 lava layer at Y 80 took two hits on landing and had 2 health left.
+Glowberry can report only one hit per movement step, so only the fall counts
+when a mob lands and enters lava on the same step.
+
 An open door still blocks the pig, which gives up 101 ticks after it set off for
 the node behind it. Pigs at 0.6 to 1.5 times the usual speed gave up after as
 long, but one crawling at an eighth of it kept going.

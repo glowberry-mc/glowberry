@@ -7258,6 +7258,7 @@ public final class MobProbe {
             pig.getRandom().setSeed(42);
             pig.setOnGround(true);
             var nav = pig.getNavigation();
+            float health = pig.getHealth();
             boolean moved = nav.moveTo(14.5, y, 8.5, 1.0);
             var lastPath = nav.getPath();
             int recomputes = 0;
@@ -7358,6 +7359,10 @@ public final class MobProbe {
                         t, pig.getX(), pig.getY(), pig.getZ(), afterEdit.getNodeCount(), afterEdit.canReach());
                 }
                 world.tick(() -> true);
+                if (scenario.equals("near_lava") && pig.getHealth() < health) {
+                    health = pig.getHealth();
+                    dump.printf("  burn %d %.6f %.1f%n", t, pig.getX(), health);
+                }
                 var afterTick = nav.getPath();
                 if (afterTick != lastPath && afterTick != null) {
                     recomputes++;

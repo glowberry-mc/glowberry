@@ -140,14 +140,67 @@ impl Immersion {
     /// diagonal over or under some of the water inside the box around it.
     pub fn splashes(
         terrain: &dyn Terrain,
-        mut bounds: Aabb,
+        bounds: Aabb,
         moved: [f64; 3],
         wanted: [f64; 3],
     ) -> bool {
-        // Most falls are nowhere near any.
-        if !Self::touches_water(terrain, sweep(bounds, moved)) {
+        Self::touches_water(terrain, sweep(bounds, moved))
+            && Self::crosses(bounds, moved, wanted, |path| {
+                Self::touches_water(terrain, path)
+            })
+    }
+
+    /// A fast step can pass right through lava without ending in it.
+    pub fn enters_lava(
+        &self,
+        terrain: &dyn Terrain,
+        bounds: Aabb,
+        moved: [f64; 3],
+        wanted: [f64; 3],
+    ) -> bool {
+        let area = sweep(bounds, moved);
+        let covered = cells(area);
+        if self.settled && self.cells == covered {
             return false;
         }
+        let mut blocks = Blocks::new(terrain);
+        !blocks.excludes(covered, true)
+            && surrounded(terrain, area)
+            && Self::crosses(bounds, moved, wanted, |path| blocks.touches_lava(path))
+    }
+
+    #[cfg(test)]
+    pub(super) fn plain_lava(
+        terrain: &dyn Terrain,
+        bounds: Aabb,
+        moved: [f64; 3],
+        wanted: [f64; 3],
+    ) -> bool {
+        surrounded(terrain, sweep(bounds, moved))
+            && Self::crosses(bounds, moved, wanted, |path| {
+                let [lo, hi] = cells(path);
+                for x in lo[0]..hi[0] {
+                    for y in lo[1]..hi[1] {
+                        for z in lo[2]..hi[2] {
+                            if let Some((top, false)) =
+                                super::physics::fluid_at(terrain, BlockPos::new(x, y, z))
+                                && top >= path.min[1] + INSET
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                false
+            })
+    }
+
+    fn crosses(
+        mut bounds: Aabb,
+        moved: [f64; 3],
+        wanted: [f64; 3],
+        mut touches: impl FnMut(Aabb) -> bool,
+    ) -> bool {
         let sideways = if wanted[0].abs() < wanted[2].abs() {
             [2, 0]
         } else {
@@ -159,7 +212,7 @@ impl Immersion {
             let path = sweep(bounds, leg);
             bounds.min[axis] += moved[axis];
             bounds.max[axis] += moved[axis];
-            Self::touches_water(terrain, path)
+            touches(path)
         })
     }
 
@@ -258,7 +311,11 @@ impl<'a> Blocks<'a> {
 
     /// Whether every section these blocks are in is known to hold no fluid. Most
     /// don't, which spares whatever stands in them from reading its blocks.
-    pub(super) fn dry(&mut self, [[x0, y0, z0], past]: Cells) -> bool {
+    pub(super) fn dry(&mut self, cells: Cells) -> bool {
+        self.excludes(cells, false)
+    }
+
+    fn excludes(&mut self, [[x0, y0, z0], past]: Cells, lava_only: bool) -> bool {
         let [x1, y1, z1] = past.map(|v| v.saturating_sub(1));
         (x0 >> 4..=x1 >> 4).all(|x| {
             (z0 >> 4..=z1 >> 4).all(|z| {
@@ -266,9 +323,31 @@ impl<'a> Blocks<'a> {
                     y0 >= chunk.max_y()
                         || y1 < chunk.min_y()
                         || !chunk.holds_fluid(y0, y1.min(chunk.max_y() - 1))
+                        || lava_only && !chunk.may_have_block(y0, y1, |s| s.data().fluid.is_lava())
                 })
             })
         })
+    }
+
+    fn touches_lava(&mut self, path: Aabb) -> bool {
+        let [[x0, y0, z0], [x1, y1, z1]] = cells(path);
+        for x in x0..x1 {
+            for y in y0..y1 {
+                for z in z0..z1 {
+                    let pos = BlockPos::new(x, y, z);
+                    let fluid = self.at(pos).data().fluid;
+                    if fluid.is_lava() {
+                        let above = self.at(relative(pos, Direction::Up)).data().fluid;
+                        if f64::from(y) + f64::from(fluid_level(fluid, above))
+                            >= path.min[1] + INSET
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
     }
 
     pub(super) fn at(&mut self, pos: BlockPos) -> BlockState {
