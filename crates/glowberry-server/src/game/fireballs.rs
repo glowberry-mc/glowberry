@@ -1346,9 +1346,8 @@ impl Game {
             return;
         }
         let mut level = blocks!(self);
-        let Some(fire) = crate::block::burning_at(&level, at) else {
-            return;
-        };
+        // Even unsupported fire notifies its neighbours as it goes out.
+        let fire = crate::block::burning_at(&level, at).unwrap_or(glowberry_data::block::FIRE);
         level.set_block(at, fire, flags::DEFAULT);
         let effects = level.effects;
         self.apply_effects(effects);
