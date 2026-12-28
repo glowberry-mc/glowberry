@@ -19,6 +19,9 @@ pub(super) fn fixed_fields(registry: &str, value: &Value) -> String {
                 "carvers",
             ],
             "structure" if value["type"] == "minecraft:shipwreck" => &["is_beached"],
+            "feature" if value["type"] == "minecraft:ore" => {
+                &["size", "discard_chance_on_air_exposure"]
+            }
             "carver" => &["probability"],
             _ => &[],
         };
@@ -133,18 +136,14 @@ pub(super) fn supported(
             {
                 return Err("placement: cannot replace concentric rings".into());
             }
-            let member = &v["structures"][0]["structure"];
-            let id = member
-                .as_str()
-                .ok_or("structures[0].structure: expected id")?;
-            if !id.contains(':') {
-                return Err("structures[0].structure: expected full resource id".into());
-            }
-            let target = resource_path("worldgen/structure", id);
-            if !files.contains_key(target.as_str())
-                && !stock(&target)?.is_some_and(|v| simple_structure(&v))
-            {
-                return Err(format!("structures[0].structure: unsupported {id}"));
+            for (i, member) in v["structures"].as_array().unwrap().iter().enumerate() {
+                let id = member["structure"].as_str().unwrap();
+                let target = resource_path("worldgen/structure", id);
+                if !files.contains_key(target.as_str())
+                    && !stock(&target)?.is_some_and(|v| simple_structure(&v))
+                {
+                    return Err(format!("structures[{i}].structure: unsupported {id}"));
+                }
             }
         }
         "template_pool" => {
@@ -206,16 +205,23 @@ fn grid(v: &Value) -> Result<(), String> {
     if !p["salt"].as_u64().is_some_and(|n| n <= i32::MAX as u64) {
         return Err("placement.salt: expected a nonnegative integer".into());
     }
-    let [entry] = v["structures"]
+    let entries = v["structures"]
         .as_array()
-        .ok_or("structures: expected list")?
-        .as_slice()
-    else {
-        return Err("structures: expected one member".into());
-    };
-    keys(entry, &["structure", "weight"])?;
-    if entry["weight"].as_u64() != Some(1) || !entry["structure"].is_string() {
-        return Err("structures[0]: expected a name and weight 1".into());
+        .filter(|v| (1..=8).contains(&v.len()))
+        .ok_or("structures: expected 1 to 8 members")?;
+    for (i, entry) in entries.iter().enumerate() {
+        keys(entry, &["structure", "weight"])?;
+        if !matches!(entry["weight"].as_u64(), Some(1..=256)) {
+            return Err(format!("structures[{i}].weight: expected 1 to 256"));
+        }
+        if !entry["structure"]
+            .as_str()
+            .is_some_and(|s| s.split_once(':').is_some_and(|(ns, _)| !ns.contains('/')))
+        {
+            return Err(format!(
+                "structures[{i}].structure: expected full resource id"
+            ));
+        }
     }
     Ok(())
 }
@@ -228,6 +234,12 @@ pub(super) fn decode(registry: &str, v: &Value, stock: &BTreeSet<String>) -> Res
     let trusted = !stock.is_empty() && stock.contains(&fixed_fields(registry, v));
     match registry {
         "structure_set" => grid(v)?,
+        "feature" if trusted && v["type"] == "minecraft:ore" => {
+            if !matches!(v["size"].as_u64(), Some(1..=64)) {
+                return Err("size: expected 1 to 64".into());
+            }
+            number(v, "discard_chance_on_air_exposure", 0., 1.)?;
+        }
         "feature" if v["type"] == "minecraft:simple_block" => {
             keys(v, &["type", "to_place"])?;
             keys(&v["to_place"], &["id"])?;
@@ -256,6 +268,22 @@ pub(super) fn decode(registry: &str, v: &Value, stock: &BTreeSet<String>) -> Res
             node.repeats = 1;
             for (i, modifier) in list.iter().enumerate() {
                 match modifier["type"].as_str() {
+                    Some("minecraft:height_range") => {
+                        keys(modifier, &["type", "height"])?;
+                        let h = &modifier["height"];
+                        keys(h, &["type", "min_inclusive", "max_inclusive"])?;
+                        let anchor = |field: &str| -> Result<i64, String> {
+                            keys(&h[field], &["absolute"])?;
+                            h[field]["absolute"].as_i64().filter(|n|(-64..=319).contains(n)).ok_or_else(||format!("placement[{i}].height.{field}.absolute: expected -64 to 319"))
+                        };
+                        if h["type"] != "minecraft:uniform"
+                            || anchor("min_inclusive")? > anchor("max_inclusive")?
+                        {
+                            return Err(format!(
+                                "placement[{i}].height: expected ordered uniform range"
+                            ));
+                        }
+                    }
                     Some("minecraft:heightmap") => {
                         keys(modifier, &["type", "heightmap"])?;
                         if modifier["heightmap"] != "WORLD_SURFACE_WG" {
