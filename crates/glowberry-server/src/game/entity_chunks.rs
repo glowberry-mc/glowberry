@@ -202,7 +202,18 @@ impl Game {
                 self.entities.add_tnt(entity)
             }
             StoredEntity::Fireball(mut entity) => {
+                if entity.thrown() == Some(crate::entity::projectile::Thrown::Pearl)
+                    && entity.owner != 0
+                    && let Some(owner) = self
+                        .all_players()
+                        .find(|p| p.uuid.as_u128() == entity.owner)
+                        .map(|p| p.entity_id)
+                {
+                    entity.owner_id = owner;
+                    entity.player_pearl = true;
+                }
                 entity.id = id;
+                self.views_changed |= entity.player_pearl;
                 self.entities.add_fireball(entity)
             }
             StoredEntity::Cloud(mut entity) => {
@@ -259,6 +270,59 @@ impl Game {
             StoredEntity::Tree(tree) => self.install_tree(*tree, id),
             StoredEntity::Raw(_) => unreachable!("dormant entities stay in the chunk"),
         }
+    }
+
+    /// A departing owner's pearl leaves its riders behind. Store their chunks
+    /// before replacing the player file that may hold their only saved copy.
+    pub(super) fn leave_pearl_riders(&mut self, owner: Option<u128>) {
+        let mut roots = Vec::new();
+        for (dimension, _, entities) in self.entity_sets() {
+            if entities.links.has_root_riders() {
+                for pearl in entities.player_pearls() {
+                    if owner.is_none_or(|id| id == pearl.owner)
+                        && entities.links.riders(pearl.id).next().is_some()
+                    {
+                        roots.push((dimension, pearl.id));
+                    }
+                }
+            }
+        }
+        if roots.is_empty() {
+            return;
+        }
+        let here = self.dimension();
+        let mut seats = Vec::new();
+        for group in roots.chunk_by(|a, b| a.0 == b.0) {
+            self.enter(group[0].0);
+            let mut chunks = HashSet::new();
+            for &(_, id) in group {
+                for rider in self.entities.links.riders(id) {
+                    if let Some(slot) = self.entities.by_id(rider) {
+                        seats.push((self.dimension(), id, rider));
+                        let [x, _, z] = self.entities.identity(slot).2;
+                        chunks.insert(ChunkPos::containing(x, z));
+                    }
+                }
+                self.release_root(self.entities.by_id(id).expect("live pearl"));
+            }
+            if !chunks.is_empty() {
+                self.persist_entities(false, |_, _, _, pos| chunks.contains(&pos));
+            }
+        }
+        if !seats.is_empty() {
+            self.flush_dimensions();
+            // A failed chunk write must not erase the last copy in the
+            // player file. Keep the seat for this final snapshot instead.
+            for (dimension, mount, rider) in seats {
+                self.enter(dimension);
+                if self.world.homes().has_unwritten() {
+                    let mount = self.entities.by_id(mount).expect("live pearl");
+                    let rider = self.entities.by_id(rider).expect("live rider");
+                    self.entities.link_rider(mount, rider);
+                }
+            }
+        }
+        self.enter(here);
     }
 
     /// Saves every live entity, including those in chunks that aren't loaded

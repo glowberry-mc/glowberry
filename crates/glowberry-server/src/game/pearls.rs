@@ -165,7 +165,10 @@ impl Game {
                 .player_pearls()
                 .filter(|pearl| pearl.owner == owner)
             {
-                let mut nbt = saved::write_fireball(pearl.clone());
+                let mut nbt = entities
+                    .pearl_tree(pearl, false)
+                    .into_nbt()
+                    .expect("live pearl tree");
                 nbt.insert("ender_pearl_dimension", dimension.id());
                 entries.push(Tag::compound(nbt));
             }
@@ -186,11 +189,11 @@ impl Game {
         let mut inactive = Vec::new();
         for tag in entries {
             // Preserve entries from disabled or unknown dimensions, just like other unmodelled player data.
-            let Some((dimension, mut pearl)) = tag.as_compound().and_then(|entry| {
+            let Some((dimension, mut pearl, passengers)) = tag.as_compound().and_then(|entry| {
                 let dimension = Dimension::from_id(entry.str("ender_pearl_dimension")?)?;
-                let pearl = saved::read_pearl(entry)?;
+                let (pearl, passengers) = saved::read_pearl(entry, self.world.mob_registry())?;
                 (pearl.pos[0].abs().max(pearl.pos[2].abs()) <= super::WORLD_BORDER)
-                    .then_some((dimension, pearl))
+                    .then_some((dimension, pearl, passengers))
             }) else {
                 inactive.push(tag);
                 continue;
@@ -210,7 +213,24 @@ impl Game {
             self.views_changed = true;
             pearl.id = self.next_entity_id;
             self.next_entity_id += 1;
-            self.entities.add_fireball(pearl);
+            let root = self.entities.add_fireball(pearl);
+            // Logout leaves the riders in the world. Only restore a saved
+            // passenger when its UUID did not come back with the chunk.
+            for child in passengers {
+                let elsewhere = self.parked.iter().any(|other| {
+                    other
+                        .entities
+                        .all_slots()
+                        .any(|slot| child.contains_uuid(other.entities.identity(slot).1))
+                });
+                if !elsewhere && self.tree_uuids_available(&child) {
+                    self.world.homes().returned_mount(&child);
+                    let id = self.next_entity_id;
+                    self.next_entity_id += 1;
+                    let rider = self.install_tree(child, id);
+                    self.entities.mount(root, rider);
+                }
+            }
         }
         if !inactive.is_empty() {
             data.data.insert("ender_pearls", inactive);

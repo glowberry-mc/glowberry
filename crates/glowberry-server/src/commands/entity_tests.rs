@@ -162,6 +162,96 @@ fn a_players_pearl_keeps_its_owner() {
     );
 }
 
+const PEARL_RIDER: &str = "if data entity Bob ender_pearls[0].Passengers[0]";
+
+fn ridden_pearl() -> Replay {
+    let mut replay = Replay::open_on_threads(tempfile::tempdir().unwrap(), FLAT);
+    replay.join("Alice");
+    replay.join("Bob");
+    replay.arrive();
+    replay.run("gamerule spawn_mobs false");
+    replay.run("summon ender_pearl 4 -50 4 {Owner:[I;0,0,0,2],NoGravity:1b,Tags:[v],Passengers:[{id:pig,NoAI:1b,Tags:[r]}]}");
+    replay.tick();
+    assert!(replay.test(PEARL_RIDER));
+    assert!(replay.test("if data entity @e[tag=v,limit=1] Passengers[0]"));
+    assert!(replay.game.entities.snapshot(replay.tagged("v")).is_none());
+    replay.game.save_and_flush();
+    replay
+}
+
+fn after_kill(replay: &Replay) -> Replay {
+    let dir = tempfile::tempdir().unwrap();
+    super::functions::tests::copy(replay.dir.path(), dir.path());
+    let mut restored = Replay::open_on_threads(dir, FLAT);
+    restored.rejoin("Alice");
+    restored.arrive();
+    restored.rejoin("Bob");
+    restored.arrive();
+    assert_eq!(result(&mut restored, "execute if entity @e[tag=r]"), 1);
+    restored
+}
+
+#[test]
+fn a_pearl_saves_its_rider_through_an_autosave_and_kill() {
+    let replay = ridden_pearl();
+    let mut restored = after_kill(&replay);
+    assert!(restored.test(PEARL_RIDER));
+    restored.run("data merge entity @e[tag=v,limit=1] {Motion:[0d,1.8d,0d]}");
+    restored.wait(0.2);
+    assert!(!restored.test("if entity @e[tag=v]"));
+    assert_eq!(restored.game.entities.mob(restored.tagged("r")).vehicle, 0);
+}
+
+#[test]
+fn a_pearl_saves_one_dismounted_rider_on_logout_then_kill() {
+    let mut replay = ridden_pearl();
+    replay.leave("Bob");
+    replay.game.flush_dimensions();
+    let mut restored = after_kill(&replay);
+    assert!(!restored.test(PEARL_RIDER));
+    assert!(mount(&mut restored, "r", "v"));
+    assert!(restored.test(PEARL_RIDER));
+}
+
+#[test]
+fn a_pearl_keeps_its_saved_rider_if_the_chunk_write_fails() {
+    use crate::world::entity_homes::Failures;
+
+    let mut replay = ridden_pearl();
+    replay.game.world.homes().fail(Failures {
+        reads: false,
+        writes: true,
+    });
+    replay.leave("Bob");
+    replay.game.flush_dimensions();
+    let mut restored = after_kill(&replay);
+    assert!(restored.test(PEARL_RIDER));
+}
+
+#[test]
+fn a_pearl_refuses_a_rider_already_loaded_from_the_world() {
+    let mut replay = ridden_pearl();
+    let owner = glowberry_anvil::PlayerData::read(replay.dir.path(), 2)
+        .unwrap()
+        .unwrap();
+    replay.leave("Bob");
+    replay.game.flush_dimensions();
+    // Vanilla saves the pearl with Passengers even when it leaves the pig
+    // in the loaded chunk. Recreate that input using the in-flight snapshot.
+    let dir = tempfile::tempdir().unwrap();
+    super::functions::tests::copy(replay.dir.path(), dir.path());
+    owner.write(dir.path(), 2).unwrap();
+    let mut restored = Replay::open_on_threads(dir, FLAT);
+    restored.rejoin("Alice");
+    restored.arrive();
+    assert!(restored.test("if entity @e[tag=r]"));
+    restored.rejoin("Bob");
+    restored.arrive();
+    assert!(!restored.test(PEARL_RIDER));
+    assert!(restored.test("if entity @e[tag=v]"));
+    assert_eq!(result(&mut restored, "execute if entity @e[tag=r]"), 1);
+}
+
 #[test]
 fn removing_the_pumpkins_modifier_shows_its_wearer() {
     let mut replay = open(&[]);

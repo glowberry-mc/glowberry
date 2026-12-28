@@ -230,6 +230,10 @@ Record with `tools/replays.sh record "$ref" test-instances` and replay with `too
 
 Two clients check permission levels 1 and 2 in creative and level 2 in survival. The replay compares block changes, saved data, copied items, screen descriptions, template sizes, files and replies. It includes packets aimed at air and an unloaded chunk, an unknown test, saving without air, a rotated reset, export and a restart. The comparison treats a line break in a text component list the same whether NBT wraps it in a compound or leaves it as a string.
 
+## Pearl riders
+
+Run `python3 tools/admin-probe/pearl_riders.py "$ref/pearl-riders"` in the repository root with a fresh output directory. This accepts the Minecraft EULA for temporary offline servers on loopback. The three traces cover a pig struck by its own mount, an owner leaving with a second player watching, and a stop whilst the owner is online. The last trace moves the pearl into the Nether and summons a second one with an explicit owner and passenger. Read the owner's `ender_pearls` as well as the entity queries. With the pig already loaded after logout or restart, vanilla logs a duplicate UUID and leaves the original pig dismounted.
+
 ## Game tests
 
 Record with `tools/replays.sh record "$ref" game-tests` and compare with `tools/replays.sh run "$ref" game-tests`. This accepts the Minecraft EULA for a temporary offline server on loopback.
