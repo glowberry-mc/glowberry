@@ -213,6 +213,7 @@ pub(super) static SHULKER: MobType = MobType {
         }),
         egg_colour: Some("minecraft:shulker/color"),
         holds_station: true,
+        fire_immune: true,
         pushable: false,
         pushes: false,
         launch: Some(|_, _, _| true),

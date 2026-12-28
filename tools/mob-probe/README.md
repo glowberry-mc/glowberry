@@ -1875,8 +1875,9 @@ and reopens a world after the first bite.
 
 ## Base attributes
 
-The `attributes` mode creates every summonable mob with the command spawn
-reason and loads an empty compound, equivalent to supplying `{}` to summon.
+The `attributes` mode creates every summonable living entity with the command
+spawn reason and loads an empty compound, equivalent to supplying `{}` to
+summon. This includes mannequins, which vanilla does not classify as mobs.
 This applies size defaults for slimes and magma cubes without rolling spawn
 bonuses. Each line gives the mob id and every present attribute's base value
 before modifiers.
