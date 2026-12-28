@@ -239,6 +239,7 @@ impl Serverbound {
                     match r.varint()? {
                         debug::DEDICATED_SERVER_TICK_TIME => subscriptions.tick_chart = true,
                         debug::GAME_EVENT_LISTENERS => subscriptions.listeners = true,
+                        debug::RAIDS => subscriptions.raids = true,
                         debug::STRUCTURES => subscriptions.structures = true,
                         debug::BREEZES => subscriptions.breezes = true,
                         debug::BEE_HIVES => subscriptions.hives = true,
@@ -883,6 +884,7 @@ pub struct DebugSubscriptions {
     pub hives: bool,
     pub breezes: bool,
     pub structures: bool,
+    pub raids: bool,
     pub listeners: bool,
     pub neighbours: bool,
     pub events: bool,
@@ -918,6 +920,27 @@ impl Clientbound for DebugBreeze {
         out.put_bool(self.1.jump.is_some());
         if let Some(pos) = self.1.jump {
             out.put_i64(pos.packed());
+        }
+    }
+}
+
+pub struct DebugRaids<'a> {
+    pub x: i32,
+    pub z: i32,
+    pub centres: &'a [BlockPos],
+}
+
+impl Clientbound for DebugRaids<'_> {
+    const ID: i32 = clientbound::DEBUG_CHUNK_VALUE;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i32(self.z);
+        out.put_i32(self.x);
+        out.put_varint(debug::RAIDS);
+        out.put_bool(true);
+        out.put_varint(self.centres.len() as i32);
+        for centre in self.centres {
+            out.put_i64(centre.packed());
         }
     }
 }
