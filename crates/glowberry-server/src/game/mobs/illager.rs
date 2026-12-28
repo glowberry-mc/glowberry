@@ -70,10 +70,13 @@ impl Game {
                 pursuit: Some(Pursuit::Hold),
             });
         }
-        if attack == AttackGoal::Raider(Role::Illusioner)
-            && let Some(goal) = self.illusion_goal(slot, victim)
-        {
-            return Some(goal);
+        if attack == AttackGoal::Raider(Role::Illusioner) {
+            if victim.is_some() {
+                illager::celebrate(self.entities.mob_mut(slot), false);
+            }
+            if let Some(goal) = self.illusion_goal(slot, victim) {
+                return Some(goal);
+            }
         }
         let raid = victim.is_none().then(|| self.raid_of(slot)).flatten();
         let raiding = raid.is_some();
