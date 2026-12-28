@@ -358,3 +358,38 @@ fn a_waiting_command_needs_its_permission_to_the_end() {
     assert!(pig(&game)[0] > 8900.);
     game.shutdown();
 }
+
+#[test]
+fn a_second_map_keeps_its_command_place() {
+    use super::super::replay::Replay;
+    let mut r = Replay::open(
+        tempfile::tempdir().unwrap(),
+        r#"{"level-type":"minecraft:flat"}"#,
+    );
+    r.join("Alice");
+    r.arrive();
+    r.say(
+        0,
+        r##"loot give @s loot {pools:[{rolls:2,entries:[{type:item,name:map,modifier:{type:exploration_map,destination:"#minecraft:village",skip_existing_chunks:false}}]}]}"##,
+        4,
+    );
+    let mut admitted = r.game.later.pop().unwrap();
+    for _ in 0..WAITING {
+        r.say(0, "locate structure #minecraft:village", 4);
+    }
+    assert_eq!(r.game.later.len(), WAITING);
+    let mut wait = Wait::new("both maps");
+    let result = loop {
+        let sender = admitted.held.source.enter(&mut r.game);
+        if let Poll::Ready(outcome) = admitted.held.job.poll(&mut r.game, sender, &mut 0) {
+            break outcome;
+        }
+        wait.on_world(&r.game.world);
+        r.game.tick();
+        for _ in r.game.later.len()..WAITING {
+            r.say(0, "locate structure #minecraft:village", 4);
+        }
+    };
+    assert_eq!(result.ok(), Some(2));
+    r.game.shutdown();
+}

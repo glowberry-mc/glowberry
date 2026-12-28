@@ -383,6 +383,8 @@ A changed set refers to the same baked offers as before wherever it can. A pack'
 
 Vanilla pauses its tick while looking for a destination. Glowberry keeps ticking and opens the menu when all the searches finish, provided the customer is still in reach. Up to 64 menus can wait. A menu or `/loot` command can request up to 32 searches. A waiting `/loot` command counts towards the 16 waiting commands. Its `execute store` and the rest of its function wait with it. A reload cancels pending loot commands. A trade keeps the set it started drawing.
 
+Commands and merchants using the same named random sequence draw in request order. Even a plain `/loot` waits behind a map search on its sequence. A `/random` draw or reset takes effect immediately. The pending search still gives its original roll and leaves the new sequence state alone. Without a named sequence, a search repeats its original choices and spends the final roll’s draws from the current world stream when it finishes.
+
 Trade and set files together have a limit of 4,096 entries and 8 MiB. Trade tags have 4,096 files, 4 MiB and 65,536 nested member visits. Each file has 64 KiB and a path of up to 512 bytes, with 32 levels of nesting for a trade. Each set can offer up to 32 trades from 256 candidates. Items with components in one offer can take up to 8 KiB together after modifiers. Changed sets share the loot step limits. A stopped draw leaves existing offers alone and can be tried again.
 
 #### Pack dimensions
