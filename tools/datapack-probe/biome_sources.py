@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import sys
 
-from dimension_chunks import cells, data, noise, origin, pack_square
+from dimension_chunks import cells, compare, data, noise, origin, pack_square
 
 
 def wider(key):
@@ -63,6 +63,9 @@ def run(root, binary, keys):
             assert "minecraft:swamp_hut" in starts
             if binary:
                 assert starts == origin(root / "vanilla" / key, level)["structures"]["starts"]
+                print(key, "structure starts match")
+        if binary:
+            assert compare(root / "vanilla" / key, world, (level,), radius=2)
         print(key, sorted(set(cells(chunk, "biomes"))))
 
 
