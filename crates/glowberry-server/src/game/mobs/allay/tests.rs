@@ -15,6 +15,7 @@ use glowberry_protocol::{
 };
 
 use super::*;
+use crate::game::mobs::replay::{Place, double, int, put, recorded_plots};
 use crate::{
     entity::{mob::vanilla::allay::NAME, saved::StoredEntity},
     game::{
@@ -30,8 +31,6 @@ thread_local! {
     /// How far off our own flights ended, by tick.
     static MISSES: std::cell::RefCell<Vec<f64>> = Default::default();
 }
-
-type Place = [f64; 9];
 
 const FEATS: [&str; 2] = [
     "minecraft:husbandry/allay_deliver_item_to_player",
@@ -63,20 +62,6 @@ pub(super) fn pin(game: &mut Game, slot: Slot) {
     let before = mob.pos;
     put(mob, place);
     game.entities.refile(slot, before);
-}
-
-fn put(mob: &mut Mob, [x, y, z, dx, dy, dz, yaw, pitch, head]: Place) {
-    mob.pos = [x, y, z];
-    mob.vel = [dx, dy, dz];
-    (mob.yaw, mob.pitch, mob.head_yaw) = (yaw as f32, pitch as f32, head as f32);
-}
-
-fn int(reader: &mut Reader) -> i32 {
-    i32::from_be_bytes(reader.bytes(4).unwrap().try_into().unwrap())
-}
-
-fn double(reader: &mut Reader) -> f64 {
-    f64::from_be_bytes(reader.bytes(8).unwrap().try_into().unwrap())
 }
 
 /// What a client saw and heard of them, in the trace's words.
@@ -765,34 +750,11 @@ impl Watch {
 }
 
 fn replay(script: &str, trace: &str) -> (usize, usize) {
-    let plots = plots(script)
-        .into_iter()
-        .map(|plot| (plot.name.clone(), plot))
-        .collect::<HashMap<_, _>>();
-    let only = std::env::var("GLOWBERRY_ALLAY_CASE").ok();
+    let only = std::env::var("GLOWBERRY_ALLAY_CASE").unwrap_or_default();
     let (_dir, mut watch) = Watch::open();
     let (mut cases, mut failures) = (0, 0);
-    for case in trace.split("\ncase ").skip(1) {
-        let (head, body) = case.split_once('\n').unwrap_or((case, ""));
-        let (name, start) = head.split_once(' ').unwrap();
-        let start = start.trim().parse::<i64>().unwrap();
-        let Some(plot) = plots.get(name) else {
-            continue;
-        };
-        if only
-            .as_ref()
-            .is_some_and(|only| !name.starts_with(only.as_str()))
-        {
-            continue;
-        }
-        let mut ticks: Vec<(i64, Vec<&str>)> = Vec::new();
-        for row in body.lines() {
-            if row.starts_with("t ") {
-                ticks.push((row.split(' ').nth(1).unwrap().parse().unwrap(), vec![]));
-            } else if let Some((_, rows)) = ticks.last_mut() {
-                rows.push(row);
-            }
-        }
+    for (plot, start, ticks) in recorded_plots(&plots(script), trace, &only) {
+        let name = plot.name.as_str();
         watch.begin(plot, start);
         let mut state = State::default();
         let mut next = 0;

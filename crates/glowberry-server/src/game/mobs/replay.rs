@@ -71,8 +71,75 @@ pub fn cases<'a>(script: &str, trace: &'a str, only: &str) -> Vec<Case<'a>> {
         .collect()
 }
 
-fn int(reader: &mut Reader) -> i32 {
+pub(super) fn check_plots(
+    script: &str,
+    trace: &str,
+    only: &str,
+    play: fn(&mut Watch, &Case) -> Vec<String>,
+) {
+    let (_dir, mut watch) = Watch::open();
+    watch.replay.game.players[0].spawn_protection = 0;
+    look_on(&mut watch.replay.game);
+    let mut failures = Vec::new();
+    let cases = cases(script, trace, only);
+    for case in &cases {
+        failures.extend(play(&mut watch, case));
+    }
+    watch.replay.game.world.shutdown();
+    println!(
+        "{} of {} plots agree",
+        cases.len() - failures.len(),
+        cases.len()
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+pub(super) type Place = [f64; 9];
+
+pub(super) fn put(mob: &mut Mob, [x, y, z, dx, dy, dz, yaw, pitch, head]: Place) {
+    mob.pos = [x, y, z];
+    mob.vel = [dx, dy, dz];
+    (mob.yaw, mob.pitch, mob.head_yaw) = (yaw as f32, pitch as f32, head as f32);
+}
+
+pub(super) fn int(reader: &mut Reader) -> i32 {
     i32::from_be_bytes(reader.bytes(4).unwrap().try_into().unwrap())
+}
+
+pub(super) fn double(reader: &mut Reader) -> f64 {
+    f64::from_be_bytes(reader.bytes(8).unwrap().try_into().unwrap())
+}
+
+type RecordedTicks<'a> = Vec<(i64, Vec<&'a str>)>;
+
+/// In recording order, keeping even ticks with no rows.
+pub(super) fn recorded_plots<'a>(
+    plots: &'a [Plot],
+    trace: &'a str,
+    only: &'a str,
+) -> impl Iterator<Item = (&'a Plot, i64, RecordedTicks<'a>)> {
+    let by_name = plots
+        .iter()
+        .map(|plot| (plot.name.as_str(), plot))
+        .collect::<HashMap<_, _>>();
+    trace.split("\ncase ").skip(1).filter_map(move |case| {
+        let (head, body) = case.split_once('\n').unwrap_or((case, ""));
+        let (name, start) = head.split_once(' ').unwrap();
+        let start = start.trim().parse().unwrap();
+        let plot = *by_name.get(name)?;
+        if !name.starts_with(only) {
+            return None;
+        }
+        let mut ticks: Vec<(i64, Vec<&str>)> = Vec::new();
+        for row in body.lines() {
+            if row.starts_with("t ") {
+                ticks.push((row.split(' ').nth(1).unwrap().parse().unwrap(), vec![]));
+            } else if let Some((_, rows)) = ticks.last_mut() {
+                rows.push(row);
+            }
+        }
+        Some((plot, start, ticks))
+    })
 }
 
 /// Three components in 15 bits each, times a common scale.

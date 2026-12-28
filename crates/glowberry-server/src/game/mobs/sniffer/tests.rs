@@ -14,6 +14,7 @@ use glowberry_protocol::{
 };
 
 use super::*;
+use crate::game::mobs::replay::int;
 use crate::{
     entity::{ITEMS, mob::vanilla::sniffer::NAME},
     game::{
@@ -37,10 +38,6 @@ const STATES: [&str; 7] = [
     "DIGGING",
     "RISING",
 ];
-
-fn int(reader: &mut Reader) -> i32 {
-    i32::from_be_bytes(reader.bytes(4).unwrap().try_into().unwrap())
-}
 
 /// Sounds that come at random, or at each step.
 fn compared(sound: &str) -> bool {
