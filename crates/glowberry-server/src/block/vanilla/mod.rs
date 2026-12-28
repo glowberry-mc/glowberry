@@ -99,6 +99,7 @@ impl Rules {
                 "jukebox" => rules.register(block, &display::JUKEBOX),
                 "chiseled_bookshelf" => rules.register(block, &display::BOOKS),
                 _ if name.ends_with("_shelf") => rules.register(block, &display::SHELF),
+                "moving_piston" => rules.register(block, &simple::MOVING_PISTON),
                 "wither_rose" => rules.register(block, &WITHER_ROSE),
                 "hay_block" => rules.register_landing(block, LandingRule::Cushioned),
                 "honey_block" => rules.register_landing(block, LandingRule::Sticky),
