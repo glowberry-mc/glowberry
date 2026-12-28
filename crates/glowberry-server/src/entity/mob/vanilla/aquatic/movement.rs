@@ -289,9 +289,10 @@ impl Navigation for Water {
             return points;
         }
         if self.amphibious && mob.travel_fluid(view.terrain) != Some(TravelFluid::Water) {
-            // In darkness most walks stay on land. One water search in six
-            // fits the crossings over 400 ticks, including repeat walks.
-            if mob.ty.hooks.seeks_shore && !view.terrain.bright_outside() && rng.below(6) != 0 {
+            // Daylight has a separate water goal. In darkness about a
+            // third crossed before going idle, with roughly half of
+            // ordinary stroll attempts looking for a pool.
+            if mob.ty.hooks.seeks_shore && (view.terrain.bright_outside() || rng.below(2) != 0) {
                 return self.ground.sample(view, mob, rng, false);
             }
             // Look for a shore on this level or a short drop below it.

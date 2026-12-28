@@ -49,6 +49,55 @@ pub(super) fn face(mob: &mut Mob, step: &Step) {
 }
 
 impl Game {
+    /// Returning to a pool is independent of the idle walk counter.
+    pub(crate) fn seek_pool(&mut self, slot: Slot, target: Option<Target>) -> Option<Target> {
+        let mob = self.entities.mob(slot);
+        if mob.no_ai
+            || mob.has_path()
+            || mob.vehicle != 0
+            || mob.panicking()
+            || target.is_some_and(|t| t.pursuit.is_some())
+        {
+            return target;
+        }
+        let start = block_at(mob.pos);
+        let pool = if mob.ty.hooks.lava_walker {
+            let lava = crate::entity::physics::is_lava;
+            if !mob.ticks.is_multiple_of(20) || lava(self.world.block(start)) {
+                return target;
+            }
+            super::nearest(&self.world, start, [6, 2], lava, |at| {
+                let above = BlockPos::new(at.x, at.y + 1, at.z);
+                let dx = start.x - at.x;
+                let dz = start.z - at.z;
+                (at.y <= start.y && self.world.block(above).data().is_air())
+                    .then_some(dx * dx + dz * dz + (start.y - at.y).pow(2))
+            })
+        } else {
+            if !mob.goal_update()
+                || self.world.sky_darken() >= 4
+                || self.world.block(start).data().fluid.is_water()
+            {
+                return target;
+            }
+            // Daylight paths scatter across the pool, including the far
+            // corners. A missed search retries on the next goal update.
+            (0..10).find_map(|_| {
+                let at = BlockPos::new(
+                    start.x + self.rng.below(20) as i32 - 10,
+                    start.y + self.rng.below(8) as i32 - 5,
+                    start.z + self.rng.below(20) as i32 - 10,
+                );
+                let state = self.world.block(at).data();
+                (state.fluid.is_water() && state.collision.boxes().is_empty()).then_some(at)
+            })
+        };
+        if let Some(at) = pool {
+            self.sets_off(slot, at, Errand::Stroll);
+        }
+        target
+    }
+
     /// Strolls, goes up to somebody nearby or stands about for a bit. The
     /// caller keeps the clock this returns for its next turn.
     pub(super) fn mills_about(
@@ -109,7 +158,7 @@ impl Game {
         for _ in 0..10 {
             let [x, y, z] = [across, up, across].map(|n| self.rng.between(-n, n) as i32);
             let guess = BlockPos::new(from.x + x, from.y + y, from.z + z);
-            let found = self.pathfinder.surfaces(&self.world, mob, guess);
+            let found = self.pathfinder.surfaces(&self.world, mob, guess, up as i32);
             let Some(at) = found.filter(|at| i64::from(at.y.abs_diff(from.y)) <= up) else {
                 continue;
             };
@@ -144,7 +193,7 @@ impl Game {
                 return None;
             }
             let guess = BlockPos::new(start.x + x, start.y + y, start.z + z);
-            let at = self.pathfinder.surfaces(&self.world, mob, guess)?;
+            let at = self.pathfinder.surfaces(&self.world, mob, guess, up)?;
             let feet = [at.x, at.y, at.z].map(|n| f64::from(n) + 0.5);
             let farther = distance_squared(feet, from) >= distance_squared(pos, from);
             (farther && (at.y - start.y).abs() <= up).then_some(at)

@@ -154,7 +154,13 @@ pub trait Navigation: Sync {
     fn sample(&self, view: &mut View<'_>, mob: &Mob, rng: &mut Rng, panic: bool) -> Destinations;
     /// The open cell a guess at somewhere to walk to stands for, or nothing
     /// if it hangs in the air or isn't safe.
-    fn surfaces(&self, _view: &mut View<'_>, _guess: BlockPos) -> Option<BlockPos> {
+    fn surfaces(
+        &self,
+        _view: &mut View<'_>,
+        _mob: &Mob,
+        _guess: BlockPos,
+        _rise: i32,
+    ) -> Option<BlockPos> {
         None
     }
     fn step_height(&self) -> f64;
@@ -347,9 +353,10 @@ impl SearchScratch {
         terrain: &dyn Terrain,
         mob: &Mob,
         guess: BlockPos,
+        rise: i32,
     ) -> Option<BlockPos> {
         let evaluator = mob.ty.navigation;
-        evaluator.surfaces(&mut self.view(terrain), guess)
+        evaluator.surfaces(&mut self.view(terrain), mob, guess, rise)
     }
 
     /// Checks a point of interest without replacing the mob's walk target.
@@ -500,7 +507,19 @@ impl SearchScratch {
             pursuit.then_some(u32::from(goal != Intent::Melee))
         };
         let ends = (start, &destinations[..]);
-        self.route(terrain, mob, goal, target, ends, (reach, usize::MAX))
+        // A wall can separate two valid places to stand. A walker goes
+        // as far as it can without spending a full pursuit budget.
+        let limits = if goal == Intent::Stroll
+            && target.is_none()
+            && mob.ty.hooks.land_stroll != LandStroll::Other
+            && mob.ty.hooks.flight.is_none()
+            && mob.ty.hooks.swimmer.is_none()
+        {
+            (Some(0), SHORT_SEARCH)
+        } else {
+            (reach, usize::MAX)
+        };
+        self.route(terrain, mob, goal, target, ends, limits)
     }
 
     /// Searches from the first of `ends` to the others. With no `reach` only
@@ -1165,7 +1184,7 @@ impl Mob {
             || self.ty.hooks.land_stroll.checks_idle() && self.idle_ticks() >= 100 && !shore
         {
             // Distant mobs finish a walk but stop picking fresh ones.
-            // The despawn clock advances three times as fast in bright light.
+            // Monsters count three times as fast in bright light.
             false
         } else if let Some(swimmer) = self
             .ty
