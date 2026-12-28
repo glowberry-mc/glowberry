@@ -563,7 +563,12 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
         Event::Spawn => Ok(()),
         Event::Init => {
             dispatch(bot.clone(), Event::Init, state.clone()).await?;
-            if let Err(error) = buckets::wait_for_spawn(&bot).await {
+            if state.ram_position.is_some() {
+                // The benchmark sets its own limit. A slow start isn't a failed trial.
+                while bot.component::<azalea::entity::InLoadedChunk>().is_err() {
+                    bot.wait_ticks(2).await;
+                }
+            } else if let Err(error) = buckets::wait_for_spawn(&bot).await {
                 eprintln!("[{}] {error}", bot.username());
                 std::process::exit(1);
             }
