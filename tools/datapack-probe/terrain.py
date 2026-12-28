@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from dimension_chunks import checkout, data, noise, pack, pack_square
+from dimension_chunks import checkout, compare, data, noise, pack, pack_square
 
 
 def definitions():
@@ -45,7 +45,10 @@ def run(root, binary):
         subprocess.run([checkout / "tools/preset-probe/run.sh", root / "preset", "spawns", "flat"],
                        env=env, check=True)
     for level in ("minecraft:overworld", "test:ridge"):
-        pack_square(root, binary, level, definitions(), structures=False)
+        world = pack_square(root, binary, level, definitions(), structures=False)
+        if binary:
+            ref = root / "vanilla" / level.split(":")[1]
+            assert compare(ref, world, (level,), radius=2)
 
 
 if __name__ == "__main__":

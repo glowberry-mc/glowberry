@@ -120,7 +120,6 @@ def pack_square(root, binary, level, files, structures):
                    GLOWBERRY_GENERATE_STRUCTURES=enabled, GLOWBERRY_CACHE=str(root / "cache"))
         subprocess.run([binary, "pregen", *bounds, "--dimension", level,
                         "--decoration-order", ref / "server/decoration-order.txt"], cwd=work, env=env, check=True)
-        assert compare(ref, work.parent, (level,), radius=2)
     return work.parent
 
 
