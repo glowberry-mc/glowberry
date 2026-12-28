@@ -113,7 +113,11 @@ const GAPS: [(&str, &str, &str); 6] = [
         "keeps to the speed it was given",
     ),
     ("S minecraft:trial_spawner", "", "wakes up meanwhile"),
-    ("S ", "top:egg", "may hatch, and the chick has feet"),
+    (
+        "S ",
+        "top:egg",
+        "chance decides which eggs hatch on blocks that react to a chick",
+    ),
 ];
 
 /// Whether a difference in `tried`, made with `item`, is one of the gaps.
@@ -1463,7 +1467,7 @@ fn repeated_mob_events_match_vanilla() {
             if expected == n || expected == 0 {
                 difference == 0
             } else {
-                difference as f64 <= 4. * variance.sqrt()
+                actual > 0 && difference as f64 <= 4. * variance.sqrt()
             },
             "{event}: vanilla {expected}/{n}, ours {actual}/{n}"
         );
