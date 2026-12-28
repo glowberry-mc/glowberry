@@ -86,18 +86,12 @@ fn holds_arrow<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, state: BlockSt
 fn button_sound(state: BlockState, on: bool) -> String {
     let name = state.block().name();
     let set = if name.contains("stone_button") {
-        "stone_button"
-    } else if name.contains("bamboo") {
-        "bamboo_wood_button"
-    } else if name.contains("cherry") {
-        "cherry_wood_button"
-    } else if name.contains("crimson") || name.contains("warped") {
-        "nether_wood_button"
+        "stone"
     } else {
-        "wooden_button"
+        super::wood_sound(name)
     };
     let click = if on { "click_on" } else { "click_off" };
-    format!("minecraft:block.{set}.{click}")
+    format!("minecraft:block.{set}_button.{click}")
 }
 
 pub fn press_button<W: Host>(

@@ -18,14 +18,8 @@ fn material(state: BlockState) -> &'static str {
         "iron"
     } else if name.contains("copper_") {
         "copper"
-    } else if name.contains("bamboo") {
-        "bamboo_wood"
-    } else if name.contains("cherry") {
-        "cherry_wood"
-    } else if name.contains("crimson") || name.contains("warped") {
-        "nether_wood"
     } else {
-        "wooden"
+        super::wood_sound(name)
     }
 }
 

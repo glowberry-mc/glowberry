@@ -63,19 +63,12 @@ fn living_only(state: BlockState) -> bool {
 }
 
 fn sound_set(state: BlockState) -> &'static str {
-    let name = state.block().name();
     if capacity(state).is_some() {
         "metal"
     } else if living_only(state) {
         "stone"
-    } else if name.contains("bamboo") {
-        "bamboo_wood"
-    } else if name.contains("cherry") {
-        "cherry_wood"
-    } else if name.contains("crimson") || name.contains("warped") {
-        "nether_wood"
     } else {
-        "wooden"
+        super::wood_sound(state.block().name())
     }
 }
 
