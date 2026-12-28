@@ -629,7 +629,7 @@ def clients(p):
     p.tell('data merge block 2 -60 2 {Items:[{Slot:0b,id:"minecraft:stone"}]}')
     for kind, merge in {"oak_sign": '{front_text:{messages:["a","b","c","d"]}}', "command_block": '{Command:"say x"}', "spawner": '{SpawnData:{entity:{id:"minecraft:pig"}}}', "campfire": '{Items:[{Slot:0b,id:"minecraft:beef"}]}', "white_banner": '{patterns:[{pattern:"minecraft:cross",color:"red"}]}',
                         "lectern": '{Page:1}', "decorated_pot": '{sherds:["minecraft:angler_pottery_sherd"]}', "furnace": "{lit_time_remaining:50s}", "beacon": '{primary_effect:"minecraft:speed"}', "player_head": '{profile:"Bob"}', "oak_shelf": '{Items:[{Slot:1b,id:"minecraft:book"}]}'}.items():
-        p.do(f"setblock 2 -60 2 minecraft:{kind}")
+        p.tell(f"setblock 2 -60 2 minecraft:{kind}")
         p.tell(f"data merge block 2 -60 2 {merge}")
         p.tell(f"data merge block 2 -60 2 {merge}")
 

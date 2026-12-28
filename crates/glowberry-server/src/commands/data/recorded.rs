@@ -644,6 +644,11 @@ fn replay(folder: &str, mode: &'static str) {
                     || rolled && row[1].contains("\"#nope\"")
                     || rolled && row[1].contains("options:nope");
                 replay.seen = Some(Vec::new());
+                // The probe flushes setup before the edit. A banner or beacon
+                // can send its original data and the edited data in this window.
+                if mode == "clients" {
+                    replay.game.send_block_changes();
+                }
                 let (said, outcome) = replay.value(row[1]);
                 // Blocks go out together, after the commands.
                 replay.game.send_block_changes();
