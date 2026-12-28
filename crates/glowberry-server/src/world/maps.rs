@@ -356,10 +356,10 @@ impl World {
             .maps()
             .reserve(file.header.clone(), false, Some(file))?;
         let marker = Compound::new()
-            .with("type", target.decoration)
+            .with("rotation", 180.0_f32)
             .with("x", f64::from(x))
             .with("z", f64::from(z))
-            .with("rotation", 180.0_f32);
+            .with("type", target.decoration);
         Some(Compound::new().with("minecraft:map_id", id).with(
             "minecraft:map_decorations",
             Compound::new().with("+", marker),
