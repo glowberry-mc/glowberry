@@ -296,16 +296,7 @@ pub fn swallow(mob: &mut Mob, block: &ItemStack) {
 /// Takes the block out for good. Its drop chance stays behind.
 pub fn empty(mob: &mut Mob) -> ItemStack {
     let block = body(mob);
-    if let Some(extra) = &mut mob.extra {
-        let extra = Arc::make_mut(extra);
-        if let Some(worn) = extra.compound_mut("equipment") {
-            worn.remove(BODY);
-            if worn.is_empty() {
-                extra.remove("equipment");
-            }
-        }
-    }
-    dressed(mob);
+    mob.strip([6]);
     block
 }
 

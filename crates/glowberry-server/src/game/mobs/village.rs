@@ -151,15 +151,7 @@ impl Game {
                 let mob = self.entities.mob_mut(slot);
                 let pos = mob.pos;
                 let drop = mob.equipment_drop_chance(name) > 1.;
-                let extra = Arc::make_mut(mob.extra.as_mut().unwrap());
-                for key in ["equipment", "drop_chances"] {
-                    if let Some(fields) = extra.compound_mut(key) {
-                        fields.remove(name);
-                        if fields.is_empty() {
-                            extra.remove(key);
-                        }
-                    }
-                }
+                mob.unequip(name);
                 if crate::enchantments::enabled(&stack, crate::enchantments::ANY, Action::Binding) {
                     // The villager uses the index within each equipment group.
                     let index = match name {

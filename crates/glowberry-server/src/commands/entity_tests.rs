@@ -545,6 +545,57 @@ fn taking_a_stands_item_updates_the_other_viewer() {
 }
 
 #[test]
+fn picking_up_better_armour_resets_the_other_viewers_attribute_on_the_next_turn() {
+    use glowberry_protocol::{encode, packets::play::UpdateAttributes};
+
+    let mut replay = open(&[]);
+    for line in [
+        "difficulty normal",
+        "time set 18000",
+        "tp Alice 0.5 -60 0.5",
+        "tp Bob 0.5 -60 2.5",
+        "summon zombie 4.5 -60 1.5 {Tags:[it],CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0}]}",
+        r#"item replace entity @e[tag=it,limit=1] armor.head with leather_helmet[attribute_modifiers=[{id:"p:a",type:"max_health",amount:5,operation:"add_value",slot:"head"}]]"#,
+    ] {
+        replay.run(line);
+    }
+    replay.wait(0.25);
+    let target = "attribute @e[tag=it,limit=1] max_health";
+    for edit in ["remove p:a", "add p:a 3 add_value"] {
+        assert!(succeeds(&mut replay, &format!("{target} modifier {edit}")));
+    }
+    let slot = replay.tagged("it");
+    let reset = encode(&UpdateAttributes {
+        entity_id: replay.game.entities.mob(slot).id,
+        attributes: &[(glowberry_data::attribute::MAX_HEALTH.into(), 20., &[])],
+    });
+    let saw_reset = |replay: &Replay| {
+        replay
+            .seen
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|(name, packet)| name == "Bob" && *packet == reset)
+    };
+    replay.seen = Some(Vec::new());
+    replay.run("summon item 4.5 -60 1.5 {Item:{id:diamond_helmet},PickupDelay:0}");
+    assert_eq!(
+        replay
+            .game
+            .entities
+            .mob(slot)
+            .equipment("head")
+            .item()
+            .name(),
+        "minecraft:diamond_helmet"
+    );
+    assert!(!saw_reset(&replay));
+    replay.tick();
+    assert!(saw_reset(&replay));
+    assert_eq!(result(&mut replay, &format!("{target} get")), 20);
+}
+
+#[test]
 fn a_falling_chicken_flaps_after_the_changed_gravity() {
     let mut replay = open(&[]);
     replay.frozen = true;

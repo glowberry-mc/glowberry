@@ -568,12 +568,10 @@ pub fn forget(mob: &mut Mob, name: &str) {
 }
 
 pub fn set_offhand(mob: &mut Mob, stack: &ItemStack) {
-    let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
-    let equipment = compound_child(extra, "equipment");
-    if let Some(stack) = stack.to_nbt(|_| {}) {
-        equipment.insert("offhand", stack);
+    if stack.is_empty() {
+        mob.strip([1]);
     } else {
-        equipment.remove("offhand");
+        mob.set_equipment("offhand", stack, None);
     }
 }
 

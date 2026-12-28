@@ -4,7 +4,6 @@ use crate::game::effects::Living;
 use crate::game::tables::Stage;
 use Companion::{Cat, Ocelot, Parrot, Wolf};
 use glowberry_data::SoundEventId;
-use std::sync::Arc;
 use vanilla::companions::*;
 
 impl Game {
@@ -190,14 +189,7 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         let id = mob.id;
         if stack.is_empty() {
-            if let Some(extra) = mob.extra.as_mut() {
-                let nbt = Arc::make_mut(extra);
-                for field in ["equipment", "drop_chances"] {
-                    if let Some(values) = nbt.compound_mut(field) {
-                        values.remove("body");
-                    }
-                }
-            }
+            mob.unequip("body");
         } else {
             mob.equip_loot("body", &stack);
         }

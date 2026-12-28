@@ -1,0 +1,13 @@
+affected
+plot
+cmd time set 18000
+Bob at 8.5 80 3.5
+Alice at 8.5 80 5.5
+cmd summon zombie 8.5 80 8.5 {Tags:[it],CanPickUpLoot:1b,attributes:[{id:movement_speed,base:0}]}
+cmd item replace entity @e[tag=it,limit=1] armor.head with leather_helmet[attribute_modifiers=[{id:"p:a",type:"max_health",amount:5,operation:"add_value",slot:"head"}]]
+tick 4
+cmd attribute @e[tag=it,limit=1] max_health modifier remove p:a
+cmd attribute @e[tag=it,limit=1] max_health modifier add p:a 3 add_value
+tick 4
+put item{Item:{id:diamond_helmet},PickupDelay:0} 8.5 80 8.5
+tick 6

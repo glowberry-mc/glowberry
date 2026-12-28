@@ -768,13 +768,7 @@ impl Menu {
                 continue;
             }
             if self.slots[i].is_empty() {
-                if let Some(n) = mob.extra.as_mut() {
-                    for key in ["equipment", "drop_chances"] {
-                        if let Some(fields) = Arc::make_mut(n).compound_mut(key) {
-                            fields.remove(name);
-                        }
-                    }
-                }
+                mob.unequip(name);
             } else {
                 mob.equip_loot(name, &self.slots[i]);
             }
