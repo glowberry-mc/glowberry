@@ -155,10 +155,15 @@ impl Outbound {
         const ID: i32 = glowberry_data::packets::play::clientbound::BUNDLE_DELIMITER;
         const { assert!(ID >= 0 && ID < 128) };
         let delimiter = Bytes::from_static(&[ID as u8]);
+        // The client counts bodies between delimiters. A holder can have
+        // more leads than fit, so send the tail as ordinary updates.
+        const LIMIT: usize = 4096;
+        let bodies = packets.iter().chain(links);
         self.enqueue(
             std::iter::once(delimiter.clone())
-                .chain(packets.iter().chain(links).cloned())
-                .chain([delimiter]),
+                .chain(bodies.clone().take(LIMIT).cloned())
+                .chain([delimiter])
+                .chain(bodies.skip(LIMIT).cloned()),
         );
     }
 
@@ -370,6 +375,22 @@ mod tests {
             }
             assert_eq!(capacity(), retained);
         }
+    }
+
+    #[test]
+    fn excess_links_follow_the_closed_bundle() {
+        let (send, receive) = play_channel();
+        let spawn = Bytes::from_static(b"spawn");
+        let link = Bytes::from_static(b"link");
+        send.bundle(std::slice::from_ref(&spawn), &vec![link.clone(); 4096]);
+        let delimiter = receive.pop().unwrap().unwrap();
+        assert_eq!(receive.pop().unwrap(), Some(spawn));
+        for _ in 0..4095 {
+            assert_eq!(receive.pop().unwrap().as_ref(), Some(&link));
+        }
+        assert_eq!(receive.pop().unwrap(), Some(delimiter));
+        assert_eq!(receive.pop().unwrap(), Some(link));
+        assert_eq!(receive.pop().unwrap(), None);
     }
 
     #[test]
