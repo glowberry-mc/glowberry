@@ -271,12 +271,33 @@ impl Relighter {
         self.height
     }
 
+    fn seed_emitters<C: LitChunk>(&mut self, chunk: &mut C, x: i32, z: i32) {
+        for section in 0..self.height.sections {
+            if chunk.is_section_empty(section) || !chunk.may_emit_light(section) {
+                continue;
+            }
+            let bottom = self.height.min_y + section as i32 * 16;
+            self.emitters.clear();
+            chunk.for_each_emitter(section, bottom, |local, emission| {
+                self.emitters.push((local, emission));
+            });
+            for &(local, emission) in &self.emitters {
+                let (cx, cz, y) = (local & 15, (local >> 4) & 15, bottom + (local >> 8) as i32);
+                chunk
+                    .light_mut()
+                    .set(Channel::Block, section + 1, local, emission);
+                let pos = [x * 16 + cx as i32, y, z * 16 + cz as i32];
+                self.spreads[Channel::Block as usize][usize::from(emission)]
+                    .push(Entry::new(pos, emission));
+            }
+        }
+    }
+
     /// Lights a single chunk's interior in isolation (suitable for a worker
     /// thread). When the chunk later joins a [`LightWorld`], [`Self::drain`]
     /// settles only its four horizontal faces and any intervening edits.
     pub fn prelight<C: LitChunk>(&mut self, chunk: &mut C) {
         let height = self.height;
-        let min_light_y = height.min_light_y();
         let non_empty = non_empty_sections(chunk, height);
         let tops = column_tops(chunk, height);
         let light = chunk.light_mut();
@@ -287,18 +308,7 @@ impl Relighter {
             light.set_top(i & 15, i >> 4, top);
         }
 
-        // Open sky, a section at a time where whole sections are open or shut.
-        let (lowest, highest) = tops
-            .iter()
-            .fold((i32::MAX, i32::MIN), |(lo, hi), &t| (lo.min(t), hi.max(t)));
-        for index in 0..height.light_sections() {
-            let bottom = min_light_y + index as i32 * 16;
-            if highest <= bottom {
-                light.fill(Channel::Sky, index, 15);
-            } else if lowest < bottom + 16 {
-                light.fill_sky_partial(index, bottom, &tops);
-            }
-        }
+        fill_open_sky(light, height, &tops);
 
         // Spread sky light into lower neighbouring columns within this chunk.
         let sky_cap = height.max_y() + 16;
@@ -345,25 +355,7 @@ impl Relighter {
             }
         }
 
-        // Emitters within this chunk.
-        for section in 0..height.sections {
-            if chunk.is_section_empty(section) || !chunk.may_emit_light(section) {
-                continue;
-            }
-            let bottom = height.min_y + section as i32 * 16;
-            self.emitters.clear();
-            chunk.for_each_emitter(section, bottom, |local, emission| {
-                self.emitters.push((local, emission));
-            });
-            for &(local, emission) in &self.emitters {
-                let (cx, cz, y) = (local & 15, (local >> 4) & 15, bottom + (local >> 8) as i32);
-                chunk
-                    .light_mut()
-                    .set(Channel::Block, section + 1, local, emission);
-                self.spreads[Channel::Block as usize][usize::from(emission)]
-                    .push(Entry::new([cx as i32, y, cz as i32], emission));
-            }
-        }
+        self.seed_emitters(chunk, 0, 0);
 
         for channel in Channel::BOTH {
             self.spread_single(chunk, channel);
@@ -951,16 +943,7 @@ impl Relighter {
                     *light.layer_mut(Channel::Sky, index) = SectionLight::Uniform(0);
                 }
             } else if light.is_prelit() {
-                for index in bits(added) {
-                    for channel in Channel::BOTH {
-                        let bit = 1u64 << index;
-                        if light.layer(channel, index).is_zero() {
-                            light.written[channel as usize] &= !bit;
-                        } else {
-                            light.written[channel as usize] |= bit;
-                        }
-                    }
-                }
+                mark_written(light, added);
             }
         }
     }
@@ -998,20 +981,9 @@ impl Relighter {
             return;
         };
 
-        // Open sky, a section at a time where whole sections are open or shut.
         let light = chunk.light_mut();
         let tops: [i32; 256] = std::array::from_fn(|i| light.top(i & 15, i >> 4));
-        let (lowest, highest) = tops
-            .iter()
-            .fold((i32::MAX, i32::MIN), |(lo, hi), &t| (lo.min(t), hi.max(t)));
-        for index in 0..height.light_sections() {
-            let bottom = min_light_y + index as i32 * 16;
-            if highest <= bottom {
-                light.fill(Channel::Sky, index, 15);
-            } else if lowest < bottom + 16 {
-                light.fill_sky_partial(index, bottom, &tops);
-            }
-        }
+        let highest = fill_open_sky(light, height, &tops);
 
         // Spread where the open sky meets a column that is shut further up.
         for (column, &top) in tops.iter().enumerate() {
@@ -1060,25 +1032,7 @@ impl Relighter {
         let Some(chunk) = world.chunk_mut(x, z) else {
             return;
         };
-        for section in 0..height.sections {
-            if chunk.is_section_empty(section) || !chunk.may_emit_light(section) {
-                continue;
-            }
-            let bottom = height.min_y + section as i32 * 16;
-            self.emitters.clear();
-            chunk.for_each_emitter(section, bottom, |local, emission| {
-                self.emitters.push((local, emission));
-            });
-            for &(local, emission) in &self.emitters {
-                let (cx, cz, y) = (local & 15, (local >> 4) & 15, bottom + (local >> 8) as i32);
-                chunk
-                    .light_mut()
-                    .set(Channel::Block, section + 1, local, emission);
-                let pos = [x * 16 + cx as i32, y, z * 16 + cz as i32];
-                self.spreads[Channel::Block as usize][usize::from(emission)]
-                    .push(Entry::new(pos, emission));
-            }
-        }
+        self.seed_emitters(chunk, x, z);
 
         // Light already in lit neighbours, at the faces they share with this chunk.
         for direction in Direction::HORIZONTAL {
@@ -1685,16 +1639,7 @@ impl Relighter {
         };
         let added = required & !light.stored;
         light.stored |= added;
-        for index in bits(added) {
-            for channel in Channel::BOTH {
-                let bit = 1u64 << index;
-                if light.layer(channel, index).is_zero() {
-                    light.written[channel as usize] &= !bit;
-                } else {
-                    light.written[channel as usize] |= bit;
-                }
-            }
-        }
+        mark_written(light, added);
     }
 
     /// A section gained blocks: vanilla reports every section within two of
@@ -1865,6 +1810,35 @@ fn base_in<C: LitChunk>(chunk: &C, height: Height, channel: Channel, pos: [i32; 
 
 fn same_chunk(a: [i32; 3], b: [i32; 3]) -> bool {
     a[0] >> 4 == b[0] >> 4 && a[2] >> 4 == b[2] >> 4
+}
+
+fn mark_written(light: &mut ChunkLight, added: u64) {
+    for index in bits(added) {
+        for channel in Channel::BOTH {
+            let bit = 1u64 << index;
+            if light.layer(channel, index).is_zero() {
+                light.written[channel as usize] &= !bit;
+            } else {
+                light.written[channel as usize] |= bit;
+            }
+        }
+    }
+}
+
+/// Fill whole sections at once and return the highest column top for neighbour checks.
+fn fill_open_sky(light: &mut ChunkLight, height: Height, tops: &[i32; 256]) -> i32 {
+    let (lowest, highest) = tops
+        .iter()
+        .fold((i32::MAX, i32::MIN), |(lo, hi), &t| (lo.min(t), hi.max(t)));
+    for index in 0..height.light_sections() {
+        let bottom = height.min_light_y() + index as i32 * 16;
+        if highest <= bottom {
+            light.fill(Channel::Sky, index, 15);
+        } else if lowest < bottom + 16 {
+            light.fill_sky_partial(index, bottom, tops);
+        }
+    }
+    highest
 }
 
 /// Light sections holding blocks.
