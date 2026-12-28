@@ -596,6 +596,95 @@ mod tests {
     }
 
     #[test]
+    fn overlay_filters_impossible_claims_before_expanding_sections() {
+        use crate::entity::mob::villager::Place;
+        use glowberry_protocol::packets::block::BlockPos;
+        let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+        replay.join("Alice");
+        replay.arrive();
+        replay.run("op Alice");
+        replay.run("summon villager 4 -60 2 {NoAI:1b}");
+        let slot = replay
+            .game
+            .entities
+            .mob_slots()
+            .find(|&s| replay.game.entities.mob(s).villager().is_some())
+            .unwrap();
+        replay.game.subscribe_chart(
+            0,
+            play::DebugSubscriptions {
+                villages: true,
+                ..Default::default()
+            },
+        );
+        for y in [i32::MAX, i32::MIN, -65, 320, -64] {
+            let villager = replay.game.entities.mob_mut(slot).villager_mut().unwrap();
+            villager.memories.home = Some(Place {
+                dimension: 0,
+                pos: BlockPos::new(6, y, 2),
+            });
+            let markers = block_markers(&mut replay);
+            if y == -64 {
+                assert!(markers.iter().any(|p| p.y == -72));
+            } else {
+                assert!(markers.is_empty());
+            }
+        }
+        replay.game.shutdown();
+    }
+
+    fn block_markers(replay: &mut Replay) -> Vec<glowberry_protocol::packets::block::BlockPos> {
+        use glowberry_data::packets::play::clientbound;
+        use glowberry_protocol::{Reader, packets::block::BlockPos};
+        replay.seen = Some(Vec::new());
+        replay.game.send_debug_values();
+        replay.receive();
+        replay
+            .seen
+            .take()
+            .unwrap()
+            .into_iter()
+            .filter_map(|(_, body)| {
+                let mut r = Reader::new(&body);
+                (r.varint().unwrap() == clientbound::DEBUG_BLOCK_VALUE)
+                    .then(|| BlockPos::from_packed(r.i64().unwrap()))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn overlay_clips_large_intersections_to_sent_chunks_after_hives() {
+        use crate::world::chunk::ChunkPos;
+        use glowberry_protocol::packets::block::BlockPos;
+        let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+        replay.join("Alice");
+        replay.arrive();
+        replay.run("op Alice");
+        replay.run("tp Alice 0.5 -60 0.5");
+        replay.run("setblock 1 -60 1 beehive");
+        replay.run("summon interaction 8 -58 8 {width:1000000f,height:1f}");
+        replay.wait(0.5);
+        let origin = ChunkPos { x: 0, z: 0 };
+        replay.game.players[0]
+            .chunks
+            .sent
+            .retain(|&pos| pos == origin);
+        replay.game.subscribe_chart(
+            0,
+            play::DebugSubscriptions {
+                hives: true,
+                intersections: true,
+                ..Default::default()
+            },
+        );
+        let markers = block_markers(&mut replay);
+        assert!(markers.iter().all(|&pos| ChunkPos::of_block(pos) == origin));
+        assert_eq!(markers[0], BlockPos::new(1, -60, 1));
+        assert_eq!(markers.iter().filter(|p| p.y == -58).count(), 256);
+        replay.game.shutdown();
+    }
+
+    #[test]
     fn village_and_intersection_markers_match_vanilla() {
         use crate::entity::mob::villager::Place;
         use glowberry_data::{debug_subscription as debug, packets::play::clientbound};
