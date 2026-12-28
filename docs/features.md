@@ -197,7 +197,8 @@ Current redstone limits:
 - **`/version`.** Shows the Minecraft release the server speaks.
 - **`/debug` and `/perf`.** At level 3, `/debug start` and `/debug stop` time ticks and `/debug function` traces commands in a function or tag. At level 4, `/perf start` runs for ten seconds or until `/perf stop`. Both profilers write a text report in `debug/` with ticks per second, mean and longest tick work, players, entities and loaded and pending chunks. Function traces stop writing at 4 MiB.
 - **Debug subscriptions.** Operators at levels 1 to 4 can subscribe to neighbour updates, game events and the client's tick chart. Busy dimensions keep up to 4096 events per tick and skip events for congested clients. Each sample splits the time between ticks into game work, handling events and waiting.
-- **Not there yet.** World debug overlays other than neighbour updates and game events. `/jfr` records the Java runtime, which Glowberry doesn't have.
+- **World overlays.** Operators can inspect hives, bees, breeze targets, villager brains, village sections, entity block intersections, structure bounds, raid centres and game event listeners. Each viewer gets up to 512 values per tick. Village sections follow claimed beds, bells and jobs. The brain view uses villager UUIDs, schedules, inventory, gossip, remembered places and times. It has no list of running behaviours. Intersections show current hitboxes and skip the swept path between positions.
+- **Not there yet.** Glowberry has no point of interest store, numbered goal selectors or experimental redstone wire orientations. Routes retain positions and the next step, but discard the search scores and node types the path overlay requires. `/jfr` records the Java runtime, which Glowberry doesn't have.
 
 ## World editing commands
 

@@ -241,6 +241,10 @@ impl Serverbound {
                         debug::GAME_EVENT_LISTENERS => subscriptions.listeners = true,
                         debug::RAIDS => subscriptions.raids = true,
                         debug::STRUCTURES => subscriptions.structures = true,
+                        debug::BEES => subscriptions.bees = true,
+                        debug::BRAINS => subscriptions.brains = true,
+                        debug::ENTITY_BLOCK_INTERSECTIONS => subscriptions.intersections = true,
+                        debug::VILLAGE_SECTIONS => subscriptions.villages = true,
                         debug::BREEZES => subscriptions.breezes = true,
                         debug::BEE_HIVES => subscriptions.hives = true,
                         debug::NEIGHBOR_UPDATES => subscriptions.neighbours = true,
@@ -880,6 +884,10 @@ impl Clientbound for TickingState {
 pub struct DebugSubscriptions {
     pub tick_chart: bool,
     pub hives: bool,
+    pub bees: bool,
+    pub brains: bool,
+    pub intersections: bool,
+    pub villages: bool,
     pub breezes: bool,
     pub structures: bool,
     pub raids: bool,
@@ -900,6 +908,119 @@ pub struct HiveValue {
 pub struct BreezeValue {
     pub target: Option<i32>,
     pub jump: Option<BlockPos>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct BeeValue {
+    pub home: Option<BlockPos>,
+    pub flower: Option<BlockPos>,
+    pub travel: u16,
+}
+
+pub struct DebugBee(pub i32, pub BeeValue);
+
+impl Clientbound for DebugBee {
+    const ID: i32 = clientbound::DEBUG_ENTITY_VALUE;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0);
+        out.put_varint(debug::BEES);
+        out.put_bool(true);
+        for pos in [self.1.home, self.1.flower] {
+            out.put_bool(pos.is_some());
+            if let Some(pos) = pos {
+                out.put_i64(pos.packed());
+            }
+        }
+        out.put_varint(self.1.travel.into());
+        out.put_varint(0); // No blacklisted hives.
+    }
+}
+
+#[derive(PartialEq)]
+pub struct BrainValue {
+    pub name: String,
+    pub profession: &'static str,
+    pub xp: i32,
+    pub health: f32,
+    pub max_health: f32,
+    pub inventory: String,
+    pub wants_golem: bool,
+    pub activity: String,
+    pub memories: Vec<String>,
+    pub gossips: Vec<String>,
+    pub sites: Vec<BlockPos>,
+    pub potential: Option<BlockPos>,
+}
+
+pub struct DebugBrain<'a>(pub i32, pub &'a BrainValue);
+
+impl Clientbound for DebugBrain<'_> {
+    const ID: i32 = clientbound::DEBUG_ENTITY_VALUE;
+
+    fn write(&self, out: &mut BytesMut) {
+        let brain = self.1;
+        out.put_varint(self.0);
+        out.put_varint(debug::BRAINS);
+        out.put_bool(true);
+        out.put_string(&brain.name);
+        out.put_string(brain.profession);
+        out.put_i32(brain.xp);
+        out.put_f32(brain.health);
+        out.put_f32(brain.max_health);
+        out.put_string(&brain.inventory);
+        out.put_bool(brain.wants_golem);
+        out.put_i32(-1); // Villagers have no anger level.
+        out.put_varint(1);
+        out.put_string(&brain.activity);
+        out.put_varint(0); // No separate behaviour list.
+        for lines in [&brain.memories, &brain.gossips] {
+            out.put_varint(lines.len() as i32);
+            for line in lines {
+                out.put_string(line);
+            }
+        }
+        out.put_varint(brain.sites.len() as i32);
+        for pos in &brain.sites {
+            out.put_i64(pos.packed());
+        }
+        out.put_varint(i32::from(brain.potential.is_some()));
+        if let Some(pos) = brain.potential {
+            out.put_i64(pos.packed());
+        }
+    }
+}
+
+pub struct DebugVillage(pub BlockPos, pub bool);
+
+impl Clientbound for DebugVillage {
+    const ID: i32 = clientbound::DEBUG_BLOCK_VALUE;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i64(self.0.packed());
+        out.put_varint(debug::VILLAGE_SECTIONS);
+        out.put_bool(self.1);
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Intersection {
+    Block,
+    Fluid,
+    Air,
+}
+
+pub struct DebugIntersection(pub BlockPos, pub Intersection);
+
+impl Clientbound for DebugIntersection {
+    const ID: i32 = clientbound::DEBUG_BLOCK_VALUE;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i64(self.0.packed());
+        out.put_varint(debug::ENTITY_BLOCK_INTERSECTIONS);
+        out.put_bool(true);
+        out.put_varint(self.1 as i32);
+    }
 }
 
 pub struct DebugBreeze(pub i32, pub BreezeValue);
