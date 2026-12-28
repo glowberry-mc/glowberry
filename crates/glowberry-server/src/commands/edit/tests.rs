@@ -508,3 +508,20 @@ fn a_structure_is_refused_if_a_tree_reaches_an_unreadable_chunk() {
 fn a_jigsaw_is_refused_if_a_tree_reaches_an_unreadable_chunk() {
     STREET.is_refused_with_an_unreadable_neighbour();
 }
+
+/// The forest camp at chunk (1, 1) in the seed 42 flat structure probe.
+#[test]
+fn placing_a_camp_keeps_its_cushion() {
+    let mut replay = open();
+    assert_eq!(
+        count(
+            &mut replay,
+            "place structure abandoned_camp_forest 16 -60 16"
+        ),
+        1
+    );
+    assert!(is(
+        &mut replay,
+        r#"entity @e[type=cushion,nbt={color:"blue",block_pos:[I;14,-61,11],Pos:[14.5d,-60.0625d,11.5d],Rotation:[90f,0f]}]"#
+    ));
+}
