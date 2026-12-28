@@ -388,7 +388,28 @@ def client_commands(Server, work, binary):
             "posteffect remove @a z": ["Alice"], "posteffect clear @a": clients,
             "posteffect add Alice keep": ["Alice"],
         }
+        predicates = [
+            'damage:{damage:{min:2},durability:5}',
+            'enchantments:{enchantments:"sharpness",levels:2}',
+            'custom_data:{a:1}',
+            'enchantments:[{enchantments:"sharpness",levels:2}]',
+            'stored_enchantments:[{levels:{max:4}}]',
+            'potion_contents:{potions:"water"}',
+            'container:{items:{contains:[{items:"stone",count:2}],size:1}}',
+            'bundle_contents:{items:{count:[{test:{items:"apple"},count:1}]}}',
+            'firework_explosion:{shape:"star",has_trail:1b}',
+            'fireworks:{flight_duration:2,explosions:{contains:[{shape:"star"}]}}',
+            'writable_book_content:{pages:{contains:["hi"]}}',
+            'written_book_content:{author:"Bob",title:"Hi",generation:1,resolved:1b}',
+            'attribute_modifiers:{modifiers:{contains:[{attribute:"armor",amount:2}]}}',
+            'trim:{material:"gold",pattern:"sentry"}',
+            'jukebox_playable:{song:"cat"}',
+            '"villager/variant":"plains"',
+            'custom_name:{}',
+        ]
         for command in [
+                *('dialog show Bob {type:"notice",title:"Hi",body:{type:"item",item:{id:"stone",'
+                  'components:{can_break:{predicates:{' + test + '}}}}}}' for test in predicates),
                 "posteffect list Alice", "posteffect add Alice z", "posteffect add Alice minecraft:z",
                 "posteffect add Alice custom:a", "posteffect list Alice", "posteffect add @a custom:a",
                 "posteffect add @a b", "posteffect remove @a z", "posteffect remove Alice z",
