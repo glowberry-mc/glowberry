@@ -132,6 +132,8 @@ fn disk_compression(storage: &RegionStorage) -> Option<Compression> {
 }
 
 pub enum Request {
+    #[cfg(unix)]
+    CheckDiskSpace,
     Load(ChunkPos, Vec<(ChunkPos, Arc<glowberry_light::BorderFaces>)>),
     Unloaded(Vec<ChunkPos>),
     #[cfg(not(target_arch = "wasm32"))]
@@ -445,6 +447,8 @@ pub enum Arrival {
 }
 
 pub enum Loaded {
+    #[cfg(unix)]
+    LowDiskSpace,
     Chunk {
         pos: ChunkPos,
         chunk: Box<Chunk>,
@@ -1360,6 +1364,15 @@ impl Worker {
                     let _ = files.send(Request::RetryPlayers);
                 } else {
                     self.retry_players();
+                }
+            }
+            #[cfg(unix)]
+            Request::CheckDiskSpace => {
+                if let Ok(space) = rustix::fs::statvfs(&self.world)
+                    && space.f_bavail.saturating_mul(space.f_frsize) < 64 * 1024 * 1024
+                {
+                    tracing::warn!("Low disk space! The world might not save.");
+                    let _ = self.loaded.send(Loaded::LowDiskSpace);
                 }
             }
             Request::RetryPlayers => self.retry_players(),

@@ -3509,6 +3509,14 @@ impl Game {
             };
             self.skip_night();
             self.apply_time_weather(step);
+            #[cfg(unix)]
+            if self.world.take_disk_warning() {
+                let warning = encode(&play::LowDiskSpaceWarning);
+                let admin = self.shared.admin.read().expect("admin lock poisoned");
+                for player in self.all_players().filter(|p| admin.is_operator(p.uuid)) {
+                    player.send_bytes(warning.clone());
+                }
+            }
             self.finish_joins();
             self.enter(Dimension::Overworld);
             if !still {
@@ -3795,17 +3803,6 @@ impl Game {
         self.entities_saved();
         self.world.save_level_files();
         self.enter(here);
-        #[cfg(unix)]
-        if let Ok(space) = rustix::fs::statvfs(&self.shared.config.world)
-            && space.f_bavail.saturating_mul(space.f_frsize) < 64 * 1024 * 1024
-        {
-            tracing::warn!("Low disk space! The world might not save.");
-            let warning = encode(&play::LowDiskSpaceWarning);
-            let admin = self.shared.admin.read().expect("admin lock poisoned");
-            for player in self.all_players().filter(|p| admin.is_operator(p.uuid)) {
-                player.send_bytes(warning.clone());
-            }
-        }
     }
 
     /// As [`Self::save`], and waits until the save is on disk: every

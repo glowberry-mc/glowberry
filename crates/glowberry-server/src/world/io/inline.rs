@@ -479,6 +479,8 @@ impl RegionStorage {
             return Some(request);
         };
         match request {
+            #[cfg(unix)]
+            Request::CheckDiskSpace => {}
             Request::File(file) => files.save_level(file),
             Request::RemoveMapFrame(id, pos) => {
                 if let Some(file) = files
