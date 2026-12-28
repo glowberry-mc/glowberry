@@ -56,9 +56,14 @@ impl ComponentType {
     /// Newly generated components can omit default fields. Saved stacks instead
     /// keep the original spelling so a load and save round trip is lossless.
     pub fn canonical_nbt(self, tag: &Tag) -> Option<Tag> {
+        component_value(self, &self.decode_nbt(tag)?)?.to_nbt()
+    }
+
+    /// Decode a component from a report or command before canonicalisation.
+    pub fn decode_nbt(self, tag: &Tag) -> Option<Component> {
         let value = component(self, tag)?;
         self.check(&value).ok()?;
-        component_value(self, &value)?.to_nbt()
+        Some(value)
     }
 }
 
@@ -549,6 +554,7 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         }
         "banner_patterns" => Component::Other(banner_patterns(tag.as_list()?)?),
         "potion_contents" => Component::Other(potion(tag.as_compound()?)?),
+        "death_protection" => Component::Other(consume_effects(tag.as_compound()?, "death_effects")?),
         "consumable" => Component::Other(consumable(tag.as_compound()?)?),
         "equippable" => Component::Other(equippable(tag.as_compound()?)?),
         "tooltip_display" => Component::Other(tooltip(tag.as_compound()?)?),
@@ -705,14 +711,7 @@ fn consumable(saved: &Compound) -> Option<ComponentValue> {
             enum_value(saved.str("animation").unwrap_or("eat"), USE_ANIMATIONS)?,
             optional(saved, "sound", sound)?,
             V::Bool(saved.bool("has_consume_particles").unwrap_or(true)),
-            V::List(
-                saved
-                    .list("on_consume_effects")
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|effect| consume_effect(effect.as_compound()?))
-                    .collect::<Option<_>>()?,
-            ),
+            consume_effects(saved, "on_consume_effects")?,
         ]
         .into(),
     ))
@@ -889,12 +888,20 @@ fn blocks_attacks(data: &Compound) -> Option<ComponentValue> {
     ))
 }
 
+fn consume_effects(saved: &Compound, key: &str) -> Option<ComponentValue> {
+    Some(ComponentValue::List(
+        saved.list(key).unwrap_or_default().iter()
+            .map(|effect| consume_effect(effect.as_compound()?))
+            .collect::<Option<_>>()?,
+    ))
+}
+
 fn consume_effect(saved: &Compound) -> Option<ComponentValue> {
     use ComponentValue as V;
     let name = saved.str("type")?;
     let id = registry_id("minecraft:consume_effect_type", name)?;
-    let value = match name {
-        "minecraft:apply_effects" => V::Record(
+    let value = match name.strip_prefix("minecraft:").unwrap_or(name) {
+        "apply_effects" => V::Record(
             [
                 V::List(
                     saved
@@ -913,11 +920,11 @@ fn consume_effect(saved: &Compound) -> Option<ComponentValue> {
             ]
             .into(),
         ),
-        "minecraft:remove_effects" => {
+        "remove_effects" => {
             registry_selection(saved.get("effects")?, "minecraft:mob_effect")?
         }
-        "minecraft:clear_all_effects" => V::Unit,
-        "minecraft:teleport_randomly" => V::Record(
+        "clear_all_effects" => V::Unit,
+        "teleport_randomly" => V::Record(
             [
                 V::Float(
                     saved
@@ -930,7 +937,7 @@ fn consume_effect(saved: &Compound) -> Option<ComponentValue> {
             ]
             .into(),
         ),
-        "minecraft:play_sound" => sound(saved.get("sound")?)?,
+        "play_sound" => sound(saved.get("sound")?)?,
         _ => return None,
     };
     Some(V::Record([V::VarInt(id), value].into()))

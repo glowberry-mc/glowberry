@@ -146,7 +146,7 @@ impl Game {
         match component(stack, "minecraft:consumable") {
             Some(Some(Component::Other(V::Record(values)))) => {
                 if let Some(V::List(effects)) = values.get(4) {
-                    self.patched_actions(target, effects);
+                    self.consume_actions(target, effects);
                 }
             }
             None => {
@@ -175,7 +175,7 @@ impl Game {
         }
     }
 
-    fn patched_actions(&mut self, target: Living, effects: &[V]) {
+    pub(super) fn consume_actions(&mut self, target: Living, effects: &[V]) {
         let registry =
             StaticRegistry::get("minecraft:consume_effect_type").expect("consume effects");
         for effect in effects {
