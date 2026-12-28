@@ -360,6 +360,83 @@ mod tests {
     }
 
     #[test]
+    fn chunk_listeners_resume_before_hives_after_the_packet_limit() {
+        use glowberry_data::packets::play::clientbound;
+        use glowberry_protocol::Reader;
+        let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+        replay.join("Alice");
+        replay.arrive();
+        replay.run("op Alice");
+        replay.run("tp Alice 0 -60 0");
+        replay.wait(0.5);
+        replay.run("fill 0 -60 0 15 -59 15 sculk_sensor");
+        replay.run("setblock 6 -58 3 calibrated_sculk_sensor");
+        replay.run("setblock 1 -58 1 beehive");
+        replay.tick();
+        replay.game.subscribe_chart(
+            0,
+            play::DebugSubscriptions {
+                listeners: true,
+                hives: true,
+                ..Default::default()
+            },
+        );
+        // Send a resident chunk again without loading or placing its blocks.
+        let pos = crate::world::chunk::ChunkPos { x: 0, z: 0 };
+        let chunks = &mut replay.game.players[0].chunks;
+        assert!(chunks.sent.remove(&pos));
+        chunks.pending.push(pos);
+        let mut values = || {
+            replay.seen = Some(Vec::new());
+            replay.tick();
+            replay
+                .seen
+                .take()
+                .unwrap()
+                .into_iter()
+                .filter_map(|(_, body)| {
+                    let mut reader = Reader::new(&body);
+                    (reader.varint().unwrap() == clientbound::DEBUG_BLOCK_VALUE).then_some(body)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(values().len(), 512);
+        let rest = values();
+        assert_eq!(rest.len(), 2);
+        assert_eq!(
+            rest[0],
+            glowberry_protocol::packets::encode(&play::BlockListener(
+                glowberry_protocol::packets::block::BlockPos::new(6, -58, 3),
+                16
+            ))
+        );
+        assert!(values().is_empty());
+        replay.game.shutdown();
+    }
+
+    #[test]
+    fn respawn_moves_listener_collection_to_the_destination() {
+        let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+        replay.join("Alice");
+        replay.arrive();
+        replay.run("op Alice");
+        replay.game.subscribe_chart(
+            0,
+            play::DebugSubscriptions {
+                listeners: true,
+                ..Default::default()
+            },
+        );
+        replay
+            .game
+            .finish_respawn(0, Dimension::Nether, [0., 80., 0.], [0.; 2]);
+        assert!(replay.game.world.debug_events.is_some());
+        replay.game.enter(Dimension::Overworld);
+        assert!(replay.game.world.debug_events.is_none());
+        replay.game.shutdown();
+    }
+
+    #[test]
     fn block_overlays_match_vanilla() {
         use glowberry_data::packets::play::clientbound;
         use glowberry_protocol::Reader;
@@ -646,7 +723,7 @@ mod tests {
     }
 
     #[test]
-    fn debug_subscriptions_end_with_permission_or_the_world_view() {
+    fn debug_subscriptions_follow_the_operator_until_deop_or_logout() {
         let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
         replay.join("Alice");
         replay.join("Bob");
@@ -685,10 +762,7 @@ mod tests {
         replay.run("op Alice");
         replay.game.subscribe_chart(0, request);
         let player = replay.game.take_player(0, Dimension::Nether);
-        let index = replay.game.add_player(player);
-        assert!(replay.game.open_worlds().all(|w| w.debug_events.is_none()));
-        assert!(replay.game.tick_chart.is_none());
-        replay.game.subscribe_chart(index, request);
+        replay.game.add_player(player);
         assert!(replay.game.world.debug_events.is_some());
         replay.leave("Alice");
         assert!(replay.game.open_worlds().all(|w| w.debug_events.is_none()));

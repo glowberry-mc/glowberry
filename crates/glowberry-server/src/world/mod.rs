@@ -572,16 +572,20 @@ pub(crate) struct DebugEvents {
 }
 
 impl DebugEvents {
-    fn block_listener(&mut self, pos: BlockPos, state: BlockState, data: &BlockEntityData) {
+    pub(crate) fn block_listener(
+        pos: BlockPos,
+        state: BlockState,
+        data: &BlockEntityData,
+    ) -> Option<glowberry_protocol::packets::play::BlockListener> {
         use glowberry_protocol::packets::play::BlockListener;
         let radius = match data {
             BlockEntityData::Sensor(_) => {
                 glowberry_block_updates::block::vanilla::redstone::sensor::range(state)
             }
             BlockEntityData::Catalyst(_) => catalysts::REACH,
-            _ => return,
+            _ => return None,
         };
-        self.listener(DebugUpdate::Block(BlockListener(pos, radius)));
+        Some(BlockListener(pos, radius))
     }
 
     fn listener(&mut self, update: DebugUpdate) {
@@ -1724,18 +1728,6 @@ impl World {
                         }
                         self.listeners.load(&self.block_rules, pos, &chunk);
                         self.catalysts.load(&self.block_rules, pos, &chunk);
-                        if let Some(queue) = &mut self.debug_events
-                            && queue.subscriptions.listeners
-                        {
-                            for entry in chunk.block_entities() {
-                                let at = entry.pos.world_pos(pos);
-                                queue.block_listener(
-                                    at,
-                                    chunk.block((at.x & 15) as usize, at.y, (at.z & 15) as usize),
-                                    &entry.data,
-                                );
-                            }
-                        }
                         self.springs.load(&self.block_rules, pos, &chunk);
                         if has_daylight {
                             chunk.block_positions(pos, block::DAYLIGHT_DETECTOR.block(), |at| {
@@ -2568,8 +2560,9 @@ impl World {
                 if let Some(queue) = &mut self.debug_events
                     && queue.subscriptions.listeners
                     && let Some(entry) = chunk.block_entity(local)
+                    && let Some(listener) = DebugEvents::block_listener(pos, state, &entry.data)
                 {
-                    queue.block_listener(pos, state, &entry.data);
+                    queue.listener(DebugUpdate::Block(listener));
                 }
                 if !self.open_inventories.is_empty() {
                     self.open_inventories.blocks.remove(&pos);

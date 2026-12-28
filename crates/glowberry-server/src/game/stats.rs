@@ -31,6 +31,18 @@ pub(super) struct Chart {
     last: Instant,
 }
 
+impl Chart {
+    pub(super) fn sent_chunk(&mut self, conn: ConnId, pos: ChunkPos) {
+        if let Some(viewer) = self
+            .viewers
+            .iter_mut()
+            .find(|v| v.conn == conn && v.request.listeners)
+        {
+            viewer.values.sent_chunk(pos);
+        }
+    }
+}
+
 impl Game {
     pub(super) fn subscribe_chart(&mut self, index: usize, request: DebugSubscriptions) {
         let player = &self.players[index];
@@ -76,15 +88,9 @@ impl Game {
         let Some(viewer) = chart.viewers.iter_mut().find(|v| v.conn == conn) else {
             return;
         };
-        viewer.request.neighbours = false;
-        viewer.request.events = false;
-        viewer.request.tick_chart = false;
-        if viewer.request == DebugSubscriptions::default() {
-            self.unsubscribe_chart(conn);
-        } else {
-            viewer.values = Default::default();
-            self.refresh_debug_events();
-        }
+        viewer.skip = 0;
+        viewer.values = Default::default();
+        self.refresh_debug_events();
     }
 
     pub(super) fn unsubscribe_chart(&mut self, conn: ConnId) {
@@ -126,12 +132,13 @@ impl Game {
         }
     }
 
-    pub(super) fn send_debug_events(&mut self) {
+    pub(super) fn send_debug_values(&mut self) {
         let Some(chart) = &mut self.tick_chart else {
             return;
         };
         for viewer in &mut chart.viewers {
-            if (viewer.request.hives
+            if (viewer.request.listeners
+                || viewer.request.hives
                 || viewer.request.breezes
                 || viewer.request.structures
                 || viewer.request.raids)
@@ -143,6 +150,12 @@ impl Game {
                     .send(viewer.request, player, &self.world, &self.entities);
             }
         }
+    }
+
+    pub(super) fn send_debug_events(&mut self) {
+        let Some(chart) = &mut self.tick_chart else {
+            return;
+        };
         if let Some(queue) = &mut self.world.debug_events
             && !queue.pending.is_empty()
         {

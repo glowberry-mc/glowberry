@@ -2120,9 +2120,11 @@ impl Game {
             let player = self.take_player(index, dimension);
             // A respawn changes the client's dimension before its overlays.
             self.players.push(player);
+            self.refresh_debug_events();
             self.players.len() - 1
         } else {
             self.unpair_player(index);
+            self.reset_debug_view(self.players[index].conn);
             index
         };
         let spawn_info = self.spawn_info(index);
