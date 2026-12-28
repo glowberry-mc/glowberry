@@ -121,7 +121,7 @@ const GAPS: [(&str, &str, &str); 8] = [
     ("S minecraft:potent_sulfur", "", "erupts by its own clock"),
     (
         "S ",
-        "side:egg top:egg",
+        "top:egg",
         "may hatch, and the chick has feet",
     ),
 ];

@@ -1025,6 +1025,22 @@ impl Game {
                                 false,
                             );
                         }
+                        if let Impact::Block(_, face) = impact {
+                            // Centre the hatchling on the impact, outside the
+                            // face it struck. A nearby floor limits the drop.
+                            chick.set_age(chick.ty.hooks.baby_age);
+                            let [width, height, _] = chick.dimensions();
+                            let [x, y, z] = face.step();
+                            chick.pos[0] += f64::from(x) * width / 2.;
+                            chick.pos[2] += f64::from(z) * width / 2.;
+                            let down = (f64::from(y) - 1.) * height / 2.;
+                            let moved = crate::entity::physics::collide(
+                                &self.world,
+                                &chick.bbox(),
+                                [0., down, 0.],
+                            );
+                            chick.pos[1] += moved.delta[1];
+                        }
                         self.add_bred_mob(chick);
                     }
                 }
