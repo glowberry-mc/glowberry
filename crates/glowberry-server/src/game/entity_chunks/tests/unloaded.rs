@@ -1709,7 +1709,8 @@ fn mount_crash_no_saved_pig_disappears_between_writes() {
     }
     use Move::*;
     crate::checks::compare(
-        1..5,
+        // Seed 77 starts with a swap and a save. Omitting its spare loses a pig.
+        77..79,
         |rng| {
             (0..60)
                 .map(|_| {
