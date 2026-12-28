@@ -30,6 +30,18 @@ impl Ticket {
         }
     }
 
+    /// The first step and entering a new chunk both renew the ticket.
+    /// Its clock runs independently of the saturating projectile age.
+    pub(super) fn advance(self, pearl: &mut Fireball) -> bool {
+        let next = Self::new(pearl);
+        pearl.pearl_renewal = if self.start != next.start || pearl.pearl_renewal <= 1 {
+            39
+        } else {
+            pearl.pearl_renewal - 1
+        };
+        self.load_view() != next.load_view()
+    }
+
     fn square(self) -> View {
         View {
             center: self.start,
@@ -92,14 +104,12 @@ impl Game {
         if !self.pace.frozen() || !pearl.player_pearl || pearl.flight_ticks == 0 {
             return;
         }
-        // After a five-tick throw and /kill, vanilla still reports the
-        // centre loaded on step 41 and releases it on step 42. Estimate
-        // renewals from flight age, which saturates on very long flights.
+        // A fresh ticket survives 41 more steps, two beyond renewal.
         let center = Ticket::new(pearl).start;
         let expires = self
             .world
             .game_time()
-            .saturating_add(41 - i64::from((pearl.flight_ticks - 1) % 40));
+            .saturating_add(i64::from(pearl.pearl_renewal) + 2);
         let holds = &mut self.entities.pearl_holds;
         if let Some((_, end)) = holds.iter_mut().find(|(pos, _)| *pos == center) {
             *end = (*end).max(expires);

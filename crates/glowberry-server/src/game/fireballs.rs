@@ -700,10 +700,9 @@ impl Game {
         if !arrived && !spit && !fireball.removed {
             self.ball_arrives(slot, first, before);
         }
-        let fireball = self.entities.fireball(slot);
+        let fireball = self.entities.fireball_mut(slot);
         if let Some(ticket) = ticket {
-            self.views_changed |=
-                fireball.removed || ticket.load_view() != Ticket::new(fireball).load_view();
+            self.views_changed |= fireball.removed || ticket.advance(fireball);
         }
         if !fireball.removed && !fireball.left_owner {
             self.update_left_owner(slot, mount);
