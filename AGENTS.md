@@ -481,3 +481,11 @@ Vanilla runs with JVM defaults and with the smallest heap found at 32 MiB
 resolution that passes the workload repeatedly. Allow several minutes for
 the heap probes. The benchmark uses stock JVM ergonomics apart from the
 reported `-Xmx` cap. Other jobs on a shared machine can affect timing and memory.
+
+Use `--fabric SERVER MODS` to add a second pair with the same mod jars.
+SERVER is a Fabric installer directory with `fabric-server-launch.jar`,
+`libraries/` and just the Fabric API umbrella in `mods/`. MODS holds the
+shared jars. Build the [guest tools](docs/fabric-host.md) first. The paired
+run takes the extra settled reading on Java too, records peak RSS through
+that reading and prints means and ranges to stderr for confirmed trials.
+`--smoke --bots 1` checks one run per server without the heap search.

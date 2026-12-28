@@ -34,6 +34,8 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let mut runs = 3;
     let mut scenarios = vec![0, 1, 5];
     let mut glowberry_only = false;
+    let mut fabric = None;
+    let mut smoke = false;
     let mut structures = false;
     let mut level = Level::Flat;
     let mut seed = 1;
@@ -59,6 +61,12 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
                 scenarios.dedup();
             }
             "--glowberry-only" => glowberry_only = true,
+            "--smoke" => smoke = true,
+            "--fabric" => {
+                let server = PathBuf::from(args.next().ok_or("--fabric needs SERVER MODS")?);
+                let mods = PathBuf::from(args.next().ok_or("--fabric needs SERVER MODS")?);
+                fabric = Some(Pack::new(&server, &mods)?);
+            }
             "--structures" => structures = true,
             "--level" => {
                 level = match args.next().as_deref() {
@@ -70,7 +78,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             "--seed" => seed = args.next().ok_or("--seed needs a number")?.parse()?,
             "-h" | "--help" => {
                 println!(
-                    "usage: cargo xtask ram [--runs N] [--bots 0,1,5] [--glowberry-only [--structures]] [--level flat|normal] [--seed N]"
+                    "usage: cargo xtask ram [--runs N] [--bots 0,1,5] [--glowberry-only [--structures] | --fabric SERVER MODS] [--smoke] [--level flat|normal] [--seed N]"
                 );
                 return Ok(());
             }
@@ -80,6 +88,10 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
 
     if structures && !glowberry_only {
         return Err("--structures needs --glowberry-only".into());
+    }
+
+    if fabric.is_some() && glowberry_only {
+        return Err("--fabric needs the Java comparison".into());
     }
 
     ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::Relaxed))?;
@@ -98,9 +110,16 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         })?)
     };
 
-    let target = root.join("target");
+    let target = env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::absolute)
+        .transpose()?
+        .unwrap_or_else(|| root.join("target"));
     build(&root, &target, &["-p", "glowberry-server"])?;
-    let bot_target = root.join("tools/azbot/target");
+    let bot_target = if env::var_os("CARGO_TARGET_DIR").is_some() {
+        target.join("azbot")
+    } else {
+        root.join("tools/azbot/target")
+    };
     if scenarios.iter().any(|&count| count != 0) {
         build(&root.join("tools/azbot"), &bot_target, &[])?;
     }
@@ -122,7 +141,9 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         content,
         data,
         bot: bot_target.join("release/azbot"),
-        runs,
+        runs: if smoke { 1 } else { runs },
+        smoke,
+        fabric,
         level,
         seed,
         structures,
@@ -171,6 +192,8 @@ struct Benchmark {
     data: PathBuf,
     bot: PathBuf,
     runs: usize,
+    smoke: bool,
+    fabric: Option<Pack>,
     level: Level,
     seed: i64,
     /// Whether Glowberry generates structures.
@@ -185,11 +208,61 @@ enum Level {
     Normal,
 }
 
+struct Pack {
+    launcher: PathBuf,
+    mods: Vec<PathBuf>,
+    api: PathBuf,
+}
+
+impl Pack {
+    fn new(server: &Path, mods: &Path) -> Result<Self> {
+        let launcher = server.join("fabric-server-launch.jar").canonicalize()?;
+        let [api] = jars(&server.join("mods"))?
+            .try_into()
+            .map_err(|_: Vec<PathBuf>| "expected only Fabric API in SERVER/mods")?;
+        let mods = jars(mods)?;
+        if mods.is_empty() {
+            return Err("no mod jars in MODS".into());
+        }
+        Ok(Self {
+            launcher,
+            mods,
+            api,
+        })
+    }
+
+    fn stage(&self, dir: &Path, stock: bool) -> Result<()> {
+        let dest = dir.join("mods");
+        fs::create_dir(&dest)?;
+        for jar in self.mods.iter().chain(stock.then_some(&self.api)) {
+            let path = dest.join(jar.file_name().unwrap());
+            if path.exists() {
+                return Err(format!("duplicate mod {}", path.display()).into());
+            }
+            fs::copy(jar, path)?;
+        }
+        Ok(())
+    }
+}
+
+fn jars(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut jars = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "jar") && path.is_file() {
+            jars.push(path);
+        }
+    }
+    jars.sort();
+    Ok(jars)
+}
+
 #[derive(Clone, Copy)]
 enum Server<'a> {
-    Glowberry,
-    Vanilla {
+    Glowberry(Option<&'a Pack>),
+    Java {
         jar: &'a Path,
+        fabric: Option<&'a Pack>,
         heap_mib: Option<u32>,
     },
 }
@@ -197,19 +270,28 @@ enum Server<'a> {
 impl Server<'_> {
     fn address(self) -> &'static str {
         match self {
-            Self::Glowberry => GLOWBERRY_ADDRESS,
-            Self::Vanilla { .. } => VANILLA_ADDRESS,
+            Self::Glowberry(_) => GLOWBERRY_ADDRESS,
+            Self::Java { .. } => VANILLA_ADDRESS,
         }
     }
 
     fn label(self) -> String {
         match self {
-            Self::Glowberry => "Glowberry".into(),
-            Self::Vanilla { heap_mib: None, .. } => "Vanilla defaults".into(),
-            Self::Vanilla {
-                heap_mib: Some(heap),
-                ..
-            } => format!("Vanilla `-Xmx{heap}m`"),
+            Self::Glowberry(None) => "Glowberry".into(),
+            Self::Glowberry(Some(_)) => "Glowberry guest".into(),
+            Self::Java {
+                fabric, heap_mib, ..
+            } => {
+                let name = if fabric.is_some() {
+                    "Fabric"
+                } else {
+                    "Vanilla"
+                };
+                match heap_mib {
+                    None => format!("{name} defaults"),
+                    Some(heap) => format!("{name} `-Xmx{heap}m`"),
+                }
+            }
         }
     }
 }
@@ -217,7 +299,7 @@ impl Server<'_> {
 #[derive(Clone, Copy)]
 struct Reading {
     rss_kib: u64,
-    /// RSS once idle worldgen memory has been returned. Glowberry only.
+    /// RSS once idle worldgen memory has been returned. Also sampled on Java in the paired comparison.
     settled_kib: Option<u64>,
     peak_kib: u64,
     chunks: Option<u64>,
@@ -246,7 +328,7 @@ impl Reading {
 impl Benchmark {
     fn run(&self, scenarios: &[usize], jar: Option<&Path>) -> Result<()> {
         println!(
-            "\nMedian of {} runs on {}. RSS per chunk uses the increase from idle. Settled RSS is read {} seconds later, once idle worldgen memory has gone back to the OS, and its per-chunk figure compares settled with settled. Vanilla uses JVM defaults except for the listed heap caps.\n",
+            "\nMedian of {} runs on {}. RSS per chunk uses the increase from idle. Settled RSS is read {} seconds later, once idle worldgen memory has gone back to the OS, and its per-chunk figure compares settled with settled. Java uses JVM defaults except for the listed heap caps.\n",
             self.runs,
             match self.level {
                 Level::Flat => "flat terrain".to_owned(),
@@ -259,37 +341,53 @@ impl Benchmark {
         );
         println!("| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
 
-        let mut idle = None;
+        let mut idle = [None; 2];
         for &bots in scenarios {
-            let glowberry = self.measure(Server::Glowberry, bots)?;
-            if bots == 0 {
-                idle = Some(glowberry);
-            }
-            print_row(bots, Server::Glowberry, &glowberry, glowberry.rss_kib, idle);
-            if let Some(jar) = jar {
-                let defaults = Server::Vanilla {
-                    jar,
-                    heap_mib: None,
-                };
-                let reading = self.measure(defaults, bots)?;
-                print_row(bots, defaults, &reading, glowberry.rss_kib, None);
-
-                let (heap, reading) = self.smallest_heap(jar, bots)?;
-                let server = Server::Vanilla {
-                    jar,
-                    heap_mib: Some(heap),
-                };
-                print_row(bots, server, &reading, glowberry.rss_kib, None);
+            for (index, fabric) in std::iter::once(None)
+                .chain(self.fabric.as_ref().map(Some))
+                .enumerate()
+            {
+                let server = Server::Glowberry(fabric);
+                let glowberry = self.measure(server, bots)?;
+                let baseline = &mut idle[index];
+                if bots == 0 {
+                    *baseline = Some(glowberry);
+                }
+                print_row(bots, server, &glowberry, glowberry.rss_kib, *baseline);
+                if let Some(jar) = jar {
+                    let defaults = Server::Java {
+                        jar,
+                        fabric,
+                        heap_mib: None,
+                    };
+                    let reading = self.measure(defaults, bots)?;
+                    print_row(bots, defaults, &reading, glowberry.rss_kib, None);
+                    if !self.smoke {
+                        let (heap, reading) = self.smallest_heap(jar, fabric, bots)?;
+                        let capped = Server::Java {
+                            jar,
+                            fabric,
+                            heap_mib: Some(heap),
+                        };
+                        print_row(bots, capped, &reading, glowberry.rss_kib, None);
+                    }
+                }
             }
         }
         Ok(())
     }
 
-    fn smallest_heap(&self, jar: &Path, bots: usize) -> Result<(u32, Reading)> {
+    fn smallest_heap(
+        &self,
+        jar: &Path,
+        fabric: Option<&Pack>,
+        bots: usize,
+    ) -> Result<(u32, Reading)> {
         // Search at 32 MiB resolution. Probes use the same fresh-world workload
         // as the timed runs. Confirm the floor across all requested repetitions.
-        let server_at = |steps| Server::Vanilla {
+        let server_at = |steps| Server::Java {
             jar,
+            fabric,
             heap_mib: Some(steps * HEAP_STEP_MIB),
         };
         let mut low = 0;
@@ -298,7 +396,7 @@ impl Benchmark {
             low = high;
             high *= 2;
             if high > 128 {
-                return Err("vanilla failed even with -Xmx4096m".into());
+                return Err("Java server failed even with -Xmx4096m".into());
             }
         }
         while high - low > 1 {
@@ -318,10 +416,13 @@ impl Benchmark {
                 readings.push(reading);
             }
             if readings.len() == self.runs {
-                return Ok((steps * HEAP_STEP_MIB, median(&readings)));
+                return Ok((
+                    steps * HEAP_STEP_MIB,
+                    self.summary(server_at(steps), bots, &readings),
+                ));
             }
         }
-        Err("vanilla failed repeated trials even with -Xmx4096m".into())
+        Err("Java server failed repeated trials even with -Xmx4096m".into())
     }
 
     fn heap_attempt(&self, server: Server<'_>, bots: usize) -> Result<Option<Reading>> {
@@ -339,7 +440,31 @@ impl Benchmark {
         for _ in 0..self.runs {
             readings.push(self.trial(server, bots)??);
         }
-        Ok(median(&readings))
+        Ok(self.summary(server, bots, &readings))
+    }
+
+    fn summary(&self, server: Server<'_>, bots: usize, readings: &[Reading]) -> Reading {
+        if self.fabric.is_some() && !self.smoke {
+            let range = |field: fn(&Reading) -> u64| {
+                let values = readings.iter().map(field);
+                let mean = values.clone().sum::<u64>() as f64 / readings.len() as f64;
+                let min = values.clone().min().unwrap();
+                let max = values.max().unwrap();
+                format!(
+                    "{:.2} ({:.2} to {:.2})",
+                    mean / 1024.,
+                    min as f64 / 1024.,
+                    max as f64 / 1024.
+                )
+            };
+            eprintln!(
+                "mean (range) MiB | {bots} | {} | {} | {} |",
+                server.label(),
+                range(|r| r.settled_kib.expect("paired runs always settle")),
+                range(|r| r.peak_kib)
+            );
+        }
+        median(readings)
     }
 
     // A workload failure can rule out a heap size. Infrastructure failures and
@@ -372,7 +497,13 @@ impl Benchmark {
         let mut command = Command::new("nice");
         command.args(["-n", "15"]);
         let ready = match server {
-            Server::Glowberry => {
+            Server::Glowberry(pack) => {
+                if let Some(pack) = pack {
+                    pack.stage(dir, false)?;
+                }
+                command
+                    .env_remove("GLOWBERRY_GUEST_LIB")
+                    .env_remove("GLOWBERRY_GUEST_CONFIG");
                 fs::write(dir.join("server.properties"), settings)?;
                 command
                     .arg(&self.glowberry)
@@ -399,7 +530,11 @@ impl Benchmark {
                     .env("NO_COLOR", "1");
                 "listening on 127.0.0.1:25731"
             }
-            Server::Vanilla { jar, heap_mib } => {
+            Server::Java {
+                jar,
+                fabric,
+                heap_mib,
+            } => {
                 fs::write(dir.join("eula.txt"), "eula=true\n")?;
                 let level = match self.level {
                     Level::Flat => concat!(
@@ -425,7 +560,14 @@ impl Benchmark {
                 if let Some(heap) = heap_mib {
                     command.arg(format!("-Xmx{heap}m"));
                 }
-                command.args(["-jar"]).arg(jar).arg("nogui");
+                let launcher = if let Some(pack) = fabric {
+                    pack.stage(dir, true)?;
+                    fs::copy(jar, dir.join("server.jar"))?;
+                    &pack.launcher
+                } else {
+                    jar
+                };
+                command.arg("-jar").arg(launcher).arg("nogui");
                 "For help, type"
             }
         };
@@ -438,10 +580,31 @@ impl Benchmark {
                 return Ok(Err(error));
             }
             if log.contains(ready) {
+                if matches!(server, Server::Glowberry(Some(_)))
+                    && !log.contains("Fabric Tier 1, Rust gameplay with one native guest")
+                {
+                    return Err("Glowberry did not start a Tier 1 guest".into());
+                }
+                if matches!(
+                    server,
+                    Server::Java {
+                        fabric: Some(_),
+                        ..
+                    }
+                ) && !log.contains("with Fabric Loader")
+                {
+                    return Err("Fabric Loader did not start".into());
+                }
                 break;
             }
-            if started.elapsed() >= TIMEOUT {
-                return Ok(Err(log_tail("server did not start in 120 seconds", &log)));
+            // The first guest launch may need to compile the library.
+            let timeout = if matches!(server, Server::Glowberry(Some(_))) {
+                Duration::from_secs(600)
+            } else {
+                TIMEOUT
+            };
+            if started.elapsed() >= timeout {
+                return Ok(Err(log_tail("server startup timed out", &log)));
             }
             pause()?;
         }
@@ -506,12 +669,19 @@ impl Benchmark {
                     reading = Some((Instant::now(), Reading::read(process.0.id())?));
                 }
                 let (sampled_at, mut sample) = reading.expect("sampled above");
-                if !matches!(server, Server::Glowberry) {
+                let java = matches!(server, Server::Java { .. });
+                if java && self.fabric.is_none() {
                     return Ok(Ok(sample));
                 }
-                if chunks.is_some() && sampled_at.elapsed() >= SETTLE {
+                if (java || chunks.is_some()) && sampled_at.elapsed() >= SETTLE {
                     sample.chunks = chunks;
-                    sample.settled_kib = Some(Reading::read(process.0.id())?.rss_kib);
+                    let settled = Reading::read(process.0.id())?;
+                    sample.settled_kib = Some(settled.rss_kib);
+                    sample.peak_kib = settled.peak_kib;
+                    eprintln!(
+                        "  settled={} KiB peak={} KiB",
+                        settled.rss_kib, settled.peak_kib
+                    );
                     return Ok(Ok(sample));
                 }
                 if chunks.is_none() && sampled_at.elapsed() >= STATUS_TIMEOUT {
