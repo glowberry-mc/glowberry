@@ -25,6 +25,7 @@ pub(super) enum Job {
     /// A chunk that a command block's chain runs into.
     Load(ChunkPos),
     Locate(locate::Search),
+    Loot(Box<loot::Search>),
     Spread(spread::Spread),
     /// A request to the data packs, by its number.
     Packs(u32),
@@ -42,6 +43,7 @@ impl Job {
                 game.world.chunk(*pos);
                 Poll::Pending
             }
+            Self::Loot(search) => search.poll(game, source),
             Self::Locate(search) => search.poll(game, source, reads),
             Self::Spread(spread) => spread.poll(game, source, reads),
             Self::Packs(id) => datapacks::poll(game, source, *id),
@@ -54,7 +56,7 @@ impl Job {
     /// The chunks this has asked for and not yet looked at.
     fn reading(&self) -> usize {
         match self {
-            Self::Load(_) | Self::Packs(_) => 0,
+            Self::Load(_) | Self::Packs(_) | Self::Loot(_) => 0,
             Self::Locate(search) => search.reading(),
             Self::Spread(spread) => spread.reading(),
             Self::Edit(_) | Self::Place(_) | Self::Structures(_) => {
@@ -105,6 +107,7 @@ impl Later {
             _ if self.held.source.dimension() != dimension => (None, None),
             &Job::Load(center) => (Some(View { center, radius: 1 }), None),
             Job::Packs(_) => (None, None),
+            Job::Loot(search) => (search.load_view(), None),
             Job::Locate(search) => (search.load_view(), None),
             Job::Spread(spread) => (None, Some(spread.views())),
             Job::Edit(_) | Job::Place(_) | Job::Structures(_) => (None, None),
@@ -235,9 +238,20 @@ impl Game {
         let mut reads = reads_left(&self.later);
         for mut command in std::mem::take(&mut self.later) {
             let dimension = command.held.source.dimension();
-            if !command.held.source.may_go_on(self) {
+            // A disconnected player cannot receive the loot. Drop their
+            // continuation too, before polling can reserve another map.
+            let gone = matches!(command.held.job, Job::Loot(_))
+                && command
+                    .held
+                    .source
+                    .reply
+                    .is_some_and(|conn| !self.all_players().any(|p| p.conn == conn));
+            if gone || !command.held.source.may_go_on(self) {
                 // As a waiting profile lookup, it goes without a word.
                 self.enter(dimension);
+                if let Job::Loot(search) = &mut command.held.job {
+                    search.release(self);
+                }
                 self.views_changed |= !command.kept.is_empty();
                 if let Some(edit) = command.held.job.edit() {
                     edit.views_changed(self);
@@ -263,6 +277,9 @@ impl Game {
             #[cfg(not(target_arch = "wasm32"))]
             self.note_command();
             let mut held = command.held;
+            if let Job::Loot(search) = &mut held.job {
+                search.release(self);
+            }
             if let Some((run, _)) = &mut held.then {
                 run.trace_result(&outcome);
             }

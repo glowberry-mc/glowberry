@@ -67,33 +67,42 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         let origin = crate::entity::mob::block_at(mob.pos);
         let trader = mob.id;
-        if wandering && mob.data.is_none() {
-            let mut v = Villager::new();
-            v.wandering_offers(&mut self.world, origin, mob);
-            if v.offers.is_none() {
+        let subject = mob.trade_subject(false);
+        let needs_offers = mob.data::<Villager>().is_none_or(|v| v.offers.is_none());
+        if needs_offers && !self.trade_draws.iter().any(|d| d.trader == trader) {
+            if self.trade_draws.len() >= crate::entity::mob::villager::MAX_DRAWS {
+                self.players[index].send(&play::SystemChat {
+                    text: &Text::plain("Too many trades are waiting. Try again shortly."),
+                    overlay: false,
+                });
                 return true;
             }
-            mob.data = Some(Box::new(v));
+            if wandering {
+                let mut v = Villager::new();
+                v.wandering_offers(&mut self.world, &mut self.trade_draws, origin, mob);
+                mob.data = Some(Box::new(v));
+            } else {
+                let villager = mob.villager_mut().unwrap();
+                villager.add_level_offers(
+                    &mut self.world,
+                    &mut self.trade_draws,
+                    trader,
+                    origin,
+                    villager.level,
+                    subject.as_deref(),
+                );
+            }
         }
-        let subject = mob.trade_subject(false);
         let villager = mob.data_mut::<Villager>().expect("villager data");
         if villager.offers.is_none() {
-            villager.add_level_offers(
-                &mut self.world,
-                &mut self.trade_draws,
-                trader,
-                origin,
-                villager.level,
-                subject.as_deref(),
-            );
             if let Some(draw) = self
                 .trade_draws
                 .iter_mut()
                 .find(|draw| draw.trader == trader)
             {
                 draw.customer.get_or_insert(entity_id);
-                return true;
             }
+            return true;
         } else if villager.pending_level && villager.can_level_up() {
             // A save or unload may have interrupted the previous level-up.
             villager.add_level_offers(

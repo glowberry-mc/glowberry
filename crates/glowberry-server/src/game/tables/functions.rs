@@ -1271,7 +1271,6 @@ fn exploration_map(decoder: &mut Decoder, map: Map<'_>) -> Decoded<Change> {
         skip_known: map.flag("skip_existing_chunks", true)?,
     };
     on(move |stack, roll| {
-        // Only a container can wait for the search.
         let Some(maps) = roll.scene.maps.filter(|_| !stack.is_empty()) else {
             return Ok(());
         };
