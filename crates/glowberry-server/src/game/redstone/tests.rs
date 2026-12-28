@@ -465,6 +465,13 @@ fn apply(game: &mut Game, layout: &Layout<'_>, action: &Action<'_>) {
                 _ => unreachable!(),
             };
             crate::game::commands::console(game, &command);
+            // Vanilla finishes the template lookup before the next action on this tick.
+            let mut wait = Wait::new("the layout's command");
+            while !game.later.is_empty() {
+                wait.on_world(&game.world);
+                game.world.stand_still();
+                game.run_later();
+            }
             // The probe leaves out what the layout's own commands ask for.
             if let Some(trace) = &mut game.world.trace {
                 trace.retain(|t| !matches!(t, Traced::Scheduled(..)));
