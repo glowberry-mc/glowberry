@@ -554,7 +554,6 @@ impl Game {
         self.cut_line(index);
         self.unpair_player(index);
         let player = self.players.remove(index);
-        self.unsubscribe_chart(player.conn);
         self.world
             .sign_editors
             .retain(|_, (id, _)| *id != player.entity_id);
@@ -578,6 +577,7 @@ impl Game {
         self.players[index].waiting_chest = None;
         self.players[index].camera = None;
         let player = self.remove_player(index, was_sleeping);
+        self.reset_debug_view(player.conn);
         self.enter(dimension);
         player
     }

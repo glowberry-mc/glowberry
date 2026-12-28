@@ -360,6 +360,82 @@ mod tests {
     }
 
     #[test]
+    fn hive_overlay_matches_vanilla() {
+        use glowberry_data::{debug_subscription, packets::play::clientbound};
+        use glowberry_protocol::Reader;
+        let Some(root) = std::env::var_os("GLOWBERRY_OVERLAY_TRACE") else {
+            return;
+        };
+        let rows = fs::read_to_string(std::path::Path::new(&root).join("values.tsv")).unwrap();
+        let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+        replay.join("Alice");
+        replay.arrive();
+        replay.run("op Alice");
+        replay.run("tp Alice 0 -60 0");
+        replay.wait(0.5);
+        replay.run("setblock 1 -60 1 beehive");
+        replay.run("setblock 2 -61 1 campfire");
+        replay.run("setblock 2 -60 1 bee_nest");
+        for scene in [
+            "subscribe",
+            "repeat",
+            "change",
+            "remove",
+            "off",
+            "again",
+            "deop",
+            "denied",
+        ] {
+            replay.seen = Some(Vec::new());
+            match scene {
+                "change" => {
+                    replay.run("setblock 1 -60 1 beehive[honey_level=4]");
+                    replay.run("setblock 2 -60 1 bee_nest[honey_level=3]");
+                }
+                "remove" => {
+                    replay.run("setblock 1 -60 1 air");
+                }
+                "deop" => {
+                    replay.run("deop Alice");
+                    replay.run("setblock 7 -60 1 beehive");
+                }
+                _ => replay.game.subscribe_chart(
+                    0,
+                    play::DebugSubscriptions {
+                        hives: scene != "off",
+                        ..Default::default()
+                    },
+                ),
+            }
+            replay.tick();
+            let mut actual: Vec<_> = replay
+                .seen
+                .take()
+                .unwrap()
+                .into_iter()
+                .filter_map(|(_, body)| {
+                    let mut reader = Reader::new(&body);
+                    (reader.varint().unwrap() == clientbound::DEBUG_BLOCK_VALUE)
+                        .then(|| reader.bytes(reader.remaining()).unwrap().to_vec())
+                })
+                .collect();
+            let mut expected: Vec<_> = rows
+                .lines()
+                .filter_map(|line| {
+                    let mut columns = line.split('\t');
+                    (columns.next()? == scene && columns.next()? == "debug/block_value")
+                        .then(|| hex(columns.next().unwrap()))
+                })
+                .filter(|body| i32::from(body[8]) == debug_subscription::BEE_HIVES)
+                .collect();
+            actual.sort();
+            expected.sort();
+            assert_eq!(actual, expected, "{scene}");
+        }
+        replay.game.shutdown();
+    }
+
+    #[test]
     fn neighbour_overlay_matches_vanilla() {
         use glowberry_data::packets::play::clientbound;
         use glowberry_protocol::Reader;
@@ -389,7 +465,7 @@ mod tests {
                 play::Serverbound::DebugSubscriptions(play::DebugSubscriptions {
                     neighbours: true,
                     events: true,
-                    tick_chart: false,
+                    ..Default::default()
                 }),
             );
             for row in rows.lines() {
@@ -435,6 +511,7 @@ mod tests {
             neighbours: true,
             events: true,
             tick_chart: true,
+            ..Default::default()
         };
         replay.run("op Alice");
         replay.run("deop Bob");
