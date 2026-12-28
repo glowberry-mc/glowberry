@@ -477,7 +477,7 @@ impl Game {
         mind.settle = mind.settle.saturating_sub(1);
         mind.store(self.entities.mob_mut(slot));
         let shade = self.world.sky_darken();
-        if !settled || self.world.dimension() != Dimension::Overworld || shade >= 4 {
+        if !settled || self.world.dimension().environment() != Dimension::Overworld || shade >= 4 {
             return false;
         }
         let mob = self.entities.mob(slot);

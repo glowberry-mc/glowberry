@@ -1860,6 +1860,20 @@ impl Worker {
             &timing::READS,
         );
         if let Ok(Some(chunk)) = &mut result {
+            // A vanilla import has no extent marker. Its saved light may
+            // predate a change to the type, even in a finished chunk.
+            #[cfg(not(target_arch = "wasm32"))]
+            if !Dimension::ALL.contains(&self.dimension) && chunk.light.is_lit() {
+                let sky = (0..self.height.light_sections()).any(|i| {
+                    chunk
+                        .light
+                        .saved_layer(glowberry_light::Channel::Sky, i)
+                        .is_some()
+                });
+                if sky != self.height.sky {
+                    chunk.light = glowberry_light::ChunkLight::new(self.height);
+                }
+            }
             storage::finish_generated_rooms(
                 chunk,
                 saved_rooms(&mut self.storage, &mut self.failed),
@@ -3051,6 +3065,26 @@ mod tests {
         worker.queue_write(ORIGIN, Box::new(Chunk::empty()), 2, None, None);
         worker.write_next();
         assert!(matches!(worker.load(ORIGIN), Some(Loaded::Chunk { .. })));
+    }
+
+    #[test]
+    fn imported_pack_chunk_with_changed_skylight_needs_relighting() {
+        for sky in [true, false] {
+            let world = TestWorld::new();
+            let (mut worker, _, _) = world.worker();
+            worker.dimension = Dimension::Pack0;
+            worker.height.sky = sky;
+            let mut data = storage::save(ORIGIN, &Chunk::empty(), 0);
+            data.light_on = true;
+            if !sky {
+                data.sections[0].sky_light = Some(Box::new([0xff; 2048]));
+            }
+            write_chunk(&mut worker.storage, data);
+            let Some(Loaded::Chunk { chunk, .. }) = worker.load(ORIGIN) else {
+                panic!("expected the saved chunk");
+            };
+            assert!(!chunk.light.is_lit());
+        }
     }
 
     #[test]

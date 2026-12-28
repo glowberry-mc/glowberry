@@ -148,7 +148,9 @@ pub(crate) fn after_move(game: &mut Game, slot: Slot) {
 impl Game {
     fn soaked(&self, mob: &Mob, body: &Aabb) -> bool {
         let [low, high] = CLOUDS;
-        self.world.dimension() == Dimension::Overworld && body.max[1] > low && body.min[1] < high
+        self.world.dimension().environment() == Dimension::Overworld
+            && body.max[1] > low
+            && body.min[1] < high
             || super::super::beacons::rain(&self.world, block_at(mob.pos))
     }
 

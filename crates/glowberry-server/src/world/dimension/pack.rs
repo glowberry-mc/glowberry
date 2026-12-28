@@ -1,7 +1,12 @@
 //! Pack-only levels are resolved at startup. Vanilla does not add them to
 //! the saved world preset. Names therefore have to survive slot changes.
 
-use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 use glowberry_data::{
     DimensionType, OVERWORLD_TYPE, SyncedRegistry, THE_END_TYPE, THE_NETHER_TYPE,
@@ -70,6 +75,7 @@ struct Kind {
     logical_height: i32,
     coordinate_scale: f64,
     sky: bool,
+    ceiling: bool,
 }
 
 impl Kind {
@@ -82,6 +88,7 @@ impl Kind {
             logical_height: ty.logical_height,
             coordinate_scale: ty.coordinate_scale,
             sky: ty.has_skylight,
+            ceiling: base.has_ceiling(),
         }
     }
 
@@ -120,6 +127,7 @@ impl Kind {
                 "logical_height",
                 "coordinate_scale",
                 "has_skylight",
+                "has_ceiling",
             ] {
                 value.remove(key);
             }
@@ -133,8 +141,9 @@ impl Kind {
                 break;
             }
         }
-        let base =
-            base.ok_or("unsupported dimension type properties outside height, scale and skylight")?;
+        let base = base.ok_or(
+            "unsupported dimension type properties outside height, scale, ceiling and skylight",
+        )?;
         let integer = |key: &str| {
             file.value[key]
                 .as_i64()
@@ -173,6 +182,9 @@ impl Kind {
             logical_height,
             coordinate_scale,
             sky,
+            ceiling: file.value["has_ceiling"]
+                .as_bool()
+                .ok_or("invalid has_ceiling")?,
         })
     }
 }
@@ -291,7 +303,17 @@ fn check_path(world: &Path, id: &str) -> Result<String, String> {
     let (namespace, path) = id.split_once(':').ok_or("missing namespace")?;
     let folder = format!("dimensions/{namespace}/{path}");
     let mut current = world.to_owned();
-    for component in folder.split('/') {
+    for (index, component) in folder.split('/').enumerate() {
+        // A removed pack still owns the directories below its old level.
+        if index > 2 {
+            for child in ["glowberry-height", "region", "entities", "data", "poi"] {
+                match current.join(child).symlink_metadata() {
+                    Ok(_) => return Err(format!("inside a saved dimension: {id}")),
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+        }
         if matches!(component, "" | "." | "..") || component.contains([':', '\\']) {
             return Err(format!("invalid dimension path {id}"));
         }
@@ -326,9 +348,9 @@ fn check_path(world: &Path, id: &str) -> Result<String, String> {
     Ok(folder)
 }
 
-pub(crate) fn register(files: Vec<File>, world: &Path) -> Result<(), String> {
+pub(crate) fn register(files: Vec<File>, world: &Path) -> Result<Vec<Marker>, String> {
     if files.is_empty() && PACKS.get().is_none() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut types = BTreeMap::new();
     for file in &files {
@@ -385,13 +407,19 @@ pub(crate) fn register(files: Vec<File>, world: &Path) -> Result<(), String> {
             kind: name,
             settings: kind.settings(),
             environment: kind.base,
+            ceiling: kind.ceiling,
             terrain,
             source,
             border: format!("{folder}/data/minecraft/world_border.dat"),
         });
     }
+    let mut pending = Vec::new();
     for (folder, kind, file) in extents {
-        check_extent(&folder, kind).map_err(|error| format!("{file}: {error}"))?;
+        if let Some(marker) =
+            check_extent(&folder, kind).map_err(|error| format!("{file}: {error}"))?
+        {
+            pending.push(marker);
+        }
     }
     let levels = Dimension::ALL
         .into_iter()
@@ -404,7 +432,8 @@ pub(crate) fn register(files: Vec<File>, world: &Path) -> Result<(), String> {
     };
     PACKS
         .set(catalogue)
-        .map_err(|_| "dimension definitions require a restart".to_owned())
+        .map_err(|_| "dimension definitions require a restart".to_owned())?;
+    Ok(pending)
 }
 
 /// Keep the original file independently of the normal rotating backup before
@@ -413,6 +442,14 @@ pub(crate) fn register(files: Vec<File>, world: &Path) -> Result<(), String> {
 pub(crate) fn read_player(
     world: &Path,
     uuid: u128,
+) -> Result<Option<glowberry_anvil::PlayerData>, String> {
+    load_player(world, uuid, |from, to| fs::hard_link(from, to))
+}
+
+fn load_player(
+    world: &Path,
+    uuid: u128,
+    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<Option<glowberry_anvil::PlayerData>, String> {
     let Some(mut data) =
         glowberry_anvil::PlayerData::read(world, uuid).map_err(|e| e.to_string())?
@@ -430,9 +467,9 @@ pub(crate) fn read_player(
             "{name}.missing-dimension-{}.bak",
             uuid::Uuid::new_v4()
         ));
-        match fs::hard_link(&file, &copy) {
+        match link(&file, &copy) {
             Err(e) if e.kind() == ErrorKind::NotFound => {
-                fs::hard_link(folder.join(format!("{name}.dat_old")), &copy)
+                link(&folder.join(format!("{name}.dat_old")), &copy)
             }
             result => result,
         }
@@ -448,18 +485,20 @@ pub(crate) fn read_player(
 /// The preset file says nothing about pack dimensions. On first import,
 /// check existing block sections before recording the extent. Light-only
 /// sections above and below the world are allowed.
-fn check_extent(folder: &Path, kind: Kind) -> Result<(), Box<dyn std::error::Error>> {
-    use std::io::{Read, Write};
+fn check_extent(folder: &Path, kind: Kind) -> Result<Option<Marker>, Box<dyn std::error::Error>> {
+    use std::io::Read;
     let marker = folder.join("glowberry-height");
     let extent = format!("{} {} {}\n", kind.min_y, kind.height, kind.sky);
     match marker.symlink_metadata() {
+        // Previous versions could leave a zero-byte marker on interruption.
+        Ok(meta) if meta.is_file() && meta.len() == 0 => {}
         Ok(meta) => {
             if !meta.is_file() || meta.len() > 64 || fs::read_to_string(&marker)? != extent {
                 return Err(
                     "saved min_y, height or skylight differs from the dimension type".into(),
                 );
             }
-            return Ok(());
+            return Ok(None);
         }
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
@@ -528,11 +567,39 @@ fn check_extent(folder: &Path, kind: Kind) -> Result<(), Box<dyn std::error::Err
             }
         }
     }
-    fs::create_dir_all(folder)?;
-    let mut file = fs::File::create_new(marker)?;
-    file.write_all(extent.as_bytes())?;
-    file.sync_all()?;
-    Ok(())
+    Ok(Some(Marker {
+        path: marker,
+        extent,
+    }))
+}
+
+pub(crate) struct Marker {
+    path: PathBuf,
+    extent: String,
+}
+
+impl Marker {
+    pub(crate) fn publish(self) -> Result<(), String> {
+        self.write()
+            .map_err(|e| format!("writing {}: {e}", self.path.display()))
+    }
+
+    fn write(&self) -> std::io::Result<()> {
+        use std::io::Write;
+        let folder = self.path.parent().unwrap();
+        fs::create_dir_all(folder)?;
+        let temp = self.path.with_extension(uuid::Uuid::new_v4().to_string());
+        let mut file = fs::File::create_new(&temp)?;
+        let result = (|| {
+            file.write_all(self.extent.as_bytes())?;
+            file.sync_all()?;
+            fs::rename(&temp, &self.path)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(temp);
+        }
+        result
+    }
 }
 
 #[cfg(test)]
@@ -548,5 +615,92 @@ mod tests {
         });
         let error = generator(&value, Kind::stock(Dimension::End)).unwrap_err();
         assert!(error.contains("minecraft:multi_noise"));
+    }
+
+    #[test]
+    fn missing_level_preserves_the_full_player_before_fallback() {
+        use glowberry_anvil::PlayerData;
+        use glowberry_nbt::Tag;
+        let world = tempfile::tempdir().unwrap();
+        let dir = world.path();
+        let mut player = PlayerData::new(42, glowberry_data::WORLD_VERSION);
+        player.set_dimension("test:lost");
+        player.set_pos([2., 50., 3.]);
+        player.data.insert(
+            "RootVehicle",
+            Compound::new().with("Entity", Compound::new().with("id", "minecraft:boat")),
+        );
+        player.data.insert(
+            "ender_pearls",
+            vec![Tag::compound(
+                Compound::new()
+                    .with("id", "minecraft:ender_pearl")
+                    .with("dimension", "test:lost"),
+            )],
+        );
+        player.write(dir, 42).unwrap();
+        let folder = glowberry_anvil::player::folder(dir);
+        let original = folder.join(format!("{}.dat", uuid::Uuid::from_u128(42)));
+        let bytes = fs::read(&original).unwrap();
+        let error =
+            load_player(dir, 42, |_, _| Err(ErrorKind::PermissionDenied.into())).unwrap_err();
+        assert!(error.contains("preserving player"));
+        assert_eq!(fs::read(&original).unwrap(), bytes);
+        let recovered = read_player(dir, 42).unwrap().unwrap();
+        assert_eq!(recovered.dimension(), Some("minecraft:overworld"));
+        assert_eq!(recovered.pos(), player.pos());
+        recovered.write(dir, 42).unwrap();
+        recovered.write(dir, 42).unwrap();
+        let backup = fs::read_dir(folder)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.extension().is_some_and(|ext| ext == "bak"))
+            .unwrap();
+        assert_eq!(fs::read(backup).unwrap(), bytes);
+    }
+
+    #[test]
+    fn saved_extent_and_paths_survive_pack_removal() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        for id in ["test:../outside", "test:a//b", "test:a/./b", "test:"] {
+            assert!(check_path(dir, id).is_err());
+        }
+        let folder = dir.join(check_path(dir, "test:a").unwrap());
+        let original = Kind::stock(Dimension::Overworld);
+        let marker = folder.join("glowberry-height");
+        check_extent(&folder, original).unwrap().unwrap();
+        assert!(!folder.exists());
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(&marker, []).unwrap();
+        check_extent(&folder, original)
+            .unwrap()
+            .unwrap()
+            .publish()
+            .unwrap();
+        assert!(check_extent(&folder, original).unwrap().is_none());
+        assert!(
+            check_extent(
+                &folder,
+                Kind {
+                    height: 256,
+                    ..original
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            check_extent(
+                &folder,
+                Kind {
+                    sky: false,
+                    ..original
+                }
+            )
+            .is_err()
+        );
+        assert!(check_path(dir, "test:a/region").is_err());
+        assert!(check_path(dir, "test:a/nested").is_err());
+        assert!(check_path(dir, "test:another/nested").is_ok());
     }
 }

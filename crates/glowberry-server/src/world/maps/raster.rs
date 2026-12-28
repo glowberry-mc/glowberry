@@ -136,9 +136,9 @@ impl MapFile {
         chunks: &Chunks,
         [px, _, pz]: [f64; 3],
         phase: u8,
+        ceiling: bool,
     ) -> (Option<Bounds>, Option<BlockPos>) {
         let map = &self.header;
-        let ceiling = map.dimension.as_ref() == "minecraft:the_nether";
         let size = 1 << map.scale;
         let radius = if ceiling { 64 } else { 128 } / size;
         let axis = |pos: f64, origin: i32| {

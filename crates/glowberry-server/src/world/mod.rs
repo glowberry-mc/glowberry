@@ -836,7 +836,7 @@ impl World {
         let pack_entries = loaded.registries.id();
         let dimensions = loaded.registries.dimensions()?;
         loaded.registries.open(open)?;
-        dimension::pack::register(dimensions, dir)?;
+        let markers = dimension::pack::register(dimensions, dir)?;
         let functions = loaded.functions;
         // The commands these can name tags in aren't there to check yet.
         let mut missing = None;
@@ -867,6 +867,9 @@ impl World {
                 }
             })?,
         };
+        for marker in markers {
+            marker.publish()?;
+        }
         let Generators {
             terrain,
             sources,
@@ -1073,8 +1076,8 @@ impl World {
             weather,
             board: Default::default(),
             storage: Default::default(),
-            borders: smallvec::smallvec![border::Border::default(); 3],
-            border_time: smallvec::smallvec![0; 3],
+            borders: smallvec::smallvec![border::Border::default(); Dimension::registered().len()],
+            border_time: smallvec::smallvec![0; Dimension::registered().len()],
             trader: Default::default(),
             rain_level: 0.0,
             thunder_level: 0.0,
