@@ -127,6 +127,12 @@ impl Game {
         }
     }
 
+    pub(crate) fn pick_up_banner(&mut self, slot: Slot, item: Slot) {
+        if tags::item::BANNERS.contains(self.entities.item(item).stack.item().0) {
+            self.try_pick_up_item(slot, item, EquipmentPickup::Standard);
+        }
+    }
+
     fn try_pick_up_item(&mut self, slot: Slot, item_slot: Slot, mode: EquipmentPickup) {
         let item = self.entities.item(item_slot);
         if matches!(mode, EquipmentPickup::Piglin)

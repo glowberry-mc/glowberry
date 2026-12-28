@@ -100,7 +100,7 @@ const DELIBERATE: [&str; 11] = [
 const FIREBALL: &str = "side:small_fireball top:small_fireball";
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 30] = [
+const GAPS: [(&str, &str, &str); 28] = [
     (
         "put spider 8.5 85 8.5 ; tick 60",
         "",
@@ -156,7 +156,6 @@ const GAPS: [(&str, &str, &str); 30] = [
         "keeps to the speed it was given",
     ),
     ("put ender_dragon", "", "stays in storage"),
-    ("summon pillager", "", "picks up no banners"),
     (
         "summon wolf 8.5 80 8.5 {NoAI:0b",
         "",
@@ -206,11 +205,6 @@ const GAPS: [(&str, &str, &str); 30] = [
         "S ",
         "side:egg top:egg",
         "may hatch, and the chick has feet",
-    ),
-    (
-        "summon dolphin 8.5 80 8.5 {CanPickUpLoot:1b",
-        "",
-        "picks nothing up",
     ),
 ];
 

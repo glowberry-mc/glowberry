@@ -176,7 +176,7 @@ const ARCHER: MobType = MobType {
         comfort: Some(Comfort::Anywhere),
         pockets: 5,
         cluster_limit: 1,
-        equipment_pickup: EquipmentPickup::None,
+        equipment_pickup: EquipmentPickup::By(crate::game::Game::pick_up_banner),
         preferred_weapons: Some(tags::item::PILLAGER_PREFERRED_WEAPONS),
         attack: Some(AttackGoal::Raider(Role::Pillager)),
         generated: Some(|mob, _, _, rng| {

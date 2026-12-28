@@ -344,7 +344,10 @@ impl Game {
         Some(swim_to(&self.world, mob, feet, 1.2))
     }
 
-    fn grab_toy(&mut self, slot: Slot, toy: Slot) {
+    pub(crate) fn grab_toy(&mut self, slot: Slot, toy: Slot) {
+        if !self.entities.mob(slot).equipment("mainhand").is_empty() {
+            return;
+        }
         let item = self.entities.item_mut(toy);
         item.removed = true;
         let (item_id, stack) = (item.id, item.stack.clone());
