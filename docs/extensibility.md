@@ -387,7 +387,7 @@ Trade and set files together have a limit of 4,096 entries and 8 MiB. Trade tags
 
 A pack can add up to five dimensions and 64 types outside the Minecraft namespace. For example, `data/test/dimension/deep/one.json` defines `test:deep/one`. Travel with `/execute in test:deep/one run teleport @s 0 10 0`. The server opens the dimension on demand. Its generator comes from the current pack on each start. Restart after editing the pack. The three preset generators stay in `world_gen_settings.dat`.
 
-Use a built-in type or a copy of the overworld, Nether or End type with changes to `min_y`, `height`, `logical_height`, `coordinate_scale`, `has_ceiling` and `has_skylight`. The world must fit between y -64 and 319 in whole sections of 16. A flat generator accepts registered biomes and an empty layer list gives a void. Noise needs the height and skylight of its built-in generator. Overworld, amplified and large biomes accept the overworld preset or a fixed biome. Nether and End noise use their usual biome sources. Other combinations stop startup. Files have a 1 MiB limit and 32 levels of nesting. Ids have a 255 byte limit.
+Use a built-in type or a copy of the overworld, Nether or End type with changes to `min_y`, `height`, `logical_height`, `coordinate_scale`, `has_ceiling` and `has_skylight`. The world must fit between y -64 and 319 in whole sections of 16. A flat generator accepts registered biomes and an empty layer list gives a void. Noise needs the height and skylight of its built-in generator. Overworld, amplified and large biomes accept the overworld preset, a fixed biome or a [biome list](#pack-biomes). Nether and End noise use their usual biome sources. Other combinations stop startup. Files have a 1 MiB limit and 32 levels of nesting. Ids have a 255 byte limit.
 
 The folder is `dimensions/test/deep/one`. Keep the bottom, height and skylight fixed. Glowberry checks existing sections on first import and records the extent in `glowberry-height` after validation. It recalculates lighting when imported sky light layers disagree with the type. Once recorded, a change to the extent or skylight stops startup. Keep each dimension in its own folder, including when a pack is removed. Changing the generator affects new chunks and can leave seams. Removing a pack leaves the folder intact. On the next login a player saved there keeps their coordinates in the overworld. The original file stays beside the player file as `<uuid>.missing-dimension-<id>.bak`, where the last id is random. Keep your own backup before changing packs.
 
@@ -395,9 +395,21 @@ Pack dimensions never run a dragon fight. Explorer maps only search the overworl
 
 #### Pack biomes
 
-A pack can add or replace up to 48 `worldgen/biome` files. Start with a vanilla biome, keep its attributes and effects together and use a shipped sequence of features. You can insert named pack placements into the sequence. A new biome can name up to eight carvers. A replacement keeps the original biome's carver list. Change `temperature` between -2 and 2, `downfall` between 0 and 1 and `has_precipitation` as needed. Use the full biome id in a flat generator or a fixed overworld noise source. The built-in multi-noise presets keep their existing biome lists. Checkerboard sources and inline climate lists are unsupported.
+A pack can add or replace up to 48 `worldgen/biome` files. Start with a vanilla biome, keep its attributes and effects together and use a shipped sequence of features. You can insert named pack placements into the sequence. A new biome can name up to eight carvers. A replacement keeps the original biome's carver list. Change `temperature` between -2 and 2, `downfall` between 0 and 1 and `has_precipitation` as needed. Use the full biome id in a flat generator or a fixed overworld noise source. The built-in multi-noise presets keep their existing biome lists.
+
+Extra overworld noise dimensions can use a `minecraft:checkerboard` source with a list of full biome ids and a scale from 0 to 16 (default 2). For `minecraft:multi_noise`, replace `preset` with a `biomes` list of objects containing `biome` and `parameters`. Each of temperature, humidity, continentalness, erosion, depth and weirdness takes a number or an ordered pair between -2 and 2. Offset takes one number from 0 to 1. Both sources take 1 to 64 entries. All their biomes must have the same carvers in the same order.
 
 Restart to change biomes. New chunks can have seams where they meet existing terrain. If a biome disappears from a finished chunk, it behaves like plains until the pack returns. Glowberry saves the original palette even after block edits. A biome fill changes only the affected cells and leaves other missing names intact. Unfinished chunks that need a missing biome cannot finish until it returns.
+
+#### Pack terrain
+
+Start with the shipped overworld `worldgen/noise_settings` file. Replace it or give it a new name and use its full id in a dimension's generator settings. Up to eight files can change `sea_level` (0 to 128), `noise_router.final_density` and `material_rule`. Keep the other fields intact.
+
+* `worldgen/noise` accepts new ids and replacements of `minecraft:surface`, `minecraft:surface_secondary` and `minecraft:clay_bands_offset`. Use 1 to 12 octaves within -16 to 0 and a base amplitude from 0.0001 to 4. Optional amplitude modifiers must cover every octave, range from 0 to 4 and include at least one value of 0.0001 or more.
+* `worldgen/density_function` accepts new ids and replacements of `minecraft:overworld/final_density`. Use named pack functions, constants from -64 to 64, add, sub, min, max, mul with a right constant from -8 to 8, abs, negate, squeeze, cache, ascending Y coordinate gradients, named noises with scales from 0 to 8 and linear 4 by 8 by 4 upscale. Each graph has at most 16 levels, 256 expanded visits and 16 upscale nodes. Upscales cannot nest.
+* Keep `minecraft:overworld` as the material rule or use a block without a block entity. Sequences can include `minecraft:bedrock_floor` and conditions testing `minecraft:above_preliminary_surface`. End with an unconditional block. Allow up to eight entries per sequence, four levels below the root and 64 rules in total.
+
+See the [recording scripts](../tools/datapack-probe/README.md#pack-terrain) for working definitions.
 
 #### Decoration and structures
 
@@ -407,15 +419,15 @@ Use full resource ids. Glowberry accepts additions and replacements in these 26.
 
 | Registry | Accepted definitions |
 | --- | --- |
-| `feature` | `no_op`, `simple_block` with a single `to_place.id` without a block entity, shipped ores, scattered ores and sequences of ores |
-| `placed_feature` | A pack feature with up to 16 modifiers or an exact copy of a shipped placement with a single `block_predicate_filter` using `would_survive` on an unmodified shipped tree. Custom modifiers are `in_square`, `biome`, `heightmap` with `WORLD_SURFACE_WG`, `rarity_filter` with chance 1 to 65536 and `count` with 1 to 256 attempts, at most 4096 combined |
+| `feature` | `no_op`, `simple_block` with a single `to_place.id` without a block entity, shipped ore targets with size 1 to 64 and discard chance 0 to 1, shipped scattered ores and sequences of ores |
+| `placed_feature` | A pack feature with up to 16 modifiers or an exact copy of a shipped placement with a single `block_predicate_filter` using `would_survive` on an unmodified shipped tree. Custom modifiers are `in_square`, `biome`, `height_range` with uniform absolute endpoints within -64 to 319, `heightmap` with `WORLD_SURFACE_WG`, `rarity_filter` with chance 1 to 65536 and `count` with 1 to 256 attempts, at most 4096 combined |
 | `carver` | A shipped definition with probability from 0 to 1 |
 | `structure` | Shipped jungle temples, desert pyramids, swamp huts, igloos and shipwrecks. Shipwrecks may change `is_beached`. Replacements keep their type |
-| `structure_set` | One supported structure of weight 1 with `random_spread`, spacing 16 to 128, separation from zero to one less than spacing and nonnegative signed 32 bit salt. Concentric rings cannot be replaced |
+| `structure_set` | One to eight supported structures with individual weights from 1 to 256 and `random_spread`, spacing 16 to 128, separation from zero to one less than spacing and nonnegative signed 32 bit salt. Concentric rings cannot be replaced |
 | `template_pool` | Up to 16 rigid feature elements naming pack placements with weights 1 to 16 and fallback `minecraft:empty`. Start pools cannot be replaced and the empty pool must stay empty |
 | `processor_list` | Up to eight `block_rot` processors with integrity from 0 to 1. Fossil processors cannot be replaced |
 
-Startup checks references across packs and shipped files before baking. Generation files together have a limit of 8 MiB, with up to 8 carvers, 16 structures, 16 sets, 48 biomes and 128 entries per other registry. JSON is limited to 32 levels and arrays to 512 entries. Dependency chains have at most 16 levels. Each root can expand to 65536 visits including repeated placements, with 524288 visits across pack roots. Cycles and conflicting feature orders stop startup.
+Startup checks references across packs and shipped files before baking. Generation files together have a limit of 8 MiB, with up to 8 noise settings, 8 carvers, 16 structures, 16 sets, 48 biomes and 128 entries per other registry. JSON is limited to 32 levels and arrays to 512 entries. Dependency chains have at most 16 levels. Each root can expand to 65536 visits including repeated placements, with 524288 visits across pack roots. Cycles and conflicting feature orders stop startup.
 
 #### What a pack may change
 
@@ -425,6 +437,7 @@ A pack cannot add blocks, items or entity types. Glowberry reports pack content 
 | --- | --- |
 | Extra `dimension/**` and `dimension_type/**` outside `minecraft:` | [Loaded at startup](#pack-dimensions) |
 | `worldgen/biome/**` | [Validated at startup](#pack-biomes) |
+| Listed [terrain files](#pack-terrain) | Validated at startup |
 | Listed [decoration and structure files](#decoration-and-structures) | Validated at startup |
 | Other `worldgen/**`, vanilla dimensions or types, a `minecraft:` structure template | Error. Vanilla terrain generated into such a world leaves permanent seams |
 | Worldgen or dimension tags, and edits to vanilla block or fluid tags | Error, since generation reads some of them |
