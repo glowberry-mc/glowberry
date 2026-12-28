@@ -41,6 +41,11 @@ fn menu(replay: &mut Replay, label: &str) -> Vec<u8> {
         location: [0.; 3],
         secondary: false,
     });
+    let mut wait = Wait::new("the merchant's map");
+    while !replay.game.trade_draws.is_empty() {
+        wait.on_world(&replay.game.world);
+        replay.tick();
+    }
     replay.receive();
     for (_, packet) in replay.seen.take().unwrap() {
         let mut reader = Reader::new(&packet);
@@ -292,5 +297,46 @@ fn a_draw_that_stops_after_a_map_search_waits_for_another_click() {
     let villager = replay.game.entities.mob(slot).villager().unwrap();
     assert!(villager.offers.is_none());
     assert!(replay.game.players[0].open_container.is_none());
+    replay.game.shutdown();
+}
+
+#[test]
+fn map_searches_match_vanilla() {
+    use super::super::super::replay::{component, shown, translation_key};
+    let Some(path) = std::env::var_os("GLOWBERRY_MAP_SEARCH") else {
+        return;
+    };
+    if !alone() {
+        return;
+    }
+    let root = Path::new(&path);
+    let dir = tempfile::tempdir().unwrap();
+    copy(&root.join("packs/maps"), &dir.path().join("datapacks"));
+    let mut replay = Replay::open(dir, r#"{"level-type":"minecraft:flat","level-seed":"42"}"#);
+    join(&mut replay);
+    let trace = std::fs::read_to_string(root.join("maps.tsv")).unwrap();
+    let mut replies = Vec::new();
+    for row in trace.lines() {
+        match row.split('\t').collect::<Vec<_>>().as_slice() {
+            ["do" | "command", command] => replies = replay.run(command),
+            ["reply", body, _] => {
+                let expected = component(&hex(body)).unwrap();
+                let actual = replies.remove(0);
+                let (key, args) = translation_key(&expected).unwrap();
+                if key == "commands.data.storage.query" {
+                    let (ours, values) = translation_key(&actual).unwrap();
+                    assert_eq!(ours, key);
+                    assert_eq!(
+                        shown(&plain(&values[1])).unwrap(),
+                        shown(&plain(&args[1])).unwrap()
+                    );
+                } else {
+                    assert_eq!(plain(&actual), plain(&expected));
+                }
+            }
+            ["offers", label, body] => assert_eq!(menu(&mut replay, label), hex(body), "{label}"),
+            _ => {}
+        }
+    }
     replay.game.shutdown();
 }
