@@ -9,7 +9,11 @@ Fixes #
 
 ## How it was checked
 
-<!-- Tests added or run, probes or bot modes used, and for parity work the vanilla outcome it was compared against. -->
+<!--
+Show that it works: what you ran and what you saw. "Tests pass" isn't enough on its own.
+Tests added or run, probes or bot modes used, and for parity work the vanilla outcome it was compared against.
+Add a screenshot or short clip if the change can be seen in game.
+-->
 
 ## Checklist
 
