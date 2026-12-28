@@ -472,9 +472,25 @@ fn a_new_observer_never_sees_where_a_teleport_began() {
     game.shutdown();
 }
 
+fn updates(rx: &mut OutboundReceiver, id: i32) -> Vec<(i32, i32)> {
+    use glowberry_data::packets::play::clientbound::UPDATE_ATTRIBUTES;
+    std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|body| {
+            let mut r = Reader::new(&body);
+            if r.varint().unwrap() != UPDATE_ATTRIBUTES || r.varint().unwrap() != id {
+                return None;
+            }
+            assert_eq!(r.varint().unwrap(), 1);
+            let attribute = r.varint().unwrap();
+            let _base = r.f64().unwrap();
+            let count = r.varint().unwrap();
+            Some((attribute, count))
+        })
+        .collect::<Vec<_>>()
+}
+
 #[test]
 fn equipment_attributes_reach_the_wearer_and_observer_once() {
-    use glowberry_data::packets::play::clientbound::UPDATE_ATTRIBUTES;
     let (_dir, mut game, mut alice) = joined_game();
     let mut bob = join_reader(&mut game, 2, "bob");
     for player in &mut game.players {
@@ -483,21 +499,7 @@ fn equipment_attributes_reach_the_wearer_and_observer_once() {
     }
     game.sync_peers();
     let id = game.players[1].entity_id;
-    let read = |rx: &mut OutboundReceiver| {
-        std::iter::from_fn(|| rx.try_recv().ok())
-            .filter_map(|body| {
-                let mut r = Reader::new(&body);
-                if r.varint().unwrap() != UPDATE_ATTRIBUTES || r.varint().unwrap() != id {
-                    return None;
-                }
-                assert_eq!(r.varint().unwrap(), 1);
-                let attribute = r.varint().unwrap();
-                let _base = r.f64().unwrap();
-                let count = r.varint().unwrap();
-                Some((attribute, count))
-            })
-            .collect::<Vec<_>>()
-    };
+    let read = |rx: &mut OutboundReceiver| updates(rx, id);
     read(&mut alice);
     read(&mut bob);
     // Protocol ids and modifier counts observed in the attribute_wear plot.
@@ -519,6 +521,51 @@ fn equipment_attributes_reach_the_wearer_and_observer_once() {
     let paired = read(&mut alice);
     for entry in [(5, 0), (1, 0), (2, 0)] {
         assert_eq!(paired.iter().filter(|&&item| item == entry).count(), 1);
+    }
+    game.shutdown();
+}
+
+#[test]
+fn swapping_a_weapon_restores_its_removed_modifier() {
+    check_replacement(&["item replace entity bob weapon.mainhand with diamond_sword"]);
+}
+
+#[test]
+fn clearing_and_returning_the_same_weapon_restores_its_modifier() {
+    check_replacement(&["clear bob", "give bob iron_sword"]);
+}
+
+fn check_replacement(commands: &[&str]) {
+    let (_dir, mut game, mut alice) = joined_game();
+    let mut bob = join_reader(&mut game, 2, "bob");
+    for player in &mut game.players {
+        player.position = [0., 64., 0.];
+        player.chunks.sent.insert(ChunkPos { x: 0, z: 0 });
+    }
+    game.sync_peers();
+    let id = game.players[1].entity_id;
+    commands::console(
+        &mut game,
+        "item replace entity bob weapon.mainhand with iron_sword",
+    );
+    game.tick_player_use(1);
+    for rx in [&mut alice, &mut bob] {
+        updates(rx, id);
+    }
+    commands::console(
+        &mut game,
+        "attribute bob minecraft:attack_speed modifier remove minecraft:base_attack_speed",
+    );
+    for rx in [&mut alice, &mut bob] {
+        assert_eq!(updates(rx, id), [(5, 0)]);
+    }
+    for cmd in commands {
+        commands::console(&mut game, cmd);
+    }
+    game.tick_player_use(1);
+    game.tick_player_use(1);
+    for rx in [&mut alice, &mut bob] {
+        assert_eq!(updates(rx, id), [(5, 1)]);
     }
     game.shutdown();
 }

@@ -87,21 +87,13 @@ impl Gathered {
     /// What a stack brings in a network equipment slot, from its own
     /// component or its item's.
     fn wear(&mut self, effects: &Effects, slot: usize, stack: &ItemStack, name: &str) {
-        if stack.is_empty() {
-            return;
-        }
-        let mut add = |mut modifier: Modifier| {
-            if !effects.gear_removed(name, Some(&modifier.id)) {
+        gear_modifiers(stack, slot, |attribute, id, amount, operation| {
+            if attribute == name && !effects.gear_removed(name, Some(id)) {
+                let mut modifier = Modifier::new(id.to_owned(), amount, operation);
                 modifier.gear = Some(slot);
                 self.push(modifier);
             }
-        };
-        super::mobs::stack_modifiers(stack, slot, name, |id, amount, operation| {
-            add(Modifier::new(id, amount, operation));
         });
-        for (id, operation, amount) in enchantments::attributes(stack, 1 << slot, name) {
-            add(Modifier::new(id, amount, i32::from(operation)));
-        }
     }
 
     fn effects(&mut self, effects: &Effects, name: &str) {
@@ -125,6 +117,16 @@ impl Gathered {
     }
 }
 
+fn gear_modifiers(stack: &ItemStack, slot: usize, mut each: impl FnMut(&str, &str, f64, i32)) {
+    if stack.is_empty() {
+        return;
+    }
+    super::mobs::stack_modifiers(stack, slot, &mut each);
+    for (name, id, operation, amount) in enchantments::equipment_modifiers(stack, 1 << slot) {
+        each(name, id, amount, i32::from(operation));
+    }
+}
+
 fn registry() -> &'static StaticRegistry {
     StaticRegistry::get("minecraft:attribute").expect("vanilla attributes")
 }
@@ -135,6 +137,10 @@ fn registry() -> &'static StaticRegistry {
 pub(super) struct AttributeSet(u64);
 
 impl AttributeSet {
+    pub(super) fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
     pub(super) fn insert(&mut self, name: &str) {
         if let Some(id) = registry().id_of(name) {
             self.0 |= 1u64 << id;
@@ -195,45 +201,42 @@ impl Player {
         all
     }
 
-    pub(super) fn gear_changed(
-        &mut self,
-        slot: usize,
-        stack: &ItemStack,
-        changed: &mut AttributeSet,
-    ) {
-        let previous = &self.sent_equipment[slot];
-        if !previous.same_kind(stack) {
-            for &name in registry().entries {
-                if UNSENT.contains(&name) || self.attribute_base(name).is_none() {
-                    continue;
-                }
-                let mut worn = Gathered::default();
-                worn.wear(&self.effects, slot, previous, name);
-                worn.wear(&self.effects, slot, stack, name);
-                if !worn.0.is_empty() {
-                    changed.insert(name);
-                }
-            }
-        }
-        changed.0 |= self.remove_gear_overrides(slot).0;
-    }
-
-    /// Taking an item off also removes replacements added with /attribute.
-    pub(super) fn remove_gear_overrides(&mut self, slot: usize) -> AttributeSet {
-        let mut changed = AttributeSet::default();
-        let removed = self.effects.gear_changed(slot);
-        if let Some(list) = &mut self.attributes {
-            for modifier in removed {
-                let name = modifier.attribute;
-                let base = attributes::player_base(name).unwrap_or_default();
-                attributes::change_implicit(list, name, base, Change::Remove(&modifier.id));
+    fn mark_gear(&self, stack: &ItemStack, slot: usize, changed: &mut AttributeSet) {
+        gear_modifiers(stack, slot, |name, id, _, _| {
+            if !UNSENT.contains(&name) && !self.effects.gear_removed(name, Some(id)) {
                 changed.insert(name);
             }
-            if list.is_empty() {
-                self.attributes = None;
+        });
+    }
+
+    pub(super) fn gear_changed(&mut self, slot: usize, stack: &ItemStack) {
+        let previous = &self.sent_equipment[slot];
+        let replaced = !previous.same_kind(stack);
+        let mut changed = AttributeSet::default();
+        if replaced {
+            self.mark_gear(previous, slot, &mut changed);
+        }
+        self.remove_gear_overrides(slot);
+        if replaced {
+            self.mark_gear(stack, slot, &mut changed);
+        }
+        self.pending_attributes.0 |= changed.0;
+    }
+
+    /// /clear can give the same stack back before equipment is synchronised.
+    /// Remember which values to send even if the final stacks compare equal.
+    pub(super) fn remove_gear_overrides(&mut self, slot: usize) {
+        for modifier in self.effects.gear_changed(slot) {
+            let name = modifier.attribute;
+            self.pending_attributes.insert(name);
+            if let Some(list) = &mut self.attributes {
+                let base = attributes::player_base(name).unwrap_or_default();
+                attributes::change_implicit(list, name, base, Change::Remove(&modifier.id));
+                if list.is_empty() {
+                    self.attributes = None;
+                }
             }
         }
-        changed
     }
 
     fn equipped_modifiers(&self, name: &str) -> Gathered {
