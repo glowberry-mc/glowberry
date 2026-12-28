@@ -5,7 +5,7 @@ use glowberry_data::{
     ItemId, StaticRegistry,
     enchantments::definition,
     tags,
-    villagers::{Candidate, Cost, MapTarget, Modifier, Pool, Trade, needs_subject, pool},
+    villagers::{Candidate, Cost, Modifier, Pool, Trade, needs_subject, pool},
 };
 use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::item::{Enchantment, ItemStack};
@@ -20,7 +20,11 @@ use crate::{
     enchantments,
     world::{Dimension, MapSearch, View, World},
 };
-use crate::{entity::mob::Mob, game::tables, loot::LootRandom};
+use crate::{
+    entity::mob::Mob,
+    game::tables,
+    loot::{ChestMaps, LootRandom},
+};
 
 impl EnchantRandom for Xoroshiro {
     fn below(&mut self, bound: u32) -> u32 {
@@ -44,11 +48,18 @@ pub(crate) struct Draw {
     origin: BlockPos,
     level: i32,
     set: Pool,
-    sequence: Option<Xoroshiro>,
+    remaining: Vec<Pool>,
+    goal: usize,
+    sequences: Vec<(&'static str, Xoroshiro)>,
+    retry: Option<Candidate>,
+    maps: ChestMaps,
+    searches: usize,
     stopped: bool,
     offers: Vec<Offer>,
-    waiting: Option<(&'static Trade, MapSearch)>,
+    waiting: Option<MapSearch>,
 }
+
+pub(crate) const MAX_DRAWS: usize = 64;
 
 pub(crate) type Draws = std::collections::VecDeque<Draw>;
 
@@ -78,41 +89,54 @@ impl Villager {
             origin,
             level,
             stopped: false,
+            goal: set.amount(),
             set,
-            sequence: None,
+            remaining: Vec::new(),
+            sequences: Vec::new(),
+            retry: None,
+            maps: ChestMaps {
+                search: world.searches_maps(),
+                ..Default::default()
+            },
+            searches: 0,
             offers: Vec::new(),
             waiting: None,
         }
     }
 
-    pub fn wandering_offers(&mut self, world: &mut World, origin: BlockPos, mob: &Mob) {
-        let sets = [0, 1, 2].map(|level| {
+    pub fn wandering_offers(
+        &mut self,
+        world: &mut World,
+        queue: &mut Draws,
+        origin: BlockPos,
+        mob: &Mob,
+    ) {
+        let [buying, uncommon, common] = [0, 1, 2].map(|level| {
             pool(crate::entity::mob::vanilla::mounts::WANDERER, level)
                 .expect("baked wandering trades")
         });
-        // The three sets are one menu. If a later one stops, the next click
-        // has to find the rolls where this one did.
-        let rng = world.rng.clone();
-        let sequences = sets
-            .each_ref()
-            .map(|set| set.sequence().map(|id| (id, world.sequence(id))));
-        let mut offers = Vec::new();
-        for (done, set) in sets.into_iter().enumerate() {
-            let mut draw = self.draw(world, origin, mob.id, 1, set);
-            if !draw.advance(world, Some(mob)) || draw.stopped {
-                world.rng = rng;
-                for (id, rng) in sequences.into_iter().take(done).flatten() {
-                    world.store_sequence(id, rng);
-                }
-                return;
-            }
-            if offers.is_empty() {
-                offers = draw.offers;
-            } else {
-                offers.append(&mut draw.offers);
-            }
+        let mut draw = self.draw(world, origin, mob.id, 1, buying);
+        draw.remaining = vec![common, uncommon];
+        self.start(world, queue, draw, Some(mob));
+    }
+
+    fn start(
+        &mut self,
+        world: &mut World,
+        queue: &mut Draws,
+        mut draw: Draw,
+        subject: Option<&Mob>,
+    ) {
+        if queue.len() >= MAX_DRAWS {
+            self.pending_level = draw.level > self.level;
+            return;
         }
-        self.offers = Some(offers);
+        if queue.iter().any(|other| other.blocks(&draw)) || !draw.advance(world, subject) {
+            self.pending_level = draw.level > self.level;
+            queue.push_back(draw);
+        } else {
+            draw.finish(self);
+        }
     }
 
     pub fn add_level_offers(
@@ -135,19 +159,22 @@ impl Villager {
         if queue.iter().any(|draw| draw.trader == trader) {
             return;
         }
-        let mut draw = self.draw(world, origin, trader, level, set);
-        if queue.iter().any(|other| other.blocks(&draw)) || !draw.advance(world, subject) {
-            self.pending_level = level > self.level;
-            queue.push_back(draw);
-        } else {
-            draw.finish(self);
-        }
+        let draw = self.draw(world, origin, trader, level, set);
+        self.start(world, queue, draw, subject);
     }
 }
 
 impl Draw {
+    fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        std::iter::once(&self.set)
+            .chain(&self.remaining)
+            .filter_map(Pool::sequence)
+            .chain(self.sequences.iter().map(|(name, _)| *name))
+    }
+
     pub fn blocks(&self, next: &Self) -> bool {
-        self.set.sequence().is_some() && self.set.sequence() == next.set.sequence()
+        self.names()
+            .any(|name| next.names().any(|other| other == name))
     }
 
     /// Whether a pack's trade ran out of steps, so there is nothing to offer.
@@ -156,7 +183,7 @@ impl Draw {
     }
 
     pub fn load_view(&self) -> Option<View> {
-        self.waiting.as_ref()?.1.load_view()
+        self.waiting.as_ref()?.load_view()
     }
 
     pub fn still_valid(&self, villager: &Villager) -> bool {
@@ -187,46 +214,53 @@ impl Draw {
     }
 
     pub fn advance(&mut self, world: &mut World, subject: Option<&Mob>) -> bool {
-        let map = if let Some((trade, search)) = &mut self.waiting {
-            let std::task::Poll::Ready(result) = world.poll_map(search) else {
+        if let Some(search) = &mut self.waiting {
+            let std::task::Poll::Ready(answer) = world.poll_map(search) else {
                 return false;
             };
-            result.map(|components| (*trade, components))
-        } else {
-            None
-        };
-        self.waiting = None;
-        let maps = world.searches_maps();
-        let next = if let Some(id) = self.set.sequence() {
-            // Only publish a completed draw. A save, unload or job change
-            // during the search leaves the next trader at the same roll. So
-            // does a `/random` meanwhile, which the draw must not undo.
-            let mut rng = self
-                .sequence
-                .take()
-                .unwrap_or_else(|| world.hold_sequence(id));
-            let Ok(next) = self.roll(world, subject, &mut rng, map, maps) else {
-                self.stopped = true;
-                return true;
-            };
-            if next.is_some() {
-                self.sequence = Some(rng);
+            self.maps
+                .answers
+                .push((self.maps.waiting.take().unwrap(), answer));
+            self.waiting = None;
+        }
+        // All three wandering sets share one transaction. A later set may
+        // use the same sequence, or stop the whole menu.
+        let mut level = world.rng.clone();
+        loop {
+            let result = if let Some(id) = self.set.sequence() {
+                let mut rng = match self.sequences.iter().position(|(key, _)| *key == id) {
+                    Some(index) => self.sequences.swap_remove(index).1,
+                    None => world.hold_sequence(id),
+                };
+                let result = self.roll(world, subject, &mut rng);
+                self.sequences.push((id, rng));
+                result
             } else {
-                world.store_held_sequence(id, rng);
-            }
-            next
-        } else {
-            let mut rng = world.rng.clone();
-            let Ok(next) = self.roll(world, subject, &mut rng, map, maps) else {
+                self.roll(world, subject, &mut level)
+            };
+            if result.is_err() || self.maps.over_limit.get() {
                 self.stopped = true;
                 return true;
+            }
+            if let Some(target) = self.maps.waiting.get() {
+                self.searches += 1;
+                if self.searches > crate::loot::MAPS {
+                    self.stopped = true;
+                    return true;
+                }
+                world.rng = level;
+                self.waiting = Some(world.search_map(self.origin, target));
+                return false;
+            }
+            let Some(next) = self.remaining.pop() else {
+                break;
             };
-            world.rng = rng;
-            next
-        };
-        if let Some((trade, target)) = next {
-            self.waiting = Some((trade, world.search_map(self.origin, target)));
-            return false;
+            self.goal = self.offers.len() + next.amount();
+            self.set = next;
+        }
+        world.rng = level;
+        for (id, rng) in self.sequences.drain(..) {
+            world.store_held_sequence(id, rng);
         }
         true
     }
@@ -235,51 +269,62 @@ impl Draw {
         &mut self,
         world: &World,
         subject: Option<&Mob>,
-        rng: &mut impl LootRandom,
-        map: Option<(&'static Trade, Compound)>,
-        maps: bool,
-    ) -> tables::Ran<Option<(&'static Trade, MapTarget)>> {
+        rng: &mut (impl LootRandom + Clone),
+    ) -> tables::Ran {
         let changed = self.set.changed();
-        let run = || {
-            if let Some((trade, components)) = map
-                && let Some(offer) = offer(trade, rng, Some(components))
-            {
-                self.offers.push(offer);
-            }
-            while self.offers.len() < self.set.amount() && self.set.remaining() > 0 {
-                if changed {
-                    tables::spend(20)?;
-                }
-                let at = rng.below(self.set.remaining() as u32) as usize;
-                let trade = match self.set.take(at) {
-                    Candidate::Stock(trade) => trade,
+        let mut run = || {
+            while self.offers.len() < self.goal {
+                let candidate = if let Some(retry) = self.retry.take() {
+                    retry
+                } else if self.set.remaining() > 0 {
+                    if changed {
+                        tables::spend(20)?;
+                    }
+                    self.set
+                        .take(rng.below(self.set.remaining() as u32) as usize)
+                } else {
+                    break;
+                };
+                self.maps.used.borrow_mut().clear();
+                let result = match &candidate {
                     Candidate::Pack { path, text } => {
-                        if let Some(offer) = tables::trades::offer(
+                        // Retry only this modifier chain. The choice itself
+                        // has already been drawn, even when the map fails.
+                        let mut tentative = rng.clone();
+                        let result = tables::trades::offer(
                             path,
                             text,
                             subject.ok_or(tables::Stopped)?,
                             world,
-                            rng,
-                        )? {
-                            self.offers.push(offer);
+                            &mut tentative,
+                            &self.maps,
+                        )?;
+                        if self.maps.waiting.get().is_none() {
+                            *rng = tentative;
                         }
-                        continue;
+                        result
+                    }
+                    Candidate::Stock(trade) => {
+                        if !trade.kinds.is_empty() && !trade.kinds.contains(&self.kind) {
+                            continue;
+                        }
+                        let map = match trade.modifier {
+                            Modifier::ExplorationMap(target) => self.maps.answer(target).cloned(),
+                            _ => None,
+                        };
+                        offer(trade, rng, map)
                     }
                 };
-                if !trade.kinds.is_empty() && !trade.kinds.contains(&self.kind) {
-                    continue;
+                if self.maps.waiting.get().is_some() {
+                    self.retry = Some(candidate);
+                    break;
                 }
-                if let Modifier::ExplorationMap(target) = trade.modifier {
-                    if maps {
-                        return Ok(Some((trade, target)));
-                    }
-                    continue;
-                }
-                if let Some(offer) = offer(trade, rng, None) {
+                self.maps.answers.clear();
+                if let Some(offer) = result {
                     self.offers.push(offer);
                 }
             }
-            Ok(None)
+            Ok(())
         };
         if changed { tables::limited(run) } else { run() }
     }

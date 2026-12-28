@@ -85,20 +85,12 @@ impl StackSpec {
     }
 }
 
-// A pack modifier cannot start a destination search synchronously. Baked
-// maps still use the normal asynchronous draw, including in changed sets.
 fn check(value: &serde_json::Value, depth: usize) -> Decoded<()> {
     if depth > 32 {
         return Err("trade nested more than 32 deep".into());
     }
     match value {
         serde_json::Value::Object(map) => {
-            if matches!(
-                map.get("type").and_then(|v| v.as_str()),
-                Some("exploration_map" | "minecraft:exploration_map")
-            ) {
-                return Err(unsupported("exploration maps in a pack trade modifier"));
-            }
             if map.contains_key("include_additional_cost_component") {
                 return Err(unsupported("additional enchantment costs in a pack trade"));
             }
@@ -177,6 +169,7 @@ pub(crate) fn offer(
     mob: &Mob,
     world: &World,
     rng: &mut dyn LootRandom,
+    maps: &super::ChestMaps,
 ) -> Ran<Option<Offer>> {
     let trade = CACHE.with_borrow_mut(|cache| {
         cache.renew();
@@ -194,7 +187,8 @@ pub(crate) fn offer(
         CACHE.with_borrow_mut(|cache| cache.trades.insert(path, trade.clone()));
         trade
     };
-    let scene = Scene::new(world, Cast::default().by(Who::Mob(mob)), mob.pos);
+    let mut scene = Scene::new(world, Cast::default().by(Who::Mob(mob)), mob.pos);
+    scene.maps = Some(maps);
     scene.join(rng, |roll| {
         if !super::conditions::clear(&trade.predicate, roll)? {
             return Ok(None);
@@ -203,13 +197,20 @@ pub(crate) fn offer(
         if let Some(modifier) = &trade.modifier {
             modifier.apply(&mut sell, roll)?;
         }
+        if maps.waiting.get().is_some() {
+            return Ok(None);
+        }
         let sell = sell.whole();
+        // Vanilla never rolls the price of a discarded map.
+        if sell.is_empty() {
+            return Ok(None);
+        }
         let buy = trade.wants.roll(roll)?;
         let buy_b = match &trade.second {
             Some(spec) => spec.roll(roll)?,
             None => ItemStack::EMPTY,
         };
-        if sell.is_empty() || buy.is_empty() || (trade.second.is_some() && buy_b.is_empty()) {
+        if buy.is_empty() || (trade.second.is_some() && buy_b.is_empty()) {
             return Ok(None);
         }
         // A villager can retain five levels of offers. Keep even a

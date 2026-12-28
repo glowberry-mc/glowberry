@@ -331,7 +331,7 @@ pub fn for_block_drop(
     mut drop: impl FnMut(ItemStack),
 ) {
     if context.stage.is_some() {
-        let drops = roll_block(context, rng).unwrap_or_else(Stock::take);
+        let drops = roll_block(context, rng, None).unwrap_or_else(Stock::take);
         drops.into_iter().for_each(drop);
     } else {
         // Only what a pack brings is ever stopped.
@@ -353,7 +353,11 @@ fn roll_own_block(
 }
 
 /// Rolls the table of a block where packs may have a hand in it.
-fn roll_block(breaking: &Breaking<'_>, rng: &mut impl LootRandom) -> Rolled {
+fn roll_block(
+    breaking: &Breaking<'_>,
+    rng: &mut impl LootRandom,
+    maps: Option<&ChestMaps>,
+) -> Rolled {
     let state = breaking.state;
     let context = Context::block(breaking);
     let replaced = block_replaced(state);
@@ -369,6 +373,7 @@ fn roll_block(breaking: &Breaking<'_>, rng: &mut impl LootRandom) -> Rolled {
         let id = block_table(state.block().loot_owner().expect("it has a table"));
         let mut stacks = Vec::new();
         let id = std::str::from_utf8(&id).unwrap();
+        let context = Context { maps, ..context };
         if roll_named(id, &context, rng, &mut |stack| stacks.push(stack)).is_ok() {
             return Ok(stacks);
         }
@@ -406,13 +411,16 @@ pub struct ChestMaps {
     pub answers: Vec<(MapTarget, Option<Compound>)>,
     pub waiting: Cell<Option<MapTarget>>,
     pub search: bool,
+    /// Mining still supplies the block and tool to pack conditions.
+    pub mining: bool,
+    pub over_limit: Cell<bool>,
     /// The answers this roll has used, as each is for one map.
     pub used: RefCell<Vec<usize>>,
 }
 
 /// The most maps one container is filled with. Each takes a search and
 /// another roll.
-const MAPS: usize = 32;
+pub(crate) const MAPS: usize = 32;
 
 impl ChestMaps {
     /// What makes a map of the next place like this, if it has been found.
@@ -427,7 +435,9 @@ impl ChestMaps {
                 answer.as_ref()
             }
             None => {
-                if self.search && self.answers.len() < MAPS && self.waiting.get().is_none() {
+                if self.search && self.answers.len() >= MAPS {
+                    self.over_limit.set(true);
+                } else if self.search && self.waiting.get().is_none() {
                     self.waiting.set(Some(target));
                 }
                 None
@@ -485,7 +495,7 @@ pub(crate) struct Context<'a> {
     origin: Origin<'a>,
     biome: Option<&'static str>,
     stage: Staged<'a>,
-    /// Only a container being filled has them.
+    /// Pending answers for a container or command.
     maps: Option<&'a ChestMaps>,
 }
 
@@ -512,6 +522,14 @@ impl<'a> Context<'a> {
         }
     }
 
+    pub(crate) fn reward(tool: &'a ItemStack, biome: Option<&'static str>) -> Self {
+        Self {
+            tool,
+            biome,
+            ..Self::of(None, 0.)
+        }
+    }
+
     /// The same with nothing from packs.
     fn own(self) -> Self {
         Self {
@@ -528,7 +546,7 @@ impl<'a> Context<'a> {
             return None;
         };
         let block = match self.origin {
-            Origin::Block(block) if self.maps.is_none() => Some(block),
+            Origin::Block(block) if self.maps.is_none_or(|maps| maps.mining) => Some(block),
             _ => None,
         };
         let origin = stage.origin.unwrap_or(match self.origin {
@@ -612,46 +630,44 @@ pub(crate) fn catch(
 }
 
 pub(crate) fn mine(
-    world: &mut World,
+    world: &World,
     pos: BlockPos,
     tool: &ItemStack,
     luck: f32,
     stage: Option<Stage<'_>>,
+    rng: &mut Draw,
+    maps: &ChestMaps,
 ) -> Rolled {
     let state = world.block(pos);
-    let Some(id) = state.block().loot_owner() else {
-        return Ok(Vec::new());
-    };
     let saved = saved_block(world, pos);
-    block_sequence(world, id, |world, rng| {
-        let entity = world.block_entity(pos);
-        let context = Breaking {
-            pos,
-            state,
-            metadata: entity.and_then(|e| e.metadata()),
-            tool,
-            breaker: true,
-            luck,
-            explosion_radius: None,
-            block_at: &|at| world.block(at),
-            stage: stage.map(|stage| {
-                let block = saved.as_ref();
-                (world, Stage { block, ..stage })
-            }),
-        };
-        // An empty one still counts when a command places them.
-        let mut stacks = roll_block(&context, rng)?;
-        if !block_replaced(state)
-            && let Some(storage) = entity
-                .and_then(|e| e.as_storage())
-                .filter(|s| s.kind == crate::block_entity::StorageKind::ShulkerBox)
-        {
-            for stack in &mut stacks {
-                *stack = storage.pack_shulker(stack.clone());
-            }
+
+    let entity = world.block_entity(pos);
+    let context = Breaking {
+        pos,
+        state,
+        metadata: entity.and_then(|e| e.metadata()),
+        tool,
+        breaker: true,
+        luck,
+        explosion_radius: None,
+        block_at: &|at| world.block(at),
+        stage: stage.map(|stage| {
+            let block = saved.as_ref();
+            (world, Stage { block, ..stage })
+        }),
+    };
+    // An empty one still counts when a command places them.
+    let mut stacks = roll_block(&context, rng, Some(maps))?;
+    if !block_replaced(state)
+        && let Some(storage) = entity
+            .and_then(|e| e.as_storage())
+            .filter(|s| s.kind == crate::block_entity::StorageKind::ShulkerBox)
+    {
+        for stack in &mut stacks {
+            *stack = storage.pack_shulker(stack.clone());
         }
-        Ok(stacks)
-    })
+    }
+    Ok(stacks)
 }
 
 fn shuffle<T>(values: &mut [T], rng: &mut impl LootRandom) {
@@ -1631,7 +1647,7 @@ pub(crate) fn mob_table(mob: &Mob) -> String {
     format!("{namespace}:entities/{path}")
 }
 
-fn mob_context<'a>(
+pub(crate) fn mob_context<'a>(
     mob: &'a Mob,
     vehicle: Option<&'static str>,
     killer: Killer,
@@ -1814,18 +1830,32 @@ pub(crate) fn command_roll(
     named_roll(world, id, stage, context)
 }
 
-/// A table that a command writes out, which can still name its randoms.
-pub(crate) fn inline_roll(
-    world: &mut World,
-    table: &Table,
-    stage: Stage<'_>,
-) -> Ran<Vec<ItemStack>> {
-    let mut rng = Draw::of(world, table.sequence.clone());
-    let mut stacks = Vec::new();
-    let context = Context::of(Some((world, stage)), 0.0);
-    tables::limited(|| roll_pack(table, &context, &mut rng, &mut stacks))?;
-    rng.commit(world, "");
-    Ok(stacks)
+impl Draw {
+    pub(crate) fn inline(world: &World, table: &Table) -> Self {
+        Self::of(world, table.sequence.clone())
+    }
+
+    pub(crate) fn command<'a>(
+        &mut self,
+        id: &str,
+        table: Option<&Table>,
+        context: Context<'a>,
+        stage: Staged<'a>,
+        maps: &'a ChestMaps,
+    ) -> Ran<Vec<ItemStack>> {
+        let context = Context {
+            stage,
+            maps: Some(maps),
+            ..context
+        };
+        if let Some(table) = table {
+            let mut stacks = Vec::new();
+            tables::limited(|| roll_pack(table, &context, self, &mut stacks))?;
+            Ok(stacks)
+        } else {
+            roll(id, &context, self).map_err(|_| Stopped)
+        }
+    }
 }
 
 /// What a mob is worth, whoever killed it.

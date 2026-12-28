@@ -7,10 +7,12 @@ use crate::{
         tables::{Cast, Stage, Who},
     },
     loot,
+    world::{MapSearch, MenuBlock, View},
 };
 use glowberry_data::SyncedRegistry;
 use glowberry_protocol::packets::block::BlockPos;
 use slots::Holder;
+use std::task::Poll;
 
 pub(super) fn register(commands: &mut Dispatcher) {
     use Builder as B;
@@ -70,137 +72,179 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
 }
 
-fn roll(
-    game: &mut Game,
-    source: Sender,
-    c: &Context<'_>,
-) -> Result<(String, Vec<ItemStack>), CommandError> {
-    game.flush_scores();
-    let place = source.origin(game);
-    let (actor, position) = (place.actor(), place.position());
-    let cast = definitions::cast(&game.players, &game.entities, &game.parked, actor);
-    let player = source.player().ok().map(|i| &game.players[i]);
-    let luck = player.as_ref().map_or(0., |p| p.effects.luck());
-    let tool = match c.get("tool") {
-        Some(Argument::ItemStack(stack)) => stack,
-        _ if c.has_literal("mainhand") => player
-            .ok_or_else(|| CommandError::new("permissions.requires.player"))?
-            .inventory
-            .main_hand(),
-        _ if c.has_literal("offhand") => player
-            .ok_or_else(|| CommandError::new("permissions.requires.player"))?
-            .inventory
-            .off_hand(),
-        _ => &ItemStack::EMPTY,
-    };
-    if let Some(Argument::Entity(selector, _)) = c.get("victim") {
-        let targets = selector.select_living(game, source);
-        if matches!(targets.as_slice(), [Living::Stand(_)]) {
-            // What a broken stand leaves isn't loot.
-            return Ok(("minecraft:entities/armor_stand".to_owned(), Vec::new()));
-        }
-        let [Living::Mob(slot)] = targets.as_slice() else {
-            return Err(CommandError::new("argument.entity.notfound.entity"));
-        };
-        let mob = game.entities.mob(*slot);
-        let id = loot::mob_table(mob);
-        if loot::own_table(mob).is_none() && !definitions::exists(&id) {
-            return Err(CommandError::with_args(
-                "commands.drop.no_loot_table",
-                [mob.type_id.name().to_string().into()],
-                None,
-            ));
-        }
-        let hand = player.map_or(&ItemStack::EMPTY, |p| p.inventory.main_hand());
-        let vehicle = game
-            .entities
-            .by_id(mob.vehicle)
-            .filter(|s| s.is_mob())
-            .map(|s| game.entities.mob(s).type_id.name());
-        let stacks = loot::kill(
-            &mut game.world,
-            mob,
-            vehicle,
-            loot::Killer {
-                looting: loot::enchantment_level(hand, "minecraft:looting"),
-                player: matches!(source, Sender::Player(_)),
-                luck,
-                ..Default::default()
-            },
-            hand,
-            Stage::when(|| {
-                Stage::new(Cast {
-                    attacker: cast.this,
-                    direct: cast.this,
-                    hunter: cast.this.filter(|_| player.is_some()),
-                    damage: glowberry_data::DamageKind::named("minecraft:magic"),
-                    unsourced: true,
-                    ..Cast::around(&game.players, &game.entities)
-                        .by(Who::Slot(&game.entities, *slot))
-                })
-                .at(position)
-            }),
-            0,
-        );
-        return Ok((id, stacks.map_err(stopped)?));
+enum Input {
+    Empty,
+    Kill(i32, loot::Killer),
+    Mine(glowberry_data::BlockState, f32),
+    Table(Option<Rc<tables::Table>>, bool),
+}
+
+enum Recipient {
+    Player(ConnId),
+    Entity(Dimension, i32),
+}
+
+/// Keep resolved positions, connection ids and entity ids across ticks.
+/// A pool slot can be reused, and a selector can pick different recipients.
+pub(super) struct Search {
+    id: String,
+    input: Input,
+    tool: ItemStack,
+    origin: BlockPos,
+    dest: Option<BlockPos>,
+    inventory: Option<MenuBlock>,
+    targets: Vec<Recipient>,
+    spawn: Option<[f64; 3]>,
+    first: Option<usize>,
+    count: Option<usize>,
+    generation: u32,
+    maps: loot::ChestMaps,
+    pending: Option<MapSearch>,
+}
+
+impl Search {
+    pub fn hold(&mut self, game: &mut Game) {
+        self.inventory = self.dest.map(|pos| game.world.open_inventories.open(pos));
     }
-    let origin = world::resolve_block_pos(game, source, c, "origin");
-    if let Some(pos) = origin {
-        world::check_pos_loaded(game, pos)?;
-        if c.has_literal("mine") {
-            let block = game.world.block(pos).block();
-            let id = block.loot_owner().ok_or_else(|| {
-                CommandError::with_args(
-                    "commands.drop.no_loot_table.block",
-                    [
-                        Text::translate(format!("block.{}", block.name().replace(':', ".")), [])
-                            .into(),
-                    ],
-                    None,
-                )
-            })?;
-            let (namespace, path) = id.name().split_once(':').unwrap();
-            return Ok((
-                format!("{namespace}:blocks/{path}"),
+
+    pub fn release(&mut self, game: &mut Game) {
+        if let Some(block) = self.inventory.take() {
+            game.world.open_inventories.close(block);
+        }
+    }
+
+    pub fn load_view(&self) -> Option<View> {
+        self.pending.as_ref()?.load_view()
+    }
+
+    fn roll(
+        &self,
+        game: &Game,
+        source: Sender,
+        rng: &mut loot::Draw,
+    ) -> Result<Vec<ItemStack>, CommandError> {
+        let place = source.origin(game);
+        let cast = definitions::cast(&game.players, &game.entities, &game.parked, place.actor());
+        let world = &game.world;
+        match &self.input {
+            Input::Empty => Ok(Vec::new()),
+            Input::Mine(state, luck) => {
+                world::check_pos_loaded(game, self.origin)?;
+                if world.block(self.origin) != *state {
+                    return Err(stopped(()));
+                }
                 loot::mine(
-                    &mut game.world,
-                    pos,
-                    tool,
-                    luck,
+                    world,
+                    self.origin,
+                    &self.tool,
+                    *luck,
                     Stage::when(|| Stage::new(cast)),
+                    rng,
+                    &self.maps,
                 )
-                .map_err(stopped)?,
-            ));
+                .map_err(stopped)
+            }
+            Input::Kill(id, killer) => {
+                let slot = game
+                    .entities
+                    .by_id(*id)
+                    .filter(|s| s.is_mob())
+                    .ok_or_else(|| CommandError::new("argument.entity.notfound.entity"))?;
+                let mob = game.entities.mob(slot);
+                if loot::mob_table(mob) != self.id {
+                    return Err(stopped(()));
+                }
+                let vehicle = game
+                    .entities
+                    .by_id(mob.vehicle)
+                    .filter(|s| s.is_mob())
+                    .map(|s| game.entities.mob(s).type_id.name());
+                let stage = Stage::when(|| {
+                    Stage::new(Cast {
+                        attacker: cast.this,
+                        direct: cast.this,
+                        hunter: cast.this.filter(|_| source.player().is_ok()),
+                        damage: glowberry_data::DamageKind::named("minecraft:magic"),
+                        unsourced: true,
+                        ..Cast::around(&game.players, &game.entities)
+                            .by(Who::Slot(&game.entities, slot))
+                    })
+                    .at(place.position())
+                });
+                rng.command(
+                    &self.id,
+                    None,
+                    loot::mob_context(mob, vehicle, *killer, &self.tool),
+                    stage.map(|stage| (world, stage)),
+                    &self.maps,
+                )
+                .map_err(stopped)
+            }
+            Input::Table(inline, fish) => {
+                let pos = self.origin;
+                let stage = if *fish {
+                    Stage::new(cast)
+                        .at([pos.x, pos.y, pos.z].map(|n| f64::from(n) + 0.5))
+                        .with(&self.tool)
+                } else {
+                    Stage::new(cast).at(place.position())
+                };
+                let biome = SyncedRegistry::get("minecraft:worldgen/biome")
+                    .and_then(|r| {
+                        r.entries
+                            .get(usize::from(world.biome([pos.x, pos.y, pos.z])))
+                    })
+                    .copied();
+                rng.command(
+                    &self.id,
+                    inline.as_deref(),
+                    loot::Context::reward(&self.tool, biome),
+                    Some((world, stage)),
+                    &self.maps,
+                )
+                .map_err(stopped)
+            }
         }
     }
-    let Some(Argument::Table(table)) = c.get("loot_table") else {
-        unreachable!()
-    };
-    let centre = |pos: BlockPos| [pos.x, pos.y, pos.z].map(|n| f64::from(n) + 0.5);
-    let stage = Stage::new(cast).at(origin.map_or(position, centre));
-    let stage = if origin.is_some() {
-        stage.with(tool)
-    } else {
-        stage
-    };
-    let Some(id) = &table.name else {
-        return Ok((
-            String::new(),
-            loot::inline_roll(&mut game.world, table.get(), stage).map_err(stopped)?,
-        ));
-    };
-    let pos =
-        origin.unwrap_or_else(|| crate::entity::mob::block_at(source.origin(game).position()));
-    let biome = SyncedRegistry::get("minecraft:worldgen/biome")
-        .and_then(|r| {
-            r.entries
-                .get(usize::from(game.world.biome([pos.x, pos.y, pos.z])))
-        })
-        .copied();
-    Ok((
-        id.clone(),
-        loot::command_roll(&mut game.world, id, tool, biome, 0., Some(stage)).map_err(stopped)?,
-    ))
+
+    pub fn poll(&mut self, game: &mut Game, source: Sender) -> Poll<later::Outcome> {
+        if self.generation != glowberry_data::swaps() {
+            return Poll::Ready(Err(CommandError::new("Loot tables changed. Try again.")));
+        }
+        if let Some(block) = self.inventory {
+            world::check_pos_loaded(game, block.pos)?;
+            if !game.world.open_inventories.contains(block) {
+                return Poll::Ready(Err(stopped(())));
+            }
+        }
+        if let Some(search) = &mut self.pending {
+            let answer = std::task::ready!(game.world.poll_map(search));
+            self.maps
+                .answers
+                .push((self.maps.waiting.take().unwrap(), answer));
+            self.pending = None;
+        }
+        game.flush_scores();
+        self.maps.used.borrow_mut().clear();
+        let mut rng = match &self.input {
+            Input::Table(Some(table), _) => loot::Draw::inline(&game.world, table),
+            _ => loot::Draw::new(&game.world, &self.id),
+        };
+        let stacks = self.roll(game, source, &mut rng)?;
+        if self.maps.over_limit.get() {
+            return Poll::Ready(Err(CommandError::new(
+                "Too many exploration maps in one loot command.",
+            )));
+        }
+        if let Some(target) = self.maps.waiting.get() {
+            later::room(game)?;
+            self.pending = Some(game.world.search_map(self.origin, target));
+            return Poll::Pending;
+        }
+        // Opening the destination can draw from this very sequence.
+        rng.commit(&mut game.world, &self.id);
+        Poll::Ready(self.deliver(game, source, stacks))
+    }
 }
 
 /// Nothing is given or put anywhere when the table was stopped.
@@ -216,30 +260,13 @@ fn slot_id(name: &str) -> Result<usize, CommandError> {
 fn run(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), CommandError> {
     use arguments::Target;
 
-    let dimension = game.dimension();
     let first = match c.get("slot") {
         Some(Argument::String(slot)) => Some(slot_id(slot)?),
         _ => None,
     };
     let dest = if let Some(pos) = world::resolve_block_pos(game, source, c, "dest") {
-        world::check_pos_loaded(game, pos)?;
-        let container = Container::single(&game.world, &game.rules, pos)
-            .filter(|b| b.rules.slot_count > 0)
-            .ok_or_else(|| {
-                CommandError::with_args(
-                    "commands.item.target.not_a_container",
-                    [pos.x.into(), pos.y.into(), pos.z.into()],
-                    None,
-                )
-            })?;
-        if let Some(i) = first.filter(|&i| i >= container.rules.slot_count) {
-            return Err(CommandError::with_args(
-                "commands.item.target.no_such_slot",
-                [(i as i32).into()],
-                None,
-            ));
-        }
-        Some(container)
+        container(game, pos, first)?;
+        Some(pos)
     } else {
         None
     };
@@ -249,115 +276,287 @@ fn run(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), CommandEr
             return Err(CommandError::new("argument.entity.notfound.entity"));
         }
         targets
+            .into_iter()
+            .map(|target| match target {
+                Target::Player(conn) => Recipient::Player(conn),
+                Target::Entity(dim, slot) => {
+                    let entities = if game.dimension() == dim {
+                        &game.entities
+                    } else {
+                        &game
+                            .parked
+                            .iter()
+                            .find(|p| p.world.dimension() == dim)
+                            .unwrap()
+                            .entities
+                    };
+                    Recipient::Entity(dim, entities.identity(slot).0)
+                }
+            })
+            .collect()
     } else {
         Vec::new()
     };
-    let (id, stacks) = roll(game, source, c)?;
-    let count = match c.get("count") {
-        Some(Argument::Int(n)) => *n as usize,
-        _ => stacks.len(),
-    };
-    let mut accepted = Vec::new();
-    let replacements = |first: usize, end: usize| {
-        (first..end)
-            .take(count)
-            .enumerate()
-            .map(|(i, slot)| (slot, stacks.get(i).cloned().unwrap_or_default()))
-    };
-    if let Some(container) = dest {
-        Holder::Block(container).unpack(game)?;
-        if let Some(first) = first {
-            let mut stacks: Vec<_> = replacements(first, container.rules.slot_count)
-                .filter(|(slot, stack)| container.accepts_loot(&game.world, *slot, stack))
-                .collect();
-            Holder::Block(container).write(game, &mut stacks);
-            accepted.extend(stacks.into_iter().map(|(_, stack)| stack));
-        } else {
-            for stack in &stacks {
-                if container.insert_loot(&mut game.world, stack) {
-                    accepted.push(stack.clone());
-                }
-            }
-            if !accepted.is_empty() {
-                let (pos, _) = container.positions();
-                game.edit_blocks(|level| crate::block::display::changed(level, pos));
-            }
-        }
-    } else if let Some(Argument::Position(coords)) = c.get("spawn") {
+    let spawn = if let Some(Argument::Position(coords)) = c.get("spawn") {
         let (pos, yaw, pitch) = source.location(game);
         let pos = coords.position(pos, yaw, pitch);
         if !valid_teleport_position(pos) {
             return Err(CommandError::new("argument.pos.outofworld"));
         }
-        for stack in &stacks {
-            game.spawn_item(pos, [0., 0.2, 0.], stack.clone(), 10, None);
-            accepted.push(stack.clone());
-        }
+        Some(pos)
     } else {
-        for target in targets {
-            match target {
-                Target::Player(conn) => {
-                    let Some(index) = game.locate(conn) else {
-                        continue;
-                    };
-                    if let Some(first) = first {
-                        let mut stacks: Vec<_> = replacements(first, 504).collect();
-                        Holder::Player(conn).write(game, &mut stacks);
-                        accepted.extend(stacks.into_iter().map(|(_, stack)| stack));
-                    } else {
-                        let player = &mut game.players[index];
-                        for stack in &stacks {
-                            if player.inventory.add(stack.clone()).is_empty() {
-                                accepted.push(stack.clone());
+        None
+    };
+    let count = match c.get("count") {
+        Some(Argument::Int(n)) => Some(*n as usize),
+        _ => None,
+    };
+    let player = source.player().ok().map(|i| &game.players[i]);
+    let luck = player.map_or(0., |p| p.effects.luck());
+    let mut tool = match c.get("tool") {
+        Some(Argument::ItemStack(stack)) => stack,
+        _ if c.has_literal("mainhand") => player
+            .ok_or_else(|| CommandError::new("permissions.requires.player"))?
+            .inventory
+            .main_hand(),
+        _ if c.has_literal("offhand") => player
+            .ok_or_else(|| CommandError::new("permissions.requires.player"))?
+            .inventory
+            .off_hand(),
+        _ => &ItemStack::EMPTY,
+    };
+    let pos = world::resolve_block_pos(game, source, c, "origin");
+    if let Some(pos) = pos {
+        world::check_pos_loaded(game, pos)?;
+    }
+    let origin =
+        pos.unwrap_or_else(|| crate::entity::mob::block_at(source.origin(game).position()));
+    let (id, input) = if let Some(Argument::Entity(selector, _)) = c.get("victim") {
+        match selector.select_living(game, source).as_slice() {
+            [Living::Stand(_)] => ("minecraft:entities/armor_stand".to_owned(), Input::Empty),
+            [Living::Mob(slot)] => {
+                let mob = game.entities.mob(*slot);
+                let id = loot::mob_table(mob);
+                if loot::own_table(mob).is_none() && !definitions::exists(&id) {
+                    return Err(CommandError::with_args(
+                        "commands.drop.no_loot_table",
+                        [mob.type_id.name().to_string().into()],
+                        None,
+                    ));
+                }
+                tool = player.map_or(&ItemStack::EMPTY, |p| p.inventory.main_hand());
+                (
+                    id,
+                    Input::Kill(
+                        mob.id,
+                        loot::Killer {
+                            looting: loot::enchantment_level(tool, "minecraft:looting"),
+                            player: matches!(source, Sender::Player(_)),
+                            luck,
+                            ..Default::default()
+                        },
+                    ),
+                )
+            }
+            _ => return Err(CommandError::new("argument.entity.notfound.entity")),
+        }
+    } else if c.has_literal("mine") {
+        let state = game.world.block(origin);
+        let block = state.block();
+        let id = block.loot_owner().ok_or_else(|| {
+            CommandError::with_args(
+                "commands.drop.no_loot_table.block",
+                [Text::translate(format!("block.{}", block.name().replace(':', ".")), []).into()],
+                None,
+            )
+        })?;
+        let (namespace, path) = id.name().split_once(':').unwrap();
+        (
+            format!("{namespace}:blocks/{path}"),
+            Input::Mine(state, luck),
+        )
+    } else {
+        let Some(Argument::Table(table)) = c.get("loot_table") else {
+            unreachable!()
+        };
+        (
+            table.name.clone().unwrap_or_default(),
+            Input::Table(
+                if table.name.is_none() {
+                    table.found.clone()
+                } else {
+                    None
+                },
+                pos.is_some(),
+            ),
+        )
+    };
+    let mut search = Search {
+        id,
+        input,
+        tool: tool.clone(),
+        origin,
+        dest,
+        inventory: None,
+        targets,
+        spawn,
+        first,
+        count,
+        generation: glowberry_data::swaps(),
+        maps: loot::ChestMaps {
+            search: game.world.searches_maps(),
+            mining: c.has_literal("mine"),
+            ..Default::default()
+        },
+        pending: None,
+    };
+    match search.poll(game, source) {
+        Poll::Ready(result) => c.result.set(Some(result?)),
+        Poll::Pending => {
+            search.hold(game);
+            c.later.set(Some(later::Job::Loot(Box::new(search))));
+        }
+    }
+    Ok(())
+}
+
+fn container(game: &Game, pos: BlockPos, first: Option<usize>) -> Result<Container, CommandError> {
+    world::check_pos_loaded(game, pos)?;
+    let container = Container::single(&game.world, &game.rules, pos)
+        .filter(|b| b.rules.slot_count > 0)
+        .ok_or_else(|| {
+            CommandError::with_args(
+                "commands.item.target.not_a_container",
+                [pos.x.into(), pos.y.into(), pos.z.into()],
+                None,
+            )
+        })?;
+    if let Some(i) = first.filter(|&i| i >= container.rules.slot_count) {
+        return Err(CommandError::with_args(
+            "commands.item.target.no_such_slot",
+            [(i as i32).into()],
+            None,
+        ));
+    }
+    Ok(container)
+}
+
+impl Search {
+    fn deliver(
+        &mut self,
+        game: &mut Game,
+        source: Sender,
+        stacks: Vec<ItemStack>,
+    ) -> later::Outcome {
+        let dimension = game.dimension();
+        let first = self.first;
+        let count = self.count.unwrap_or(stacks.len());
+        // A discarded map counts for spawn and takes a replacement
+        // slot. Neither a player nor a container accepts it as an insert.
+        let mut accepted = Vec::new();
+        let replacements = |first: usize, end: usize| {
+            (first..end)
+                .take(count)
+                .enumerate()
+                .map(|(i, slot)| (slot, stacks.get(i).cloned().unwrap_or_default()))
+        };
+        if let Some(pos) = self.dest {
+            let container = container(game, pos, first)?;
+            Holder::Block(container).unpack(game)?;
+            if let Some(first) = first {
+                let mut stacks: Vec<_> = replacements(first, container.rules.slot_count)
+                    .filter(|(slot, stack)| container.accepts_loot(&game.world, *slot, stack))
+                    .collect();
+                Holder::Block(container).write(game, &mut stacks);
+                accepted.extend(stacks.into_iter().map(|(_, stack)| stack));
+            } else {
+                for stack in &stacks {
+                    if !stack.is_empty() && container.insert_loot(&mut game.world, stack) {
+                        accepted.push(stack.clone());
+                    }
+                }
+                if !accepted.is_empty() {
+                    let (pos, _) = container.positions();
+                    game.edit_blocks(|level| crate::block::display::changed(level, pos));
+                }
+            }
+        } else if let Some(pos) = self.spawn {
+            for stack in &stacks {
+                game.spawn_item(pos, [0., 0.2, 0.], stack.clone(), 10, None);
+                accepted.push(stack.clone());
+            }
+        } else {
+            for target in self.targets.drain(..) {
+                match target {
+                    Recipient::Player(conn) => {
+                        let Some(index) = game.locate(conn) else {
+                            continue;
+                        };
+                        if let Some(first) = first {
+                            let mut stacks: Vec<_> = replacements(first, 504).collect();
+                            Holder::Player(conn).write(game, &mut stacks);
+                            accepted.extend(stacks.into_iter().map(|(_, stack)| stack));
+                        } else {
+                            let player = &mut game.players[index];
+                            for stack in &stacks {
+                                if !stack.is_empty() && player.inventory.add(stack.clone()).is_empty() {
+                                    accepted.push(stack.clone());
+                                }
                             }
                         }
                     }
-                }
-                Target::Entity(dim, slot) => {
-                    let Some(first) = first else { continue };
-                    game.enter(dim);
-                    let holder = Holder::Entity(slot);
-                    let wanted: Vec<_> = replacements(first, 504).collect();
-                    let numbers: Vec<_> = wanted.iter().map(|(slot, _)| *slot).collect();
-                    let has = holder.read(game, &numbers);
-                    let mut stacks = wanted;
-                    stacks.retain(|(slot, _)| has.iter().any(|(own, _)| own == slot));
-                    holder.write(game, &mut stacks);
-                    accepted.extend(stacks.into_iter().map(|(_, stack)| stack));
+                    Recipient::Entity(dim, id) => {
+                        let Some(first) = first else { continue };
+                        if !game.is_open(dim) {
+                            continue;
+                        }
+                        game.enter(dim);
+                        let Some(slot) = game.entities.by_id(id) else {
+                            continue;
+                        };
+                        let holder = Holder::Entity(slot);
+                        let wanted: Vec<_> = replacements(first, 504).collect();
+                        let numbers: Vec<_> = wanted.iter().map(|(slot, _)| *slot).collect();
+                        let has = holder.read(game, &numbers);
+                        let mut stacks = wanted;
+                        stacks.retain(|(slot, _)| has.iter().any(|(own, _)| own == slot));
+                        holder.write(game, &mut stacks);
+                        accepted.extend(stacks.into_iter().map(|(_, stack)| stack));
+                    }
                 }
             }
         }
+        game.enter(dimension);
+        let named = !matches!(self.input, Input::Table(..));
+        let id = std::mem::take(&mut self.id);
+        let response = if let [stack] = accepted.as_slice() {
+            let mut args = vec![stack.count().into(), names::item_display_name(stack).into()];
+            if named {
+                args.push(id.into());
+            }
+            Text::translate(
+                if named {
+                    "commands.drop.success.single_with_table"
+                } else {
+                    "commands.drop.success.single"
+                },
+                args,
+            )
+        } else {
+            let mut args = vec![TranslationArg::Number(accepted.len() as i32)];
+            if named {
+                args.push(id.into());
+            }
+            Text::translate(
+                if named {
+                    "commands.drop.success.multiple_with_table"
+                } else {
+                    "commands.drop.success.multiple"
+                },
+                args,
+            )
+        };
+        feedback(game, source, response);
+        Ok(accepted.len() as i32)
     }
-    game.enter(dimension);
-    c.result.set(Some(accepted.len() as i32));
-    let named = c.has_literal("mine") || c.has_literal("kill");
-    let response = if let [stack] = accepted.as_slice() {
-        let mut args = vec![stack.count().into(), names::item_display_name(stack).into()];
-        if named {
-            args.push(id.into());
-        }
-        Text::translate(
-            if named {
-                "commands.drop.success.single_with_table"
-            } else {
-                "commands.drop.success.single"
-            },
-            args,
-        )
-    } else {
-        let mut args = vec![TranslationArg::Number(accepted.len() as i32)];
-        if named {
-            args.push(id.into());
-        }
-        Text::translate(
-            if named {
-                "commands.drop.success.multiple_with_table"
-            } else {
-                "commands.drop.success.multiple"
-            },
-            args,
-        )
-    };
-    feedback(game, source, response);
-    Ok(())
 }

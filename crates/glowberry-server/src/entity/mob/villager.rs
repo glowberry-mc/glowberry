@@ -13,7 +13,7 @@ use super::Mob;
 
 mod inventory;
 mod trades;
-pub(crate) use trades::Draws;
+pub(crate) use trades::{Draws, MAX_DRAWS};
 
 pub use inventory::{Inventory, MEAL};
 
