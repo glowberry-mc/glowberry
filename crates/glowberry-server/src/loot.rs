@@ -86,10 +86,11 @@ impl<T> Stock<T> {
 }
 
 /// Keep a tentative stream until any pending map search has completed.
+#[derive(Clone)]
 pub(crate) enum Draw {
     /// With its state before, and its name if that isn't the table's.
     Named(Xoroshiro, [i64; 2], Option<Box<str>>),
-    Level(Rng),
+    Level(Rng, usize),
 }
 
 /// Whether packs replace or hide the table of a full name.
@@ -183,7 +184,7 @@ impl Draw {
             let before = rng.state();
             Self::Named(rng, before, None)
         } else {
-            Self::Level(world.rng.clone())
+            Self::Level(world.rng.clone(), 0)
         }
     }
 
@@ -195,7 +196,26 @@ impl Draw {
                 let before = rng.state();
                 Self::Named(rng, before, Some(name))
             }
-            None => Self::Level(world.rng.clone()),
+            None => Self::Level(world.rng.clone(), 0),
+        }
+    }
+
+    pub fn name<'a>(&'a self, id: &'a str) -> Option<&'a str> {
+        match self {
+            Self::Named(_, _, name) => Some(name.as_deref().unwrap_or(id)),
+            Self::Level(..) => None,
+        }
+    }
+
+    /// The level may have moved on since this draw started. Both random
+    /// operations below use one word. Spend only the final roll's words.
+    pub fn finish_later(self, world: &mut World, id: &str) {
+        if let Self::Level(_, n) = self {
+            for _ in 0..n {
+                world.rng.next_u64();
+            }
+        } else {
+            self.commit(world, id)
         }
     }
 
@@ -205,7 +225,7 @@ impl Draw {
                 world.store_sequence(name.as_deref().unwrap_or(id), rng);
             }
             Self::Named(..) => {}
-            Self::Level(rng) => world.rng = rng,
+            Self::Level(rng, _) => world.rng = rng,
         }
     }
 }
@@ -214,13 +234,19 @@ impl EnchantRandom for Draw {
     fn below(&mut self, bound: u32) -> u32 {
         match self {
             Self::Named(rng, ..) => rng.below(bound),
-            Self::Level(rng) => rng.below(bound),
+            Self::Level(rng, n) => {
+                *n += 1;
+                rng.below(bound)
+            }
         }
     }
     fn fraction(&mut self) -> f32 {
         match self {
             Self::Named(rng, ..) => rng.fraction(),
-            Self::Level(rng) => rng.fraction(),
+            Self::Level(rng, n) => {
+                *n += 1;
+                rng.fraction()
+            }
         }
     }
 }

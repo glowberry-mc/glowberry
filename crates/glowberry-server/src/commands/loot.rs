@@ -7,7 +7,7 @@ use crate::{
         tables::{Cast, Stage, Who},
     },
     loot,
-    world::{MapSearch, MenuBlock, View},
+    world::{MapSearch, MenuBlock, View, sequences::Turn},
 };
 use glowberry_data::SyncedRegistry;
 use glowberry_protocol::packets::block::BlockPos;
@@ -74,7 +74,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
 
 enum Input {
     Empty,
-    Kill(i32, loot::Killer),
+    Kill(i32, loot::Killer, bool),
     Mine(glowberry_data::BlockState, f32),
     Table(Option<Rc<tables::Table>>, bool),
 }
@@ -100,6 +100,8 @@ pub(super) struct Search {
     generation: u32,
     maps: loot::ChestMaps,
     pending: Option<MapSearch>,
+    start: Option<loot::Draw>,
+    turn: Option<Turn>,
 }
 
 impl Search {
@@ -108,6 +110,7 @@ impl Search {
     }
 
     pub fn release(&mut self, game: &mut Game) {
+        self.turn = None;
         if let Some(block) = self.inventory.take() {
             game.world.open_inventories.close(block);
         }
@@ -144,7 +147,7 @@ impl Search {
                 )
                 .map_err(stopped)
             }
-            Input::Kill(id, killer) => {
+            Input::Kill(id, killer, hunter) => {
                 let slot = game
                     .entities
                     .by_id(*id)
@@ -163,7 +166,7 @@ impl Search {
                     Stage::new(Cast {
                         attacker: cast.this,
                         direct: cast.this,
-                        hunter: cast.this.filter(|_| source.player().is_ok()),
+                        hunter: cast.this.filter(|_| *hunter),
                         damage: glowberry_data::DamageKind::named("minecraft:magic"),
                         unsourced: true,
                         ..Cast::around(&game.players, &game.entities)
@@ -226,10 +229,28 @@ impl Search {
         }
         game.flush_scores();
         self.maps.used.borrow_mut().clear();
-        let mut rng = match &self.input {
+        if self.start.is_none()
+            && let Some(turn) = &self.turn
+        {
+            if !turn.ready(&game.world) {
+                return Poll::Pending;
+            }
+            turn.begin(&mut game.world);
+        }
+        let start = self.start.get_or_insert_with(|| match &self.input {
             Input::Table(Some(table), _) => loot::Draw::inline(&game.world, table),
             _ => loot::Draw::new(&game.world, &self.id),
-        };
+        });
+        if self.turn.is_none()
+            && let Some(name) = start.name(&self.id)
+            && game.world.sequence_busy(name)
+        {
+            later::room(game)?;
+            self.turn = Some(game.world.queue_sequence(name));
+            self.start = None;
+            return Poll::Pending;
+        }
+        let mut rng = start.clone();
         let stacks = self.roll(game, source, &mut rng)?;
         if self.maps.over_limit.get() {
             return Poll::Ready(Err(CommandError::new(
@@ -237,12 +258,27 @@ impl Search {
             )));
         }
         if let Some(target) = self.maps.waiting.get() {
-            later::room(game)?;
+            if self.maps.answers.is_empty() && self.turn.is_none() {
+                later::room(game)?;
+                if let Some(name) = rng.name(&self.id) {
+                    let turn = game.world.queue_sequence(name);
+                    turn.begin(&mut game.world);
+                    self.turn = Some(turn);
+                }
+            }
             self.pending = Some(game.world.search_map(self.origin, target));
             return Poll::Pending;
         }
         // Opening the destination can draw from this very sequence.
-        rng.commit(&mut game.world, &self.id);
+        if self.maps.answers.is_empty() {
+            rng.commit(&mut game.world, &self.id);
+        } else if self
+            .turn
+            .as_ref()
+            .is_none_or(|turn| turn.current(&game.world))
+        {
+            rng.finish_later(&mut game.world, &self.id);
+        }
         Poll::Ready(self.deliver(game, source, stacks))
     }
 }
@@ -355,6 +391,7 @@ fn run(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), CommandEr
                             luck,
                             ..Default::default()
                         },
+                        player.is_some(),
                     ),
                 )
             }
@@ -409,6 +446,8 @@ fn run(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), CommandEr
             ..Default::default()
         },
         pending: None,
+        start: None,
+        turn: None,
     };
     match search.poll(game, source) {
         Poll::Ready(result) => c.result.set(Some(result?)),

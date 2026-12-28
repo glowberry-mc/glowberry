@@ -18,7 +18,7 @@ use crate::{
     dyes::{DYES, mix},
     effects::EffectId,
     enchantments,
-    world::{Dimension, MapSearch, View, World},
+    world::{Dimension, MapSearch, View, World, sequences::Turn},
 };
 use crate::{
     entity::mob::Mob,
@@ -50,7 +50,8 @@ pub(crate) struct Draw {
     set: Pool,
     remaining: Vec<Pool>,
     goal: usize,
-    sequences: Vec<(&'static str, Xoroshiro)>,
+    sequences: Vec<(Turn, Option<Xoroshiro>)>,
+    stream: Option<crate::loot::Draw>,
     retry: Option<Candidate>,
     maps: ChestMaps,
     searches: usize,
@@ -93,6 +94,7 @@ impl Villager {
             set,
             remaining: Vec::new(),
             sequences: Vec::new(),
+            stream: None,
             retry: None,
             maps: ChestMaps {
                 search: world.searches_maps(),
@@ -131,7 +133,15 @@ impl Villager {
             self.pending_level = draw.level > self.level;
             return;
         }
-        if queue.iter().any(|other| other.blocks(&draw)) || !draw.advance(world, subject) {
+        for id in std::iter::once(&draw.set)
+            .chain(&draw.remaining)
+            .filter_map(Pool::sequence)
+        {
+            if !draw.sequences.iter().any(|(turn, _)| turn.name() == id) {
+                draw.sequences.push((world.queue_sequence(id), None));
+            }
+        }
+        if !draw.advance(world, subject) {
             self.pending_level = draw.level > self.level;
             queue.push_back(draw);
         } else {
@@ -165,18 +175,6 @@ impl Villager {
 }
 
 impl Draw {
-    fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
-        std::iter::once(&self.set)
-            .chain(&self.remaining)
-            .filter_map(Pool::sequence)
-            .chain(self.sequences.iter().map(|(name, _)| *name))
-    }
-
-    pub fn blocks(&self, next: &Self) -> bool {
-        self.names()
-            .any(|name| next.names().any(|other| other == name))
-    }
-
     /// Whether a pack's trade ran out of steps, so there is nothing to offer.
     pub fn stopped(&self) -> bool {
         self.stopped
@@ -214,6 +212,9 @@ impl Draw {
     }
 
     pub fn advance(&mut self, world: &mut World, subject: Option<&Mob>) -> bool {
+        if !self.sequences.iter().all(|(turn, _)| turn.ready(world)) {
+            return false;
+        }
         if let Some(search) = &mut self.waiting {
             let std::task::Poll::Ready(answer) = world.poll_map(search) else {
                 return false;
@@ -225,15 +226,24 @@ impl Draw {
         }
         // All three wandering sets share one transaction. A later set may
         // use the same sequence, or stop the whole menu.
-        let mut level = world.rng.clone();
+        let mut level = self
+            .stream
+            .take()
+            .unwrap_or_else(|| crate::loot::Draw::Level(world.rng.clone(), 0));
         loop {
             let result = if let Some(id) = self.set.sequence() {
-                let mut rng = match self.sequences.iter().position(|(key, _)| *key == id) {
-                    Some(index) => self.sequences.swap_remove(index).1,
-                    None => world.hold_sequence(id),
-                };
+                let index = self
+                    .sequences
+                    .iter()
+                    .position(|(turn, _)| turn.name() == id)
+                    .unwrap();
+                let (turn, saved) = &mut self.sequences[index];
+                let mut rng = saved.take().unwrap_or_else(|| {
+                    turn.begin(world);
+                    world.sequence(id)
+                });
                 let result = self.roll(world, subject, &mut rng);
-                self.sequences.push((id, rng));
+                self.sequences[index].1 = Some(rng);
                 result
             } else {
                 self.roll(world, subject, &mut level)
@@ -248,7 +258,7 @@ impl Draw {
                     self.stopped = true;
                     return true;
                 }
-                world.rng = level;
+                self.stream = Some(level);
                 self.waiting = Some(world.search_map(self.origin, target));
                 return false;
             }
@@ -258,9 +268,15 @@ impl Draw {
             self.goal = self.offers.len() + next.amount();
             self.set = next;
         }
-        world.rng = level;
-        for (id, rng) in self.sequences.drain(..) {
-            world.store_held_sequence(id, rng);
+        if self.searches == 0 {
+            level.commit(world, "");
+        } else {
+            level.finish_later(world, "");
+        }
+        for (turn, rng) in self.sequences.drain(..) {
+            if turn.current(world) {
+                world.store_sequence(turn.name(), rng.unwrap());
+            }
         }
         true
     }

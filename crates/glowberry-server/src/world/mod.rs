@@ -341,9 +341,8 @@ struct LevelState {
     sequences: glowberry_nbt::Compound,
     sequences_changed: bool,
     save_sequences: bool,
-    /// Sequences a trade still drawing has a copy of, until something else
-    /// writes them.
-    held_sequences: smallvec::SmallVec<[&'static str; 1]>,
+    /// Shared across dimensions. Dropping a command or trade releases its place.
+    held_sequences: Vec<sequences::Entry>,
     stopwatches: stopwatches::Stopwatches,
     /// The overworld's IO thread, which also keeps `level.dat` and the
     /// player files, so a save and the read after it stay in order.

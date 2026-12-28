@@ -70,7 +70,12 @@ impl Game {
         let subject = mob.trade_subject(false);
         let needs_offers = mob.data::<Villager>().is_none_or(|v| v.offers.is_none());
         if needs_offers && !self.trade_draws.iter().any(|d| d.trader == trader) {
-            if self.trade_draws.len() >= crate::entity::mob::villager::MAX_DRAWS {
+            if self.trade_draws.len() >= crate::entity::mob::villager::MAX_DRAWS
+                && (wandering
+                    || mob.villager().is_some_and(|v| {
+                        glowberry_data::villagers::trade_sets(v.profession_name()).is_some()
+                    }))
+            {
                 self.players[index].send(&play::SystemChat {
                     text: &Text::plain("Too many trades are waiting. Try again shortly."),
                     overlay: false,
@@ -179,14 +184,7 @@ impl Game {
                 self.trade_draws.remove(index);
                 continue;
             };
-            // Only draws sharing a named sequence have to wait for each other.
-            if self
-                .trade_draws
-                .iter()
-                .take(index)
-                .any(|earlier| earlier.blocks(draw))
-                || !self.trade_draws[index].advance(&mut self.world, Some(self.entities.mob(slot)))
-            {
+            if !self.trade_draws[index].advance(&mut self.world, Some(self.entities.mob(slot))) {
                 index += 1;
                 continue;
             }

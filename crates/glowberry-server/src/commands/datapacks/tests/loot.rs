@@ -1334,3 +1334,176 @@ fn cancelled_map_commands_leave_the_sequence_and_destination_alone() {
     assert_eq!(replay.game.world.sequence("t:maps").state(), before);
     replay.game.shutdown();
 }
+
+fn map_world() -> Replay {
+    let map = r##"{"type":"item","name":"plains_village_map","modifier":{"type":"exploration_map","destination":"#minecraft:village","skip_existing_chunks":false}}"##;
+    let pool = format!(r#"{{"rolls":1,"entries":[{map}]}}"#);
+    let named = format!(
+        r#"{{"random_sequence":"t:maps","pools":[{pool},{{"rolls":1,"entries":[{{"type":"item","name":"stick","modifier":{{"type":"set_count","count":{{"type":"uniform","min":1,"max":60}}}}}}]}}]}}"#
+    );
+    let weighted = format!(
+        r#"{{"pools":[{{"rolls":1,"entries":[{map},{{"type":"item","name":"apple"}}]}}]}}"#
+    );
+    let mut replay = with_config(
+        &files(&[
+            ("data/t/loot_table/map.json", &named),
+            (
+                "data/t/loot_table/plain.json",
+                &named.replace(&pool, r#"{"rolls":1,"entries":[]}"#),
+            ),
+            ("data/t/loot_table/weighted.json", &weighted),
+            (
+                "data/minecraft/trade_set/farmer/level_1.json",
+                r#"{"random_sequence":"t:maps","amount":1,"trades":["t:map"]}"#,
+            ),
+            (
+                "data/minecraft/trade_set/fisherman/level_1.json",
+                r#"{"amount":1,"trades":["t:chance"]}"#,
+            ),
+            (
+                "data/t/villager_trade/chance.json",
+                r##"{"merchant_predicate":{"type":"random_chance","chance":0.5},"wants":{"id":"stick"},"gives":{"id":"map"},"given_item_modifier":{"type":"exploration_map","destination":"#minecraft:village","skip_existing_chunks":false}}"##,
+            ),
+            (
+                "data/t/villager_trade/map.json",
+                r##"{"wants":{"id":"stick"},"gives":{"id":"map"},"given_item_modifier":{"type":"exploration_map","destination":"#minecraft:village","skip_existing_chunks":false}}"##,
+            ),
+        ]),
+        r#"{"level-type":"minecraft:flat"}"#,
+    );
+    run(&mut replay, "random reset t:maps 42 false false");
+    run(&mut replay, "setblock 2 -60 0 barrel");
+    replay
+}
+
+const MAP: &str = "loot insert 2 -60 0 loot t:map";
+const PLAIN: &str = "loot insert 2 -60 0 loot t:plain";
+const BARREL: BlockPos = BlockPos::new(2, -60, 0);
+
+#[test]
+fn map_commands_queue_in_draw_order() {
+    if !alone() {
+        return;
+    }
+    let mut r = map_world();
+    let before = r.game.world.sequence("t:maps").state();
+    r.say(0, "loot replace block 2 -60 0 container.0 loot t:map", 4);
+    r.say(0, "loot replace block 2 -60 0 container.2 loot t:map", 4);
+    r.say(0, "loot give @s loot t:plain", 4);
+    assert_eq!(r.game.later.len(), 3);
+    assert_eq!(r.game.world.sequence("t:maps").state(), before);
+    run(&mut r, "say finish");
+    assert_eq!(
+        chest(&r, BARREL)
+            .0
+            .iter()
+            .map(|(_, n)| *n)
+            .collect::<Vec<_>>(),
+        [1, 25, 1, 19]
+    );
+    r.game.shutdown();
+}
+
+#[test]
+fn map_commands_keep_the_roll_across_a_reset() {
+    if !alone() {
+        return;
+    }
+    let mut r = map_world();
+    r.say(0, MAP, 4);
+    r.say(0, "random reset t:maps 1234 false false", 4);
+    let reset = r.game.world.sequence("t:maps").state();
+    run(&mut r, "say finish");
+    assert_eq!(chest(&r, BARREL).0[1].1, 25);
+    assert_eq!(r.game.world.sequence("t:maps").state(), reset);
+    r.game.shutdown();
+}
+
+#[test]
+fn map_commands_wait_for_a_merchant_and_release_on_cancellation() {
+    if !alone() {
+        return;
+    }
+    let mut r = map_world();
+    run(
+        &mut r,
+        r#"summon villager 1 -60 0.5 {NoAI:1b,Tags:[farmer],VillagerData:{profession:"minecraft:farmer",level:1,type:"minecraft:plains"}}"#,
+    );
+    let slot = r.tagged("farmer");
+    r.game.use_villager(0, slot, true);
+    assert_eq!(r.game.trade_draws.len(), 1);
+    r.say(0, PLAIN, 4);
+    assert_eq!(r.game.later.len(), 1);
+    run(&mut r, "say finish");
+    assert_eq!(chest(&r, BARREL).0[0].1, 19);
+    r.say(0, MAP, 4);
+    r.say(0, "setblock 2 -60 0 air", 4);
+    r.game.run_later();
+    let before = r.game.world.sequence("t:maps").state();
+    r.say(0, "loot give @s loot t:plain", 4);
+    assert!(r.game.later.is_empty());
+    assert_ne!(r.game.world.sequence("t:maps").state(), before);
+    r.game.shutdown();
+}
+
+#[test]
+fn map_commands_keep_unsequenced_choices() {
+    if !alone() {
+        return;
+    }
+    let mut r = map_world();
+    let seed = |pick| {
+        (0..)
+            .map(crate::rng::Rng::seeded)
+            .find(|rng| rng.clone().below(2) == pick)
+            .unwrap()
+    };
+    r.game.world.rng = seed(0);
+    r.say(0, "loot insert 2 -60 0 loot t:weighted", 4);
+    assert_eq!(r.game.later.len(), 1);
+    let mut wait = Wait::new("weighted map");
+    while !r.game.later.is_empty() {
+        r.game.world.rng = seed(1);
+        wait.on_world(&r.game.world);
+        r.tick();
+    }
+    assert_eq!(chest(&r, BARREL), one("plains_village_map"));
+    r.game.shutdown();
+}
+
+#[test]
+fn map_commands_unsequenced_merchant_keeps_its_predicate() {
+    if !alone() {
+        return;
+    }
+    let mut r = map_world();
+    run(
+        &mut r,
+        r#"summon villager 1 -60 0.5 {NoAI:1b,Tags:[fish],VillagerData:{profession:"minecraft:fisherman",level:1,type:"minecraft:plains"}}"#,
+    );
+    let slot = r.tagged("fish");
+    r.game.world.rng = (0..)
+        .map(crate::rng::Rng::seeded)
+        .find(|rng| {
+            let mut copy = rng.clone();
+            copy.below(1);
+            copy.next_f32() < 0.5
+        })
+        .unwrap();
+    r.game.use_villager(0, slot, true);
+    assert_eq!(r.game.trade_draws.len(), 1);
+    let mut wait = Wait::new("merchant");
+    while !r.game.trade_draws.is_empty() {
+        r.game.world.rng = (0..)
+            .map(crate::rng::Rng::seeded)
+            .find(|rng| rng.clone().next_f32() >= 0.5)
+            .unwrap();
+        wait.on_world(&r.game.world);
+        r.game.finish_map_trades();
+        if !r.game.trade_draws.is_empty() {
+            r.tick();
+        }
+    }
+    assert!(r.game.players[0].open_container.is_some());
+    r.game.shutdown();
+}

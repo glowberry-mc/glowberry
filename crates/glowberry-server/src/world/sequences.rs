@@ -5,6 +5,59 @@ use glowberry_nbt::{Compound, Tag};
 use glowberry_terrain::random::Xoroshiro;
 
 use super::World;
+use std::sync::{Arc, Weak};
+
+pub(super) struct Entry {
+    name: Weak<str>,
+    status: Status,
+}
+
+#[derive(PartialEq)]
+enum Status {
+    Waiting,
+    Drawing,
+    Superseded,
+}
+
+/// Each owner keeps its own allocation, even for identical names. Only
+/// weak references live in the queue so cancellation needs no world access.
+pub(crate) struct Turn(Arc<str>);
+
+impl Turn {
+    pub fn name(&self) -> &str {
+        &self.0
+    }
+
+    pub fn ready(&self, world: &World) -> bool {
+        world
+            .state()
+            .held_sequences
+            .iter()
+            .filter_map(|entry| entry.name.upgrade())
+            .find(|name| **name == *self.0)
+            .is_some_and(|name| Arc::ptr_eq(&name, &self.0))
+    }
+
+    pub fn begin(&self, world: &mut World) {
+        let entry = world
+            .state_mut()
+            .held_sequences
+            .iter_mut()
+            .find(|entry| entry.name.ptr_eq(&Arc::downgrade(&self.0)))
+            .unwrap();
+        if entry.status == Status::Waiting {
+            entry.status = Status::Drawing;
+        }
+    }
+
+    pub fn current(&self, world: &World) -> bool {
+        world
+            .state()
+            .held_sequences
+            .iter()
+            .any(|e| e.name.ptr_eq(&Arc::downgrade(&self.0)) && e.status == Status::Drawing)
+    }
+}
 
 pub(super) const FILE: &str = "data/minecraft/random_sequences.dat";
 
@@ -61,23 +114,22 @@ impl World {
         self.starting(id, Start::of(data))
     }
 
-    /// A copy for a draw that may take many ticks. Hand it back with
-    /// [`Self::store_held_sequence`]. Only one draw may hold a sequence.
-    pub(crate) fn hold_sequence(&mut self, id: &'static str) -> Xoroshiro {
-        let held = &mut self.state_mut().held_sequences;
-        // A draw that was given up never handed its copy back.
-        if !held.contains(&id) {
-            held.push(id);
-        }
-        self.sequence(id)
+    pub(crate) fn queue_sequence(&mut self, id: &str) -> Turn {
+        let turn = Turn(Arc::from(id));
+        let entries = &mut self.state_mut().held_sequences;
+        entries.retain(|e| e.name.strong_count() != 0);
+        entries.push(Entry {
+            name: Arc::downgrade(&turn.0),
+            status: Status::Waiting,
+        });
+        turn
     }
 
-    /// Stores a held copy, unless a reset or another draw came first. What
-    /// they left stands.
-    pub(crate) fn store_held_sequence(&mut self, id: &'static str, rng: Xoroshiro) {
-        if self.state().held_sequences.contains(&id) {
-            self.store_sequence(id, rng);
-        }
+    pub(crate) fn sequence_busy(&self, id: &str) -> bool {
+        self.state()
+            .held_sequences
+            .iter()
+            .any(|e| e.name.upgrade().as_deref() == Some(id))
     }
 
     /// Sequences start alike for the same world seed, unless `start` says to
@@ -108,7 +160,11 @@ impl World {
     pub(crate) fn reset_sequences(&mut self, start: Start) -> usize {
         let count = self.sequences().count();
         let state = self.state_mut();
-        state.held_sequences.clear();
+        for entry in &mut state.held_sequences {
+            if entry.status == Status::Drawing {
+                entry.status = Status::Superseded;
+            }
+        }
         let data = &mut state.sequences;
         data.insert("salt", start.salt);
         for (key, include) in [
@@ -132,7 +188,11 @@ impl World {
 
     pub(crate) fn store_sequence(&mut self, id: &str, rng: Xoroshiro) {
         let state = self.state_mut();
-        state.held_sequences.retain(|held| *held != id);
+        for entry in &mut state.held_sequences {
+            if entry.status == Status::Drawing && entry.name.upgrade().as_deref() == Some(id) {
+                entry.status = Status::Superseded;
+            }
+        }
         let data = &mut state.sequences;
         if data.compound("sequences").is_none() {
             if data.int("salt").is_none() {
