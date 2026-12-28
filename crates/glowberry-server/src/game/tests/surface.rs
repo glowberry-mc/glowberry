@@ -110,10 +110,8 @@ fn a_mob_deep_underwater_never_finds_air() {
     for offset in [0.5, 0.88, 0.9, 0.95, 0.999, 1.05] {
         let slot = mob_eyes_at(&mut game, "pig", offset);
         game.entities.mob_mut(slot).air = -19;
-        assert!(
-            tick_mob(&mut game, slot).damage.is_some(),
-            "eyes {offset} up"
-        );
+        game.tick_mob(slot, 0);
+        assert_eq!(game.entities.mob(slot).health, 8., "eyes {offset} up");
     }
     game.shutdown();
 }

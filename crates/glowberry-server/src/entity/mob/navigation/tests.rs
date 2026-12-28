@@ -589,10 +589,7 @@ fn crossing_lava_in_one_step_still_burns() {
     let turn = mob.tick(&map, None, None, &mut Rng::seeded(42));
     assert_eq!(mob.pos[0], 11.);
     assert_eq!(mob.fire, 300);
-    assert!(matches!(
-        turn.damage,
-        Some((super::super::Hazard::Lava, 4.))
-    ));
+    assert!(turn.lava);
 }
 
 #[derive(Debug)]
@@ -1072,11 +1069,11 @@ fn path_recompute_matches_vanilla_probe() {
                 step = mob.follow_path(&world, 1.0);
             }
             let result = mob.tick(&world, None, step, &mut rng);
-            if let Some((_, amount)) = result.damage
-                && mob.hurt(amount, false).is_some()
-                && scenario == "near_lava"
-            {
+            if result.lava && mob.hurt(4., false).is_some() && scenario == "near_lava" {
                 burns.push((t, mob.pos[0], mob.health));
+            }
+            if let Some((_, amount)) = result.damage {
+                mob.hurt(amount, false);
             }
             if (mob.pos[2] - 8.5).abs() > 1.5 {
                 detoured = true;

@@ -837,7 +837,33 @@ impl Game {
             .map_or(step, |prepare| prepare(self, slot, step));
         self.tick_door_break(slot);
         let mob = self.entities.mob_mut(slot);
-        let mut result = mob.tick_motion(&self.world, target.as_ref(), step, drive, &mut self.rng);
+        let around = crate::entity::current::Immersion::of(&self.world, mob.bbox());
+        if let Some(speed) = mob.wade_in(around.water().is_some()) {
+            self.mob_splash(slot, before, speed);
+        }
+        let mob = self.entities.mob_mut(slot);
+        if let Some(kind) = mob.breathe(&self.world, &around) {
+            if kind == DamageKind::Drown {
+                let id = mob.id;
+                self.broadcast_entity(
+                    id,
+                    encode(&play::EntityEvent {
+                        entity_id: id,
+                        event: 67,
+                    }),
+                );
+            }
+            self.damage_mob(slot, 2., kind.registry_name(), None, 0, false);
+        }
+        let mob = self.entities.mob_mut(slot);
+        let mut result = mob.travel(
+            &self.world,
+            around,
+            target.as_ref(),
+            step,
+            drive,
+            &mut self.rng,
+        );
         if flight == Some(FlightGoal::Roost) {
             bat::finish_motion(mob);
             if mob.vehicle != 0 {
@@ -859,15 +885,26 @@ impl Game {
             };
             self.broadcast_entity(entity_id, encode(&puff));
         }
-        if let Some(speed) = result.splash {
-            self.mob_splash(slot, before, speed);
-        }
         let mob = self.entities.mob(slot);
         if let Some(AttackGoal::Hop(hop)) = mob.ty.hooks.attack {
             self.cube_landing(slot, hop);
         }
         self.entities.refile(slot, before);
-        let hurt = result.damage.is_some();
+        let hurt = result.damage.is_some() || result.lava;
+        if before[1] < physics::Terrain::void(&self.world) {
+            self.damage_mob(slot, 4., "minecraft:out_of_world", None, 0, true);
+        }
+        if result.lava && self.damage_mob(slot, 4., "minecraft:lava", None, 0, false) {
+            let mob = self.entities.mob(slot);
+            if !mob.flags.silent() {
+                self.lava_sound(mob.pos, mob.sound_source());
+            }
+        }
+        // Fire and other block contacts precede the landing, even if the
+        // second blow only deals the excess over the first.
+        if result.landing.is_some() {
+            self.tick_mob_contact(slot, before);
+        }
         if result.bounced {
             let pos = self.entities.mob(slot).pos;
             self.mob_event(slot, glowberry_data::game_event::BOUNCE, pos);
@@ -878,7 +915,7 @@ impl Game {
         let mut thud = result
             .landing
             .and_then(|landing| self.mob_lands(slot, landing, before, &mut result.damage));
-        if !matches!(result.damage, Some((Hazard::Fall | Hazard::Stalagmite, _))) {
+        if result.damage.is_none() {
             self.mob_thuds(slot, thud.take(), before);
         }
         let mob = self.entities.mob(slot);
@@ -895,30 +932,9 @@ impl Game {
             let source = match kind {
                 Hazard::Fall => "minecraft:fall",
                 Hazard::Stalagmite => "minecraft:stalagmite",
-                Hazard::Drown => "minecraft:drown",
-                Hazard::DryOut => "minecraft:dry_out",
-                Hazard::Lava => "minecraft:lava",
-                Hazard::Void => "minecraft:out_of_world",
             };
-            let mob = self.entities.mob(slot);
-            let (id, pos, silent) = (mob.id, mob.pos, mob.flags.silent());
-            match kind {
-                Hazard::Drown if mob.health > 0. => {
-                    let bubbles = play::EntityEvent {
-                        entity_id: id,
-                        event: 67,
-                    };
-                    self.broadcast_entity(id, encode(&bubbles));
-                }
-                Hazard::Fall | Hazard::Stalagmite => self.mob_crash(slot, amount),
-                _ => {}
-            }
-            let void = matches!(kind, Hazard::Void);
-            let hurt = self.damage_mob(slot, amount, source, None, 0, void);
-            if hurt && !silent && matches!(kind, Hazard::Lava) {
-                let source = self.entities.mob(slot).sound_source();
-                self.lava_sound(pos, source);
-            }
+            self.mob_crash(slot, amount);
+            self.damage_mob(slot, amount, source, None, 0, false);
         }
         self.mob_thuds(slot, thud, before);
         if hurt {
@@ -941,7 +957,9 @@ impl Game {
             self.frost_walk(before, radius);
         }
         self.mob_boots(slot, before);
-        self.tick_mob_contact(slot, before);
+        if result.landing.is_none() {
+            self.tick_mob_contact(slot, before);
+        }
         if let Some(moved) = hooks.after_move {
             moved(self, slot);
         }
