@@ -18,8 +18,8 @@ from saved intent, without saving its worker state.
   with the [mob probe](../../tools/mob-probe/README.md).
 * Use shared gear drops. `belongings` covers items that must drop even
   with mob drops disabled. After a direct equipment write call
-  `Mob::dressed`. The stack can affect damage immediately while derived
-  behaviour changes next turn.
+  `Mob::dressed`. Enchantments can affect damage immediately while worn
+  attributes change next turn.
 * A custom `turn` replaces ordinary processing. Save the body during
   death. Resolve multipart hits through registered boxes and the hit part.
   Reserve their entity IDs immediately after the parent's.

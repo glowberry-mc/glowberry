@@ -2510,17 +2510,10 @@ impl Mob {
         })
     }
 
-    pub fn equipment_applies(&self, attribute: &str) -> bool {
-        self.ticks != 0 || attribute != "minecraft:knockback_resistance"
-    }
-
     pub fn knockback_scale(&self) -> f64 {
         let resistance = "minecraft:knockback_resistance";
         let own = self.registered_attribute(resistance);
-        if !self.equipment_applies(resistance) {
-            return 1. - own.unwrap_or_default();
-        }
-        let worn = self.equipped().filter_map(|(_, slot, stack)| {
+        let worn = self.attribute_gear().filter_map(|(_, slot, stack)| {
             let group = ["feet", "legs", "chest", "head"]
                 .iter()
                 .position(|name| *name == slot)?;
