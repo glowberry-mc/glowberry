@@ -82,8 +82,8 @@ impl Bounds {
 
     pub(crate) fn expanded(self, distance: i32) -> Self {
         Self {
-            min: self.min.map(|edge| edge - distance),
-            max: self.max.map(|edge| edge + distance),
+            min: self.min.map(|edge| edge.saturating_sub(distance)),
+            max: self.max.map(|edge| edge.saturating_add(distance)),
         }
     }
 
@@ -103,6 +103,9 @@ impl Bounds {
         let &[x1, y1, z1, x2, y2, z2] = tag.get("BB")?.as_int_array()? else {
             return None;
         };
+        if x1 > x2 || y1 > y2 || z1 > z2 {
+            return None;
+        }
         Some(Self {
             min: [x1, y1, z1],
             max: [x2, y2, z2],
