@@ -1410,8 +1410,10 @@ The replay lets each allay move, then puts it where vanilla's went, so one
 different turn can't spoil the rest of a plot. Memories, listener, pocket,
 health, saved form, packets, throws and advancements must match on every tick.
 At least seven in ten turns of flight on an errand must come out exact before
-the correction. An allay looks for items every 20 ticks from a random start, so a
-fresh recording can disagree on a plot where that tick decides what it sees.
+the correction. An allay looks for items every 20 ticks from a random start.
+In `note_far` the first sighting sets the replay's scan schedule. Starting a
+delivery takes precedence over fetching for one tick, even when another item
+is in sight.
 
 `tools/mob-probe/run.sh "$ref/idle" allays allay-idle` records allays with
 nothing to do. Set `GLOWBERRY_ALLAY_IDLE_TRACE` to its `allay-idle.txt` for

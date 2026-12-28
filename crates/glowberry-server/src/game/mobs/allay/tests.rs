@@ -756,6 +756,15 @@ fn replay(script: &str, trace: &str) -> (usize, usize) {
     for (plot, start, ticks) in recorded_plots(&plots(script), trace, &only) {
         let name = plot.name.as_str();
         watch.begin(plot, start);
+        // Vanilla picks a random first scan. The first item it notices gives
+        // the phase of every scan. Flight runs before the mob clock advances.
+        if let Some((tick, _)) = ticks
+            .iter()
+            .find(|(_, rows)| rows.contains(&"thinks E0 nearest_visible_wanted_item true"))
+        {
+            let next = &mut watch.replay.game.next_entity_id;
+            *next += (-(*tick as i32) - *next).rem_euclid(SEARCH_EVERY as i32);
+        }
         let mut state = State::default();
         let mut next = 0;
         'case: for (at, rows) in &ticks {
@@ -914,6 +923,24 @@ fn an_allay_brings_back_more_of_what_it_was_given() {
         let hit = game.damage_mob(slot, 1., "minecraft:player_attack", Some(source), 0, false);
         assert_eq!(hit, hurt);
     }
+}
+
+#[test]
+fn seeing_another_item_does_not_delay_a_delivery() {
+    let (_dir, mut watch) = Watch::open();
+    watch.replay.game.next_entity_id = SEARCH_EVERY as i32;
+    let script = r#"case delivery 1
+0 mode 0 survival
+0 at 0 8.5 160 8.5
+0 cmd summon allay 8.5 161 8.5 {equipment:{mainhand:{id:"minecraft:diamond",count:1}},Inventory:[{id:"minecraft:diamond",count:1}],Brain:{memories:{"minecraft:liked_player":{value:[I;0,0,0,1]}}}}
+0 cmd summon item 14.5 161 8.5 {NoGravity:1b,Item:{id:"minecraft:diamond",count:2}}
+"#;
+    watch.play(&plot(script), 1, |watch| {
+        let mob = watch.replay.game.entities.mob(watch.find("E0"));
+        let mind = mind(mob).unwrap();
+        assert_ne!(mind.spotted, 0);
+        assert!(mind.pocket.is_empty());
+    });
 }
 
 #[test]

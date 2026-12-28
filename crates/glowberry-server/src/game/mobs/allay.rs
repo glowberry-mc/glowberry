@@ -343,9 +343,6 @@ impl Game {
             .map(|item| self.entities.item(item))
             .filter(|item| !item.removed);
         let known = item.is_some();
-        // One about to be picked up doesn't hold up a delivery.
-        let near = item
-            .is_some_and(|item| distance_squared(mob.pos, item.pos) < THROW_RANGE * THROW_RANGE);
         let lay = item.map(|item| block_at(item.pos));
         let ready = holding(mob);
         let mind = mind_mut(self.entities.mob_mut(slot));
@@ -354,24 +351,22 @@ impl Game {
         }
         let tired = mind.tired > 0;
         let seeking = ready && !tired && mind.spotted != 0;
-        let fetch = seeking && known;
         if mind.pocket.is_empty() || mind.round > DELIVERY {
             mind.round = 0;
         }
         if mind.round > 0 {
             mind.round += 1;
-        } else if !mind.pocket.is_empty() && (!fetch || near) && away < DEVOTION {
+        } else if !mind.pocket.is_empty() && away < DEVOTION {
             mind.round = 1;
         }
         let delivering = (1..=DELIVERY).contains(&mind.round) && home.is_some();
-        if seeking {
+        // Starting a delivery sets its destination even if another item is
+        // in sight. Fetching can take over on the next turn without stopping the round.
+        if delivering && mind.round == 1 {
+            mind.errand = Some(Errand::Deliver);
+        } else if seeking {
             mind.errand = Some(Errand::Fetch(mind.spotted));
-        } else if delivering {
-            // It sets off once a round, however far it gets.
-            if mind.round == 1 {
-                mind.errand = Some(Errand::Deliver);
-            }
-        } else if !known && (STRAYED..DEVOTION).contains(&away) {
+        } else if !delivering && !known && (STRAYED..DEVOTION).contains(&away) {
             mind.errand = Some(Errand::Follow);
         }
         if delivering && let Some(home) = home {
