@@ -53,9 +53,8 @@ impl LandingRule {
             return 0.;
         }
         let fraction = dy / down;
-        self.bounce_scale().max(bounce)
-            * (gravity * fraction - down)
-            * (1. - (1. - keeps) * fraction)
+        let impact = (gravity * fraction - down) * (1. - (1. - keeps) * fraction);
+        impact * self.bounce_scale().max(bounce)
     }
 }
 

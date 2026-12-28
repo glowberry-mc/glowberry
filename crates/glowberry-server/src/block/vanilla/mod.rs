@@ -44,7 +44,7 @@ use glowberry_data::{
 };
 
 use glowberry_protocol::{
-    item::ItemStack,
+    item::{ItemStack, dye_id},
     packets::block::{BlockHit, BlockPos, Hand},
 };
 
@@ -123,7 +123,7 @@ impl Rules {
                     rules.register_landing(block, LandingRule::Powder);
                 }
                 "slime_block" => rules.register_landing(block, LandingRule::Slime),
-                _ if rules.behaviour(block.default_state()).family == Family::Bed => {
+                _ if name.strip_suffix("_bed").and_then(dye_id).is_some() => {
                     rules.register_landing(block, LandingRule::Bed)
                 }
                 _ => {}
