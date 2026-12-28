@@ -1948,6 +1948,7 @@ pub struct MobTick {
     pub tread: Option<Tread>,
     /// Lava contact precedes and can coincide with a landing.
     pub lava: bool,
+    pub below_void: bool,
     pub flop: bool,
     pub bounced: bool,
     pub landing: Option<crate::vitals::Landing>,
@@ -2821,6 +2822,9 @@ impl Mob {
     /// Air is sampled before travel. A drowning hit happens at the old
     /// position, before the ordinary damage cooldown counts down.
     pub fn breathe(&mut self, terrain: &dyn Terrain, around: &Immersion) -> Option<DamageKind> {
+        if self.health <= 0. {
+            return None;
+        }
         let [x, y, z] = self.pos;
         let eye_height = self.dimensions()[2];
         let wet = self.medium(around) == Some(TravelFluid::Water);
@@ -2836,7 +2840,7 @@ impl Mob {
             };
             if breathes {
                 self.air = kind.air;
-            } else if self.health > 0.0 && !(kind.amphibious && self.no_ai) {
+            } else if !(kind.amphibious && self.no_ai) {
                 self.air = self.air.saturating_sub(1);
                 if self.air <= -20 {
                     self.air = 0;
@@ -2863,9 +2867,6 @@ impl Mob {
             }
         } else {
             self.air = self.air.saturating_add(4).min(300);
-        }
-        if self.health <= 0. {
-            self.air = before_air;
         }
         self.sync.dirty |= self.air != before_air;
 
@@ -2951,12 +2952,13 @@ impl Mob {
             // shove, would move the mount again once somebody else steers it.
             self.vel = [0.; 3];
         }
+        result.below_void = self.pos[1] < terrain.void();
         if skip_travel || reported {
             // Riders still age and take environmental damage. A mob rider is
             // seated after its own tick (so it pushes from its previous
             // position); a player rider is seated on the vehicle's turn or
             // moved by the controlling client.
-            if !result.lava && result.damage.is_none() {
+            if !result.lava && !result.below_void && result.damage.is_none() {
                 self.advance_life(rng, &mut result);
             }
             return result;
@@ -3232,7 +3234,7 @@ impl Mob {
             self.flags.0 ^= MobFlags::CLIMBING;
             self.sync.dirty = true;
         }
-        if self.health > 0. || self.ty.hooks.lifeless {
+        if alive || self.ty.hooks.lifeless {
             result.tread = self.tread(terrain, moved.delta, &around);
         }
         let bounds = self.bbox();
@@ -3376,7 +3378,7 @@ impl Mob {
         }
         result.rise_in_lava = was_in_lava && !on_lava;
         self.flutter();
-        if !result.lava && result.damage.is_none() {
+        if !result.lava && !result.below_void && result.damage.is_none() {
             self.advance_life(rng, &mut result);
         }
         result

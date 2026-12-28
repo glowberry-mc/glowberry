@@ -81,6 +81,7 @@ public final class StepProbe {
                     out = file;
                     if (script.equals("illusions")) illusions();
                     else if (script.equals("impacts")) impacts();
+                    else if (script.equals("departures")) departures();
                     else play(Path.of(script));
                 }
             }
@@ -147,6 +148,46 @@ public final class StepProbe {
                     walker.player.hasEffect(blind) ? walker.player.getEffect(blind).getDuration() : 0);
                 heard.forEach(out::println);
                 hush();
+            }
+        }
+    }
+
+    static void departures() throws Exception {
+        detailed = true;
+        RaidProbe.command("time set midnight");
+        RaidProbe.command("fill -33 98 -33 33 98 33 stone strict");
+        for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) {
+            if (Math.abs(x) <= 1 && Math.abs(z) <= 1) continue;
+            var at = new BlockPos(x * 16 + 8, 104, z * 16 + 8);
+            world.getChunk(at).getListenerRegistry(6).register(new Ear(at));
+        }
+        for (String kind : List.of("enderman", "shulker", "pig")) {
+            for (String surface : List.of("fire", "cactus", "lava[level=7]", "drown")) {
+                clean();
+                RaidProbe.command("fill -14 99 -8 14 99 8 farmland strict");
+                if (surface.equals("drown")) {
+                    if (!kind.equals("pig")) continue;
+                    RaidProbe.command("fill -2 110 0 0 110 0 water strict");
+                } else RaidProbe.command("setblock 0 100 0 " + surface + " strict");
+                var type = BuiltInRegistries.ENTITY_TYPE.stream()
+                    .filter(t -> BuiltInRegistries.ENTITY_TYPE.getKey(t).getPath().equals(kind)).findFirst().orElseThrow();
+                for (int n = 0; n < 128; n++) {
+                    var mob = MobProbe.placeMob(world, (Mob)type.create(world, EntitySpawnReason.COMMAND), 0.5, 110, 0.5);
+                    mover = mob;
+                    if (kind.equals("pig") && n >= 64) mob.setPos(-1.5, 110, 0.5);
+                    if (kind.equals("pig")) mob.setHealth(1);
+                    if (surface.equals("drown")) mob.setAirSupply(-19);
+                    if (kind.equals("shulker")) mob.setHealth(14);
+                    mob.setDeltaMovement(kind.equals("pig") && n >= 64 ? 2 : 0, -11, 0);
+                    hush();
+                    if (kind.equals("shulker") && n >= 64) go(new Vec3(0, -11, 0));
+                    world.tickNonPassenger(mob);
+                    out.printf("case %s %s %d %s %s%n", kind, surface, n, mob.getHealth(),
+                        BuiltInRegistries.BLOCK.getKey(world.getBlockState(SITE.below()).getBlock()).getPath());
+                    report();
+                    mob.discard();
+                    world.setBlock(SITE.below(), net.minecraft.world.level.block.Blocks.FARMLAND.defaultBlockState(), 16);
+                }
             }
         }
     }

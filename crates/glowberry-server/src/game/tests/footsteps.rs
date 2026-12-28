@@ -301,9 +301,15 @@ impl Replay {
         let Some((mut fall, from)) = self.landed.take() else {
             return;
         };
-        let thud = fall
-            .landing
-            .and_then(|landing| game.mob_lands(slot, landing, from, &mut fall.damage));
+        let thud = fall.landing.and_then(|landing| {
+            game.mob_lands(
+                slot,
+                landing,
+                from,
+                game.entities.mob(slot).pos,
+                &mut fall.damage,
+            )
+        });
         if let Some((_, amount)) = fall.damage {
             game.mob_crash(slot, amount);
         }
@@ -1035,7 +1041,13 @@ impl Replay {
         mount.on_ground = true;
         let mut fall = mount.reported_fall(&game.world, -9.);
         let from = [0.5, 109., 0.5];
-        let thud = game.mob_lands(slot, fall.landing.unwrap(), from, &mut fall.damage);
+        let thud = game.mob_lands(
+            slot,
+            fall.landing.unwrap(),
+            from,
+            game.entities.mob(slot).pos,
+            &mut fall.damage,
+        );
         if let Some((_, amount)) = fall.damage {
             game.mob_crash(slot, amount);
             game.damage_mob(slot, amount, "minecraft:fall", None, 0, false);
@@ -1401,22 +1413,22 @@ fn simultaneous_impacts_match_vanilla() {
                 "{label} {turn}"
             );
             assert_eq!(mob.air, f[2].parse::<i16>().unwrap(), "{label} {turn}");
-            if turn != 0 {
-                continue;
-            }
-            let mut damage = Vec::new();
+            let mut damage = std::collections::VecDeque::new();
             let mut sounds = Vec::new();
             let mut events = Vec::new();
             for row in frame.lines() {
                 let f: Vec<_> = row.split_whitespace().collect();
                 match f[..] {
-                    ["sound", "near", name, source, _, y, _, volume, _] => sounds.push((
-                        name,
-                        source,
-                        y.parse::<f64>().unwrap(),
-                        volume.parse::<f32>().unwrap(),
-                    )),
-                    ["damage", "Near", kind] => damage.push(kind),
+                    // As in the step replay, zero-volume splashes have no listener.
+                    ["sound", "near", name, source, _, y, _, volume, _] if volume != "0.0" => {
+                        sounds.push((
+                            name,
+                            source,
+                            y.parse::<f64>().unwrap(),
+                            volume.parse::<f32>().unwrap(),
+                        ))
+                    }
+                    ["damage", "Near", kind] => damage.push_back(kind),
                     ["event", name, _, y, ..] => events.push((name, y.parse::<f64>().unwrap())),
                     _ => {}
                 }
@@ -1428,7 +1440,7 @@ fn simultaneous_impacts_match_vanilla() {
                     assert_eq!(reader.varint().unwrap(), id);
                     let kind =
                         glowberry_data::DamageKind::from_id(reader.varint().unwrap()).unwrap();
-                    assert_eq!(damage.pop(), Some(kind.death_message().0), "{label}");
+                    assert_eq!(damage.pop_front(), Some(kind.death_message().0), "{label}");
                 }
                 if let Some((name, source, at, [volume, _])) = read_sound(&body) {
                     heard.push((name.trim_start_matches("minecraft:"), source, at[1], volume));
@@ -1448,6 +1460,212 @@ fn simultaneous_impacts_match_vanilla() {
                 })
                 .collect();
             assert_eq!(felt, events, "{label}");
+        }
+    }
+    replay.game.world.shutdown();
+}
+
+#[test]
+fn drowning_teleport_files_the_destination_once() {
+    let mut replay = Replay::new(&[("near", [0.5, 100., 3.5])]);
+    let game = &mut replay.game;
+    game.rng = crate::rng::Rng::seeded(42);
+    game.world.set_day_time(18000);
+    // Only its eyes are wet, so the hit comes from running out of air.
+    console(game, "setblock 0 102 0 water strict");
+    let pos = [0.5, 100., 0.5];
+    for _ in 0..16 {
+        game.entities.remove_where(|_, _| true);
+        let slot = game
+            .summon("minecraft:enderman", pos, glowberry_nbt::Compound::new())
+            .unwrap();
+        game.entities.mob_mut(slot).air = -19;
+        game.tick_mob(slot, 0);
+        let mob = game.entities.mob(slot);
+        assert_eq!(mob.health, 38.);
+        if mob.pos[1] < 0. {
+            let mut entries = 0;
+            game.entities
+                .visit_sections(&mob.bbox(), |seen| entries += usize::from(seen == slot));
+            assert_eq!(entries, 1);
+            replay.game.world.shutdown();
+            return;
+        }
+    }
+    panic!("no teleport off the platform");
+}
+
+#[test]
+fn shallow_lava_hits_before_the_fall() {
+    let mut replay = Replay::new(&[("near", [0.5, 100., 3.5])]);
+    let game = &mut replay.game;
+    console(game, "setblock 0 100 0 lava[level=7] strict");
+    for (height, health, hits) in [(5., 6., 1), (10., 3., 2)] {
+        game.entities.remove_where(|_, _| true);
+        let slot = game
+            .summon(
+                "minecraft:cow",
+                [0.5, 100. + height, 0.5],
+                glowberry_nbt::Compound::new(),
+            )
+            .unwrap();
+        game.entities.mob_mut(slot).vel[1] = -height - 1.;
+        game.world.trace = Some(Vec::new());
+        game.tick_mob(slot, 0);
+        assert_eq!(game.entities.mob(slot).health, health);
+        let events: Vec<_> = game
+            .world
+            .trace
+            .take()
+            .unwrap()
+            .into_iter()
+            .filter_map(|e| match e {
+                Traced::Heard(id, _) => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(events[..hits], vec![game_event::ENTITY_DAMAGE; hits]);
+        assert_eq!(events[hits..], [game_event::HIT_GROUND]);
+    }
+    replay.game.world.shutdown();
+}
+
+#[test]
+fn departures_match_vanilla() {
+    let Ok(path) = std::env::var("GLOWBERRY_DEPARTURES") else {
+        return;
+    };
+    let mut replay = Replay::new(&[("near", [0.5, 100., 3.5])]);
+    let game = &mut replay.game;
+    game.rng = crate::rng::Rng::seeded(42);
+    game.world.set_day_time(18000);
+    console(game, "gamerule mob_griefing true");
+    console(game, "fill -31 98 -31 31 98 31 stone strict");
+    console(game, "fill -14 99 -8 14 99 8 farmland strict");
+    let mut expected = std::collections::BTreeSet::new();
+    let mut actual = std::collections::BTreeSet::new();
+    let trace = std::fs::read_to_string(path).unwrap();
+    for case in trace.split("case ").skip(1) {
+        let (label, rows) = case.split_once('\n').unwrap();
+        let [kind, surface, trial, health, floor] = label
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        let second = trial.parse::<usize>().unwrap() >= 64;
+        // The second plot forces the shell down with an external move.
+        // Ordinary travel never gives it a fall.
+        if kind == "shulker" && second || kind == "pig" && surface == "cactus" {
+            continue;
+        }
+        game.entities.remove_where(|_, _| true);
+        console(game, "setblock 0 99 0 farmland strict");
+        if trial == "0" {
+            console(game, "setblock 0 100 0 air strict");
+            if surface == "drown" {
+                console(game, "fill -2 110 0 0 110 0 water strict");
+            } else {
+                console(game, &format!("setblock 0 100 0 {surface} strict"));
+            }
+        }
+        let walks = kind == "pig" && second;
+        let slot = game
+            .summon(
+                &format!("minecraft:{kind}"),
+                [if walks { -1.5 } else { 0.5 }, 110., 0.5],
+                glowberry_nbt::Compound::new(),
+            )
+            .unwrap();
+        let mob = game.entities.mob_mut(slot);
+        if kind == "pig" {
+            mob.health = 1.;
+        }
+        if kind == "shulker" {
+            mob.health = 14.;
+        }
+        if surface == "drown" {
+            mob.air = -19;
+        }
+        mob.vel = [if walks { 2. } else { 0. }, -11., 0.];
+        while replay.ears[0].1.try_recv().is_ok() {}
+        game.world.trace = Some(Vec::new());
+        game.tick_mob(slot, 0);
+        let mob = game.entities.mob(slot);
+        assert_eq!(mob.health, health.parse::<f32>().unwrap(), "{label}");
+        assert_eq!(
+            game.world.block(BlockPos::new(0, 99, 0)) == glowberry_data::block::DIRT,
+            floor == "dirt",
+            "{label}"
+        );
+        let events: Vec<_> = game
+            .world
+            .trace
+            .take()
+            .unwrap()
+            .into_iter()
+            .filter_map(|e| match e {
+                Traced::Heard(id, at) => {
+                    if id == game_event::HIT_GROUND {
+                        assert_eq!(at, mob.pos, "{label}");
+                    }
+                    // StepProbe excludes block events, including trampling.
+                    (!name_of(id).starts_with("block_")).then(|| name_of(id))
+                }
+                _ => None,
+            })
+            .collect();
+        let vanilla: Vec<_> = rows
+            .lines()
+            .filter_map(|line| line.strip_prefix("event ")?.split_whitespace().next())
+            .collect();
+        if kind == "enderman" {
+            expected.insert((surface, vanilla.get(1) == Some(&"teleport")));
+            actual.insert((surface, events.get(1) == Some(&"teleport")));
+            assert_eq!(events.last(), Some(&"hit_ground"), "{label}");
+        } else if kind == "pig" {
+            assert_eq!(events, vanilla, "{label}");
+            let sounds: Vec<_> = rows
+                .lines()
+                .filter_map(|line| line.strip_prefix("sound near ")?.split_whitespace().next())
+                .collect();
+            let mut heard = Vec::new();
+            while let Ok(body) = replay.ears[0].1.try_recv() {
+                if let Some((name, ..)) = read_sound(&body) {
+                    heard.push(name.trim_start_matches("minecraft:"));
+                }
+            }
+            assert_eq!(heard, sounds, "{label}");
+        } else {
+            assert!(!events.contains(&"hit_ground"), "{label}");
+        }
+    }
+    assert_eq!(actual, expected);
+    replay.game.world.shutdown();
+}
+
+#[test]
+fn dying_underwater_preserves_air_without_more_bubbles() {
+    let mut replay = Replay::new(&[("near", [0.5, 100., 3.5])]);
+    let game = &mut replay.game;
+    console(game, "fill 0 100 0 0 102 0 water strict");
+    let slot = game
+        .summon(
+            "minecraft:pig",
+            [0.5, 100., 0.5],
+            glowberry_nbt::Compound::new(),
+        )
+        .unwrap();
+    let mob = game.entities.mob_mut(slot);
+    mob.health = 0.;
+    mob.air = -19;
+    let id = mob.id;
+    game.players[0].tracking.insert(id);
+    game.tick_mob(slot, 0);
+    assert_eq!(game.entities.mob(slot).air, -19);
+    while let Ok(body) = replay.ears[0].1.try_recv() {
+        let mut reader = Reader::new(&body);
+        if reader.varint().unwrap() == play::EntityEvent::ID {
+            assert_ne!(body.last(), Some(&67));
         }
     }
     replay.game.world.shutdown();

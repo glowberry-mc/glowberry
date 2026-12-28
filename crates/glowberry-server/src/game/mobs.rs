@@ -796,7 +796,7 @@ impl Game {
         }
         // Anything that moved the mob before this, such as a teleport, has
         // already refiled it.
-        let before = self.entities.mob(slot).pos;
+        let mut before = self.entities.mob(slot).pos;
         if self.entities.mob(slot).ty.hooks.lava_walker {
             let mob = self.entities.mob_mut(slot);
             strider::update_temperature(mob, &self.world);
@@ -837,7 +837,7 @@ impl Game {
             .map_or(step, |prepare| prepare(self, slot, step));
         self.tick_door_break(slot);
         let mob = self.entities.mob_mut(slot);
-        let around = crate::entity::current::Immersion::of(&self.world, mob.bbox());
+        let mut around = crate::entity::current::Immersion::of(&self.world, mob.bbox());
         if let Some(speed) = mob.wade_in(around.water().is_some()) {
             self.mob_splash(slot, before, speed);
         }
@@ -854,6 +854,12 @@ impl Game {
                 );
             }
             self.damage_mob(slot, 2., kind.registry_name(), None, 0, false);
+            // A teleport has already moved the section entry.
+            let mob = self.entities.mob(slot);
+            if mob.pos != before {
+                before = mob.pos;
+                around = crate::entity::current::Immersion::of(&self.world, mob.bbox());
+            }
         }
         let mob = self.entities.mob_mut(slot);
         let mut result = mob.travel(
@@ -890,8 +896,16 @@ impl Game {
             self.cube_landing(slot, hop);
         }
         self.entities.refile(slot, before);
-        let hurt = result.damage.is_some() || result.lava;
-        if before[1] < physics::Terrain::void(&self.world) {
+        if result.bounced {
+            let pos = self.entities.mob(slot).pos;
+            self.mob_event(slot, glowberry_data::game_event::BOUNCE, pos);
+        }
+        if let Some(tread) = result.tread.filter(|_| !self.entities.removed(slot)) {
+            self.mob_tread(slot, tread, before);
+        }
+        let impact = self.entities.mob(slot).pos;
+        let hurt = result.damage.is_some() || result.lava || result.below_void;
+        if result.below_void {
             self.damage_mob(slot, 4., "minecraft:out_of_world", None, 0, true);
         }
         if result.lava && self.damage_mob(slot, 4., "minecraft:lava", None, 0, false) {
@@ -905,16 +919,9 @@ impl Game {
         if result.landing.is_some() {
             self.tick_mob_contact(slot, before);
         }
-        if result.bounced {
-            let pos = self.entities.mob(slot).pos;
-            self.mob_event(slot, glowberry_data::game_event::BOUNCE, pos);
-        }
-        if let Some(tread) = result.tread.filter(|_| !self.entities.removed(slot)) {
-            self.mob_tread(slot, tread, before);
-        }
         let mut thud = result
             .landing
-            .and_then(|landing| self.mob_lands(slot, landing, before, &mut result.damage));
+            .and_then(|landing| self.mob_lands(slot, landing, before, impact, &mut result.damage));
         if result.damage.is_none() {
             self.mob_thuds(slot, thud.take(), before);
         }
