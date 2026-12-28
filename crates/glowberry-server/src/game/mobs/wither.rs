@@ -40,12 +40,15 @@ impl Game {
                 let silent = mob.flags.silent();
                 self.explode(blast);
                 if !silent {
-                    self.broadcast(&LevelEvent {
-                        event: 1023,
-                        pos,
-                        data: 0,
-                        global: true,
-                    });
+                    self.apply_effects([crate::block::Effect::Event {
+                        except: None,
+                        event: LevelEvent {
+                            event: 1023,
+                            pos,
+                            data: 0,
+                            global: true,
+                        },
+                    }]);
                 }
             }
             return;

@@ -321,6 +321,7 @@ add menu-routes 'python3 tools/admin-probe/menu_routes.py $D' 'GLOWBERRY_MENU_RO
 add shared-chest 'python3 tools/admin-probe/shared.py $D' 'GLOWBERRY_SHARED_TRACE=$D' 'drive tools/admin-probe/shared.py'
 add using-items 'python3 tools/admin-probe/using.py $D' 'GLOWBERRY_USING_TRACE=$D' 'drive tools/admin-probe/using.py'
 add survival-tools 'python3 tools/admin-probe/tools.py $D' 'GLOWBERRY_TOOL_TRACE=$D' 'drive tools/admin-probe/tools.py'
+add gameplay 'python3 tools/admin-probe/gameplay.py $D' 'GLOWBERRY_GAMEPLAY_TRACE=$D' 'drive tools/admin-probe/gameplay.py'
 add held-items 'python3 tools/admin-probe/held.py $D' 'GLOWBERRY_HELD_TRACE=$D' 'drive tools/admin-probe/held.py'
 add spectator 'python3 tools/admin-probe/spectator.py $D' 'GLOWBERRY_SPECTATOR_TRACE=$D' 'drive tools/admin-probe/spectator.py'
 add game-rules 'python3 tools/admin-probe/gamerules.py $D' 'GLOWBERRY_GAMERULE_TRACE=$D' 'drive tools/admin-probe/gamerules.py'
