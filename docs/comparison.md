@@ -17,7 +17,7 @@ Glowberry reads and writes vanilla 26.4 world and player files, and aims to matc
 
 ## Other servers
 
-Glowberry is one of several Minecraft servers written in Rust, and some of them are much further along. I looked at the ones below on 2026-12-06, going by each project's README and GitHub page. I haven't run any of them, and the only server I've measured Glowberry against is vanilla, so I can't tell you which is lighter or faster.
+Glowberry is one of several Minecraft servers written in Rust, and some of them are much further along. I looked at the ones below on 2026-12-06, going by each project's README and GitHub page. I haven't measured the other Rust servers. Alongside vanilla, I've measured [stock Fabric and Glowberry with the same three mods and JamLib](fabric-host.md#paired-comparison-on-264). That comparison covers server RAM on a flat world with up to five stationary bots.
 
 ### When another server may suit you better
 
@@ -34,6 +34,6 @@ As far as I could tell:
 
 - **Memory first.** I built it for a homelab of second-hand machines, where RAM runs out before anything else. When memory and speed pull in different directions, memory wins. Temper and FerrumC list low memory among their goals too.
 - **MIT.** You can use it in anything, open or closed. Pumpkin and Temper are GPL and SteelMC is AGPL, which keeps work built on them open. If you're only running a server it makes no difference; if you're building on the code, pick whichever fits what you're doing.
-- **Ported mods.** Glowberry runs sandboxed WASM plugins today, as [Feather](https://github.com/feather-rs/feather) did years ago. The [mod design](extensibility.md#3-mods) calls for Java mods to be ported as Rust crates that register the same way vanilla's own content does.
+- **Ported mods.** Glowberry runs sandboxed WASM plugins today, as [Feather](https://github.com/feather-rs/feather) did years ago. The [native guest](fabric-host.md) also runs a handful of unmodified Fabric mods. [Rust ports](extensibility.md#3-mods) register the same way vanilla content does.
 
 This will go out of date. If I've got your project wrong, or it has moved on, open an issue and I'll fix it.
