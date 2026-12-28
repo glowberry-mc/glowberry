@@ -264,10 +264,11 @@ impl Game {
             self.eject_upwards(pos, stack);
         }
         self.trial_event(EJECTED, pos, 0);
-        let progress = if total <= 1 {
+        // A reload forgets the total. Vanilla still divides by -1 in that case.
+        let progress = if total == 1 {
             1.
         } else {
-            1. - left as f32 / (total - 1) as f32
+            1. - left as f32 / (total as f32 - 1.)
         };
         self.vault_sound(pos, "eject_item", 0.8 + 0.4 * progress);
         self.changes.record(pos, true);
