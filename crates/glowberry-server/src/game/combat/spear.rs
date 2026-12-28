@@ -157,6 +157,8 @@ impl Game {
         let speed =
             |velocity: [f64; 3]| look.iter().zip(velocity).map(|(d, v)| d * v).sum::<f64>() * 20.0;
         let forward = speed(self.combat_velocity(Living::Player(index)));
+        // A charge wears the raised stack, but the hit credits the main hand.
+        let main = (hand == Hand::Off).then(|| self.players[index].inventory.main_hand().clone());
         let mut contact = 0;
         for victim in hits {
             let id = victim.id(self);
@@ -202,7 +204,15 @@ impl Game {
             let landed = if damage > 0.0 {
                 let damage =
                     enchantments::modify(weapon, MAIN, ValueKind::Damage, damage, context, None);
-                self.melee_hit(index, victim, 0, kind, damage, push.then_some(0.4), weapon)
+                self.melee_hit(
+                    index,
+                    victim,
+                    0,
+                    kind,
+                    damage,
+                    push.then_some(0.4),
+                    main.as_ref().unwrap_or(weapon),
+                )
             } else {
                 false
             };

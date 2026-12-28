@@ -1108,17 +1108,17 @@ impl Game {
             return attack.cause.is_some();
         }
         let amount = (mob.ty.hooks.braced).map_or(amount, |braced| braced(mob, amount));
-        let arrow = matches!(source, "minecraft:arrow" | "minecraft:trident");
+        let armed = attack.melee_weapon.is_some();
+        let arrow = !armed && matches!(source, "minecraft:arrow" | "minecraft:trident");
         let melee = enchanting::damage_tag(source, tags::damage_type::IS_PLAYER_ATTACK);
-        let thrown = matches!(
-            source,
-            "minecraft:thrown" | "minecraft:wind_charge" | "minecraft:fireworks"
-        );
+        let thrown = !armed
+            && matches!(
+                source,
+                "minecraft:thrown" | "minecraft:wind_charge" | "minecraft:fireworks"
+            );
         let attacker = attack
             .cause
             .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id));
-        // Credit a player for their projectiles independently of which item hit.
-        let player_attack = (melee || arrow || thrown) && attacker.is_some();
         let shot = attack
             .direct
             .and_then(|id| self.entities.by_id(id))
@@ -1195,8 +1195,9 @@ impl Game {
                 event: living.event,
                 ..EnchantContext::arrow(victim, attacker.map(|_| "minecraft:player"))
             }
-        } else if melee {
+        } else if melee || armed && attacker.is_some() {
             EnchantContext {
+                damage: Some(source),
                 event: living.event,
                 ..EnchantContext::melee(victim)
             }
@@ -1217,7 +1218,9 @@ impl Game {
                 ..living
             }
         };
-        let weapon = if arrow {
+        let weapon = if let Some(held) = attack.melee_weapon.filter(|_| attacker.is_some()) {
+            Some(held.clone())
+        } else if arrow {
             attack
                 .direct
                 .and_then(|id| self.entities.by_id(id))
@@ -1303,7 +1306,7 @@ impl Game {
             let armour = crate::vitals::armour_fraction(damage, defence[0], defence[1]);
             let armour = weapon
                 .as_ref()
-                .or(attack.enchanted_weapon)
+                .or(attack.melee_weapon)
                 .filter(|_| uses_armour)
                 .map_or(armour, |weapon| {
                     enchanting::modify(
@@ -1361,16 +1364,6 @@ impl Game {
             .hooks
             .retaliation
             .map_or(0., |retaliate| retaliate(mob, source, melee));
-        let mut thorns = SmallVec::<[_; 4]>::new();
-        if player_attack {
-            for (index, name, stack) in mob.equipped() {
-                thorns.extend(
-                    enchanting::retaliation(&stack, 1 << index, context, &mut self.rng)
-                        .into_iter()
-                        .map(|(damage, wear)| (index, name, damage, wear)),
-                );
-            }
-        }
         let (id, pos) = (mob.id, mob.pos);
         let lost_health = mob.health < previous_health;
         if attacker.is_some() {
@@ -1659,9 +1652,9 @@ impl Game {
             if spikes > 0. {
                 self.hurt_from(index, DamageKind::Thorns, spikes, Some((id, pos)));
             }
-            for (piece, name, damage, wear) in thorns {
-                self.hurt(index, crate::vitals::DamageKind::Thorns, damage);
-                self.wear_mob_armour(slot, piece, name, wear);
+            // Melee resolves Thorns after the swing.
+            if !armed && (melee || arrow || thrown) {
+                self.mob_thorns(slot, index, context);
             }
         } else {
             if !hurt.killed
@@ -1697,6 +1690,23 @@ impl Game {
             self.entities.mob_mut(slot).strip(shed);
         }
         true
+    }
+
+    pub(super) fn mob_thorns(&mut self, slot: Slot, index: usize, context: EnchantContext) {
+        let mob = self.entities.mob(slot);
+        let (id, pos) = (mob.id, mob.pos);
+        let mut thorns = SmallVec::<[_; 4]>::new();
+        for (index, name, stack) in mob.equipped() {
+            thorns.extend(
+                enchanting::retaliation(&stack, 1 << index, context, &mut self.rng)
+                    .into_iter()
+                    .map(|(damage, wear)| (index, name, damage, wear)),
+            );
+        }
+        for (piece, name, damage, wear) in thorns {
+            self.hurt_from(index, DamageKind::Thorns, damage, Some((id, pos)));
+            self.wear_mob_armour(slot, piece, name, wear);
+        }
     }
 
     /// Lets the mob's type answer a blow with its own push.

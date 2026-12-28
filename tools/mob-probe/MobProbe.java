@@ -3786,6 +3786,8 @@ public final class MobProbe {
                 "chargeStick", "chargeStill", "chargeHalf", "chargeOff", "jabOff", "jabShort", "jabLong", "jabCreativeShort",
                 "jabCreativeLong", "rangeShort", "rangeLong", "rangeCreativeLong",
                 "jabFull", "rangeEdge", "rangeOver", "chargeSpearOff", "jabNoPush", "chargeEmpty", "chargeMagic",
+                "namedMagic", "namedCactus", "namedBed", "typedArrow", "magicThorns", "mobThorns", "cactusBlock",
+                "chargeBreachOff", "chargeBothOff", "chargeKillOff", "chargeKillBothOff",
                 "zombie", "zombieAxe", "named", "namedFall", "kill")) {
             if (b.isDeadOrDying()) {
                 server.getPlayerList().remove(b);
@@ -3830,7 +3832,13 @@ public final class MobProbe {
             var item = spear || kinetic ? Items.IRON_SPEAR : mace ? Items.MACE :
                 axe ? Items.IRON_AXE : name.equals("fist") ? Items.AIR : Items.IRON_SWORD;
             String spec = switch (name) {
-                case "magicArmour", "magicKill", "zombieMagic" -> "iron_sword,components:{damage_type:'minecraft:magic'}";
+                case "namedCactus" -> "iron_sword,components:{damage_type:cactus}";
+                case "namedBed" -> "iron_sword,components:{damage_type:bad_respawn_point}";
+                case "typedArrow" -> "iron_sword,components:{damage_type:arrow,enchantments:{breach:4}}";
+                case "cactusBlock" -> "iron_axe,components:{damage_type:cactus}";
+                case "chargeBreachOff", "chargeBothOff", "chargeKillOff", "chargeKillBothOff" ->
+                    "iron_spear,components:{custom_name:'Lance',enchantments:{breach:4,looting:50}}";
+                case "namedMagic", "magicThorns", "mobThorns", "magicArmour", "magicKill", "zombieMagic" -> "iron_sword,components:{damage_type:'minecraft:magic'}";
                 case "jabStick", "jabStickWeak", "jabOff" -> "stick,components:{piercing_weapon:{}}";
                 case "chargeStick", "chargeStill", "chargeHalf", "chargeOff" -> "stick,components:{kinetic_weapon:{delay_ticks:1,damage_conditions:{max_duration_ticks:20}}}";
                 case "jabRemoved", "ordinarySpear" -> "iron_spear,components:{'!piercing_weapon':{}}";
@@ -3872,6 +3880,14 @@ public final class MobProbe {
             if (name.startsWith("named")) weapon.set(DataComponents.CUSTOM_NAME, Component.literal("Excalibur"));
             a.setItemSlot(EquipmentSlot.MAINHAND, off ? ItemStack.EMPTY : weapon);
             a.setItemSlot(EquipmentSlot.OFFHAND, off ? weapon : ItemStack.EMPTY);
+            if (name.endsWith("BothOff")) {
+                var other = new ItemStack(Items.IRON_SWORD);
+                other.set(DataComponents.CUSTOM_NAME, Component.literal("Other"));
+                other.enchant(enchantments.getOrThrow(Enchantments.LOOTING), 10);
+                a.setItemSlot(EquipmentSlot.MAINHAND, other);
+            }
+            if (name.endsWith("Thorns")) a.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 200, 4));
+            else a.removeEffect(MobEffects.RESISTANCE);
             b.getCooldowns().removeCooldown(Identifier.parse("shield"));
             b.getCooldowns().removeCooldown(Identifier.parse("iron_sword"));
             b.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
@@ -3890,8 +3906,12 @@ public final class MobProbe {
             if (name.equals("broken")) shield.setDamageValue(335);
             boolean main = name.equals("main");
             if (block) b.setItemSlot(main ? EquipmentSlot.MAINHAND : EquipmentSlot.OFFHAND, shield);
-            if (name.equals("armour") || name.equals("magicArmour") || name.equals("breach")) b.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
-            b.setHealth(name.equals("magicKill") || name.equals("kill") || name.equals("named") ? 1 : mace || kinetic || tnt ? 100 : 20);
+            boolean armoured = List.of("armour", "magicArmour", "breach", "typedArrow", "magicThorns", "chargeBreachOff", "chargeBothOff").contains(name);
+            var spikes = new ItemStack(Items.IRON_CHESTPLATE);
+            spikes.enchant(enchantments.getOrThrow(Enchantments.THORNS), 10);
+            if (name.equals("magicThorns")) b.setItemSlot(EquipmentSlot.CHEST, spikes);
+            else if (armoured) b.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+            b.setHealth(name.startsWith("chargeKill") || List.of("namedMagic", "namedCactus", "namedBed").contains(name) || name.equals("magicKill") || name.equals("kill") || name.equals("named") ? 1 : mace || kinetic || tnt ? 100 : 20);
             a.setHealth(20);
             a.setOnGround(true);
             b.setOnGround(true);
@@ -3932,7 +3952,8 @@ public final class MobProbe {
                 mob.tick(); // Apply equipment attributes before the attack.
                 mob.setDeltaMovement(Vec3.ZERO);
             }
-            if (name.equals("mob")) b.setPos(8, 100, 12);
+            if (name.equals("mobThorns")) mob.setItemSlot(EquipmentSlot.CHEST, spikes);
+            if (name.equals("mob") || name.equals("mobThorns")) b.setPos(8, 100, 12);
             if (name.equals("spearMob")) mob.setPos(8, 101, 8);
             mob.setOnGround(true);
             a.setDeltaMovement(Vec3.ZERO);
@@ -3969,7 +3990,7 @@ public final class MobProbe {
                 name, stackBytes(world, weapon), b.getZ(), b.getYRot(), b.getHealth(),
                 vector(mob.position()), a.fallDistance, vector(a.getKnownMovement()), a.isSprinting(),
                 b.onGround(), b.isUsingItem() ? b.getTicksUsingItem() : -1, main, stackBytes(world, shield),
-                name.equals("armour") || name.equals("magicArmour") || name.equals("breach"), name.equals("armourSwap"), name.equals("swap"),
+                armoured, name.equals("armourSwap"), name.equals("swap"),
                 world.getGameRules().get(GameRules.PVP), allies, team.isAllowFriendlyFire(), recharge, a.isPassenger(), b.isPassenger());
             if (name.equals("zombieMagic")) {
                 var ranged = ItemStack.CODEC.parse(world.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE),
@@ -3984,6 +4005,8 @@ public final class MobProbe {
                 mob.setPos(8, 100, 5);
                 mob.setItemSlot(EquipmentSlot.MAINHAND, weapon.copy());
             }
+            if (name.endsWith("BothOff")) dump.println("other " + stackBytes(world, a.getMainHandItem()));
+            if (name.endsWith("Thorns")) dump.println("spikes " + stackBytes(world, spikes));
             if (kinetic && (spec != null || off)) weapon.use(world, a, off ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND);
             else if (kinetic) a.startUsingItem(InteractionHand.MAIN_HAND);
             boolean repeat = name.equals("repeat") || name.equals("shieldAgain");
@@ -3991,6 +4014,7 @@ public final class MobProbe {
             // on this tick. In chargeLate he stays in reach as Alice speeds up.
             int begin = name.matches("charge[0-9]+") ? Integer.parseInt(name.substring(6)) : 0;
             int end = name.equals("customAxe") ? 51 : begin > 0 ? begin + 1 : kinetic ? 28 : repeat ? 13 : name.equals("broken") ? 3 : 1;
+            if (name.startsWith("chargeKill")) end = 13;
             for (int tick = 0; tick <= end; ++tick) {
                 float charge = a.getAttackStrengthScale(0.5f);
                 String action = "start";
@@ -4022,8 +4046,8 @@ public final class MobProbe {
                     a.connection.handlePlayerAction(new ServerboundPlayerActionPacket(
                         ServerboundPlayerActionPacket.Action.STAB, BlockPos.ZERO, net.minecraft.core.Direction.DOWN));
                 } else if (!kinetic && (tick == 0 || repeat && (tick == 1 || tick == 12))) {
-                    action = name.equals("mob") ? "mob" : "hit";
-                    a.connection.handleAttack(new ServerboundAttackPacket((name.equals("mob") ? mob : b).getId()));
+                    action = name.equals("mob") || name.equals("mobThorns") ? "mob" : "hit";
+                    a.connection.handleAttack(new ServerboundAttackPacket((action.equals("mob") ? mob : b).getId()));
                 } else if (tick > 0) {
                     action = "tick";
                     double speed = switch (name) {
@@ -4070,6 +4094,32 @@ public final class MobProbe {
                     b.getCooldowns().isOnCooldown(shield), a.isSprinting(), vector(a.getDeltaMovement()),
                     vector(b.getDeltaMovement()), vector(mob.getDeltaMovement()), left.drain(), right.drain(), a.isPassenger(), b.isPassenger(),
                     action, vector(forward), vector(target), b.getZ());
+            }
+            if (name.startsWith("chargeKill")) {
+                var pigs = new ArrayList<Mob>();
+                for (int i = 0; i < 48; ++i) {
+                    var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8, 101, 7);
+                    pig.setHealth(1);
+                    pigs.add(pig);
+                }
+                for (int i = 0; i < 12; i++) {
+                    a.setKnownMovement(new Vec3(0, 0, 0.3));
+                    a.setPos(8, 100, 4);
+                    a.setYRot(0);
+                    a.setXRot(0);
+                    server.getWorldData().overworldData().setGameTime(world.getGameTime() + 1);
+                    a.tick();
+                    a.doTick();
+                }
+                int max = 0;
+                for (var drop : world.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, a.getBoundingBox().inflate(8))) {
+                    if (!drop.getItem().is(Items.PORKCHOP)) continue;
+                    max = Math.max(max, drop.getItem().getCount());
+                    drop.discard();
+                }
+                System.out.println(name + " max pork " + max);
+                dump.printf("loot %d %d %d%n", pigs.size(), pigs.stream().filter(Entity::isAlive).count(), max > 13 ? 50 : max > 3 ? 10 : 0);
+                pigs.forEach(Entity::discard);
             }
             if (wind || name.equals("smash")) {
                 a.setPos(8, name.equals("wind3") ? 94 : 100, 4);

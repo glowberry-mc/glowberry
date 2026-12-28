@@ -800,7 +800,16 @@ The range plots cover both game modes, the extra three blocks allowed
 for ordinary attack packets and the minimum distance for a jab. The
 `reach` rows check a zombie holding a spear or a patched stick.
 `magicArmour`, `magicKill` and `zombieMagic` check magic damage, armour
-wear, motion and the death message.
+wear, motion and the death message. Named magic and cactus hits send
+the untranslated item key. Bad respawn point keeps its own linked message.
+A sword dealing arrow damage still uses Breach. Magic triggers Thorns
+on both targets and a cactus hit bypasses a raised shield.
+
+The offhand charges separate the spear's wear from the main hand's
+Breach, Looting and death message. Each `loot` row gives the number of
+pigs, survivors and the Looting level inferred from the largest raw
+porkchop stack over 48 kills. The upper bounds are 3 without Looting,
+13 with the main hand sword and 53 with the offhand spear.
 
 `ride` records a mounted attacker. The pig has a pending
 velocity but its seat has not moved, so the charge does no damage.

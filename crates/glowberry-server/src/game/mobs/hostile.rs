@@ -707,7 +707,6 @@ impl Game {
             ..victim.enchantment_context(self)
         });
         if let Some(context) = context {
-            hit.enchanted_weapon = Some(&weapon);
             damage = enchantments::modify(&weapon, MAIN, ValueKind::Damage, damage, context, None);
         }
         if smash {

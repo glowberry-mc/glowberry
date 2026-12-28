@@ -601,7 +601,9 @@ impl Game {
                 {
                     continue;
                 }
-                self.melee_hit(index, other, 0, kind, collateral, Some(0.4), &weapon);
+                if self.melee_hit(index, other, 0, kind, collateral, Some(0.4), &weapon) {
+                    self.melee_thorns(index, other);
+                }
             }
             self.attack_particles(
                 "minecraft:sweep_attack",
@@ -687,21 +689,27 @@ impl Game {
         hit.melee_knockback = knockback.unwrap_or_default();
         hit.sync_motion = Some(knockback.is_some());
         hit.thrust = Some(player.forward());
-        let landed = self.apply_melee_hit(target, kind, damage, hit, weapon);
-        if landed && let Living::Stand(slot) = target {
-            self.stand_thorns(slot, index);
-        }
-        landed
+        self.apply_melee_hit(target, kind, damage, hit, weapon)
     }
 
-    pub(super) fn apply_melee_hit(
+    // The main target retaliates after the swing, including its sweep.
+    fn melee_thorns(&mut self, index: usize, target: Living) {
+        match target {
+            Living::Stand(slot) => self.stand_thorns(slot, index),
+            Living::Player(i) => self.player_thorns(i, self.players[index].entity_id),
+            Living::Mob(slot) => self.mob_thorns(slot, index, target.melee_context(self)),
+        }
+    }
+
+    pub(super) fn apply_melee_hit<'a>(
         &mut self,
         target: Living,
         kind: DamageKind,
         damage: f32,
-        hit: HitSource,
-        weapon: &ItemStack,
+        mut hit: HitSource<'a>,
+        weapon: &'a ItemStack,
     ) -> bool {
+        hit.melee_weapon = Some(weapon);
         // Even a finite kinetic multiplier can overflow when scaled by speed.
         // Reject that hit before armour wear or a zero resistance factor sees it.
         if !damage.is_finite() {
@@ -783,6 +791,7 @@ impl Game {
         previous: f32,
         hand: Hand,
     ) {
+        self.melee_thorns(index, target);
         self.weapon_effects(target, weapon, target.melee_context(self), whole);
         let wear = weapon.item().melee().durability;
         let slot = super::bows::hand_slot(&self.players[index], hand);
