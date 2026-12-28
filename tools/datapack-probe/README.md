@@ -195,7 +195,8 @@ The `predicates` fluid cases cover empty fluid, source and falling water,
 flowing water and lava, and a waterlogged slab. State values are strings.
 The `players` recording also asks summoned mobs about colours, collars,
 salmon size and tropical fish patterns. The `modifiers` cases read tags,
-the held item, XP and a missing path from `@s` in an item name.
+the held item, XP and a missing path from `@s` in an item name. They also
+compare source precedence and interpreted lists with invalid matches.
 
 The replay's `known` gives the reason for each line it leaves out. Vanilla crashes
 the command for a `time_check` with a period of 0, where Glowberry's test fails.
@@ -276,8 +277,11 @@ Run `python3 tools/datapack-probe/registries.py <fresh folder> <mode>` once per 
 `wire` checks both known pack replies, replacements, pack order and filters. Compare entries by name because Glowberry keeps stock ids. `broken` records startup decisions. `damage_new` and `damage_changed` watch damage, tags, scaling and death messages. `enchant_new`, `decor` and `variants` cover commands, components and entities. `restarts` follows a pack through reload, disable, enable and restart. Glowberry deliberately preserves missing names on disk. The save fixture checks their return.
 
 The `enchant_new` recording checks nested `all_of` arithmetic on protection
-and a constant chance provider. Its boots have no attribute modifiers so
-the result measures protection alone. To replay only this mode, record to
+and a constant chance provider. The pig's boots have no attribute modifiers
+so the result measures protection alone. One hit on Alice checks the wear
+on an ordinary helmet and enchanted boots. The `broken` cases
+`empty_drops_missing` and `empty_drops_invalid` check the enchanted target
+even when the group contains no effects. To replay only this mode, record to
 `$ref/enchant_new` and run `GLOWBERRY_REGISTRY_TRACE="$ref" cargo test -p glowberry-server --lib registry_enchantments`.
 
 Use `tools/replays.sh record <folder> pack-registries pack-broken pack-references` then `tools/replays.sh run <folder> pack-registries pack-broken pack-references`. Keep recordings outside the checkout.
@@ -314,7 +318,9 @@ The original offers survive even a restart without their files. Later starts
 exercise direct lists, an extended stock tag, an empty level, all three
 wandering sets, inline predicates, modifiers and counts. The `costs` stage covers both
 enchanting modifiers, a zero base price, a second payment and doubling
-for a named stored enchantment. A missing trade,
+for a named stored enchantment. The `overflow` menu retains only its
+ordinary offer after the other two prices wrap. The `clear_cost` pack
+tries to remove a temporary component and fails to load. A missing trade,
 broken JSON and a named item modifier prevent startup. The item modifier
 registry isn't available when vanilla reads trades.
 
