@@ -38,3 +38,16 @@ pub use simple::prime;
 pub use simple::{notify_switch, switch_power, switch_removed, switch_strong_power};
 pub use target::{hit as hit_target, is_target};
 pub use tripwire::{entered as entered_tripwire, is_tripwire};
+
+/// Wood sound set shared by buttons, plates, doors and gates.
+fn wood_sound(name: &str) -> &'static str {
+    if name.contains("bamboo") {
+        "bamboo_wood"
+    } else if name.contains("cherry") {
+        "cherry_wood"
+    } else if name.contains("crimson") || name.contains("warped") {
+        "nether_wood"
+    } else {
+        "wooden"
+    }
+}
