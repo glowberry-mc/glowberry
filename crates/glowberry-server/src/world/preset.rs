@@ -26,7 +26,7 @@ pub(crate) enum Source {
     /// anything but the default preset.
     Noise(Preset),
     #[cfg(not(target_arch = "wasm32"))]
-    Custom(Preset, Box<serde_json::Value>),
+    Custom(Preset, Option<Box<serde_json::Value>>),
     Flat(FlatGenerator),
     Debug,
 }
@@ -223,8 +223,15 @@ impl Source {
             (Self::Debug, _) => Terrain::Quick(Quick::Debug(DebugGenerator::new(dimension))),
             #[cfg(not(target_arch = "wasm32"))]
             (Self::Custom(preset, settings), Dimension::Overworld) => {
-                let generator =
-                    glowberry_terrain::Generator::with_settings(seed, *preset, settings);
+                let mut generator = match settings {
+                    Some(settings) => {
+                        glowberry_terrain::Generator::with_settings(seed, *preset, settings)
+                    }
+                    None => glowberry_terrain::Generator::with_preset(seed, *preset),
+                };
+                if let Some(list) = dimension.biomes() {
+                    list.apply(&mut generator)
+                }
                 Terrain::Normal(Arc::new(Overworld::with_generator(
                     seed, structures, *preset, generator,
                 )))

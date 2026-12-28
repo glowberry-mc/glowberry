@@ -433,7 +433,7 @@ pub struct Generator {
     /// Biome registry ids by index into [`climate::NAMES`]. All the same in
     /// a world of one biome.
     biome_ids: Box<[u16]>,
-    single_biome: Option<u16>,
+    selection: Selection,
     /// Per biome registry id, its base temperature and whether it has the
     /// frozen temperature modifier.
     climates: Box<[(f32, bool)]>,
@@ -448,6 +448,16 @@ pub struct Generator {
     bands: [State; 192],
     band_offset_noise: u32,
 }
+
+// Fits in the same four bytes as a single optional biome id.
+#[derive(Clone, Copy)]
+enum Selection {
+    Stock,
+    Fixed(u16),
+    Climate,
+    Tiles(u8),
+}
+const _: () = assert!(size_of::<Selection>() == size_of::<Option<u16>>());
 
 /// The shape of overworld terrain, by vanilla's noise settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -563,7 +573,7 @@ impl Generator {
         let mut generator = Self::with_worldgen(seed, worldgen);
         if let Some(biome) = preset.biome {
             generator.biome_ids.fill(biome);
-            generator.single_biome = Some(biome);
+            generator.selection = Selection::Fixed(biome);
         }
         generator
     }
@@ -689,7 +699,7 @@ impl Generator {
             zoom_seed: zoom_seed(seed),
             biomes: BiomeSearch::get(),
             biome_ids,
-            single_biome: None,
+            selection: Selection::Stock,
             climates,
             temperature: Temperature::new(),
             pillars,
@@ -730,6 +740,10 @@ impl Generator {
         last: &mut Option<u16>,
         memo: &Memo,
     ) -> u16 {
+        if let Some(tile) = self.tile(qx, qz) {
+            *last = Some(tile);
+            return tile;
+        }
         let climate = self.climate_with([qx * 4, (qyi - 16) * 4, qz * 4], memo);
         self.biomes.nearest_entry(&climate, last) as u16
     }
@@ -742,6 +756,9 @@ impl Generator {
         hint: u16,
         memo: &Memo,
     ) -> (u16, bool) {
+        if let Some(tile) = self.tile(qx, qz) {
+            return (tile, false);
+        }
         let climate = self.climate_with([qx * 4, (qyi - 16) * 4, qz * 4], memo);
         self.biomes.nearest_alone(&climate, hint)
     }
@@ -856,7 +873,7 @@ impl Generator {
 
     /// Every biome this can place, by registry id.
     pub fn possible_biomes(&self) -> &[u16] {
-        match self.single_biome {
+        match self.single_biome() {
             Some(_) => &self.biome_ids[..1],
             None => &self.biome_ids,
         }
@@ -864,7 +881,30 @@ impl Generator {
 
     /// The only biome of a single biome world.
     pub fn single_biome(&self) -> Option<u16> {
-        self.single_biome
+        match self.selection {
+            Selection::Fixed(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn use_biomes(&mut self, ids: &[u16], search: &'static BiomeSearch, scale: Option<u8>) {
+        self.biomes = search;
+        self.biome_ids = ids.into();
+        self.router.depth_column = None;
+        self.selection = scale.map_or(Selection::Climate, Selection::Tiles);
+    }
+
+    pub fn listed_biomes(&self) -> Option<&[u16]> {
+        matches!(self.selection, Selection::Climate | Selection::Tiles(_))
+            .then_some(&self.biome_ids)
+    }
+
+    fn tile(&self, x: i32, z: i32) -> Option<u16> {
+        let Selection::Tiles(scale) = self.selection else {
+            return None;
+        };
+        let shift = scale + 2;
+        Some(((x >> shift) + (z >> shift)).rem_euclid(self.biome_ids.len() as i32) as u16)
     }
 
     /// Samples a quart cell when the chunk that owns its stored biome is absent.
@@ -874,8 +914,11 @@ impl Generator {
 
     /// Preserves the previous parameter entry within a scan, so it wins ties.
     pub fn biome_at_quart_with_previous(&self, [x, y, z]: [i32; 3], last: &mut Option<u16>) -> u16 {
-        if let Some(biome) = self.single_biome {
+        if let Some(biome) = self.single_biome() {
             return biome;
+        }
+        if let Some(tile) = self.tile(x, z) {
+            return self.biome_ids[usize::from(tile)];
         }
         let climate = self.climate(x * 4, y * 4, z * 4);
         self.biome_ids[self.biomes.biome_index(&climate, last)]
@@ -889,8 +932,11 @@ impl Generator {
         [x, y, z]: [i32; 3],
         last: &mut Option<u16>,
     ) -> u16 {
-        if let Some(biome) = self.single_biome {
+        if let Some(biome) = self.single_biome() {
             return biome;
+        }
+        if let Some(tile) = self.tile(x, z) {
+            return self.biome_ids[usize::from(tile)];
         }
         let memo = Scratch::memo_for(&mut scratch.density, &self.graph, &self.lattice_plan);
         let climate = self.climate_with([x * 4, y * 4, z * 4], memo);
@@ -907,8 +953,11 @@ impl Generator {
         qz: i32,
         allowed: impl Fn(u16) -> bool,
     ) -> bool {
-        if let Some(biome) = self.single_biome {
+        if let Some(biome) = self.single_biome() {
             return allowed(biome);
+        }
+        if let Some(tile) = self.tile(qx, qz) {
+            return allowed(self.biome_ids[usize::from(tile)]);
         }
         let memo = Scratch::memo_for(&mut scratch.density, &self.graph, &self.lattice_plan);
         let mut box_hint = None;
@@ -916,7 +965,7 @@ impl Generator {
             return true;
         };
         col.solver
-            .any_possible_biome(|biome| allowed(self.biome_ids[biome]))
+            .any_possible_biome(self.biomes, |biome| allowed(self.biome_ids[biome]))
     }
 
     /// Checks whether every quart cell in `[min[0]..=max[0]] x [min[1]..=max[1]]
@@ -929,10 +978,14 @@ impl Generator {
         max: [i32; 3],
         allowed: impl Fn(u16) -> bool,
     ) -> bool {
-        if let Some(biome) = self.single_biome {
+        if let Some(biome) = self.single_biome() {
             return allowed(biome);
         }
         let memo = Scratch::memo_for(&mut scratch.density, &self.graph, &self.lattice_plan);
+        if matches!(self.selection, Selection::Tiles(_)) {
+            return (min[2]..=max[2])
+                .all(|z| (min[0]..=max[0]).all(|x| allowed(self.biome_at_quart(x, 0, z))));
+        }
         let width = (max[0] - min[0] + 1).max(0) as usize;
         if width == 0 || min[1] > max[1] || min[2] > max[2] {
             return true;
@@ -970,7 +1023,7 @@ impl Generator {
                 for (ix, col) in cols.iter().enumerate() {
                     let id = if let Some(col) = col {
                         let entry = col.nearest_entry(self.biomes, qy + 16, &mut last);
-                        self.biome_ids[BiomeSearch::biome_of(entry)]
+                        self.biome_ids[self.biomes.entry_biome(entry)]
                     } else {
                         let qx = min[0] + ix as i32;
                         let climate = self.climate_with([qx * 4, qy * 4, bz], memo);
@@ -1296,7 +1349,7 @@ impl Generator {
                     (index * 4 + y) as i32,
                     chunk_z * 4 + z as i32,
                 ];
-                let id = self.biome_ids[BiomeSearch::biome_of(biomes.entry(self, q, memo))];
+                let id = self.biome_ids[self.biomes.entry_biome(biomes.entry(self, q, memo))];
                 *biome = id;
                 chunk_biomes.insert(id);
             }
@@ -1305,8 +1358,11 @@ impl Generator {
             let origin = [chunk_x * 16, MIN_Y + index as i32 * 16, chunk_z * 16];
             section.block_biomes = biome::zoom_section(self.zoom_seed, origin, |[qx, qy, qz]| {
                 let qyi = (qy - (MIN_Y >> 2)).clamp(0, HEIGHT / 4 - 1);
-                let id =
-                    self.biome_ids[BiomeSearch::biome_of(biomes.entry(self, [qx, qyi, qz], memo))];
+                let id = self.biome_ids[self.biomes.entry_biome(biomes.entry(
+                    self,
+                    [qx, qyi, qz],
+                    memo,
+                ))];
                 chunk_biomes.insert(id);
                 id
             });

@@ -328,12 +328,18 @@ impl Registries {
                 .json(path)
                 .map_err(|error| format!("{file}: {error}"))?;
             let mut custom = None;
+            let mut list = None;
             if kind == "dimension"
                 && matches!(
                     value["generator"]["type"].as_str(),
                     Some("noise" | "minecraft:noise")
                 )
             {
+                list = crate::world::dimension::biomes::List::parse(
+                    &value["generator"],
+                    self.files.as_ref().unwrap(),
+                )
+                .map_err(|e| format!("{file}: generator.biome_source: {e}"))?;
                 let name = value["generator"]["settings"]
                     .as_str()
                     .ok_or_else(|| format!("{file}: generator.settings: expected name"))?;
@@ -341,6 +347,13 @@ impl Registries {
                     name.strip_prefix("minecraft:").unwrap_or(name),
                     "overworld" | "amplified" | "large_biomes" | "nether" | "end"
                 ) {
+                    if name.len() > 255
+                        || name.split_once(':').is_none_or(|(ns, _)| ns.contains('/'))
+                    {
+                        return Err(format!(
+                            "{file}: generator.settings: expected full resource id"
+                        ));
+                    }
                     let path = glowberry_bake::resource_path("worldgen/noise_settings", name);
                     if !self.packs.contains_key(&path) {
                         return Err(format!(
@@ -358,6 +371,7 @@ impl Registries {
             }
             dimensions.push(crate::world::dimension::pack::File {
                 custom,
+                list,
                 file,
                 id: format!("{namespace}:{name}"),
                 is_type: kind == "dimension_type",

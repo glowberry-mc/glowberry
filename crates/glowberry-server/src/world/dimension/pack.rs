@@ -24,6 +24,7 @@ pub(crate) struct File {
     pub is_type: bool,
     pub value: Value,
     pub custom: Option<Value>,
+    pub list: Option<super::biomes::List>,
 }
 
 const SLOTS: [Dimension; 5] = [
@@ -60,7 +61,7 @@ pub(crate) fn check_file(kind: &str, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn keys(value: &Value, allowed: &[&str]) -> Result<(), String> {
+pub(super) fn keys(value: &Value, allowed: &[&str]) -> Result<(), String> {
     let object = value.as_object().ok_or("expected an object")?;
     if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
         return Err(format!("unsupported field {key}"));
@@ -349,7 +350,7 @@ fn check_path(world: &Path, id: &str) -> Result<String, String> {
     Ok(folder)
 }
 
-pub(crate) fn register(files: Vec<File>, world: &Path) -> Result<Vec<Marker>, String> {
+pub(crate) fn register(mut files: Vec<File>, world: &Path) -> Result<Vec<Marker>, String> {
     if files.is_empty() && PACKS.get().is_none() {
         return Ok(Vec::new());
     }
@@ -363,13 +364,13 @@ pub(crate) fn register(files: Vec<File>, world: &Path) -> Result<Vec<Marker>, St
                 return Err(format!("{}: over 64 pack dimension types", file.file));
             }
             let kind = Kind::read(file).map_err(|e| format!("{}: {e}", file.file))?;
-            types.insert(file.id.as_str(), kind);
+            types.insert(file.id.clone(), kind);
         }
     }
     let mut extra = Vec::new();
     let mut extents = Vec::new();
     let mut names = Dimension::ALL.map(Dimension::id).to_vec();
-    for file in files.iter().filter(|f| !f.is_type) {
+    for file in files.iter_mut().filter(|f| !f.is_type) {
         let fail = |e: String| format!("{}: {e}", file.file);
         if extra.len() == SLOTS.len() {
             return Err(fail("over five extra dimensions".into()));
@@ -403,9 +404,18 @@ pub(crate) fn register(files: Vec<File>, world: &Path) -> Result<Vec<Marker>, St
         if file.custom.is_some() {
             spec["settings"] = "minecraft:overworld".into();
         }
+        if let Some(name) = file.list.as_ref().and_then(super::biomes::List::only) {
+            spec["biome_source"] = serde_json::json!({"type":"minecraft:fixed","biome":name});
+            file.list = None;
+        } else if file.list.is_some() {
+            spec["biome_source"] =
+                serde_json::json!({"type":"minecraft:multi_noise","preset":"minecraft:overworld"});
+        }
         let (terrain, mut source) = generator(&spec, kind).map_err(fail)?;
-        if let (Some(settings), Source::Noise(preset)) = (&file.custom, &source) {
-            source = Source::Custom(*preset, Box::new(settings.clone()));
+        if (file.custom.is_some() || file.list.is_some())
+            && let Source::Noise(preset) = source
+        {
+            source = Source::Custom(preset, file.custom.take().map(Box::new));
         }
         extents.push((world.join(&folder), kind, &file.file));
         let id = file.id.clone().leak();
@@ -418,6 +428,7 @@ pub(crate) fn register(files: Vec<File>, world: &Path) -> Result<Vec<Marker>, St
             ceiling: kind.ceiling,
             terrain,
             source,
+            biomes: file.list.take().map(Box::new),
             border: format!("{folder}/data/minecraft/world_border.dat"),
         });
     }

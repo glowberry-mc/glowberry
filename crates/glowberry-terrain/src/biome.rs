@@ -227,7 +227,7 @@ impl ChunkBiomes {
     }
 
     /// A common biome lets every block in this zoom cell skip the jitter.
-    fn shared_biome(&mut self, [bx, by, bz]: [i32; 3]) -> Option<usize> {
+    fn shared_biome(&mut self, search: &BiomeSearch, [bx, by, bz]: [i32; 3]) -> Option<usize> {
         let x = bx - self.origin[0];
         let z = bz - self.origin[1];
         let y = by - MIN_QY + 1;
@@ -244,7 +244,7 @@ impl ChunkBiomes {
                     // cost more than choosing a corner first.
                     return None;
                 }
-                let found = BiomeSearch::biome_of(entry) as u16;
+                let found = search.entry_biome(entry) as u16;
                 if *biome.get_or_insert(found) != found {
                     self.shared[index] = MIXED;
                     return None;
@@ -277,7 +277,7 @@ impl ChunkBiomes {
             let within_y = y & 3;
             let take = ((4 - within_y) as usize).min(remaining.len());
             let (blocks, rest) = remaining.split_at_mut(take);
-            if let Some(biome) = self.shared_biome([bx, by, bz]) {
+            if let Some(biome) = self.shared_biome(generator.biomes(), [bx, by, bz]) {
                 blocks.fill(biome);
             } else {
                 let offset = (by - lowest) as usize;
@@ -300,7 +300,10 @@ impl ChunkBiomes {
                         |[cx, cy, cz]| layers[cy as usize][(cx * 2 + cz) as usize],
                     );
                     let qyi = (qy - MIN_QY).clamp(0, QUARTS_Y - 1);
-                    *biome = BiomeSearch::biome_of(self.entry(generator, [qx, qyi, qz], memo));
+                    *biome =
+                        generator
+                            .biomes()
+                            .entry_biome(self.entry(generator, [qx, qyi, qz], memo));
                 }
             }
             y += take as i32;
@@ -320,7 +323,9 @@ impl ChunkBiomes {
     ) -> usize {
         let [qx, qy, qz] = zoom(generator.zoom_seed, x, y, z);
         let qyi = (qy - MIN_QY).clamp(0, QUARTS_Y - 1);
-        BiomeSearch::biome_of(self.entry(generator, [qx, qyi, qz], memo))
+        generator
+            .biomes()
+            .entry_biome(self.entry(generator, [qx, qyi, qz], memo))
     }
 }
 
