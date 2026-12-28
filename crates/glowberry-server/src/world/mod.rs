@@ -240,6 +240,16 @@ pub struct TimeWeatherStep {
     pub thunder_level: Option<f32>,
 }
 
+impl TimeWeatherStep {
+    fn between(prev_rain: f32, prev_thunder: f32, rain: f32, thunder: f32) -> Self {
+        Self {
+            raining_changed: ((prev_rain > 0.2) != (rain > 0.2)).then_some(rain > 0.2),
+            rain_level: (rain != prev_rain).then_some(rain),
+            thunder_level: (thunder != prev_thunder).then_some(thunder),
+        }
+    }
+}
+
 /// Only settings named by the running environment. Immediate file writes
 /// and full saves must both see the pre-test values, including in hooks.
 #[derive(Default)]
@@ -1285,18 +1295,21 @@ impl World {
         state.test_settings = Some(Box::new(originals));
     }
 
-    pub(crate) fn end_test(&mut self) -> Option<Box<TestSettings>> {
+    pub(crate) fn end_test(&mut self) -> Option<(Box<TestSettings>, TimeWeatherStep)> {
         let state = self.state_mut();
         let mut originals = state.test_settings.take()?;
         for &(id, clock) in &originals.clocks {
             state.clocks[id as usize] = clock;
         }
+        let mut step = TimeWeatherStep::default();
         if let Some((weather, rain, thunder)) = originals.weather.take() {
+            step = TimeWeatherStep::between(state.rain_level, state.thunder_level, rain, thunder);
             state.weather = weather;
             state.rain_level = rain;
             state.thunder_level = thunder;
         }
-        Some(originals)
+        self.settle_sky();
+        Some((originals, step))
     }
 
     pub fn clocks(&self) -> &[ClockState] {
@@ -1556,12 +1569,12 @@ impl World {
             (state.rain_level + if weather.raining { 0.01 } else { -0.01 }).clamp(0.0, 1.0);
         state.thunder_level =
             (state.thunder_level + if weather.thundering { 0.01 } else { -0.01 }).clamp(0.0, 1.0);
-        let step = TimeWeatherStep {
-            raining_changed: ((prev_rain > 0.2) != (state.rain_level > 0.2))
-                .then_some(state.rain_level > 0.2),
-            rain_level: (state.rain_level != prev_rain).then_some(state.rain_level),
-            thunder_level: (state.thunder_level != prev_thunder).then_some(state.thunder_level),
-        };
+        let step = TimeWeatherStep::between(
+            prev_rain,
+            prev_thunder,
+            state.rain_level,
+            state.thunder_level,
+        );
         // Vanilla settles the sky's light after advancing the world clocks.
         self.settle_sky();
         step

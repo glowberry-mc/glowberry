@@ -396,7 +396,7 @@ fn bake_tests(source: &dyn Source, out: &mut Writer) -> Result<Span<TestEntry>, 
             id: out.str(&file.id),
             structure: out.str(&full(field("structure")?)?),
             environment: out.str(&environment),
-            settings: out.str(&settings),
+            settings: out.str_shared(&settings),
             dimension: out.str(&full(
                 test["dimension"].as_str().unwrap_or("minecraft:overworld"),
             )?),

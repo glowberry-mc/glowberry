@@ -42,15 +42,24 @@ pub(super) fn stop(game: &mut Game) {
         environment::finish(game, &batch.groups[batch.active].changes);
         game.views_changed = true;
         game.enter(here);
+    } else {
+        // A teardown can itself replace the batch. Do not run its hooks twice.
+        environment::restore(game);
     }
 }
 
 pub(in crate::game::commands) fn authorised(game: &Game, source: Sender) -> Option<usize> {
-    let conn = source.conn(game)?;
-    game.players
-        .iter()
-        .position(|p| p.conn == conn)
-        .filter(|&i| game.is_builder(i))
+    let index = if let Some(conn) = source.conn(game) {
+        game.players.iter().position(|p| p.conn == conn)?
+    } else {
+        // A function using execute as has an actor but no reply connection.
+        let Sender::Branch(branch) = source else {
+            return None;
+        };
+        let actor = branch.actor?;
+        game.players.iter().position(|p| p.entity_id == actor)?
+    };
+    game.is_builder(index).then_some(index)
 }
 
 pub(super) fn too_large() -> CommandError {
@@ -96,15 +105,20 @@ impl Request {
             if !groups.iter().any(|g| g.name == test.environment) {
                 groups.push(Group {
                     name: test.environment,
-                    changes: environment::parse(*test)?,
+                    changes: if matches!(self.target, Target::Reset) {
+                        Default::default()
+                    } else {
+                        environment::parse(*test)?.into()
+                    },
                     sites: Vec::new(),
                 });
             }
         }
+        let generation = game.test_generation.wrapping_add(1);
         stop(game);
         let stage = self.templates(tests, groups, Vec::new(), 16 << 20);
         let mut work = Work::new(stage);
-        work.test = Some((game.test_generation, 1200));
+        work.test = Some((generation, 1200));
         Ok(work)
     }
 
@@ -146,9 +160,20 @@ impl Request {
                 return Err(too_large());
             }
             if let Model::Saved(saved) = &model {
-                remaining = remaining.checked_sub(saved.weight()).ok_or_else(|| {
-                    CommandError::new("Too much structure data in this test batch.")
-                })?;
+                let copies = match self.target {
+                    Target::New { copies, .. } => copies,
+                    _ => 1,
+                };
+                let count = tests
+                    .iter()
+                    .filter(|t| t.structure == test.structure)
+                    .count()
+                    * copies;
+                remaining = remaining
+                    .checked_sub(saved.weight().saturating_mul(count))
+                    .ok_or_else(|| {
+                        CommandError::new("Too much structure data in this test batch.")
+                    })?;
             }
             models.push((test.structure, model));
             if tests
@@ -308,7 +333,7 @@ impl Request {
                     Text::translate("commands.test.run.running", [count.into()]),
                 );
             }
-            let mut batch = Batch {
+            let batch = Batch {
                 dimension: game.dimension(),
                 groups,
                 active: 0,
@@ -326,9 +351,7 @@ impl Request {
                 elapsed: 0,
                 age: 0,
             };
-            batch.start(game);
-            game.views_changed = true;
-            game.game_tests = Some(Box::new(batch));
+            Box::new(batch).start(game);
             Ok(ControlFlow::Break(1))
         })
     }
@@ -336,7 +359,7 @@ impl Request {
 
 struct Group {
     name: &'static str,
-    changes: Vec<environment::Change>,
+    changes: std::sync::Arc<[environment::Change]>,
     sites: Vec<Site>,
 }
 
@@ -511,6 +534,12 @@ pub(in crate::game) struct Batch {
     elapsed: u32,
 }
 
+enum Progress {
+    Waiting,
+    Next(usize),
+    Done,
+}
+
 impl Batch {
     pub(in crate::game) fn views(&self, dimension: Dimension) -> impl Iterator<Item = View> + '_ {
         self.areas
@@ -519,11 +548,20 @@ impl Batch {
             .flat_map(|(_, area)| area.chunks().map(|center| View { center, radius: 1 }))
     }
 
-    fn start(&mut self, game: &mut Game) {
-        let group = &mut self.groups[self.active];
-        if self.round == 0 {
-            environment::start(game, &group.changes);
+    fn start(self: Box<Self>, game: &mut Game) {
+        // Make the batch visible to /test stop even inside its own setup.
+        let changes = self.groups[self.active].changes.clone();
+        game.views_changed = true;
+        game.game_tests = Some(self);
+        if environment::start(game, &changes) {
+            let mut batch = game.game_tests.take().expect("unchanged batch");
+            batch.place(game);
+            game.game_tests = Some(batch);
         }
+    }
+
+    fn place(&mut self, game: &mut Game) {
+        let group = &mut self.groups[self.active];
         if !self.editor {
             let n = if self.verify { self.round as i32 } else { 0 };
             feedback(
@@ -553,7 +591,7 @@ impl Batch {
         self.age = 0;
     }
 
-    fn advance(&mut self, game: &mut Game, frozen: bool) -> bool {
+    fn advance(&mut self, game: &mut Game, frozen: bool) -> Progress {
         let source = Sender::Branch(self.source);
         let group = &mut self.groups[self.active];
         if authorised(game, source).is_none()
@@ -562,10 +600,10 @@ impl Batch {
                 .iter()
                 .any(|site| game.world.instance(site.pos) != Some(&site.block))
         {
-            return false;
+            return Progress::Done;
         }
         if frozen {
-            return true;
+            return Progress::Waiting;
         }
         self.age += 1;
         self.elapsed += 1;
@@ -637,23 +675,20 @@ impl Batch {
             remove_barriers(game, site.plan.inside);
         }
         if waiting {
-            return true;
+            return Progress::Waiting;
         }
         self.round += 1;
-        if (self.times == 0 || self.round < self.times)
+        let next = if self.times == 0 || self.round < self.times {
+            self.active
+        } else {
+            self.active + 1
+        };
+        if let Some(group) = self.groups.get(next)
             && self.total + group.sites.len() <= REPORTS
             && self.elapsed < TIME
             && !(self.until_failed && self.failed != 0)
         {
-            self.start(game);
-            return true;
-        }
-        if self.active + 1 < self.groups.len() && self.elapsed < TIME {
-            environment::finish(game, &self.groups[self.active].changes);
-            self.active += 1;
-            self.round = 0;
-            self.start(game);
-            return true;
+            return Progress::Next(next);
         }
         if !self.editor {
             feedback(
@@ -679,7 +714,7 @@ impl Batch {
                 }
             }
         }
-        false
+        Progress::Done
     }
 }
 
@@ -688,11 +723,24 @@ impl Game {
         let Some(mut batch) = self.game_tests.take() else {
             return;
         };
-        if batch.dimension != self.dimension() || batch.advance(self, frozen) {
-            self.game_tests = Some(batch);
+        let progress = if batch.dimension == self.dimension() {
+            batch.advance(self, frozen)
         } else {
-            environment::finish(self, &batch.groups[batch.active].changes);
-            self.views_changed = true;
+            Progress::Waiting
+        };
+        if matches!(progress, Progress::Waiting) {
+            self.game_tests = Some(batch);
+            return;
+        }
+        self.views_changed = true;
+        if environment::finish(self, &batch.groups[batch.active].changes)
+            && let Progress::Next(next) = progress
+        {
+            if next != batch.active {
+                batch.active = next;
+                batch.round = 0;
+            }
+            batch.start(self);
         }
     }
 }
@@ -769,6 +817,36 @@ mod tests {
             "data/p/test_environment/unsupported.json",
             r#"{"type":"all_of","definitions":[{"type":"timeline_attributes","timelines":[]}]}"#,
         );
+        for stage in ["setup", "teardown"] {
+            for action in ["stop", "replace"] {
+                let name = format!("{stage}_{action}");
+                let command = if action == "stop" {
+                    "stop"
+                } else {
+                    "run p:run_b"
+                };
+                write(
+                    &format!("data/p/function/{name}.mcfunction"),
+                    &format!("execute as @a[name=Alice] at @s run test {command}"),
+                );
+                write(
+                    &format!("data/p/test_environment/{name}.json"),
+                    &format!(
+                        r#"{{"type":"all_of","definitions":[
+                        {{"type":"difficulty","difficulty":"hard"}},
+                        {{"type":"function","{stage}":"p:{name}"}},
+                        {{"type":"game_rules","rules":{{"random_tick_speed":23}}}}
+                    ]}}"#
+                    ),
+                );
+                write(
+                    &format!("data/p/test_instance/{name}.json"),
+                    &format!(
+                        r#"{{"type":"function","function":"minecraft:always_pass","structure":"minecraft:empty","environment":"p:{name}","max_ticks":20}}"#
+                    ),
+                );
+            }
+        }
         for (name, environment) in [
             ("run_a", "a"),
             ("run_b", "b"),
@@ -850,6 +928,149 @@ mod tests {
         }
         assert!(game.game_tests.is_none());
         assert_eq!(game.world.difficulty(), Difficulty::Easy);
+        for stage in ["setup", "teardown"] {
+            for action in ["stop", "replace"] {
+                execute(game, 0, &format!("test run p:{stage}_{action}"));
+                ready(game);
+                if stage == "teardown" {
+                    assert_eq!(game.world.difficulty(), Difficulty::Hard);
+                    game.tick_game_tests(false);
+                    game.tick_game_tests(false);
+                    ready(game);
+                }
+                assert_eq!(
+                    game.game_tests.is_some(),
+                    action == "replace",
+                    "{stage}_{action}"
+                );
+                if action == "replace" {
+                    assert_eq!(game.world.difficulty(), Difficulty::Normal);
+                    execute(game, 0, "test stop");
+                }
+                assert_eq!(game.world.difficulty(), Difficulty::Easy);
+                assert_eq!(
+                    game.world
+                        .game_rules()
+                        .get_int("minecraft:random_tick_speed", 0),
+                    7
+                );
+            }
+        }
+        execute(game, 0, "test run p:run_a 2");
+        ready(game);
+        execute(game, 0, "difficulty normal");
+        for _ in 0..12 {
+            game.tick_game_tests(false);
+        }
+        assert_eq!(game.world.difficulty(), Difficulty::Hard);
+        execute(game, 0, "test stop");
+        for until_failed in [false, true] {
+            execute(game, 0, "test run p:run*");
+            ready(game);
+            let batch = game.game_tests.as_mut().unwrap();
+            batch.until_failed = until_failed;
+            if until_failed {
+                batch.failed = 1;
+            } else {
+                batch.total = REPORTS - 2;
+            }
+            for _ in 0..12 {
+                game.tick_game_tests(false);
+            }
+            assert!(game.game_tests.is_none());
+        }
+    }
+
+    #[test]
+    fn game_test_weather_restores_the_overworld_from_another_dimension() {
+        use glowberry_protocol::encode;
+        let (_dir, mut game, mut rx) = joined_game();
+        game.world.set_weather(0, 1000, true, false);
+        game.world.set_rain_level(0.1);
+        game.world.settle_sky();
+        let sky = game.world.sky_darken();
+        game.enter(Dimension::Nether);
+        let changes = [environment::Change::Weather {
+            rain: true,
+            thunder: true,
+        }];
+        environment::start(&mut game, &changes);
+        game.world.set_rain_level(1.);
+        game.world.settle_sky();
+        while rx.try_recv().is_ok() {}
+        environment::finish(&mut game, &changes);
+        assert_eq!(game.dimension(), Dimension::Nether);
+        game.enter(Dimension::Overworld);
+        assert_eq!(game.world.sky_darken(), sky);
+        let packets: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        for (kind, param) in [
+            (play::GameEventKind::RainLevelChange, 0.1),
+            (play::GameEventKind::StopRaining, 0.),
+        ] {
+            assert!(packets.contains(&encode(&play::GameEvent { kind, param })));
+        }
+    }
+
+    #[test]
+    fn game_test_budget_counts_each_copy_across_environments() {
+        let (_dir, mut game, mut rx) = joined_game();
+        builder(&mut game);
+        let mut test = glowberry_data::test_info("minecraft:always_pass").unwrap();
+        test.structure = "probe:large";
+        let mut capture = Capture::new([30, 30, 30]);
+        for i in 0..27000 {
+            capture.block(
+                [i % 30, i / 30 % 30, i / 900],
+                block::GOLD_BLOCK,
+                true,
+                None,
+            );
+        }
+        let saved = capture.finish();
+        assert!(saved.weight() * 50 <= 16 << 20 && saved.weight() * 100 > 16 << 20);
+        game.world
+            .structures()
+            .remember(test.structure, saved, UNKNOWN);
+        let request = Request {
+            target: Target::New {
+                first: POS,
+                copies: 50,
+                columns: 10,
+                rotation: Rotation::ALL[0],
+            },
+            times: 1,
+            ..Default::default()
+        };
+        let work = request
+            .prepare(
+                &mut game,
+                vec![
+                    test,
+                    TestInfo {
+                        environment: "probe:b",
+                        ..test
+                    },
+                ],
+            )
+            .ok()
+            .unwrap();
+        let source = chain::Source::new(&game, Sender::Player(0));
+        later::begin(&mut game, source, Job::Structures(work));
+        ready(&mut game);
+        let key = b"Too much structure data";
+        assert!(
+            std::iter::from_fn(|| rx.try_recv().ok())
+                .any(|packet| packet.windows(key.len()).any(|s| s == key))
+        );
+        test.settings = r#"{"type":"timeline_attributes"}"#;
+        assert!(
+            Request {
+                target: Target::Reset,
+                ..Default::default()
+            }
+            .prepare(&mut game, vec![test])
+            .is_ok()
+        );
     }
 
     #[test]
