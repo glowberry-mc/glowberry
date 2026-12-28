@@ -7,8 +7,28 @@ mod records;
 use super::{Component, ComponentType, ComponentValue as Value, ItemStack, registry_entries};
 use crate::nbt::{Compound, Tag};
 
-pub(super) const SALMON_SIZES: &[&str] = &["small", "medium", "large"];
-pub(super) const AXOLOTL_VARIANTS: &[&str] = &["lucy", "wild", "gold", "cyan", "blue"];
+pub(super) fn animal_values(name: &str) -> Option<&'static [&'static str]> {
+    Some(match name {
+        "fox/variant" => &["red", "snow"],
+        "salmon/size" => &["small", "medium", "large"],
+        "parrot/variant" => &["red_blue", "blue", "green", "yellow_blue", "gray"],
+        "mooshroom/variant" => &["red", "brown"],
+        "rabbit/variant" => &["brown", "white", "black", "white_splotched", "gold", "salt"],
+        "horse/variant" => &[
+            "white",
+            "creamy",
+            "chestnut",
+            "brown",
+            "black",
+            "gray",
+            "dark_brown",
+        ],
+        "llama/variant" => &["creamy", "white", "brown", "gray"],
+        "axolotl/variant" => &["lucy", "wild", "gold", "cyan", "blue"],
+        _ => return None,
+    })
+}
+
 pub(super) const FISH_PATTERNS: [[&str; 6]; 2] = [
     ["kob", "sunstreak", "snooper", "dasher", "brinely", "spotty"],
     [

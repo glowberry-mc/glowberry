@@ -13,8 +13,7 @@ use super::{
     BlockStateProperty, Component, ComponentPatch, ComponentType, ComponentValue, CompoundData,
     Enchantment, EntityData, ItemStack,
     persistent::{
-        AXOLOTL_VARIANTS, EQUIPMENT_SLOTS, FISH_PATTERNS, SALMON_SIZES, USE_ANIMATIONS,
-        component_value, transient,
+        EQUIPMENT_SLOTS, FISH_PATTERNS, USE_ANIMATIONS, animal_values, component_value, transient,
     },
     registry_entries,
 };
@@ -488,8 +487,9 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         "provides_banner_patterns" => {
             Component::Other(registry_selection(tag, "minecraft:banner_pattern")?)
         }
-        "salmon/size" => Component::Other(enum_value(tag.as_str()?, SALMON_SIZES)?),
-        "axolotl/variant" => Component::Other(enum_value(tag.as_str()?, AXOLOTL_VARIANTS)?),
+        "rabbit/variant" if tag.as_str() == Some("evil") => {
+            Component::Other(ComponentValue::VarInt(99))
+        }
         "tropical_fish/pattern" => {
             let name = tag.as_str()?;
             let (shape, pattern) =
@@ -505,6 +505,8 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         | "base_color"
         | "tropical_fish/base_color"
         | "tropical_fish/pattern_color"
+        | "cat/collar"
+        | "wolf/collar"
         | "sheep/color"
         | "shulker/color"
         | "cushion/color" => {
@@ -581,6 +583,9 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
             Component::Other(ComponentValue::VarInt(rarity as i32))
         }
         _ => {
+            if let Some(values) = animal_values(name) {
+                return Some(Component::Other(enum_value(tag.as_str()?, values)?));
+            }
             let (registry, offset) = ty.entry_registry()?;
             let id = registry_id(registry, tag.as_str()?)?;
             Component::Other(ComponentValue::VarInt(id + offset))
