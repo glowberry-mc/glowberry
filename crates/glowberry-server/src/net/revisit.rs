@@ -20,7 +20,7 @@ pub(super) async fn revisit(
     }
     // Input already in flight belongs to the old player. The acknowledgement
     // is the last play frame, even if the next phase shares a TCP read.
-    within(Instant::now() + logins.configuration, async {
+    let acknowledged = within(Instant::now() + logins.configuration, async {
         conn.send(&StartConfiguration).await?;
         let mut budget = MAX_UNCOMPRESSED_LEN;
         for _ in 0..256 {
@@ -30,8 +30,16 @@ pub(super) async fn revisit(
                 .ok_or(ConnError::RateLimited)?;
             let body = frame.decode()?;
             let mut r = glowberry_protocol::Reader::new(&body);
-            if r.varint()? == glowberry_data::packets::play::serverbound::CONFIGURATION_ACKNOWLEDGED
+            use glowberry_data::packets::play::serverbound as input;
+            let packet = r.varint()?;
+            if packet == input::RESOURCE_PACK
+                && let play::Serverbound::ResourcePack(PackAnswer { id, status: 1 }) =
+                    play::Serverbound::decode(&body)?
+                && visit.required_pack == Some(id)
             {
+                return Err(ConnError::Kicked(PACK_DECLINED));
+            }
+            if packet == input::CONFIGURATION_ACKNOWLEDGED {
                 return if r.remaining() == 0 {
                     Ok(())
                 } else {
@@ -41,10 +49,18 @@ pub(super) async fn revisit(
         }
         Err(ConnError::RateLimited)
     })
-    .await?;
+    .await;
+    if let Err(error) = acknowledged {
+        if let Some(reason) = error.reason() {
+            let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, conn.send(&play::Disconnect(&reason)))
+                .await;
+        }
+        return Err(error);
+    }
     let result = async {
         let mut client = Configuring::new(conn, ip, logins);
         client.settings = visit.settings;
+        client.stock = StockPack::Visit(visit.required_pack);
         within(client.deadline, client.sync_registries(logins)).await?;
         let mut updates = visit.requests.packets.take().unwrap_or_default();
         let last = updates.pop();
@@ -55,6 +71,7 @@ pub(super) async fn revisit(
             if visit.requests.waiting() {
                 client.requests = Some(&mut visit.requests);
                 client.ask(&last, Step::Extensions, logins).await?;
+                client.requests = None;
             } else {
                 client.conn.queue_encoded(&last);
             }

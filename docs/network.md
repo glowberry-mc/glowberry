@@ -41,8 +41,8 @@ open for minutes. A refused join leaves an older session of the same player
 connected.
 
 Declining a required resource pack disconnects at any time, even in play.
-Any other answer the server isn't waiting for does the same during
-configuration and is ignored in play. A cookie response without a matching
+A late refusal of a removed stock pack is ignored. Other unsolicited final
+answers disconnect during configuration and are ignored in play. A cookie response without a matching
 request disconnects the player. A value over 5,120 bytes is malformed.
 Clicks on custom buttons are checked against vanilla's limits (64 KiB, with
 32 KiB of accounted NBT 16 levels deep) and dropped. Inline dialog input is
@@ -61,8 +61,9 @@ pack are not offered again. A refusal or timeout leaves the player saved and
 offline. A newer login wins if it arrived during the switch. On return the
 game checks admission again and loads the latest snapshot, including any
 saved vehicle. A fresh play queue, teleport, chunk stream and entity
-pairings replace the old ones. The chat session, acknowledgement window,
-message index and spam counters follow the socket.
+pairings replace the old ones. A new play handler starts with a fresh chat
+session, an empty acknowledgement window and message index zero. Both spam
+counters follow the socket.
 
 Vanilla sends a pack hash, address or code of conduct that is too long for its
 packet, and then nobody can join. Glowberry leaves out the hash or the pack

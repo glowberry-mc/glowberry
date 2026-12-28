@@ -52,6 +52,10 @@ pub(crate) struct Requests {
 }
 
 impl Requests {
+    pub fn expects_pack(&self, id: Uuid) -> bool {
+        self.packs.iter().any(|(key, ..)| *key == id)
+    }
+
     pub fn waiting(&self) -> bool {
         !self.packs.is_empty() || !self.cookies.is_empty()
     }
@@ -101,7 +105,7 @@ impl Requests {
                 prompt: text,
             } => {
                 let id = Uuid::from_bytes(*id);
-                if self.packs.len() == 16 || self.packs.iter().any(|(key, ..)| *key == id) {
+                if self.packs.len() == 16 || self.expects_pack(id) {
                     return None;
                 }
                 self.packs.push((id, *required, owner));
@@ -176,8 +180,6 @@ pub(crate) struct Visit {
     pub name: String,
     pub properties: Vec<ProfileProperty>,
     pub settings: ClientInformation,
-    chat: chat::State,
-    chat_index: i32,
     chat_spam: i32,
     command_spam: i32,
     pub required_pack: Option<Uuid>,
@@ -249,15 +251,18 @@ impl Game {
     pub(super) fn client_reply(&mut self, index: usize, reply: Reply) {
         let player = &mut self.players[index];
         let conn = player.conn;
+        let refused = matches!(&reply, Reply::Pack(answer) if answer.status == 1 && player.out.required_pack == Some(answer.id));
+
         let requests = player.requests.get_or_insert_with(Box::default);
         if requests.packets.is_some() {
             // Configuration questions have not been sent yet.
-            if matches!(reply, Reply::Cookie(_)) {
+            if refused {
+                self.leave(conn, Some(kick(crate::net::PACK_DECLINED)));
+            } else if matches!(reply, Reply::Cookie(_)) {
                 self.leave(conn, Some(kick(crate::net::UNEXPECTED_COOKIE)));
             }
             return;
         }
-        let refused = matches!(&reply, Reply::Pack(answer) if answer.status == 1 && player.out.required_pack == Some(answer.id));
         let result = requests.answer(reply);
         let replies = std::mem::take(&mut requests.replies);
         for (owner, reply) in replies {
@@ -287,8 +292,6 @@ impl Game {
             name: player.name,
             properties: player.properties,
             settings: player.client,
-            chat: player.chat,
-            chat_index: player.chat_index,
             chat_spam: player.chat_spam,
             command_spam: player.command_spam,
             required_pack: player.out.required_pack,
@@ -328,12 +331,8 @@ impl Game {
 }
 
 impl Visit {
-    pub(super) fn restore(&mut self, player: &mut Player) {
-        player.chat = std::mem::take(&mut self.chat);
-        player.chat_index = self.chat_index;
+    pub(super) fn restore(&self, player: &mut Player) {
         player.chat_spam = self.chat_spam;
         player.command_spam = self.command_spam;
-        player.out.required_pack = self.required_pack;
-        player.out.enable_replies();
     }
 }

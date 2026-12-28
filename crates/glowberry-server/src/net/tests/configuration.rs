@@ -402,7 +402,12 @@ async fn ask_to_join(
     client.log_in(intent).await;
     client.select_core_pack();
     client.flush().await;
-    while client.next().await.0 != ids::RESOURCE_PACK_PUSH {}
+    if logins.offers.as_ref().is_some_and(|o| o.pack.is_some()) {
+        while client.next().await.0 != ids::RESOURCE_PACK_PUSH {}
+        client.answer_pack(LOADED);
+    } else {
+        while client.next().await.0 != ids::SELECT_KNOWN_PACKS {}
+    }
     client
 }
 
@@ -412,7 +417,6 @@ async fn answer_and_join(
     game: &mut Joinable,
     inbox: &std::sync::mpsc::Receiver<Event>,
 ) -> (i32, Bytes) {
-    client.answer_pack(LOADED);
     client.send(config_ids::FINISH_CONFIGURATION, |_| {});
     client.flush().await;
     assert_eq!(client.next().await.0, ids::FINISH_CONFIGURATION);
@@ -509,7 +513,7 @@ async fn transferred_players_log_in_when_the_server_takes_them() {
 
 #[tokio::test]
 async fn a_required_extension_pack_uses_the_question_pool_and_refusal_never_rejoins() {
-    use glowberry_data::packets::play::{clientbound as game, serverbound as input};
+    use glowberry_data::packets::play::serverbound as input;
     use glowberry_mod_api::{ClientAction, ClientEvent};
     let mut world = Joinable::new();
     let refusal = Arc::new(tokio::sync::Notify::new());
@@ -531,25 +535,9 @@ async fn a_required_extension_pack_uses_the_question_pool_and_refusal_never_rejo
             }));
         }
     }));
-    let logins = asking(false, false);
-    let (events, inbox) = std::sync::mpsc::channel();
-    let mut client = ask_to_join(100, 2, &world, &events, &logins).await;
-    assert_eq!(
-        answer_and_join(&mut client, &mut world, &inbox).await.0,
-        game::LOGIN
-    );
-    let start = async {
-        loop {
-            if client.recv().await.0 == game::START_CONFIGURATION {
-                break;
-            }
-        }
-    };
-    tokio::select! {
-        result = tokio::time::timeout(HANG,start) => result.expect("no switch"),
-        () = world.run(&inbox) => unreachable!(),
-    }
-    assert!(world.conns().is_empty());
+    let logins = Logins::default();
+    assert!(logins.asked.is_none() && logins.extension_questions.get().is_none());
+    let (mut client, inbox, _events) = start_visit(&mut world, &logins).await;
     client.send(input::ACCEPT_TELEPORTATION, |out| {
         out.put_varint(1);
         out.extend_from_slice(&[0; 32]);
@@ -558,7 +546,7 @@ async fn a_required_extension_pack_uses_the_question_pool_and_refusal_never_rejo
     client.select_core_pack();
     client.flush().await;
     while client.next().await.0 != ids::RESOURCE_PACK_PUSH {}
-    let pool = logins.asked.as_ref().unwrap();
+    let pool = logins.extension_questions.get().unwrap();
     assert_eq!(pool.slots.available_permits(), MAX_ASKED - 1);
     assert_eq!(
         logins.pending.slots.available_permits(),
@@ -574,4 +562,113 @@ async fn a_required_extension_pack_uses_the_question_pool_and_refusal_never_rejo
     assert_eq!(pool.slots.available_permits(), MAX_ASKED);
     assert!(world.conns().is_empty());
     world.shutdown();
+}
+
+async fn start_visit(
+    world: &mut Joinable,
+    logins: &Logins,
+) -> (Client, std::sync::mpsc::Receiver<Event>, Sender<Event>) {
+    use glowberry_data::packets::play::clientbound as game;
+    let (events, inbox) = std::sync::mpsc::channel();
+    let mut client = ask_to_join(100, 2, world, &events, logins).await;
+    assert_eq!(
+        answer_and_join(&mut client, world, &inbox).await.0,
+        game::LOGIN
+    );
+    let start = async {
+        loop {
+            if client.recv().await.0 == game::START_CONFIGURATION {
+                break;
+            }
+        }
+    };
+    tokio::select! {
+        result = tokio::time::timeout(HANG,start) => result.expect("no switch"),
+        () = world.run(&inbox) => unreachable!(),
+    }
+    assert!(world.conns().is_empty());
+    (client, inbox, events)
+}
+
+#[tokio::test]
+async fn stock_pack_refusals_follow_the_offer_across_a_visit() {
+    use glowberry_data::packets::play::{clientbound as game, serverbound as input};
+    use glowberry_mod_api::{ClientAction, ClientEvent};
+    enum Case {
+        BeforeAck,
+        DuringQuestion,
+        AfterQuestion,
+        Unsolicited,
+        Removed,
+    }
+    for case in [
+        Case::BeforeAck,
+        Case::DuringQuestion,
+        Case::AfterQuestion,
+        Case::Unsolicited,
+        Case::Removed,
+    ] {
+        let mut world = Joinable::new();
+        let logins = asking(true, false);
+        let stock = logins.offers.as_ref().unwrap().pack.as_ref().unwrap().id;
+        let removed = matches!(case, Case::Removed);
+        world.on_client(Box::new(move |_, event, send| {
+            if matches!(event, ClientEvent::Joined) {
+                assert!(send(ClientAction::Reconfigure));
+            }
+        }));
+        world.on_client(Box::new(move |_, event, send| {
+            if matches!(event, ClientEvent::Joined) {
+                if removed {
+                    assert!(send(ClientAction::RemovePack(None)));
+                }
+                assert!(send(ClientAction::RequestCookie("test:key".into())));
+            }
+        }));
+        let (mut client, inbox, _events) = start_visit(&mut world, &logins).await;
+        let refuse = |out: &mut BytesMut| {
+            out.put_uuid(stock);
+            out.put_varint(DECLINED);
+        };
+        if matches!(case, Case::BeforeAck) {
+            client.send(input::RESOURCE_PACK, refuse);
+            client.flush().await;
+            let (id, payload) = client.recv().await;
+            assert_eq!(id, game::DISCONNECT);
+            assert_eq!(translation(&payload), PACK_DECLINED);
+        } else {
+            client.send(input::CONFIGURATION_ACKNOWLEDGED, |_| {});
+            client.select_core_pack();
+            client.flush().await;
+            while client.next().await.0 != ids::COOKIE_REQUEST {}
+            if matches!(case, Case::AfterQuestion | Case::Removed) {
+                client.send(config_ids::COOKIE_RESPONSE, |out| {
+                    out.put_string("test:key");
+                    out.put_bool(false);
+                });
+                client.flush().await;
+                assert_eq!(client.next().await.0, ids::FINISH_CONFIGURATION);
+            }
+            if matches!(case, Case::Unsolicited) {
+                client.answer_pack(LOADED);
+                client.flush().await;
+                assert_eq!(client.kicked().await, PACKET_ERROR);
+            } else {
+                client.send(config_ids::RESOURCE_PACK, refuse);
+                if removed {
+                    client.send(config_ids::FINISH_CONFIGURATION, |_| {});
+                    client.send(input::RESOURCE_PACK, refuse);
+                    client.flush().await;
+                    tokio::select! {
+                        packet = tokio::time::timeout(HANG,client.recv()) => assert_eq!(packet.unwrap().0, game::LOGIN),
+                        () = world.run(&inbox) => unreachable!(),
+                    }
+                } else {
+                    client.flush().await;
+                    assert_eq!(client.kicked().await, PACK_DECLINED);
+                }
+            }
+        }
+        world.shutdown();
+    }
 }

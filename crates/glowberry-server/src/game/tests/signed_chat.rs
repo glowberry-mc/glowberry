@@ -13,6 +13,7 @@ fn capture(label: &str) -> Vec<u8> {
         std::env::var_os("GLOWBERRY_CHAT_PROBE").map(|path| std::fs::read_to_string(path).unwrap());
     let data = recorded
         .as_deref()
+        .filter(|_| !label.starts_with("visit-"))
         .unwrap_or(include_str!("chat-inputs.tsv"))
         .lines()
         .find(|line| line.split('\t').next() == Some(label))
@@ -402,4 +403,60 @@ fn stalled_filter_preserves_order_without_blocking_another_players_commands() {
     );
     assert!(String::from_utf8_lossy(&next(&mut alice, out::PLAYER_CHAT)).contains("later0"));
     assert!(bob.try_recv().is_err());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn reconfiguration_keeps_the_snapshot_but_starts_a_fresh_chat_session() {
+    use glowberry_mod_api::ClientAction;
+    let (_dir, mut game, mut old) = joined_game();
+    let uuid = Uuid::from_u128(1);
+    game.players[0].uuid = uuid;
+    let config = &mut Arc::get_mut(&mut game.shared).unwrap().config;
+    config.online_mode = true;
+    config.certificate_keys = vec![capture("visit-authority")];
+    game.handle_packet(0, packet(input::CHAT_SESSION_UPDATE, "visit-session"));
+    for label in ["visit-first", "visit-acknowledged"] {
+        game.handle_packet(0, packet(input::CHAT, label));
+        next(&mut old, out::PLAYER_CHAT);
+    }
+    let spam = game.players[0].chat_spam;
+    assert!(spam > 0);
+    commands::console(&mut game, "item replace entity alice hotbar.0 with stone 3");
+    assert!(game.client_action(0, client::Owner::Native(0), ClientAction::Reconfigure));
+    game.finish_input();
+    assert_eq!(game.online(), 0);
+
+    let (Event::Join(mut joining), mut returned) = queued_join(2, uuid, "alice") else {
+        unreachable!()
+    };
+    joining.out.returning = Some(old.visit().unwrap());
+    game.handle(Event::Join(joining));
+    finish_join(&mut game, 2);
+    game.handle(Event::Packet {
+        conn: 1,
+        packet: play::Serverbound::AcceptTeleportation(1),
+        permit: old.try_admit(32).unwrap(),
+    });
+    let player = &game.players[0];
+    assert_eq!(game.online(), 1);
+    assert_eq!(player.chat_spam, spam);
+    assert_eq!(player.inventory.main_hand().count(), 3);
+    assert_eq!(player.awaiting_teleport, Some(1));
+
+    // Same signed profile key, new session UUID and empty last-seen window.
+    let play::Serverbound::ChatSession(mut session) =
+        packet(input::CHAT_SESSION_UPDATE, "visit-session")
+    else {
+        unreachable!()
+    };
+    session.id = Uuid::from_u128(10);
+    game.handle_packet(0, play::Serverbound::ChatSession(session));
+    game.handle_packet(0, packet(input::CHAT, "visit-returned"));
+    let body = next(&mut returned, out::PLAYER_CHAT);
+    let mut reader = Reader::new(&body);
+    assert_eq!(reader.varint().unwrap(), 0);
+    assert_eq!(reader.uuid().unwrap(), uuid);
+    assert_eq!(reader.varint().unwrap(), 0);
+    assert!(reader.bool().unwrap());
 }
