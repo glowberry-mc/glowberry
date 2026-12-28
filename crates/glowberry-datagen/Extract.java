@@ -79,7 +79,8 @@ public final class Extract {
 
     record BlockData(int id, String name, float destroySpeed, float explosionResistance,
                      float friction, float speedFactor, float jumpFactor, int blockEntity,
-                     int item, int soundGroup, int encouragement, int flammability, boolean lavaFuel) {}
+                     int item, int soundGroup, int encouragement, int flammability, boolean lavaFuel,
+                     double horizontalOffset, boolean offsetsCollision, boolean offsetsOutline) {}
 
     record ItemData(int id, String name, int maxStackSize, int block) {}
 
@@ -199,18 +200,33 @@ public final class Extract {
         }
     }
 
+    // A model offset need not move either shape (for example, short grass).
+    private static boolean shifts(Block block, boolean collision) {
+        var other = new BlockPos(7, 0, 9);
+        for (var state : block.getStateDefinition().getPossibleStates()) {
+            var level = EmptyBlockGetter.INSTANCE;
+            var a = collision ? state.getCollisionShape(level, BlockPos.ZERO) : state.getShape(level, BlockPos.ZERO);
+            var b = collision ? state.getCollisionShape(level, other) : state.getShape(level, other);
+            if (!a.isEmpty() && !b.isEmpty() && a.bounds().minX != b.bounds().minX) return true;
+        }
+        return false;
+    }
+
     private static BlockData block(Block block, HolderGetter<BlockSoundSet> soundSets,
                                    Map<SoundGroup, Integer> soundGroupIds, List<SoundGroup> soundGroups) {
         var state = block.defaultBlockState();
         var sounds = state.getSounds().map(soundSets::getOrThrow).map(Holder::value)
             .orElse(BlockSoundSet.EMPTY);
         int soundGroup = soundGroupId(sounds, soundGroupIds, soundGroups);
+        // The origin samples the most negative offset on both horizontal axes.
+        double limit = state.hasOffsetFunction() ? Math.abs(state.getOffset(BlockPos.ZERO).x) : 0;
         return new BlockData(
             BuiltInRegistries.BLOCK.getId(block), BuiltInRegistries.BLOCK.getKey(block).toString(),
             state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO), block.getExplosionResistance(),
             block.getFriction(), block.getSpeedFactor(), block.getJumpFactor(),
             blockEntityType(state), BuiltInRegistries.ITEM.getId(block.asItem()), soundGroup,
-            fireOdds("getIgniteOdds", state), fireOdds("getBurnOdds", state), state.ignitedByLava());
+            fireOdds("getIgniteOdds", state), fireOdds("getBurnOdds", state), state.ignitedByLava(),
+            limit, limit != 0 && shifts(block, true), limit != 0 && shifts(block, false));
     }
 
     private static int soundGroupId(BlockSoundSet sound, Map<SoundGroup, Integer> ids,

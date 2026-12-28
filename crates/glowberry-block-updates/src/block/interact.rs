@@ -305,39 +305,44 @@ impl<W: Host> BlockWorld<'_, W> {
     }
 }
 
-#[test]
-fn column_offsets_for_placement_match_vanilla() {
-    let Some(file) = std::env::var_os("GLOWBERRY_OFFSET_TRACE") else {
-        return;
-    };
-    let mut checked = 0;
-    let mut pos = BlockPos::new(0, 100, 0);
-    let mut state = block::AIR;
-    for line in std::fs::read_to_string(file).unwrap().lines() {
-        let fields: Vec<_> = line.split_whitespace().collect();
-        match fields.as_slice() {
-            ["block", name, x, z] => {
-                state = name.parse().unwrap();
-                pos = BlockPos::new(x.parse().unwrap(), 100, z.parse().unwrap());
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn column_offsets_for_placement_match_vanilla() {
+        let Some(file) = std::env::var_os("GLOWBERRY_OFFSET_TRACE") else {
+            return;
+        };
+        let mut checked = 0;
+        let mut pos = BlockPos::new(0, 100, 0);
+        let mut state = block::AIR;
+        for line in std::fs::read_to_string(file).unwrap().lines() {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            match fields.as_slice() {
+                ["block", name, x, z] => {
+                    state = name.parse().unwrap();
+                    pos = BlockPos::new(x.parse().unwrap(), 100, z.parse().unwrap());
+                }
+                ["point", u, clear, _] => {
+                    let player = bounding_box(
+                        [
+                            f64::from(pos.x) + u.parse::<f64>().unwrap() - 0.3,
+                            100.,
+                            f64::from(pos.z) + 0.5,
+                        ],
+                        1.8,
+                    );
+                    assert_eq!(
+                        clear_of(state, pos, &[player]),
+                        *clear == "true",
+                        "{state:?} {pos:?} {line}"
+                    );
+                    checked += 1;
+                }
+                _ => {}
             }
-            ["point", u, clear, _] => {
-                let player = bounding_box(
-                    [
-                        f64::from(pos.x) + u.parse::<f64>().unwrap() - 0.3,
-                        100.,
-                        f64::from(pos.z) + 0.5,
-                    ],
-                    1.8,
-                );
-                assert_eq!(
-                    clear_of(state, pos, &[player]),
-                    *clear == "true",
-                    "{state:?} {pos:?} {line}"
-                );
-                checked += 1;
-            }
-            _ => {}
         }
+        assert_eq!(checked, 125);
     }
-    assert_eq!(checked, 125);
 }

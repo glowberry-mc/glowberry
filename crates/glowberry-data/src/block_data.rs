@@ -409,13 +409,37 @@ pub fn block_seed(x: i32, y: i32, z: i32) -> i64 {
         >> 16
 }
 
+struct OffsetLimits {
+    collision: f64,
+    outline: f64,
+}
+
 impl BlockStateData {
+    fn offsets(&self) -> &'static OffsetLimits {
+        &OFFSET_LIMITS[usize::from(COLUMN_OFFSETS[usize::from(self.block.0)])]
+    }
+
+    /// Selection uses the outline where a column shift moves it independently
+    /// of the collision boxes.
+    pub fn shifted_outline_origin(&self, cell: [i32; 3]) -> Option<[f64; 3]> {
+        if !self.collision_depends_on_context() {
+            return None;
+        }
+        let limit = self.offsets().outline;
+        if limit == 0. {
+            return None;
+        }
+        let mut origin = cell.map(f64::from);
+        Self::shift_shape(cell, &mut origin, limit);
+        Some(origin)
+    }
+
     /// World origin for boxes baked at (0, 0), where both shifts are minimal.
     #[inline]
     pub fn shape_origin(&self, cell: [i32; 3]) -> [f64; 3] {
         let mut origin = cell.map(f64::from);
         if self.collision_depends_on_context() {
-            self.shift_shape(cell, &mut origin);
+            Self::shift_shape(cell, &mut origin, self.offsets().collision);
         }
         origin
     }
@@ -429,25 +453,17 @@ impl BlockStateData {
     ) -> ([f64; 3], &'static [Aabb]) {
         let mut origin = cell.map(f64::from);
         if self.collision_depends_on_context() {
-            self.shift_shape(cell, &mut origin);
+            Self::shift_shape(cell, &mut origin, self.offsets().collision);
             (origin, contextual())
         } else {
             (origin, self.collision.boxes())
         }
     }
 
-    fn shift_shape(&self, [x, _, z]: [i32; 3], origin: &mut [f64; 3]) {
-        use crate::block;
-        let limit =
-            if self.block == block::BAMBOO.block() || self.block == block::BAMBOO_SAPLING.block() {
-                0.25
-            } else if self.block == block::POINTED_DRIPSTONE.block()
-                || self.block == block::SULFUR_SPIKE.block()
-            {
-                0.125
-            } else {
-                return;
-            };
+    fn shift_shape([x, _, z]: [i32; 3], origin: &mut [f64; 3], limit: f64) {
+        if limit == 0. {
+            return;
+        }
         let seed = block_seed(x, 0, z);
         let shift = |bits: i64| {
             let offset = (f64::from((bits & 15) as f32 / 15.) - 0.5) * 0.5;

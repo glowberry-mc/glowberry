@@ -553,3 +553,20 @@ fn mining_time_matches_vanilla() {
         Some(2084)
     );
 }
+
+#[test]
+fn column_offsets_distinguish_outlines_from_collision_and_models() {
+    let cell = [7, 100, 9];
+    let fixed = cell.map(f64::from);
+    let shifted = [7.266666680574417, 100., 9.433333337306976];
+    for state in [block::DANDELION, block::BAMBOO_SAPLING] {
+        assert_eq!(state.data().shape_origin(cell), fixed);
+        assert_eq!(state.data().shifted_outline_origin(cell), Some(shifted));
+    }
+    assert_eq!(block::SHORT_GRASS.data().shifted_outline_origin(cell), None);
+    assert_eq!(block::BAMBOO.data().shape_origin(cell), shifted);
+    assert_eq!(
+        block::BAMBOO.data().shifted_outline_origin(cell),
+        Some(shifted)
+    );
+}
