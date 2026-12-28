@@ -2653,8 +2653,10 @@ repeats what only happens now and then. A spider with no rider sent no
 `swim` in 128 drops lasting 60 ticks, but did swim in longer runs. In
 `swim` a push sends it across the pool. In 20 runs the strokes always
 came on ticks 2 and 5 at X 7.3000 and 8.8616. Its height varied with
-each kick, even at zero movement speed. The shorter drop in `bodies`
-still produces an extra stroke here.
+each kick, even at zero movement speed. In `bodies` the spider can see a player
+while falling over the pool wall. It waits for its first route before
+steering in the water. A spider climbing a wall can still aim directly at
+a target after the route ends.
 
 In `contact`, a burning pig and zombie take the first hit before water
 touching their side or upper body puts them out. An untamed skeleton
@@ -2662,6 +2664,31 @@ horse makes a sound when saddled. A shield in the other hand stops an
 axe scraping or unwaxing a copper golem statue. In `splash`, a villager the same width as the witch in `habits`
 at the edge of a poison splash can take damage later. Flight widens the
 box used to measure the dose, without widening the search for victims.
+
+A pillager takes a banner and a dolphin takes a toy on the ordinary pickup
+pass, even on dry land. A fire charge lights the TNT in a sulphur cube.
+A cart entering water takes its first step at full speed. On a descending
+slope its next rail can be two blocks below the high end of the previous one.
+
+The first six flaps of a hovering dragon came on ticks 9, 19, 29, 39, 49 and
+59 at its position before moving. A pig sliding into powder snow from above
+takes a step on tick 4 and lands on tick 10.
+
+The `shots` matrix records its starting game time. Each shot takes four
+ticks, even if the replay skips the comparison. This keeps daylight detectors
+and timed sulphur eruptions on the recorded tick. Recordings without the
+clock skip these two blocks. Use the live block host to create each fixture
+so an empty brewing stand clears its bottle flags on the first turn.
+
+A wind charge bursts a quarter of a block back from a spike's face. The
+face shifts with the column. A chick hatching on the side of a wall has
+its centre at the impact height unless the floor gets in the way.
+
+A burning arrow touching the side of a filled cauldron can empty a level
+before `projectile_shoot`. From above it does so between the shot and
+`projectile_land`. Both arrows and small fireballs melt powder snow, light
+TNT and send the break or fuse event before the landing. The rule
+for breaking blocks with projectiles does not prevent the fuse lighting.
 
 At full health a tame adult mule still accepts golden carrots and both
 golden apples. A tame adult zombie nautilus takes fish. Each shows hearts
