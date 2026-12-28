@@ -9,7 +9,7 @@ directory="$(realpath -m "$1")"
 case "${2:?which set?}" in
     flight) modes='
         routes routes
-        flight flight 6000 1
+        flight flight 30000 1
         parts parts 1 1500
         hover hover
         choices-10 choices 10 60 8

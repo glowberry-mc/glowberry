@@ -103,8 +103,8 @@ impl Game {
             sight,
         };
         let before = dragon.phase;
-        let act = dragon.think(&mut pose, &scene);
-        dragon.fly(&mut pose);
+        let (act, steering) = dragon.think(&mut pose, &scene);
+        dragon.fly(&mut pose, steering);
         dragon.arrange(&pose);
         let cloud = match dragon.phase {
             Phase::Breathing => 0,

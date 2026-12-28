@@ -97,7 +97,14 @@ fn flight_matches_vanilla() {
                 dragon.spin = before.spin;
                 dragon.blocked = before.blocked;
                 dragon.target = now.target;
-                dragon.fly(&mut pose);
+                let steering = if before.phase == Phase::Circling && now.phase == Phase::Landing {
+                    assert!(now.target.is_none(), "{line}");
+                    dragon.target = Some([14, 15, 16].map(|i| row[i].parse().unwrap()));
+                    Phase::Approaching
+                } else {
+                    now.phase
+                };
+                dragon.fly(&mut pose, steering);
                 settled += 1;
                 // The probe gives one that hovers a push halfway.
                 if !(name == "hover" && row[0] == "200") {
@@ -125,7 +132,6 @@ fn choices_match_vanilla() {
     for (name, crystals, player) in [
         ("choices-10", 10, None),
         ("choices-4", 4, Some([40.5, 66., 0.5])),
-        // This one was going the other way round when the probe took hold.
         ("choices-0", 0, Some([80.5, 66., 0.5])),
     ] {
         let players = player.map(quarry);
@@ -137,7 +143,6 @@ fn choices_match_vanilla() {
             sight: true,
         };
         let mut dragon = woken();
-        dragon.clockwise = [crystals == 0; 2];
         let mut checked = 0;
         for line in trace(name, "choices").unwrap().lines() {
             let row: Vec<&str> = line.split(' ').collect();
@@ -145,6 +150,12 @@ fn choices_match_vanilla() {
                 continue;
             }
             let [node, round]: [i64; 2] = [1, 2].map(|i| row[i].parse().unwrap());
+            if checked == 0 {
+                // Both starting seeds keep the initial direction. From the
+                // easternmost node the next waypoint tells us which it was.
+                assert_eq!((node, round), (if crystals == 0 { 12 } else { 0 }, 0));
+                dragon.clockwise[0] = coords(row[3].strip_prefix("0:").unwrap())[2] > 0.;
+            }
             dragon.enter(Phase::Hovering);
             dragon.enter(Phase::Circling);
             dragon.dice = Some(Legacy::new(round * 7919 + node));
@@ -308,7 +319,9 @@ fn phases_match_vanilla() {
                 if wings.contains(&before.phase) {
                     known = false;
                 }
-                if before.phase == Phase::Approaching && now.phase == Phase::Landing {
+                if matches!(before.phase, Phase::Circling | Phase::Approaching)
+                    && now.phase == Phase::Landing
+                {
                     known = true;
                     dragon.enter(Phase::Approaching);
                     dragon.enter(Phase::Landing);
@@ -335,7 +348,7 @@ fn phases_match_vanilla() {
                     yaw: before.pose.yaw,
                     ..now.pose
                 };
-                dragon.fly(&mut start);
+                dragon.fly(&mut start, dragon.phase);
                 dragon.spin = now.spin;
                 dragon.arrange(&now.pose);
             }
@@ -386,7 +399,7 @@ fn compare(dragon: &Dragon, leg: &str, line: &str) {
 fn a_new_dragon_is_all_in_one_place() {
     let mut dragon = Dragon::default();
     let mut pose = resting([0., 128., 0.]);
-    dragon.fly(&mut pose);
+    dragon.fly(&mut pose, dragon.phase);
     let parts = dragon.parts(&pose);
     assert!(
         parts

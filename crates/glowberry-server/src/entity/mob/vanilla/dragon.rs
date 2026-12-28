@@ -84,6 +84,7 @@ impl Phase {
     /// The most it climbs or dives for each block forward.
     fn steepest(self) -> f64 {
         match self {
+            Self::Hovering => 1.,
             Self::Landing => 1.5,
             Self::Charging | Self::Dying => 3.,
             _ => 0.6,
@@ -339,15 +340,27 @@ impl Dragon {
         self.head_for(pos, scene, to as usize);
     }
 
-    /// Makes up its mind for a tick.
-    pub fn think(&mut self, pose: &mut Pose, scene: &Scene) -> Option<Act> {
+    /// The first phase change gets a turn straight away. If that turn changes
+    /// phase again, it still steers this tick.
+    pub fn think(&mut self, pose: &mut Pose, scene: &Scene) -> (Option<Act>, Phase) {
         let before = self.phase;
         let act = self.follow_phase(pose, scene);
-        if self.phase == before {
-            return act;
-        }
-        // A fresh start counts for this tick too.
-        self.follow_phase(pose, scene).or(act)
+        let steering = self.phase;
+        let act = if steering == before {
+            act
+        } else {
+            self.follow_phase(pose, scene).or(act)
+        };
+        (act, steering)
+    }
+
+    fn finish_approach(&mut self, scene: &Scene) {
+        self.enter(Phase::Landing);
+        // The last approach waypoint is above the fountain. Landing replaces
+        // it with the perch itself on its first turn.
+        let lift = self.dice.as_mut().unwrap().next_float() * 20.;
+        let [x, y, z] = scene.perch.map(f64::floor);
+        self.target = Some([x, f64::from(y as f32 + lift), z]);
     }
 
     fn follow_phase(&mut self, pose: &mut Pose, scene: &Scene) -> Option<Act> {
@@ -356,7 +369,7 @@ impl Dragon {
             Phase::Circling if self.arrived(pos) => self.circle(pos, scene),
             Phase::Strafing => return self.take_aim(pose, scene),
             Phase::Approaching if self.arrived(pos) => match &self.route {
-                Some(route) if route.is_empty() => self.enter(Phase::Landing),
+                Some(route) if route.is_empty() => self.finish_approach(scene),
                 Some(_) => self.next_waypoint(),
                 None => {
                     // It comes in from the far side of whoever is about.
@@ -370,7 +383,7 @@ impl Dragon {
                     let to = scene.points.nearest(side, scene.crystals);
                     self.head_for(pos, scene, to);
                     if self.route.is_none() {
-                        self.enter(Phase::Landing);
+                        self.finish_approach(scene);
                     }
                 }
             },
@@ -522,7 +535,7 @@ impl Dragon {
     }
 
     /// Flies towards its target for a tick. It stays where it is without one.
-    pub fn fly(&mut self, pose: &mut Pose) {
+    pub fn fly(&mut self, pose: &mut Pose, steering: Phase) {
         self.newest = (self.newest + TRAIL as u8 - 1) % TRAIL as u8;
         self.trail[usize::from(self.newest)] = (pose.pos[1] as f32, pose.yaw);
         let Some(target) = self.target else {
@@ -531,7 +544,7 @@ impl Dragon {
         pose.yaw = wrap(pose.yaw);
         let to: [f64; 3] = std::array::from_fn(|i| target[i] - pose.pos[i]);
         let far = to[0].hypot(to[2]);
-        let steepest = self.phase.steepest();
+        let steepest = steering.steepest();
         let climb = if far > 0. {
             (to[1] / far).clamp(-steepest, steepest)
         } else {
@@ -543,7 +556,7 @@ impl Dragon {
         let aligned = ((dot(ahead, unit(to)) + 0.5) / 1.5).max(0.);
         let speed = [pose.vel[0], pose.vel[2]];
         // It swings round sharply to land.
-        let quick = match self.phase {
+        let quick = match steering {
             Phase::Landing => 1.,
             _ => agility(speed),
         };
