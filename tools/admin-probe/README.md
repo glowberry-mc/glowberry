@@ -225,6 +225,7 @@ Run `python3 tools/admin-probe/structure_blocks.py "$ref/<mode>" <mode>` in the 
 | `saving`, `creatures` | The saved file: blocks, order, palette, block entities and entities, and entities coming back out, also from a structure without blocks |
 | `names`, `files` | Where a name puts its file, bad names, overwriting, missing and corrupt files, suggestions and names the jar has too |
 | `loading`, `odd-0`, `odd-1` | Every turn, mirror, integrity and flag, and damaged or strange files |
+| `dimensions` | A swamp hut, a street and Generate with kept jigsaws on a platform at y 159 in the End and Nether, including saved block entities, ticks, starts and references |
 | `jigsaws`, `generate-0` to `generate-2` | The jigsaw editor's fields, and generating with levels, joints and kept jigsaws |
 | `restart` | What a stop keeps |
 | `swaps`, `memory`, `kinds` | Only to read. The first two change files under a running server, which vanilla notices after a `/reload` and Glowberry once the structure has left its small cache. `kinds` saves one of every block |

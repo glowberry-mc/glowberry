@@ -263,7 +263,7 @@ impl Terrain for glowberry_terrain::End {
     }
 }
 
-pub(crate) fn in_end(tag: TagKey) -> bool {
+fn in_end(tag: TagKey) -> bool {
     tag.ids()
         .iter()
         .any(|&biome| tags::worldgen_biome::IS_END.contains(biome))

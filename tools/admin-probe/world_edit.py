@@ -398,17 +398,23 @@ def overhangs(p):
         p.server.matches(f"if blocks {x} {low} {z} {x + 15} {high} {z + 15} {same} all")
 
 
+def saved_chunk(raw, x, z):
+    """One chunk in a deflated region, at region-local coordinates."""
+    entry = struct.unpack_from(">I", raw, 4 * (x + z * 32))[0]
+    start = (entry >> 8) * 4096
+    size, kind = struct.unpack_from(">IB", raw, start)
+    assert start and kind == 2, (x, z, start, kind)
+    stream = io.BytesIO(zlib.decompress(raw[start + 5:start + 4 + size]))
+    stream.read(3)
+    return payload(stream, 10)
+
+
 def chunks(p, *wanted):
     """The biomes and the other keys of saved chunks."""
     region = next((p.server.work / "world").rglob("overworld/region/r.0.0.mca"))
     raw = region.read_bytes()
     for x, z in wanted:
-        entry = struct.unpack_from(">I", raw, 4 * (x + z * 32))[0]
-        start = (entry >> 8) * 4096
-        size, kind = struct.unpack_from(">IB", raw, start)
-        stream = io.BytesIO(zlib.decompress(raw[start + 5:start + 4 + size]))
-        stream.read(3)
-        chunk = payload(stream, 10)
+        chunk = saved_chunk(raw, x, z)
         for section in chunk["sections"]:
             if "biomes" in section:
                 p.row("saved", x, z, section["Y"], json.dumps(section["biomes"], sort_keys=True), " ".join(sorted(section)))

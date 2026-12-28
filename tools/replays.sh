@@ -330,7 +330,7 @@ add game-tests 'python3 tools/admin-probe/game_tests.py $D' 'GLOWBERRY_GAME_TEST
 add pack-tests 'python3 tools/admin-probe/test_instances.py $D runs' 'GLOWBERRY_PACK_TEST_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/test_instances.py'
 add test-instances 'python3 tools/admin-probe/test_instances.py $D' 'GLOWBERRY_TEST_INSTANCE_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/test_instances.py'
 add test-blocks 'python3 tools/admin-probe/test_blocks.py $D' 'GLOWBERRY_TEST_BLOCK_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/test_blocks.py'
-add structure-blocks "$(modes 'python3 tools/admin-probe/structure_blocks.py' 'actions limits loose detect detect-names power saving creatures names loading odd-0 odd-1 files jigsaws restart players-0 players-1 players-2 players-3 players-4 generate-0 generate-1 generate-2')" \
+add structure-blocks "$(modes 'python3 tools/admin-probe/structure_blocks.py' 'actions limits loose detect detect-names power saving creatures names loading odd-0 odd-1 files jigsaws dimensions restart players-0 players-1 players-2 players-3 players-4 generate-0 generate-1 generate-2')" \
     'GLOWBERRY_STRUCTURE_BLOCK_TRACE=$D' 'drive tools/admin-probe/structure_blocks.py'
 add peers 'python3 tools/admin-probe/peers.py $D' 'GLOWBERRY_PEER_TRACE=$D' 'drive tools/admin-probe/peers.py'
 add player-motion 'python3 tools/admin-probe/player_motion.py $D' 'GLOWBERRY_PLAYER_MOTION_TRACE=$D/motion.json' player_motion_matches_vanilla

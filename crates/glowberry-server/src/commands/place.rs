@@ -293,10 +293,6 @@ pub(in crate::game) fn generate(
     let (Some(pool), Ok(())) = (known, later::room(game)) else {
         return;
     };
-    // Jigsaw placement in the End is still unsupported.
-    if game.dimension().terrain() == Dimension::End {
-        return;
-    }
     let stage = Stage::Layout(game.world.lay_out(Plan::Jigsaw {
         pool,
         target,
@@ -356,11 +352,6 @@ fn lay_out(
     plan: Plan,
     placing: Placing,
 ) -> Result<(), CommandError> {
-    if game.dimension().terrain() == Dimension::End && !plan.supported_in_end() {
-        return Err(CommandError::new(
-            "This layout is not supported in the End.",
-        ));
-    }
     // A worker would lay it out even if nobody waited for that.
     later::room(game)?;
     let stage = Stage::Layout(game.world.lay_out(plan));

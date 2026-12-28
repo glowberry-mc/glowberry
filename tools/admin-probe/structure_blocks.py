@@ -28,6 +28,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from command_blocks import Probe as Players, at, identifier, nbt, stack, where  # noqa: E402
 from locations import payload, saved, text  # noqa: E402
+from world_edit import saved_chunk  # noqa: E402
 from tick_end import data, number, string, var  # noqa: E402
 
 UPDATE, SAVE, LOAD, SCAN = range(4)
@@ -931,6 +932,41 @@ GENERATE = (
 )
 
 
+def dimensions(work, binary, out):
+    """Place overworld structures above the terrain generator's ceiling."""
+    p = Probe(work / "server", out, binary, ["L4"])
+    try:
+        p.set("gamemode creative L4", "tick freeze", "gamerule spawn_mobs false", "gamerule show_advancement_messages false")
+        for dimension in ("the_end", "the_nether"):
+            run = f"execute in {dimension} run"
+            p.row("case", dimension, "floor")
+            p.set(f"{run} forceload add 288 288 367 367", f"{run} tp L4 328 160 328", wait=6)
+            p.set(f"{run} fill 296 159 296 359 159 359 grass_block strict", wait=1)
+            p.row("case", dimension, "structure")
+            p.act("L4", "chat_command", string("place structure swamp_hut 304 190 304"), 2)
+            p.row("case", dimension, "jigsaw")
+            p.act("L4", "chat_command", string("place jigsaw village/plains/streets street 1 344 160 344"), 2)
+            p.row("case", dimension, "generate")
+            p.set(f"{run} setblock 328 160 326 jigsaw[orientation=north_up]{{{STREETS}}}")
+            p.act("L4", "jigsaw_generate", at(328, 160, 326) + var(1) + bytes([1]), 2)
+            p.ask(f"{run} data get block 328 160 326")
+    finally:
+        p.stop()
+
+    # Ignore natural terrain ticks below the plot. The templates write into
+    # several chunks, including ones either side of the specified positions.
+    for dimension in ("the_end", "the_nether"):
+        raw = next((p.work / "world").rglob(f"{dimension}/region/r.0.0.mca")).read_bytes()
+        for x in range(18, 23):
+            for z in range(18, 23):
+                chunk = saved_chunk(raw, x, z)
+                p.row("saved", dimension, x, z, "structures", json.dumps(chunk["structures"], sort_keys=True))
+                for key in ("block_entities", "block_ticks", "fluid_ticks"):
+                    for entry in chunk.get(key, []):
+                        if entry["y"] >= 159:
+                            p.row("saved", dimension, x, z, key, json.dumps(entry, sort_keys=True))
+
+
 def restart(work, binary, out):
     """What a stop keeps, and what it forgets."""
     server = Probe(work / "server", out, binary, ["L4"])
@@ -1016,6 +1052,8 @@ def cases(path):
         elif kind == "file":
             whole = fields[1:] and fields[1].startswith("{")
             now.setdefault("file", []).append([fields[0], plain(json.loads(fields[1])) if whole else fields[1:]])
+        elif kind == "saved":
+            found.setdefault("saved plots", {}).setdefault("saved", []).append(fields)
         elif kind == "stray":
             now.setdefault("stray", []).append(fields[0])
         elif kind == "suggested":
@@ -1025,7 +1063,7 @@ def cases(path):
     for now in found.values():
         for key, rows in now.items():
             # An answer that waited for the disk can come a line late.
-            if key.endswith("add_entity") or key == "log":
+            if key.endswith("add_entity") or key in ("log", "saved"):
                 rows.sort(key=str)
     return found
 
@@ -1055,7 +1093,7 @@ half = len(ODD) // 2
 MODES = {f"players-{level}": players(level) for level in range(5)} | {
     "actions": actions, "limits": limits, "loose": loose, "detect": detect, "detect-names": detect_names, "power": power, "saving": saving,
     "kinds": kinds, "creatures": creatures, "names": names, "loading": loading, "odd-0": odd(list(ODD)[:half]), "odd-1": odd(list(ODD)[half:]), "files": files, "swaps": swaps,
-    "jigsaws": jigsaws, "memory": memory, "restart": restart} | {f"generate-{n}": generate(cases) for n, cases in enumerate(GENERATE)}
+    "dimensions": dimensions, "jigsaws": jigsaws, "memory": memory, "restart": restart} | {f"generate-{n}": generate(cases) for n, cases in enumerate(GENERATE)}
 
 # Glowberry sees these change without a `/reload`, or they are here to read.
 UNLIKE = ("swaps", "memory", "kinds")
