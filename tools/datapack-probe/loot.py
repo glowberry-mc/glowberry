@@ -449,6 +449,13 @@ def predicates(p):
     """Every condition written out in place, asked with `/execute`."""
     p.freeze()
     scene(p)
+    for block in ("air", "water", "water[level=3]", "water[level=8]", "lava[level=7]", "oak_slab[waterlogged=true]"):
+        p.do(f"setblock 4 -59 4 {block}")
+        for state in ("{}", "{source:true}", "{source:'false'}", "{source:'true'}", "{source:{max:'false'}}",
+                      "{level:5}", "{level:'5'}", "{level:'8'}", "{level:'0'}", "{level:'1'}",
+                      "{level:{min:'4',max:'7'}}", "{level:{min:'0'}}", "{level:{max:'9'}}",
+                      "{level:'05'}", "{unknown:{}}", "{source:{min:'true'}}", "{level:'8',source:'false'}"):
+            p.value("execute positioned 4 -59 4 if predicate {type:location_check,predicate:{fluid:{state:" + state + "}}}")
     for each in PREDICATES.strip().replace("\n", "|").split("|"):
         p.value(f"execute if predicate {{type:{each}}}")
     p.value("execute if predicate []")

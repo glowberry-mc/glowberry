@@ -10,7 +10,7 @@ use super::{
     Definition, Point, Ran, Roll, Scene, Who, all, any,
     decode::{
         Bounds, Decoded, Decoder, Map, Names, double, entry, flag, identifier, integer, list, many,
-        plain, shown, text, unknown, unknown_type, unsupported,
+        plain, shown, text, unknown, unknown_type,
     },
     entity::{EntityTest, Person},
     item::{ComponentTest, ItemTest, custom_data},
@@ -445,6 +445,42 @@ impl BlockTest {
 
 struct FluidTest {
     fluids: Option<Names>,
+    levels: [u16; 2],
+}
+
+/// One level mask each for flowing fluid and sources. Bit zero is empty
+/// fluid, which has no properties even for an open range.
+fn fluid_levels(tag: &Tag) -> Decoded<[u16; 2]> {
+    let mut levels = [u16::MAX; 2];
+    for (key, value) in Map::of(tag)?.fields.iter() {
+        let (min, max) = if let Some(exact) = value.as_str() {
+            (Some(exact), Some(exact))
+        } else {
+            let range = Map::of(value)?;
+            (range.maybe("min", text)?, range.maybe("max", text)?)
+        };
+        let allows = |n: u8, parse: fn(&str) -> Option<u8>| {
+            min.is_none_or(|s| parse(s).is_some_and(|v| v <= n))
+                && max.is_none_or(|s| parse(s).is_some_and(|v| v >= n))
+        };
+        let level = |s: &str| s.parse::<u8>().ok().filter(|n| (1..=8).contains(n));
+        let source = |s: &str| s.parse::<bool>().ok().map(u8::from);
+        match key {
+            "level" => {
+                let mask = (1..=8)
+                    .filter(|&n| allows(n, level))
+                    .fold(0, |bits, n| bits | (1 << n));
+                levels = levels.map(|bits| bits & mask);
+            }
+            "source" => {
+                for (i, bits) in levels.iter_mut().enumerate() {
+                    *bits &= if allows(i as u8, source) { !1 } else { 0 };
+                }
+            }
+            _ => levels = [0; 2],
+        }
+    }
+    Ok(levels)
 }
 
 pub(super) struct LocationTest {
@@ -496,11 +532,10 @@ impl LocationTest {
             })?,
             fluid: map.maybe("fluid", |tag| {
                 let map = Map::of(tag)?;
-                if map.get("state").is_some() {
-                    return Err(unsupported("the state of a fluid"));
-                }
-                let fluids = map.maybe("fluids", |tag| Names::read("minecraft:fluid", tag))?;
-                Ok(FluidTest { fluids })
+                Ok(FluidTest {
+                    fluids: map.maybe("fluids", |tag| Names::read("minecraft:fluid", tag))?,
+                    levels: map.maybe("state", fluid_levels)?.unwrap_or([u16::MAX; 2]),
+                })
             })?,
             sky: optional_flag(map, "can_see_sky")?,
         })
@@ -542,11 +577,14 @@ impl LocationTest {
                 None => true,
             }
             && self.fluid.as_ref().is_none_or(|test| {
-                loaded
-                    && test.fluids.as_ref().is_none_or(|fluids| {
-                        let fluid = world.block(pos).data().fluid;
-                        fluids.has(fluid.kind().0.into())
-                    })
+                if !loaded {
+                    return false;
+                }
+                let fluid = world.block(pos).data().fluid;
+                test.fluids
+                    .as_ref()
+                    .is_none_or(|fluids| fluids.has(fluid.kind().0.into()))
+                    && test.levels[usize::from(fluid.is_source())] & (1 << fluid.amount()) != 0
             })
             && self
                 .sky
