@@ -326,6 +326,35 @@ fn idle_control(game: &mut Game, fields: &[&str]) {
 }
 
 #[test]
+fn falling_chickens_keep_their_walk_and_despawn_clocks() {
+    let (_dir, mut game) = arena();
+    game.players[0].position = [8.5, 100., 48.5];
+    game.players[0].game_mode = GameMode::Creative;
+    for (jockey, initial) in [(false, 75), (true, 560)] {
+        let tag = Compound::new().with("IsChickenJockey", jockey);
+        let slot = game
+            .summon("minecraft:chicken", [8.5, 103., 8.5], tag)
+            .unwrap();
+        game.entities.mob_mut(slot).set_idle_ticks(initial);
+        for tick in 1..=35 {
+            game.tick_mob(slot, 11);
+            assert_eq!(game.entities.mob(slot).idle_ticks(), initial + tick);
+        }
+        assert!(game.entities.mob(slot).on_ground);
+        game.entities.remove_where(|_, _| true);
+    }
+    game.shutdown();
+}
+
+fn rate_matches(expected: usize, count: usize, moved: usize, repeats: usize) -> bool {
+    // Four standard errors of the difference between independent runs.
+    let p = (expected + moved) as f64 / (count + repeats) as f64;
+    let error = (p * (1. - p) * (1. / repeats as f64 + 1. / count as f64)).sqrt();
+    let difference = (moved as f64 / repeats as f64 - expected as f64 / count as f64).abs();
+    difference <= 4. * error && (expected != 0 || moved == 0)
+}
+
+#[test]
 fn idle_walks_match_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_IDLE_WALKS") else {
         return;
@@ -366,10 +395,12 @@ fn idle_walks_match_vanilla() {
         };
         let name = format!("minecraft:{kind}");
         let count = count.parse::<usize>().unwrap();
-        let expected = early.parse::<usize>().unwrap() + late.parse::<usize>().unwrap();
+        let early = early.parse::<usize>().unwrap();
+        let expected = early + late.parse::<usize>().unwrap();
         // A stopped clock is deterministic. Sample more when comparing two rates.
         let repeats = if expected == 0 { 8 } else { count / 2 };
         let mut moved = 0;
+        let mut quick = 0;
         game.rng = crate::rng::Rng::seeded(527);
         for _ in 0..repeats {
             game.entities.remove_where(|_, _| true);
@@ -390,12 +421,13 @@ fn idle_walks_match_vanilla() {
             if mode == "idle" && mob.has_idle_clock() {
                 mob.set_idle_ticks(100);
             }
-            for _ in 0..400 {
+            for tick in 1..=400 {
                 game.world.tick_at(game.world.game_time() + 1);
                 game.tick_mob(slot, 11);
                 let mob = game.entities.mob(slot);
                 if (mob.pos[0] - 8.5).hypot(mob.pos[2] - 8.5) > 0.01 {
                     moved += 1usize;
+                    quick += usize::from(tick <= 100);
                     break;
                 }
                 if mob.death_ticks >= 20 {
@@ -403,13 +435,102 @@ fn idle_walks_match_vanilla() {
                 }
             }
         }
-        // Four standard errors of the difference between independent runs.
-        let p = (expected + moved) as f64 / (count + repeats) as f64;
-        let error = (p * (1. - p) * (1. / repeats as f64 + 1. / count as f64)).sqrt();
-        let difference = (moved as f64 / repeats as f64 - expected as f64 / count as f64).abs();
-        eprintln!("{row} got {moved}/{repeats}");
-        if difference > 4. * error || (expected == 0 && moved != 0) {
-            differences.push(format!("{row} got {moved}/{repeats}"));
+        let result = format!("{row} got {quick} early, {moved}/{repeats} total");
+        eprintln!("{result}");
+        if !rate_matches(expected, count, moved, repeats)
+            || (repeats >= 96 && !rate_matches(early, count, quick, repeats))
+        {
+            differences.push(result);
+        }
+    }
+    game.shutdown();
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn walk_surfaces_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_WALK_SURFACES") else {
+        return;
+    };
+    let (_dir, mut game) = arena();
+    game.players[0].game_mode = GameMode::Spectator;
+    game.players[0].position = [8.5, 100., 28.5];
+    game.world
+        .set_game_rule(find_rule("mob_griefing").unwrap(), RuleValue::Bool(false));
+    for x in -1..=1 {
+        for z in -1..=1 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    let mut differences = Vec::new();
+    for row in std::fs::read_to_string(path).unwrap().lines() {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let plot = fields[0];
+        let day = plot == "pool";
+        game.world.set_day_time(if day { 6000 } else { 18000 });
+        game.world.step_time_and_weather();
+        let mut start = [8.5, 100., 8.5];
+        let kind = match plot {
+            "room" => fields[1],
+            "lava" => {
+                start[0] = fields[1].parse::<f64>().unwrap() + 0.5;
+                if start[0] >= 9. {
+                    start[1] -= 0.5;
+                }
+                "strider"
+            }
+            "pool" => "drowned",
+            _ => panic!("{row}"),
+        };
+        for x in -8..=24 {
+            for z in -8..=24 {
+                for y in 92..=102 {
+                    let state = match y {
+                        99 if plot == "lava" && x >= 9 => block::LAVA,
+                        99 if day && x >= 12 => block::WATER,
+                        ..=99 => block::STONE,
+                        102 if plot == "room" && x <= 5 => block::STONE,
+                        _ if plot == "room" && x == 11 && z % 2 == 0 => block::STONE,
+                        _ => block::AIR,
+                    };
+                    game.world.set_block(BlockPos::new(x, y, z), state);
+                }
+            }
+        }
+        let name = format!("minecraft:{kind}");
+        let mut results = [0; 2];
+        let count = fields[2].parse().unwrap();
+        game.rng = crate::rng::Rng::seeded(527);
+        for _ in 0..count {
+            game.entities.remove_where(|_, _| true);
+            let slot = game
+                .summon_command(&name, start, Some(Compound::new()))
+                .unwrap();
+            let mob = game.entities.mob_mut(slot);
+            mob.on_ground = true;
+            if day {
+                mob.set_idle_ticks(fields[1].parse().unwrap());
+            }
+            for tick in 1..=if day { 120 } else { 400 } {
+                game.world.tick_at(game.world.game_time() + 1);
+                game.tick_mob(slot, if day { 0 } else { 11 });
+                let mob = game.entities.mob(slot);
+                let index = match plot {
+                    "room" if (mob.pos[0] - 8.5).hypot(mob.pos[2] - 8.5) > 0.01 => 0,
+                    "lava" if let Some(at) = mob.path_target() => usize::from(at.x >= 9),
+                    "pool" if mob.pos[0] >= 12. => usize::from(tick > 34),
+                    _ => continue,
+                };
+                results[index] += 1;
+                break;
+            }
+        }
+        eprintln!("{row} got {results:?}");
+        for (field, moved) in fields[3..].iter().zip(results) {
+            if !rate_matches(field.parse().unwrap(), count, moved, count) {
+                differences.push(format!("{row} got {results:?}"));
+                break;
+            }
         }
     }
     game.shutdown();

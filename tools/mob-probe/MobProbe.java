@@ -2296,7 +2296,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
+            boolean live = args[0].equals("walk-surfaces") || args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
                 "bee-routes", "wolf-hunts", "noai-motion", "chase", "shulkers", "horse-turns", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -2366,6 +2366,7 @@ public final class MobProbe {
                     case "wither" -> wither(server.overworld());
                     case "copper" -> copper(server.overworld());
                     case "copper-reach" -> copperReach(server.overworld());
+                    case "walk-surfaces" -> walkSurfaces(server.overworld());
                     case "idle-walks" -> idleWalks(server.overworld(), args);
                     case "farm-animals" -> farmAnimals(server.overworld());
                     case "farm-spawns" -> farmSpawns(server.overworld());
@@ -9100,6 +9101,94 @@ public final class MobProbe {
             plots.add(new Plot("patchF" + seed, x, z, seed * 37 % 360, 2400, seed, field.toArray(BlockPos[]::new)));
         }
         return plots;
+    }
+
+    static void walkSurfaces(ServerLevel world) throws Exception {
+        for (var rule : List.of(GameRules.SPAWN_MOBS, GameRules.ADVANCE_TIME, GameRules.MOB_GRIEFING))
+            world.getGameRules().set(rule, false, world.getServer());
+        forceArea(world, 1);
+        world.getServer().setDifficulty(Difficulty.NORMAL, true);
+        var player = anchor(world, 57, 8.5, 80, 28.5, true);
+        var time = world.getServer().getWorldData().overworldData();
+        cmd(world, "time set midnight");
+        world.updateSkyBrightness();
+        cmd(world, "fill -8 72 -8 24 79 24 stone");
+        cmd(world, "fill 9 79 -8 24 79 24 lava");
+        for (int x : new int[]{6, 11}) {
+            int dry = 0, lava = 0;
+            for (int seed = 0; seed < 384; seed++) {
+                var mob = EntityTypes.STRIDER.create(world, EntitySpawnReason.COMMAND);
+                mob.setPos(x + 0.5, x < 9 ? 80 : 79.5, 8.5);
+                mob.setOnGround(true);
+                mob.getRandom().setSeed(100003L * seed);
+                world.addFreshEntity(mob);
+                for (int t = 0; t < 400; t++) {
+                    time.setGameTime(world.getGameTime() + 1);
+                    mob.checkDespawn();
+                    world.tickNonPassenger(mob);
+                    var path = mob.getNavigation().getPath();
+                    if (path != null) {
+                        if (path.getTarget().getX() >= 9) lava++;
+                        else dry++;
+                        break;
+                    }
+                }
+                mob.discard();
+            }
+            dump.printf("lava %d 384 %d %d%n", x, dry, lava);
+        }
+        cmd(world, "fill 9 79 -8 24 79 24 stone");
+        cmd(world, "fill -8 82 -8 5 82 24 stone");
+        for (int z = -8; z <= 24; z += 2) cmd(world, "fill 11 80 " + z + " 11 82 " + z + " stone");
+        for (String kind : List.of("pig", "horse", "iron_golem")) {
+            var type = BuiltInRegistries.ENTITY_TYPE.getOptional(Identifier.parse(kind)).orElseThrow();
+            int moved = 0;
+            for (int seed = 0; seed < 384; seed++) {
+                var mob = (Mob)type.create(world, EntitySpawnReason.COMMAND);
+                mob.setPos(8.5, 80, 8.5);
+                mob.setOnGround(true);
+                mob.getRandom().setSeed(100003L * seed);
+                world.addFreshEntity(mob);
+                for (int t = 0; t < 400; t++) {
+                    time.setGameTime(world.getGameTime() + 1);
+                    mob.checkDespawn();
+                    world.tickNonPassenger(mob);
+                    if (Math.hypot(mob.getX() - 8.5, mob.getZ() - 8.5) > 0.01) {
+                        moved++;
+                        break;
+                    }
+                }
+                mob.discard();
+            }
+            dump.printf("room %s 384 %d%n", kind, moved);
+        }
+        cmd(world, "fill -8 80 -8 24 82 24 air");
+        cmd(world, "fill 12 79 -8 24 79 24 water");
+        cmd(world, "time set noon");
+        world.updateSkyBrightness();
+        for (int idle : new int[]{0, 100}) {
+            int early = 0, late = 0;
+            for (int seed = 0; seed < 384; seed++) {
+                var mob = EntityTypes.DROWNED.create(world, EntitySpawnReason.COMMAND);
+                mob.setPos(8.5, 80, 8.5);
+                mob.setOnGround(true);
+                mob.setNoActionTime(idle);
+                mob.getRandom().setSeed(100003L * seed);
+                world.addFreshEntity(mob);
+                for (int t = 1; t <= 120 && mob.isAlive(); t++) {
+                    time.setGameTime(world.getGameTime() + 1);
+                    mob.checkDespawn();
+                    world.tickNonPassenger(mob);
+                    if (mob.getX() >= 12) {
+                        if (t <= 34) early++;
+                        else late++;
+                        break;
+                    }
+                }
+                mob.discard();
+            }
+            dump.printf("pool %d 384 %d %d%n", idle, early, late);
+        }
     }
 
     static void idleWalks(ServerLevel world, String[] args) throws Exception {
