@@ -242,6 +242,10 @@ Two clients check the dedicated command tree through all 17 subcommands, complet
 
 For tests that need a pack, record and run `pack-tests` to compare the four editor descriptions, template sizes and finished runs including failure and timeout messages. It saves the generated command tree and checks the branches visible through `/help test`. A temporary pack supplies block tests for missing and oversized structures, success, failure, logging and timeout. The clients record the replies and the console reads the stored success and result. Two requests while frozen, a stop, and a save and restart with a running test show what survives. On 26.4 the status still says `running` after the restart. These cases are separate from the editor replay.
 
+Run `python3 tools/admin-probe/test_environments.py "$ref/environments"` with a fresh directory. It accepts the Minecraft EULA for a temporary offline server. The probe runs a mixed selection twice, changes settings mid-test and records the effects of stopping, replacing, failing and saving a running test. The function hooks append to storage so their order survives the test.
+
+Vanilla 26.4 runs each environment separately, starting each at batch zero. The order repeated within one server but differed between recordings. Glowberry uses first appearance order. A frozen run applies setup immediately. Stopping, replacing or finishing the test restores the named settings, even after an operator edits them. Unrelated function changes survive unless teardown undoes them. Vanilla saved the active overrides when stopped mid-test. Glowberry keeps the original named values on disk throughout, including on a forced stop. It rejects `timeline_attributes` even inside `all_of` before starting the selection.
+
 ## Tick control, stopwatches and random numbers
 
 Run `python3 tools/admin-probe/tick.py "$ref/<mode>" <mode>` in the repository root for each mode below, with a fresh `$ref` outside the checkout. This accepts the Minecraft EULA for temporary offline servers on loopback. Most modes take a few minutes.
