@@ -99,12 +99,7 @@ const DELIBERATE: [&str; 11] = [
 
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 9] = [
-    (
-        "put spider 8.5 85 8.5 ; tick 60",
-        "",
-        "a spider swims before vanilla starts wandering in the pool",
-    ),
+const GAPS: [(&str, &str, &str); 8] = [
     (
         "put dolphin 8.5 83 8.5",
         "",
