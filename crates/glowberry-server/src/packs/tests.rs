@@ -138,6 +138,7 @@ fn a_stock_world_has_no_packs_and_keeps_its_level_dat() {
 #[test]
 fn files_are_sorted_into_vanilla_kinds() {
     assert_eq!(classify("recipe/tnt.json"), Kind::Element("recipe"));
+    assert_eq!(classify("structure/.nbt"), Kind::Other);
     assert_eq!(
         classify("worldgen/biome/plains.json"),
         Kind::Element("worldgen/biome")

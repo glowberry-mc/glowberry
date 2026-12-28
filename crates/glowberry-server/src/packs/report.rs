@@ -88,6 +88,7 @@ pub fn classify(rest: &str) -> Kind<'_> {
         };
     }
     match longest(&mut element_kinds(), rest) {
+        Some("structure") if rest == "structure/.nbt" => Kind::Other,
         Some(kind) if rest.ends_with(extension(kind)) => Kind::Element(kind),
         _ => Kind::Other,
     }
