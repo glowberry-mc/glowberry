@@ -257,7 +257,7 @@ jobs:
 
       - name: Read the world version for the enchanting fixture
         id: version
-        run: jq -er '"world=\(.world_version)"' data/generated/version.json >> "$GITHUB_OUTPUT"
+        run: jq -er '.world_version | numbers | "world=\(.)"' data/generated/version.json >> "$GITHUB_OUTPUT"
 
       - name: Stage the server
         if: "!contains(github.event.pull_request.labels.*.name, 'experiment')"
@@ -412,6 +412,9 @@ jobs:
             test "$CHECK_RESULT" = success
             test "$COMPARE_RESULT" = success
             test "$PLATFORMS_RESULT" = success
+            if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+              test "$BUILD_RESULT" = success
+            fi
             # Stays red so an experiment can't be merged without its bot run.
             if [[ $EXPERIMENT == true ]]; then
               echo "::error::Experiment: checks passed, the bot modes were skipped"
@@ -419,7 +422,6 @@ jobs:
             fi
             test "$BOT_RESULT" = success
             if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
-              test "$BUILD_RESULT" = success
               test "$E2E_RESULT" = success
             fi
           fi
