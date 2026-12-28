@@ -2227,6 +2227,12 @@ lists the lines it leaves out and why.
 | `landings` | Whose landing sculk hears and which blocks muffle it, for hooks and every other projectile |
 | `shots-*` | Every projectile at each of them, by who fired it and under each game rule |
 
+A bottle releases its orbs a quarter block out from the impact face. They
+fly away from that face, with speeds up to 0.2 horizontally and 0.4 vertically.
+A wall hit can send them downwards. The replay takes the random orb amounts
+and velocities from the launch rows and checks the launch point. The game
+then runs the flight, ground vibrations and sensor ticks.
+
 Vanilla takes no painting variant written out in place of its name. Where it
 finds one, it keeps the variant it had or falls back on `minecraft:alban`.
 An unknown name with or without a namespace and a missing name all display

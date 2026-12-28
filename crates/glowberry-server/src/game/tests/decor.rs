@@ -565,7 +565,55 @@ impl Replay {
             .unwrap_or(-1)
     }
 
+    /// A bottle rolls both the amount and the launch of each orb. Replay
+    /// those draws at birth so the real flight decides when sculk hears it.
+    fn bottle_rolls(&mut self, rows: &[&str]) {
+        let prefix = format!("E {} ", self.tick);
+        let mut rolls = rows
+            .iter()
+            .filter_map(|line| {
+                let (_, data) = line.strip_prefix(&prefix)?.split_once(" experience_orb ")?;
+                let nbt = probe_tag(data);
+                (nbt.short("Age") == Some(0)).then_some(nbt)
+            })
+            .peekable();
+        if rolls.peek().is_none() {
+            return;
+        }
+        let game = &mut self.game;
+        let mut born = game
+            .entities
+            .orb_slots()
+            .filter(|&s| game.entities.orb(s).ticks == 0)
+            .collect::<Vec<_>>();
+        let start = game
+            .entities
+            .orb(*born.first().expect("missing bottle orbs"))
+            .pos;
+        for roll in rolls {
+            let points = i32::from(roll.short("Value").unwrap());
+            let slot = born.pop().unwrap_or_else(|| {
+                let id = game.next_entity_id;
+                game.add_experience_orb(start, points);
+                game.entities.by_id(id).unwrap()
+            });
+            let orb = game.entities.orb_mut(slot);
+            assert!(roll.double_list("Pos").unwrap().eq(orb.pos));
+            orb.points = points;
+            orb.count = roll.int("Count").unwrap();
+            let mut velocity = roll.double_list("Motion").unwrap();
+            orb.velocity = std::array::from_fn(|_| velocity.next().unwrap());
+        }
+        for slot in born {
+            game.entities.discard(slot);
+        }
+    }
+
     fn step(&mut self, line: &str) {
+        self.step_with_rows(line, &[]);
+    }
+
+    fn step_with_rows(&mut self, line: &str, rows: &[&str]) {
         self.tick = 0;
         self.results = None;
         self.found = None;
@@ -616,6 +664,12 @@ impl Replay {
                 for left in (0..number(1) as usize).rev() {
                     self.dozing = words[0] == "tick" && left > 0;
                     self.game_tick();
+                    if words[0] == "trace"
+                        && !rows.is_empty()
+                        && self.game.entities.orb_slots().next().is_some()
+                    {
+                        self.bottle_rolls(rows);
+                    }
                 }
             }
             who => {
@@ -1364,7 +1418,7 @@ fn replay(path: &std::path::Path) -> Vec<String> {
         if step.starts_with("cmd summon ") || step.starts_with("cmd setblock ") {
             scene = step[4..].chars().take(110).collect();
         }
-        replay.step(step);
+        replay.step_with_rows(step, &block[1..]);
         if !replay.joined && !step.starts_with("tick") && !step.starts_with("trace") {
             replay.pair();
         }
@@ -1830,6 +1884,26 @@ fn a_saved_cushion_comes_back_the_same() {
         assert_eq!(once.get(key), Some(value), "{key}");
     }
     assert_eq!(once, read(once.clone()));
+}
+
+#[test]
+fn a_bottle_scatters_orbs_out_from_the_wall() {
+    let mut replay = Replay::new();
+    replay.step("cmd fill 6 80 7 10 83 7 stone");
+    replay
+        .step("cmd summon experience_bottle 8.5 81.5 11.5 {Motion:[0.0d,0.0d,-0.9d],NoGravity:1b}");
+    replay.step("tick 4");
+    let entities = &replay.game.entities;
+    let mut orbs = entities.orb_slots().peekable();
+    assert!(orbs.peek().is_some());
+    for slot in orbs {
+        let orb = entities.orb(slot);
+        assert_eq!(orb.pos, [8.5, 81.5, 8.25]);
+        let [x, y, z] = orb.velocity;
+        assert!((-0.2..=0.2).contains(&x));
+        assert!((-0.4..=0.4).contains(&y));
+        assert!((0.0..=0.2).contains(&z));
+    }
 }
 
 #[test]
