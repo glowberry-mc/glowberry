@@ -46,8 +46,7 @@ The [sleep test](src/sleep.rs) checks a daytime refusal, sleeping until
 dawn, dying and respawning beside the bed. In the Nether the bot uses two
 glowstone blocks and checks that an immediate respawn leaves one charge.
 
-Other modes cover walking and chat, crafting, redstone, mob behaviour and
-travel through portals. The [test runner](run-e2e.sh) lists every mode.
+See [choosing a mode](modes.md) for the other scenarios.
 
 ## Running locally
 

@@ -129,7 +129,7 @@ server’s velocity. One changes pitch and the other uses a rocket. The replay
 uses the lifetime rolled by vanilla and compares the rocket’s removal,
 velocity and position, wear every 20 ticks and damage at five impact speeds.
 The hovering client is kicked after 81 ticks with flight disabled. The
-[glide bot](../../AGENTS.md) checks the moving client and its observer.
+[glide bot](../azbot/modes.md#players-and-packets) checks the moving client and its observer.
 Azalea simulates gliding and the bot adds the predicted boost for the
 lifetime of the attachment sent by the server.
 

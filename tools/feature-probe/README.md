@@ -74,6 +74,21 @@ save folder, `probe-saves`, in its working directory under `/tmp`.
 
 Never commit the dumps: they are Mojang's output.
 
+## Recording the End
+
+Set `ref` to a fresh absolute directory outside the checkout. From the repository root run
+
+```sh
+mkdir -p "$ref/places"
+GLOWBERRY_PROBE_WORK="$ref" PROBE_NEXT_RANDOM=1 tools/feature-probe/run.sh places "$PWD/tools/feature-probe/places/end.txt" > "$ref/places/end.out"
+GLOWBERRY_PROBE_WORK="$ref" tools/feature-probe/run.sh order minecraft:end > "$ref/end-order.txt"
+GLOWBERRY_FEATURE_PROBE="$ref" GLOWBERRY_FEATURE_PROBE_CASE=end GLOWBERRY_END_ORDER="$ref/end-order.txt" cargo test -p glowberry-features
+```
+
+Use the `worldgen` and `end-fight` cases in [the replay script](../replays.sh)
+for terrain and the live fight. Compare [whole chunks](../../docs/worlddiff.md#the-end)
+separately.
+
 ## Vanilla worlds
 
 `vanilla-world.sh <dir> <seed> x1 z1 x2 z2 [data pack]` runs the server jar
@@ -321,7 +336,7 @@ GLOWBERRY_CARVED_WORLD=/tmp/v42/world cargo test --release -p glowberry-server p
   flows, waterlogged slabs and seagrass stay in place. The single-block
   plot checks a placement chance just above the seed 1 draw. Rounding
   the chance to a float loses the bud and changes the next random draw.
-- **The End.** The [recording commands](../../AGENTS.md#working-here)
+- **The End.** The [recording commands](#recording-the-end)
   use `order minecraft:end` and `places/end.txt`. The spike experiments
   cover all ten centres on world seed 42, including the two cages and the
   crystals' positions. The remaining trials include obstructed and clear
