@@ -126,6 +126,13 @@ public final class WorldDiffProbe {
             var level = server.getLevel(ResourceKey.create(Registries.DIMENSION,
                Identifier.parse(dimension)));
             var chunks = level.getChunkSource();
+            if (System.getenv("PROBE_ORDER") != null) {
+               for (var key : java.util.List.of(Registries.STRUCTURE, Registries.STRUCTURE_SET, Registries.PLACED_FEATURE, Registries.CARVER)) {
+                  var names = level.registryAccess().lookupOrThrow(key).listElements()
+                     .map(h -> h.key().identifier().toString()).toList();
+                  Files.write(Path.of(key.identifier().getPath().replace("/", "_") + ".txt"), names);
+               }
+            }
             for (int z = minZ - 1; z <= maxZ + 1; z++) {
                for (int x = minX - 1; x <= maxX + 1; x++) {
                   chunks.getChunk(x, z, ChunkStatus.FEATURES, true);

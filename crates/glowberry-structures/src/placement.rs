@@ -356,7 +356,7 @@ impl Structures {
                 biomes[usize::from(structure)].is_some() && (unbuilt || kind.is_placed())
             })
         };
-        let sets = bake::sets()
+        let mut sets = bake::sets()
             .enumerate()
             .filter_map(|(index, set)| {
                 let spread = set.spread?;
@@ -377,6 +377,7 @@ impl Structures {
                 })
             })
             .collect::<Vec<_>>();
+        sets.sort_unstable_by_key(|set| crate::registry_key(bake::set(usize::from(set.index)).id));
         let rings = bake::sets()
             .enumerate()
             .filter(|(_, set)| set.rings.is_some() && enabled(set))
@@ -772,7 +773,7 @@ impl Structures {
                     .filter_map(|candidate| self.start_at(terrain, *set, candidate)),
             );
         }
-        starts.sort_by_key(|start| start.structure);
+        starts.sort_by_key(|start| start.rank());
         starts
     }
 
@@ -831,7 +832,7 @@ impl Structures {
                 }
             }
         }
-        starts.sort_by_key(|start| (start.step(), start.structure));
+        starts.sort_by_key(|start| (start.step(), start.rank()));
         starts
     }
 
