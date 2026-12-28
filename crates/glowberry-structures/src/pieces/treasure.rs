@@ -47,7 +47,7 @@ pub fn place(
         return;
     }
     let mut y = world.height(Heightmap::OceanFloorWg, x, z);
-    while y > -64 {
+    while y > world.bounds().min_y {
         let (here, below) = (world.block(x, y, z), world.block(x, y - 1, z));
         if bears(below) {
             // What the chest takes the place of also fills in around it.

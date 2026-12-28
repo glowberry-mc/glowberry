@@ -697,6 +697,35 @@ fn replay(name: &str, text: &str) -> Vec<String> {
 }
 
 #[test]
+fn structures_above_an_end_drop_stop_at_the_dimension_floor() {
+    use glowberry_structures::{command::Plan, start::place_pieces};
+
+    let terrain = glowberry_terrain::End::new(42);
+    let chunk = (0, 2);
+    for (id, lowest) in [
+        ("minecraft:ocean_ruin_cold", 2),
+        ("minecraft:ocean_ruin_warm", 2),
+        ("minecraft:mansion", 1),
+    ] {
+        let mut world = Layered::new("air / 0..1 32..33 : air*100,stone", "minecraft:the_end", 42);
+        world.heights = Heights {
+            sea_level: 0,
+            ..NETHER
+        };
+        let plan = Plan::structure(id, chunk).unwrap();
+        let mut pieces = plan.lay_out(&terrain, 42).unwrap();
+        place_pieces(
+            &mut pieces,
+            &mut world,
+            &mut FeatureRandom::default(),
+            &Bounds::of_chunk(chunk),
+        );
+        let bottom = world.changed.keys().map(|pos| pos[1]).min();
+        assert_eq!(bottom, Some(lowest), "{id}");
+    }
+}
+
+#[test]
 fn mansion_wall_replaces_the_litter_support_across_a_template_edge() {
     use glowberry_features::block::Direction;
     let mut world = Layered::new("air", "minecraft:dark_forest", 7);

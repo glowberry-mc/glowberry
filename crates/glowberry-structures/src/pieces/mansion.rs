@@ -83,6 +83,7 @@ pub(super) fn place(
 }
 
 pub(crate) fn foundation(world: &mut impl World, clip: &Bounds, house: Bounds, pieces: &[Piece]) {
+    let bottom = world.bounds().min_y + 1;
     let y = house.min[1];
     for piece in pieces {
         let bounds = piece.bounds;
@@ -96,7 +97,7 @@ pub(crate) fn foundation(world: &mut impl World, clip: &Bounds, house: Bounds, p
                 if world.block(x, y, z).data().is_air() {
                     continue;
                 }
-                for under in (-63..y).rev() {
+                for under in (bottom..y).rev() {
                     let state = world.block(x, under, z);
                     if !state.data().is_air() && state.data().fluid.is_empty() {
                         break;
