@@ -8,7 +8,7 @@ use glowberry_protocol::{
     encode,
     item::ItemStack,
     packets::{
-        block::{BlockPos, LevelEvent},
+        block::{AddTransientBlock, BlockPos, BlockUpdate, LevelEvent},
         play::{self, EntityData},
     },
 };
@@ -190,6 +190,15 @@ impl Game {
                 {
                     self.restore_falling_block_data(pos, kind.name(), &data);
                 }
+                // The ordinary chunk update comes later. Show the landing
+                // to the entity's viewers before removing it.
+                let id = self.entities.falling_block(slot).id;
+                let update = BlockUpdate {
+                    pos,
+                    state: self.world.block(pos),
+                };
+                self.broadcast_entity(id, encode(&update));
+                self.broadcast_entity(id, encode(&AddTransientBlock(update)));
                 self.finish_falling_block(slot, pos, true);
                 return;
             }
@@ -269,7 +278,7 @@ impl Game {
     }
 }
 
-pub(super) fn pairing(entity: &FallingBlock) -> [Bytes; 2] {
+pub(super) fn pairing(entity: &FallingBlock) -> SmallVec<[Bytes; 3]> {
     let [yaw, pitch] = entity.rotation;
     let add = encode(&play::AddEntity {
         entity_id: entity.id,
@@ -282,17 +291,24 @@ pub(super) fn pairing(entity: &FallingBlock) -> [Bytes; 2] {
         velocity: entity.velocity,
         data: i32::from(entity.state.id()),
     });
-    let metadata = encode(&play::SetEntityData {
-        entity_id: entity.id,
-        values: &[
-            (play::ENTITY_NO_GRAVITY, EntityData::Bool(entity.no_gravity)),
-            (
-                play::FALLING_BLOCK_ORIGIN,
-                EntityData::BlockPos(entity.origin),
-            ),
-        ],
-    });
-    [add, metadata]
+    let mut packets = smallvec::smallvec![add];
+    let mut values = SmallVec::<[_; 2]>::new();
+    if entity.no_gravity {
+        values.push((play::ENTITY_NO_GRAVITY, EntityData::Bool(true)));
+    }
+    if entity.origin != BlockPos::default() {
+        values.push((
+            play::FALLING_BLOCK_ORIGIN,
+            EntityData::BlockPos(entity.origin),
+        ));
+    }
+    if !values.is_empty() {
+        packets.push(encode(&play::SetEntityData {
+            entity_id: entity.id,
+            values: &values,
+        }));
+    }
+    packets
 }
 
 impl Game {

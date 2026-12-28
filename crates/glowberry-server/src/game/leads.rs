@@ -595,7 +595,7 @@ impl Game {
                             velocity: [0.; 3],
                         })
                     });
-                    player.send_bytes(body.clone());
+                    player.out.bundle(std::slice::from_ref(body), &[]);
                     for &entity in &knot.mobs {
                         if player.tracking.contains(&entity) {
                             player.send(&play::SetEntityLink {
@@ -627,6 +627,17 @@ pub(super) fn knows(entities: &Entities, p: &Player, id: i32) -> bool {
 /// Either end can enter view first. When a player leaves view, clear their
 /// links on any mount or leashed mob the viewer still knows.
 pub(super) fn pair_links(entities: &Entities, p: &Player, id: i32) {
+    for packet in link_packets(entities, p, id) {
+        p.send_bytes(packet);
+    }
+}
+
+pub(super) fn link_packets(
+    entities: &Entities,
+    p: &Player,
+    id: i32,
+) -> SmallVec<[bytes::Bytes; 2]> {
+    let mut packets = SmallVec::new();
     let leaving = !p.tracking.contains(&id) && !p.peers.contains(&id);
     for lead in &entities.links.leads {
         if (lead.mob == id || lead.holder == id)
@@ -634,10 +645,10 @@ pub(super) fn pair_links(entities: &Entities, p: &Player, id: i32) {
             && p.tracking.contains(&lead.mob)
             && (leaving || knows(entities, p, lead.holder))
         {
-            p.send(&play::SetEntityLink {
+            packets.push(encode(&play::SetEntityLink {
                 entity: lead.mob,
                 holder: if leaving { 0 } else { lead.holder },
-            });
+            }));
         }
     }
     let parent = match entities.by_id(id) {
@@ -645,19 +656,22 @@ pub(super) fn pair_links(entities: &Entities, p: &Player, id: i32) {
         None => entities.links.vehicle(id),
     };
     for vehicle in [Some(id), parent].into_iter().flatten() {
-        if !p.tracking.contains(&vehicle) {
+        if leaving && !p.tracking.contains(&vehicle) {
             continue;
         }
+        // Pairing includes the full seat list at both ends, even if the
+        // other spawn follows in the next bundle.
         let passengers: smallvec::SmallVec<[_; 2]> = entities
             .links
             .riders(vehicle)
-            .filter(|&child| knows(entities, p, child))
+            .filter(|&child| !leaving || knows(entities, p, child))
             .collect();
         if leaving || !passengers.is_empty() {
-            p.send(&play::SetPassengers {
+            packets.push(encode(&play::SetPassengers {
                 vehicle,
                 passengers: &passengers,
-            });
+            }));
         }
     }
+    packets
 }

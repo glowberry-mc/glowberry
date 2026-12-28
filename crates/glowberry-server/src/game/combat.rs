@@ -45,18 +45,44 @@ pub(super) struct Combat {
     pub last_attacker: i32,
     pub attacker_type: u16,
     pub credit: u8,
+    /// Kill credit expires before the client leaves combat.
+    active: bool,
+    started: u32,
+    // Checked every 20 ticks and expires after 300. Only the low bits matter.
+    last_hit: u16,
     pub last_use_offhand: bool,
     /// One plus the tick of the last visible swing. A rejected swing still resets attack charge.
     last_whack: Option<NonZeroU64>,
-    pub spin: Option<(NonZeroU8, ItemStack)>,
+    pub spin: Option<NonZeroU8>,
+    spin_weapon: ItemStack,
 }
 
 const SPIN_TICKS: u8 = 20;
 
 impl Player {
+    pub(super) fn record_hit(&mut self, living_source: bool) {
+        if self.combat.active && (self.age as u16).wrapping_sub(self.combat.last_hit) > 300 {
+            self.end_combat();
+        }
+        if living_source && !self.combat.active {
+            self.combat.active = true;
+            self.combat.started = self.age;
+            self.send(&play::PlayerCombatEnter);
+        }
+        self.combat.last_hit = self.age as u16;
+    }
+
+    pub(super) fn end_combat(&mut self) {
+        if std::mem::take(&mut self.combat.active) {
+            self.send(&play::PlayerCombatEnd(
+                self.age.wrapping_sub(self.combat.started),
+            ));
+        }
+    }
+
     // The hand flag changes on release. The pose and hitbox follow one tick later.
     pub(super) fn in_spin_pose(&self) -> bool {
-        matches!(self.combat.spin, Some((ticks, _)) if ticks.get() < SPIN_TICKS)
+        matches!(self.combat.spin, Some(ticks) if ticks.get() < SPIN_TICKS)
     }
 
     fn charge(&self, tick: u64) -> f32 {
@@ -190,7 +216,8 @@ impl Game {
             glowberry_data::enchantments::Sound::Spin,
             "minecraft:item.trident.throw",
         );
-        player.combat.spin = Some((NonZeroU8::new(SPIN_TICKS).unwrap(), weapon));
+        player.combat.spin = NonZeroU8::new(SPIN_TICKS);
+        player.combat.spin_weapon = weapon;
         if let Some(sound) = sound {
             self.combat_sound_except(index, sound);
         }
@@ -199,11 +226,12 @@ impl Game {
 
     fn tick_spin(&mut self, index: usize) {
         let player = &self.players[index];
-        let Some((ticks, _)) = player.combat.spin else {
+        let Some(ticks) = player.combat.spin else {
             return;
         };
         if !player.can_fight() {
             self.players[index].combat.spin = None;
+            self.players[index].combat.spin_weapon = ItemStack::EMPTY;
             self.sync_player_use(index);
             return;
         }
@@ -218,13 +246,14 @@ impl Game {
         if let Some(next) = NonZeroU8::new(ticks.get() - 1)
             && target.is_none()
         {
-            self.players[index].combat.spin.as_mut().unwrap().0 = next;
+            self.players[index].combat.spin = Some(next);
             if ticks.get() == SPIN_TICKS {
                 self.sync_player_use(index);
             }
             return;
         }
-        let (_, weapon) = self.players[index].combat.spin.take().unwrap();
+        self.players[index].combat.spin = None;
+        let weapon = std::mem::take(&mut self.players[index].combat.spin_weapon);
         if let Some(target) = target {
             // PvP protection can prevent damage, but the collision still ends the spin.
             self.attack_living(index, target, 0, Some(weapon));
@@ -239,6 +268,12 @@ impl Game {
         let player = &mut self.players[index];
         let state = &mut player.combat;
         state.credit = state.credit.saturating_sub(1);
+        if state.active
+            && player.age.is_multiple_of(20)
+            && (player.age as u16).wrapping_sub(state.last_hit) > 300
+        {
+            player.end_combat();
+        }
     }
 
     // Each player's spear and health update run together, in join order, so

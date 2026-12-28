@@ -1725,6 +1725,7 @@ impl Game {
             .statistics
             .damage(glowberry_data::custom_stat::DAMAGE_RESISTED, resisted);
         if player.vitals.health < previous_health {
+            player.record_hit(facing.is_some() || mob_source.is_some());
             self.world.caused_event(
                 &self.rules,
                 glowberry_data::game_event::ENTITY_DAMAGE,
@@ -2110,6 +2111,7 @@ impl Game {
             event: 3,
         });
         self.players.iter().for_each(|p| p.send_bytes(body.clone()));
+        self.players[index].end_combat();
         for stack in items {
             if !enchanting::enabled(
                 &stack,

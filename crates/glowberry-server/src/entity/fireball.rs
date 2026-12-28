@@ -66,8 +66,15 @@ const SIZE: f64 = 0.3125_f32 as f64;
 /// The course is boxed to keep it out of ordinary shots.
 #[derive(Clone, PartialEq)]
 pub enum Payload {
-    Ball { blast: Option<Blast>, power: f64 },
-    Item { kind: Thrown, power: f64 },
+    Ball {
+        blast: Option<Blast>,
+        power: f64,
+        show_item: bool,
+    },
+    Item {
+        kind: Thrown,
+        power: f64,
+    },
     Guided(Box<Guidance>),
 }
 
@@ -164,6 +171,7 @@ impl Fireball {
             rotation: [0.0; 2],
             payload: Payload::Ball {
                 blast: None,
+                show_item: true,
                 power: DEFAULT_POWER,
             },
             left_owner: false,

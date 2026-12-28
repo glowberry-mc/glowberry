@@ -6,6 +6,7 @@ use bytes::Bytes;
 use glowberry_data::{Aabb, EntityTypeId, tags};
 use glowberry_protocol::{
     encode,
+    item::ItemStack,
     packets::{
         block::{BlockPos, Hand, UseItem},
         play::{self, EntityData, GameMode},
@@ -244,6 +245,7 @@ impl Game {
         let mut fireball = Fireball::new(crate::host::uuid().as_u128(), position, direction);
         fireball.payload = fireball::Payload::Ball {
             blast,
+            show_item: false,
             power: fireball::DEFAULT_POWER,
         };
         self.release(owner, fireball)
@@ -300,12 +302,9 @@ impl Game {
         if fireball.thrown().is_some() {
             fireball.left_owner = false;
         }
-        let motion = encode(&play::SetEntityMotion {
-            entity_id: id,
-            velocity: fireball.velocity,
-        });
+        let velocity = fireball.velocity;
         let position = position_sync(id, fireball.pos, fireball.rotation, fireball.on_ground);
-        self.broadcast_entity(id, motion);
+        self.broadcast_projectile_motion(slot, id, velocity);
         self.broadcast_entity(id, position);
         self.dull_thud(at);
         true
@@ -555,12 +554,7 @@ impl Game {
                 self.ball_arrives(slot, first, before);
             }
             let fireball = self.entities.fireball(slot);
-            let id = fireball.id;
-            let motion = encode(&play::SetEntityMotion {
-                entity_id: id,
-                velocity: fireball.velocity,
-            });
-            self.broadcast_entity(id, motion);
+            self.broadcast_projectile_motion(slot, fireball.id, fireball.velocity);
             self.deflect_sound(victim);
         } else if rocket {
             let movement = crate::entity::physics::collide(&self.world, &bounds, fireball.velocity);
@@ -1376,6 +1370,30 @@ impl Game {
         self.apply_effects(effects);
     }
 
+    pub(super) fn broadcast_projectile_motion(&self, slot: Slot, id: i32, velocity: [f64; 3]) {
+        let motion = encode(&play::SetEntityMotion {
+            entity_id: id,
+            velocity,
+        });
+        if matches!(slot.pool(), FIREBALLS | LARGE_FIREBALLS | WIND_CHARGES)
+            && !self.entities.is_guided(slot)
+        {
+            let power = self.entities.fireball(slot).power();
+            let packets = [
+                motion,
+                encode(&play::ProjectilePower {
+                    entity_id: id,
+                    power,
+                }),
+            ];
+            for viewer in self.players.iter().filter(|p| p.tracking.contains(&id)) {
+                viewer.out.bundle(&packets, &[]);
+            }
+        } else {
+            self.broadcast_entity(id, motion);
+        }
+    }
+
     pub(super) fn sync_fireball(&mut self, slot: Slot, viewers: bool) {
         let fireball = self.entities.fireball_mut(slot);
         if fireball.removed {
@@ -1411,23 +1429,55 @@ impl Game {
             guide.angles = angles;
             packet
         } else {
-            if !viewers
-                || !(self.ticks + u64::from(id.unsigned_abs())).is_multiple_of(SYNC_INTERVAL)
-            {
+            let periodic =
+                (self.ticks + u64::from(id.unsigned_abs())).is_multiple_of(SYNC_INTERVAL);
+            if !viewers {
+                return;
+            }
+            if let fireball::Payload::Ball { .. } = fireball.payload {
+                if self.pace.is_still() {
+                    return;
+                }
+                let age = fireball.flight_ticks;
+                let velocity = fireball.velocity;
+                let burning = age == 2 && fireball.holds_item();
+                let position =
+                    periodic.then(|| position_sync(id, fireball.pos, fireball.rotation, false));
+                // Fireballs report acceleration with motion, never at rest.
+                let due = if age == u8::MAX {
+                    self.ticks.is_multiple_of(2)
+                } else {
+                    age.is_multiple_of(2)
+                };
+                if due && velocity != [0.; 3] {
+                    self.broadcast_projectile_motion(slot, id, velocity);
+                }
+                if burning {
+                    self.broadcast_entity(
+                        id,
+                        encode(&play::SetEntityData {
+                            entity_id: id,
+                            values: &[(play::ENTITY_SHARED_FLAGS, EntityData::Byte(1))],
+                        }),
+                    );
+                }
+                if let Some(position) = position {
+                    self.broadcast_entity(id, position);
+                }
+                return;
+            }
+            if !periodic {
                 return;
             }
             position_sync(id, fireball.pos, fireball.rotation, false)
         };
-        let motion = encode(&play::SetEntityMotion {
-            entity_id: id,
-            velocity: fireball.velocity,
-        });
-        self.broadcast_entity(id, motion);
+        let velocity = fireball.velocity;
+        self.broadcast_projectile_motion(slot, id, velocity);
         self.broadcast_entity(id, position);
     }
 }
 
-pub(super) fn pairing(fireball: &Fireball) -> [Bytes; 2] {
+pub(super) fn pairing(fireball: &Fireball) -> smallvec::SmallVec<[Bytes; 3]> {
     let add = encode(&play::AddEntity {
         entity_id: fireball.id,
         uuid: Uuid::from_u128(fireball.uuid),
@@ -1443,21 +1493,44 @@ pub(super) fn pairing(fireball: &Fireball) -> [Bytes; 2] {
         velocity: fireball.velocity,
     });
     let stack;
-    let value = if let Some(Blast::Skull { blue }) = fireball.blast() {
-        (8, EntityData::Bool(blue))
-    } else if let Some(kind) = fireball.thrown() {
-        if kind.is_wind() || kind == Thrown::Spit {
-            (play::ENTITY_SHARED_FLAGS, EntityData::Byte(0))
-        } else {
-            stack = fireball.stack(kind);
-            (play::THROWN_ITEM, EntityData::ItemStack(&stack))
-        }
-    } else {
-        let alight = !fireball.guided() && fireball.blast() != Some(Blast::Breath);
-        (play::ENTITY_SHARED_FLAGS, EntityData::Byte(alight.into()))
-    };
     let mut values = smallvec::SmallVec::<[_; 3]>::new();
-    values.push(value);
+    if fireball.holds_item() && fireball.flight_ticks >= 2 {
+        values.push((play::ENTITY_SHARED_FLAGS, EntityData::Byte(1)));
+    }
+    if fireball.no_gravity {
+        values.push((play::ENTITY_NO_GRAVITY, EntityData::Bool(true)));
+    }
+    if let Some(Blast::Skull { blue: true }) = fireball.blast() {
+        values.push((8, EntityData::Bool(true)));
+    } else if let Some(kind) = fireball.thrown() {
+        if !kind.is_wind() && kind != Thrown::Spit {
+            stack = fireball.stack(kind);
+            values.push((play::THROWN_ITEM, EntityData::ItemStack(&stack)));
+        }
+    } else if fireball.holds_item()
+        && matches!(
+            fireball.payload,
+            fireball::Payload::Ball {
+                show_item: true,
+                ..
+            }
+        )
+    {
+        stack = fireball
+            .extra
+            .as_ref()
+            .and_then(|tag| tag.compound("Item"))
+            .and_then(|item| ItemStack::from_nbt(item).ok())
+            .filter(|stack| !stack.is_empty())
+            .unwrap_or_else(|| {
+                ItemStack::new(
+                    glowberry_data::ItemId::from_name("minecraft:fire_charge").unwrap(),
+                    1,
+                    None,
+                )
+            });
+        values.push((play::THROWN_ITEM, EntityData::ItemStack(&stack)));
+    }
     if let Some(Thrown::Rocket { flight, .. }) = fireball.thrown() {
         match flight {
             RocketFlight::Attached => values.push((
@@ -1470,14 +1543,14 @@ pub(super) fn pairing(fireball: &Fireball) -> [Bytes; 2] {
             RocketFlight::Rising => {}
         }
     }
-    if fireball.no_gravity {
-        values.push((play::ENTITY_NO_GRAVITY, EntityData::Bool(true)));
+    let mut packets = smallvec::smallvec![add];
+    if !values.is_empty() {
+        packets.push(encode(&play::SetEntityData {
+            entity_id: fireball.id,
+            values: &values,
+        }));
     }
-    let metadata = encode(&play::SetEntityData {
-        entity_id: fireball.id,
-        values: &values,
-    });
-    [add, metadata]
+    packets
 }
 
 #[cfg(test)]

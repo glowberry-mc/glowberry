@@ -244,9 +244,8 @@ impl Game {
                 continue;
             }
             let orb = self.entities.orb(slot);
-            for packet in pairing.get_or_insert_with(|| orb.pairing(self.orb_entity_type)) {
-                player.send_bytes(packet.clone());
-            }
+            let packets = pairing.get_or_insert_with(|| orb.pairing(self.orb_entity_type));
+            player.out.bundle(packets, &[]);
             player.tracking.insert(id);
         }
     }

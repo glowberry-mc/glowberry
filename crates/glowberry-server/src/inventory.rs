@@ -17,6 +17,7 @@ use glowberry_protocol::{
     item::{Component, ComponentType, ComponentValue, HashedStack, ItemStack},
     packets::inventory::{
         ContainerClick, ContainerInput, ContainerSetContent, ContainerSetSlot, SetCursorItem,
+        SetPlayerInventory,
     },
 };
 
@@ -909,7 +910,11 @@ struct PlayerSlots {
 }
 
 impl PlayerSlots {
-    fn add(&mut self, mut stack: ItemStack) -> ItemStack {
+    fn add(
+        &mut self,
+        mut stack: ItemStack,
+        mut changed: impl FnMut(usize, &ItemStack),
+    ) -> ItemStack {
         let original = stack.count();
         let damaged = stack
             .integer_component("minecraft:damage", Some(0))
@@ -939,6 +944,7 @@ impl PlayerSlots {
                 let moved = take(&mut stack, room);
                 let target = &mut self.slots[slot];
                 *target = with_count(target, target.count() + moved.count());
+                changed(slot, target);
             } else if let Some(free) = HOTBAR.chain(MAIN).find(|&s| self.slots[s].is_empty()) {
                 let count = if damaged {
                     stack.count()
@@ -946,6 +952,7 @@ impl PlayerSlots {
                     max_size(&stack)
                 };
                 self.slots[free] = take(&mut stack, count);
+                changed(free, &self.slots[free]);
             }
             if stack.count() == before {
                 break;
@@ -959,7 +966,7 @@ impl PlayerSlots {
     }
 
     fn add_or_throw(&mut self, stack: ItemStack) {
-        let left = self.add(stack);
+        let left = self.add(stack, |_, _| {});
         if !left.is_empty() {
             self.thrown.push(left);
         }
@@ -1244,7 +1251,7 @@ impl Inventory {
 
     /// Closes the inventory screen: the cursor and the crafting grid go back
     /// into the inventory, as vanilla does. What doesn't fit is thrown.
-    pub fn close(&mut self) {
+    pub fn close(&mut self, send: &mut impl FnMut(Bytes)) {
         self.sync.drag = None;
         for known in &mut self.sync.known {
             if let Known::Selected(stack, _) = known {
@@ -1252,12 +1259,31 @@ impl Inventory {
             }
         }
         let carried = std::mem::take(&mut self.carried);
-        self.inner.add_or_throw(carried);
+        self.return_stack(carried, send);
         for slot in CRAFTING {
             let stack = std::mem::take(&mut self.inner.slots[slot]);
-            self.inner.add_or_throw(stack);
+            self.return_stack(stack, send);
         }
         self.inner.slots[RESULT] = ItemStack::EMPTY;
+    }
+
+    /// Closing a menu also updates the destination by inventory index,
+    /// before the normal menu synchronisation.
+    pub fn return_stack(&mut self, stack: ItemStack, send: &mut impl FnMut(Bytes)) {
+        let left = self.inner.add(stack, |slot, stack| {
+            let slot = match slot {
+                OFF_HAND => 40,
+                s if HOTBAR.contains(&s) => s - HOTBAR.start,
+                s => s,
+            };
+            send(encode(&SetPlayerInventory {
+                slot: slot as u8,
+                stack,
+            }));
+        });
+        if !left.is_empty() {
+            self.inner.thrown.push(left);
+        }
     }
 
     /// Empties every slot a player drops on death, the main inventory first
@@ -1422,7 +1448,7 @@ impl Inventory {
     /// Adds a stack as vanilla's inventory does when picking up. Returns what
     /// didn't fit.
     pub fn add(&mut self, stack: ItemStack) -> ItemStack {
-        self.inner.add(stack)
+        self.inner.add(stack, |_, _| {})
     }
 
     /// Adds a stack, throwing whatever didn't fit.

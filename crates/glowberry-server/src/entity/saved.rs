@@ -1013,6 +1013,8 @@ fn read_falling_block(nbt: &Compound, base: Base) -> Option<FallingBlock> {
         .and_then(read_state)
         .unwrap_or(glowberry_data::block::SAND);
     let mut entity = FallingBlock::new(base.uuid, base.pos, state);
+    // Only a block that started falling in the world has a tracked origin.
+    entity.origin = Default::default();
     entity.portal_cooldown = portal_cooldown(nbt);
     entity.velocity = base.velocity;
     entity.rotation = base.rotation;
@@ -1907,7 +1909,11 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     } else if let Some(kind) = thrown {
         fireball::Payload::Item { kind, power }
     } else {
-        fireball::Payload::Ball { blast, power }
+        fireball::Payload::Ball {
+            blast,
+            power,
+            show_item: true,
+        }
     };
     entity.fall = fall_distance(nbt);
     let fields: &[&str] = if entity.guided() {

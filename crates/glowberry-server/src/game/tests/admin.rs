@@ -700,7 +700,9 @@ fn peers_follow_each_view_and_retry_a_busy_connection() {
     game.sync_peers();
     assert!(!drain(&mut alice).contains(&packet::ADD_ENTITY));
     let pairing = drain(&mut bob);
-    assert_eq!(pairing.first(), Some(&packet::ADD_ENTITY));
+    assert_eq!(pairing.first(), Some(&packet::BUNDLE_DELIMITER));
+    assert_eq!(pairing[1], packet::ADD_ENTITY);
+    assert_eq!(pairing.last(), Some(&packet::BUNDLE_DELIMITER));
     assert!(pairing.contains(&packet::SET_ENTITY_DATA));
     assert!(pairing.contains(&packet::SET_EQUIPMENT));
     game.sync_peers();

@@ -384,13 +384,7 @@ impl Game {
         if let Some(velocity) = after.velocity
             && before.velocity != after.velocity
         {
-            self.broadcast_entity(
-                id,
-                encode(&play::SetEntityMotion {
-                    entity_id: id,
-                    velocity,
-                }),
-            );
+            self.broadcast_projectile_motion(slot, id, velocity);
         }
     }
 }
