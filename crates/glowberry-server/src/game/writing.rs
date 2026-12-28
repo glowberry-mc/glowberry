@@ -280,7 +280,16 @@ impl Game {
     }
 
     pub(super) fn block_entity_packet(&self, pos: BlockPos) -> Option<Bytes> {
-        let (id, tag) = match &self.world.block_entity(pos)?.data {
+        let Some(entity) = self.world.block_entity(pos) else {
+            let ty = self.world.block(pos).block().data().block_entity_type()?;
+            let tag = self.rules.placement[usize::from(ty.0)]?.empty_update()?;
+            return Some(encode(&play::BlockEntityUpdate {
+                pos,
+                kind: i32::from(ty.0),
+                tag: &tag,
+            }));
+        };
+        let (id, tag) = match &entity.data {
             BlockEntityData::Sign(sign) => (sign.id(), sign.update()),
             BlockEntityData::Brush(b) => (crate::block::brushable::ID, b.update()),
             BlockEntityData::Display(d) => {
