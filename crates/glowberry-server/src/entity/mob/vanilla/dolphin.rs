@@ -82,16 +82,8 @@ pub fn bites(mob: &mut Mob, in_reach: bool) -> bool {
     bites
 }
 
-fn swim(mob: &mut Mob, step: Option<Step>, wet: bool, rng: &mut Rng) -> bool {
+fn swim(mob: &mut Mob, step: Option<Step>, wet: bool, _rng: &mut Rng) -> bool {
     if !wet {
-        if mob.on_ground {
-            mob.vel[0] += rng.between_f64(-0.2, 0.2);
-            mob.vel[1] += 0.5;
-            mob.vel[2] += rng.between_f64(-0.2, 0.2);
-            mob.yaw = rng.next_f32() * 360.;
-            mob.head_yaw = mob.yaw;
-            mob.on_ground = false;
-        }
         return false;
     }
     mob.vel[1] += BUOYANCY;
@@ -185,6 +177,7 @@ pub(super) static DOLPHIN: MobType = MobType {
     navigation: &aquatic::OPEN_SEA,
     riding: &Riding::ANIMAL,
     hooks: MobHooks {
+        after_move: Some(crate::game::Game::dolphin_flop),
         young_chance: 0.1,
         airborne_waypoint: Some(|mob, node| aquatic::nears(mob, node, 2.)),
         cluster_limit: 4,
