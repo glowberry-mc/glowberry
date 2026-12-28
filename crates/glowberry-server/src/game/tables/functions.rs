@@ -11,7 +11,9 @@ use glowberry_data::{
     villagers::MapTarget,
 };
 use glowberry_nbt::{Compound, Tag};
-use glowberry_protocol::item::{ComponentPatch, ComponentType, Enchantment, ItemStack};
+use glowberry_protocol::item::{
+    Component, ComponentPatch, ComponentType, ComponentValue, Enchantment, ItemStack,
+};
 use smallvec::SmallVec;
 
 use super::{
@@ -28,7 +30,7 @@ use super::{
     words::Words,
 };
 use crate::{
-    container::enchanting::{EnchantRandom, enchant_with_levels},
+    container::enchanting::{EnchantRandom, enchant_with_levels, trade_cost},
     dyes,
     game::{
         commands::data::{Copying, copy, merge_into},
@@ -177,9 +179,45 @@ impl Stack {
         }
         super::spend_data(&nbt)?;
         if let Ok(changed) = ItemStack::from_nbt(&nbt) {
+            // The saved form drops the temporary price between modifiers.
+            let cost = self.extra_cost();
             self.stack = changed;
+            if let Some(cost) = cost {
+                self.price(cost)?;
+            }
         }
         Ok(())
+    }
+
+    fn price(&mut self, cost: i32) -> Ran {
+        self.charge_patch()?;
+        let value = Component::Other(ComponentValue::VarInt(cost));
+        self.stack = self.stack.with_component(price_component(), Some(value));
+        Ok(())
+    }
+
+    fn charge_patch(&self) -> Ran {
+        if let Some(patch) = self.stack.patch() {
+            super::spend(super::steps(patch.added().len() + patch.removed().len()))?;
+            super::spend_data(patch.kept())?;
+        }
+        Ok(())
+    }
+
+    fn extra_cost(&self) -> Option<i32> {
+        match self.stack.patch()?.get(price_component())? {
+            Some(Component::Other(ComponentValue::VarInt(cost))) => Some(*cost),
+            _ => None,
+        }
+    }
+
+    pub(super) fn take_cost(&mut self) -> Ran<i32> {
+        let Some(cost) = self.extra_cost() else {
+            return Ok(0);
+        };
+        self.charge_patch()?;
+        self.stack = self.stack.with_component(price_component(), None);
+        Ok(cost)
     }
 
     /// Books keep what they hold where using them can't reach it.
@@ -355,6 +393,10 @@ fn options(map: Map<'_>, registry: &str) -> Decoded<Names> {
         let known = entries_of(registry).map_or(0, <[_]>::len);
         Names::Ids((0..known as u16).collect())
     }))
+}
+
+fn price_component() -> ComponentType {
+    ComponentType::from_name("minecraft:additional_trade_cost").expect("trade cost component")
 }
 
 const ENCHANTMENT: &str = "minecraft:enchantment";
@@ -579,6 +621,7 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
             })
         }
         "enchant_randomly" => {
+            let price = map.flag("include_additional_cost_component", false)?;
             let options = options(map, ENCHANTMENT)?;
             let picky = map.flag("only_compatible", true)?;
             on(move |stack, roll| {
@@ -608,10 +651,15 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
                     Some(known) => known.level = known.level.max(level),
                     None => own.push(Enchantment { id, level }),
                 }
-                enchant(stack, stored, &own)
+                enchant(stack, stored, &own)?;
+                if price {
+                    stack.price(trade_cost(roll, level))?;
+                }
+                Ok(())
             })
         }
         "enchant_with_levels" => {
+            let price = map.flag("include_additional_cost_component", false)?;
             let levels = Number::<i32>::read(decoder, map.need("levels")?)?;
             let options = options(map, ENCHANTMENT)?;
             on(move |stack, roll| {
@@ -632,6 +680,9 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
                         }
                     }
                     enchant(stack, false, &all)?;
+                }
+                if price && levels > 0 {
+                    stack.price(levels)?;
                 }
                 Ok(())
             })

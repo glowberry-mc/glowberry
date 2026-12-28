@@ -14,7 +14,7 @@ use glowberry_terrain::random::{Rng, Xoroshiro};
 
 use super::{Offer, Villager};
 use crate::{
-    container::enchanting::{EnchantRandom, enchant_with_levels},
+    container::enchanting::{EnchantRandom, enchant_with_levels, trade_cost},
     dyes::{DYES, mix},
     effects::EffectId,
     enchantments,
@@ -455,8 +455,7 @@ fn modify(
             });
             let result = enchantments::with_list(&target, stored, &list);
             let extra = if extra_cost {
-                let level = i32::from(level);
-                2 + rng.below((5 + level * 10) as u32) as i32 + 3 * level
+                trade_cost(rng, level)
             } else {
                 0
             };

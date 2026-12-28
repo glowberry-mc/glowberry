@@ -7,7 +7,7 @@ use glowberry_protocol::item::ItemStack;
 
 use super::{
     CACHE, Cast, Changes, Definition, Number, Ran, Roll, Scene, Stack, Test, Who,
-    decode::{self, Decoded, Decoder, Map, Needs, unsupported},
+    decode::{self, Decoded, Decoder, Map, Names, Needs, unsupported},
     functions::item,
     item::component_type,
 };
@@ -23,6 +23,7 @@ pub(super) struct Trade {
     second: Option<StackSpec>,
     gives: StackSpec,
     modifier: Option<Changes>,
+    double_price: Option<Names>,
     uses: Number<i32>,
     xp: Number<i32>,
     discount: Number<f32>,
@@ -53,6 +54,9 @@ impl StackSpec {
             let mut patch = Compound::new();
             for (key, value) in Map::of(components)?.fields.iter() {
                 let kind = component_type(key)?;
+                if kind.name() == "minecraft:additional_trade_cost" {
+                    return Err(format!("{key} is not a persistent trade component"));
+                }
                 let value = kind
                     .canonical_nbt(value)
                     .ok_or_else(|| format!("invalid {key} component"))?;
@@ -76,10 +80,11 @@ impl StackSpec {
         Ok(Self { one, count })
     }
 
-    fn roll(&self, roll: &mut Roll<'_>) -> Ran<ItemStack> {
+    fn roll(&self, roll: &mut Roll<'_>, extra: i32) -> Ran<ItemStack> {
         let count = self
             .count
             .or_zero(roll)?
+            .wrapping_add(extra)
             .clamp(0, i32::from(self.one.max_stack_size()));
         Ok(self.one.with_count(count))
     }
@@ -91,9 +96,6 @@ fn check(value: &serde_json::Value, depth: usize) -> Decoded<()> {
     }
     match value {
         serde_json::Value::Object(map) => {
-            if map.contains_key("include_additional_cost_component") {
-                return Err(unsupported("additional enchantment costs in a pack trade"));
-            }
             for child in map.values() {
                 check(child, depth + 1)?;
             }
@@ -128,6 +130,7 @@ pub(super) fn read(text: &str) -> Decoded<Trade> {
             "additional_wants",
             "gives",
             "given_item_modifier",
+            "double_trade_price_enchantments",
             "max_uses",
             "xp",
             "reputation_discount",
@@ -140,6 +143,9 @@ pub(super) fn read(text: &str) -> Decoded<Trade> {
         second: map.maybe("additional_wants", |t| StackSpec::read(&mut decoder, t))?,
         gives: StackSpec::read(&mut decoder, map.need("gives")?)?,
         modifier: map.maybe("given_item_modifier", |t| Changes::read(&mut decoder, t))?,
+        double_price: map.maybe("double_trade_price_enchantments", |tag| {
+            Names::read("minecraft:enchantment", tag)
+        })?,
         uses: map
             .maybe("max_uses", |t| Number::read(&mut decoder, t))?
             .unwrap_or(Number::Fixed(4)),
@@ -193,21 +199,32 @@ pub(crate) fn offer(
         if !super::conditions::clear(&trade.predicate, roll)? {
             return Ok(None);
         }
-        let mut sell = Stack::new(&trade.gives.roll(roll)?);
+        let mut sell = Stack::new(&trade.gives.roll(roll, 0)?);
         if let Some(modifier) = &trade.modifier {
             modifier.apply(&mut sell, roll)?;
         }
         if maps.waiting.get().is_some() {
             return Ok(None);
         }
+        let mut extra = sell.take_cost()?;
         let sell = sell.whole();
         // Vanilla never rolls the price of a discarded map.
         if sell.is_empty() {
             return Ok(None);
         }
-        let buy = trade.wants.roll(roll)?;
+        if extra != 0
+            && let Some(double) = &trade.double_price
+        {
+            let stored = crate::enchantments::list(&sell, true);
+            let ids = double.members(roll)?;
+            roll.spend(super::steps(ids.len().saturating_mul(stored.len())))?;
+            if stored.iter().any(|e| ids.contains(&(e.id as u16))) {
+                extra = extra.wrapping_mul(2);
+            }
+        }
+        let buy = trade.wants.roll(roll, extra)?;
         let buy_b = match &trade.second {
-            Some(spec) => spec.roll(roll)?,
+            Some(spec) => spec.roll(roll, 0)?,
             None => ItemStack::EMPTY,
         };
         if buy.is_empty() || (trade.second.is_some() && buy_b.is_empty()) {
