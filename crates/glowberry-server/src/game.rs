@@ -1907,6 +1907,7 @@ impl Game {
             .custom(glowberry_data::custom_stat::LEAVE_GAME);
         self.flush_scores();
         let mut player = self.remove_player(index, was_sleeping);
+        self.unsubscribe_chart(player.conn);
         if let Some(reason) = kick_reason {
             player.send(&play::Disconnect(&reason));
         }

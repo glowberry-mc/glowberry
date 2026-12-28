@@ -1,6 +1,6 @@
 use bytes::{BufMut, BytesMut};
 use glowberry_data::{
-    SoundEventId,
+    SoundEventId, debug_subscription as debug,
     packets::play::{clientbound, serverbound},
 };
 use uuid::Uuid;
@@ -237,9 +237,10 @@ impl Serverbound {
                 let mut subscriptions = DebugSubscriptions::default();
                 for _ in 0..count {
                     match r.varint()? {
-                        0 => subscriptions.tick_chart = true,
-                        NEIGHBOUR_UPDATES => subscriptions.neighbours = true,
-                        GAME_EVENTS => subscriptions.events = true,
+                        debug::DEDICATED_SERVER_TICK_TIME => subscriptions.tick_chart = true,
+                        debug::BEE_HIVES => subscriptions.hives = true,
+                        debug::NEIGHBOR_UPDATES => subscriptions.neighbours = true,
+                        debug::GAME_EVENTS => subscriptions.events = true,
                         _ => {}
                     }
                 }
@@ -873,15 +874,38 @@ impl Clientbound for TickingState {
     }
 }
 
-// minecraft:debug_subscription, from the registry report.
-const NEIGHBOUR_UPDATES: i32 = 14;
-const GAME_EVENTS: i32 = 15;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DebugSubscriptions {
     pub tick_chart: bool,
+    pub hives: bool,
     pub neighbours: bool,
     pub events: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct HiveValue {
+    pub block: u16,
+    pub occupants: usize,
+    pub honey: u8,
+    pub smoked: bool,
+}
+
+pub struct DebugHive(pub BlockPos, pub Option<HiveValue>);
+
+impl Clientbound for DebugHive {
+    const ID: i32 = clientbound::DEBUG_BLOCK_VALUE;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i64(self.0.packed());
+        out.put_varint(debug::BEE_HIVES);
+        out.put_bool(self.1.is_some());
+        if let Some(hive) = self.1 {
+            out.put_varint(hive.block.into());
+            out.put_varint(hive.occupants as i32);
+            out.put_varint(hive.honey.into());
+            out.put_bool(hive.smoked);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -905,11 +929,11 @@ impl Clientbound for DebugEvent {
     fn write(&self, out: &mut BytesMut) {
         match *self {
             Self::Neighbour(pos) => {
-                out.put_varint(NEIGHBOUR_UPDATES);
+                out.put_varint(debug::NEIGHBOR_UPDATES);
                 out.put_i64(pos.packed());
             }
             Self::Game(id, position) => {
-                out.put_varint(GAME_EVENTS);
+                out.put_varint(debug::GAME_EVENTS);
                 out.put_varint(id.into());
                 for coordinate in position {
                     out.put_f64(coordinate);

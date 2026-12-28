@@ -3,21 +3,82 @@
 //! refreshed once a second. Worldgen runs off the game thread, so a slow
 //! generator shows up as chunks waiting rather than as TPS.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use glowberry_protocol::{
     Text, encode,
-    packets::play::{DebugEvent, DebugSubscriptions, TickSample},
+    packets::{
+        block::BlockPos,
+        play::{DebugEvent, DebugHive, DebugSubscriptions, HiveValue, TickSample},
+    },
 };
 
-use super::{ConnId, Game};
-use crate::{host::Instant, world::World};
+use super::{ConnId, Game, Player};
+use crate::{
+    block_entity::BlockEntityData,
+    host::Instant,
+    world::{World, chunk::ChunkPos},
+};
 
 struct Subscription {
     conn: ConnId,
     request: DebugSubscriptions,
     // Never send events that were queued before the subscription.
     skip: usize,
+    hives: HashMap<BlockPos, HiveValue>,
+}
+
+impl Subscription {
+    fn send_hives(&mut self, player: &Player, world: &World) {
+        // Forget unloaded chunks silently. Only advance the cache when the
+        // packet fits, so the next tick retries any outstanding changes.
+        let mut budget = 512;
+        self.hives.retain(|&pos, _| {
+            if !player.chunks.sent.contains(&ChunkPos::of_block(pos)) {
+                return false;
+            }
+            if !matches!(
+                world.block_entity(pos).map(|be| &be.data),
+                Some(BlockEntityData::Hive(_))
+            ) && budget > 0
+                && player.out.can_send_bulk()
+            {
+                player.send_bytes(encode(&DebugHive(pos, None)));
+                budget -= 1;
+                return false;
+            }
+            true
+        });
+        for &chunk in &player.chunks.sent {
+            let Some(loaded) = world.loaded(chunk) else {
+                continue;
+            };
+            for entry in loaded.block_entities() {
+                let BlockEntityData::Hive(hive) = &entry.data else {
+                    continue;
+                };
+                let pos = entry.pos.world_pos(chunk);
+                let state = world.block(pos);
+                let Some(honey) = state.get(glowberry_data::property::HONEY_LEVEL) else {
+                    continue;
+                };
+                let value = HiveValue {
+                    block: state.block().0,
+                    occupants: hive.occupants().len(),
+                    honey,
+                    smoked: crate::block::hive::smoke_from(pos, |at| world.block(at)),
+                };
+                if self.hives.get(&pos) != Some(&value) {
+                    if budget == 0 || !player.out.can_send_bulk() {
+                        return;
+                    }
+                    player.send_bytes(encode(&DebugHive(pos, Some(value))));
+                    self.hives.insert(pos, value);
+                    budget -= 1;
+                }
+            }
+        }
+    }
 }
 
 pub(super) struct Chart {
@@ -46,13 +107,41 @@ impl Game {
             .debug_events
             .as_ref()
             .map_or(0, |q| q.pending.len());
-        chart.viewers.retain(|v| v.conn != conn);
-        chart.viewers.push(Subscription {
-            conn,
-            request,
-            skip,
-        });
+        if let Some(viewer) = chart.viewers.iter_mut().find(|v| v.conn == conn) {
+            if !request.hives {
+                viewer.hives = HashMap::new();
+            }
+            viewer.request = request;
+            viewer.skip = skip;
+        } else {
+            chart.viewers.push(Subscription {
+                conn,
+                request,
+                skip,
+                hives: HashMap::new(),
+            });
+        }
         self.refresh_debug_events();
+    }
+
+    // The client keeps its value overlays across respawn, but discards
+    // everything it knew about the previous dimension.
+    pub(super) fn reset_debug_view(&mut self, conn: ConnId) {
+        let Some(chart) = &mut self.tick_chart else {
+            return;
+        };
+        let Some(viewer) = chart.viewers.iter_mut().find(|v| v.conn == conn) else {
+            return;
+        };
+        viewer.request.neighbours = false;
+        viewer.request.events = false;
+        viewer.request.tick_chart = false;
+        if viewer.request == DebugSubscriptions::default() {
+            self.unsubscribe_chart(conn);
+        } else {
+            viewer.hives = HashMap::new();
+            self.refresh_debug_events();
+        }
     }
 
     pub(super) fn unsubscribe_chart(&mut self, conn: ConnId) {
@@ -94,9 +183,19 @@ impl Game {
     }
 
     pub(super) fn send_debug_events(&mut self) {
+        let Some(chart) = &mut self.tick_chart else {
+            return;
+        };
+        for viewer in &mut chart.viewers {
+            if viewer.request.hives
+                && let Some(player) = self.players.iter().find(|p| p.conn == viewer.conn)
+                && self.shared.admin.read().unwrap().is_operator(player.uuid)
+            {
+                viewer.send_hives(player, &self.world);
+            }
+        }
         if let Some(queue) = &mut self.world.debug_events
             && !queue.pending.is_empty()
-            && let Some(chart) = &mut self.tick_chart
         {
             let admin = self.shared.admin.read().unwrap();
             for (index, event) in queue.pending.drain(..).enumerate() {

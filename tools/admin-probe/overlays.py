@@ -1,0 +1,69 @@
+"""Record debug values while the operator changes subscriptions and views."""
+import json
+from pathlib import Path
+import sys
+
+from gamerules import connect_when_ready, data, free_port, start_server, stop_server, sync_all, var
+
+
+def record(work, server=None):
+    registry = json.loads((data / "reports/registries.json").read_text())
+    entries = registry["minecraft:debug_subscription"]["entries"]
+    skip = {"minecraft:dedicated_server_tick_time", "minecraft:neighbor_updates", "minecraft:game_events"}
+    ids = sorted(v["protocol_id"] for key, v in entries.items() if key not in skip)
+    noisy = {entries["minecraft:" + key]["protocol_id"] for key in
+             ("brains", "goal_selectors", "entity_paths", "entity_block_intersections")}
+    work.mkdir(parents=True)
+    port = free_port()
+    proc, log = start_server(work, port, server, "generate-structures=true\n")
+    try:
+        client = connect_when_ready(port, "Op4", proc, work)
+        client.ack_chunks = True
+        with (work / "values.tsv").open("w") as out:
+            def sample(label, *commands, subscribe=None, ticks=4):
+                client.clear()
+                if subscribe is not None:
+                    client.send("debug_subscription_request", var(len(subscribe)) + b"".join(map(var, subscribe)))
+                sync_all(proc, [client], *commands)
+                for _ in range(ticks):
+                    client.barrier()
+                for kind, body, *_ in client.reactive:
+                    if kind.startswith("debug/"):
+                        print(label, kind, body, sep="\t", file=out, flush=True)
+
+            sample("setup", "tp @a 0 -60 0", "gamerule spawn_mobs false", "kill @e[type=!player]",
+                   "setblock 1 -60 1 beehive", "setblock 3 -60 3 sculk_sensor",
+                   "summon bee 2 -58 2", "summon breeze 3 -60 2", "summon villager 4 -60 2",
+                   "setblock 6 -60 2 white_bed", "setblock 2 -61 1 campfire", "setblock 2 -60 1 bee_nest", "setblock 6 -60 3 calibrated_sculk_sensor", "setblock 8 -60 2 bell", ticks=25)
+            sample("subscribe", subscribe=ids)
+            sample("repeat", subscribe=ids)
+            sample("change", "setblock 1 -60 1 beehive[honey_level=4]",
+                   "setblock 5 -60 2 redstone_wire", "setblock 5 -60 3 redstone_block",
+                   "setblock 2 -60 1 bee_nest[honey_level=3]", "setblock 4 -60 3 sculk_shrieker",
+                   "summon pig 5 -60 3", "damage @e[type=pig,limit=1] 1", ticks=15)
+            sample("listeners", "setblock 7 -60 3 sculk_sensor", "setblock 8 -60 3 calibrated_sculk_sensor",
+                   "setblock 9 -60 3 sculk_catalyst", "setblock 10 -60 3 jukebox",
+                   "summon bee 4 -59 6 {NoAI:1b,hive_pos:[I;1,-60,1],flower_pos:[I;4,-60,6],TicksSincePollination:720}",
+                   "summon breeze 3 -60 4 {NoAI:1b}", "summon allay 4 -58 5", ticks=10)
+            sample("narrow", subscribe=[i for i in ids if i not in noisy])
+            sample("village", "time set night", "setblock 5 -60 5 red_bed[part=head]", "setblock 5 -60 6 red_bed[part=foot]", "summon villager 5 -60 5", ticks=60)
+            sample("raid", "effect give Op4 bad_omen 60", "tick rate 100", ticks=640)
+            sample("remove", "tick rate 20", "setblock 7 -60 3 air", "setblock 8 -60 3 air", "setblock 9 -60 3 air", "setblock 4 -60 3 air", "setblock 1 -60 1 air", "setblock 3 -60 3 air",
+                   "setblock 8 -60 2 air", "kill @e[type=!player]", "gamerule raids false", ticks=25)
+            sample("away", "tp @a 1000 -60 0", ticks=25)
+            sample("back", "tp @a 0 -60 0", ticks=25)
+            sample("off", subscribe=[])
+            sample("again", subscribe=ids)
+            sample("dimension", "execute in the_nether run tp @a 0 80 0", ticks=30)
+            sample("return", "execute in overworld run tp @a 0 -60 0", ticks=30)
+            sample("renew", subscribe=ids)
+            sample("deop", "deop Op4", "setblock 7 -60 1 beehive")
+            sample("denied", "setblock 9 -60 1 beehive", subscribe=ids)
+        client.close()
+    finally:
+        stop_server(proc, log)
+    print(work / "values.tsv")
+
+
+if __name__ == "__main__":
+    record(Path(sys.argv[1]).resolve(), *sys.argv[2:])

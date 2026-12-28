@@ -205,7 +205,9 @@ class Client:
                 self.rule_values.append(parse_game_rule_values(body))
             elif name == "system_chat":
                 self.chats.append(normalise_chat(read_network_nbt(io.BytesIO(body))))
-            elif name in ("debug_sample", "debug/event"):
+            elif name == "chunk_batch_finished" and getattr(self, "ack_chunks", False):
+                self.send("chunk_batch_received", struct.pack(">f", 64))
+            elif name == "debug_sample" or name.startswith("debug/"):
                 self.reactive.append([name, body.hex()])
             elif name == "game_event":
                 kind = body[0]

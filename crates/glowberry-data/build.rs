@@ -528,13 +528,22 @@ fn gen_static_registries(out: &mut String, registries: &Value) -> IdMaps {
         );
     }
     out.push_str("];\n\n");
-    for registry in ["stat_type", "custom_stat", "game_event"] {
+    for registry in [
+        "stat_type",
+        "custom_stat",
+        "game_event",
+        "debug_subscription",
+    ] {
         writeln!(out, "pub mod {registry} {{").unwrap();
         let mut entries: Vec<_> = maps[&format!("minecraft:{registry}")].iter().collect();
         entries.sort();
         for (name, id) in entries {
             if let Some(path) = name.strip_prefix("minecraft:") {
-                let ty = if registry == "stat_type" { "u8" } else { "u16" };
+                let ty = match registry {
+                    "stat_type" => "u8",
+                    "debug_subscription" => "i32",
+                    _ => "u16",
+                };
                 writeln!(out, "pub const {}: {ty} = {id};", path.to_ascii_uppercase()).unwrap();
             }
         }
