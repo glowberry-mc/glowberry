@@ -317,8 +317,8 @@ fn death(r: &mut Reader<'_>) -> String {
     if key.ends_with(".item") {
         let brackets = args[2].as_compound().unwrap();
         assert_eq!(brackets.str("translate"), Some("chat.square_brackets"));
-        let label = brackets.list("with").unwrap()[0].as_compound().unwrap();
-        message.push_str(&format!("_using_[{}]", label.str("text").unwrap()));
+        let label = crate::game::commands::plain(&brackets.list("with").unwrap()[0]);
+        message.push_str(&format!("_using_[{label}]"));
     }
     message
 }
