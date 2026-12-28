@@ -320,6 +320,7 @@ fn click(
     write(level.world_mut().unwrap(), pos, slot, new);
     settle(level, pos, true, taken);
     if inserted {
+        actor.award(level, glowberry_data::custom_stat::PLAY_RECORD);
         level.emit_game_event(pos, glowberry_data::game_event::BLOCK_CHANGE, state);
     }
     if let Some(sound) = sound {

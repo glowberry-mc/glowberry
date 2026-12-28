@@ -1452,7 +1452,10 @@ impl Game {
                 .map(|data| shriekers::Warnings::load(&data.data))
                 .unwrap_or_default(),
             credits_pending: false,
-            progress: Box::new(advancements::Progress::new(advancements)),
+            progress: Box::new(advancements::Progress::load(
+                advancements,
+                data.as_ref().map(|p| &p.data),
+            )),
             sleep: sleep::Sleep::default(),
             statistics,
             beacon: Default::default(),
@@ -1715,13 +1718,23 @@ impl Game {
             false,
             &mut send,
         );
-        let Some(pos) = enchanted_at else { return };
+        let Some((pos, item, levels)) = enchanted_at else {
+            return;
+        };
         drop(send);
         player.sync_experience();
         player
             .statistics
             .custom(glowberry_data::custom_stat::ENCHANT_ITEM);
-        self.trigger(index, "minecraft:enchanted_item", Default::default());
+        self.trigger(
+            index,
+            "minecraft:enchanted_item",
+            advancements::Event {
+                item: Some(&item),
+                count: Some(levels),
+                ..Default::default()
+            },
+        );
         let pitch = 0.9 + self.rng.next_f32() * 0.1;
         self.entity_sound_from(
             "minecraft:block.enchantment_table.use",
@@ -2029,6 +2042,7 @@ impl Game {
         data.data.insert("Air", player.air);
         data.data.insert("seenCredits", player.seen_credits);
         player.warnings.save(&mut data.data);
+        player.progress.save_entry(&mut data.data);
         data.data.insert(
             "HurtTime",
             (player.vitals.invulnerable_ticks - 10).clamp(0, 10) as i16,

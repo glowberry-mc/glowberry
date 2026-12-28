@@ -296,7 +296,7 @@ impl OpenContainer {
         creative: bool,
         block_at: impl Fn(BlockPos) -> BlockState,
         rng: &mut Rng,
-    ) -> Option<BlockPos> {
+    ) -> Option<(BlockPos, ItemStack, i32)> {
         let super::ContainerKind::Workstation(station) = &mut self.kind else {
             return None;
         };
@@ -319,7 +319,7 @@ impl OpenContainer {
         }
         xp.spend_levels(payment);
         *seed = rng.next_u64() as i32;
-        Some(station.pos)
+        Some((station.pos, item.clone(), payment))
     }
 }
 

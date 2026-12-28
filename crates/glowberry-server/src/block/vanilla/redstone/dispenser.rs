@@ -39,6 +39,8 @@ pub enum Dispense {
     Drop(ItemStack),
     /// A dropper facing no block inventory checks for a vehicle before ejecting.
     TryVehicle(usize, ItemStack),
+    /// A completed recipe, including crafts inserted directly into storage.
+    Crafted(&'static str, Box<[ItemStack]>),
     /// A crafter checks vehicles only in the absence of a block inventory.
     Craft {
         stack: ItemStack,

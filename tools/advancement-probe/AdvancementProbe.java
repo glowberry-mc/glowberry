@@ -53,7 +53,9 @@ public final class AdvancementProbe {
             initialise.setAccessible(true);
             initialise.invoke(server);
             try (var out = new PrintWriter(args[0] + ".tsv")) {
-                new AdvancementProbe(out, server.overworld()).run(args[0].equals("restart"));
+                var probe = new AdvancementProbe(out, server.overworld());
+                if (args[0].equals("actions")) probe.actions();
+                else probe.run(args[0].equals("restart"));
             }
             server.close();
         } catch (Throwable failure) {
@@ -65,7 +67,7 @@ public final class AdvancementProbe {
 
     private final PrintWriter out;
     private final ServerLevel world;
-    private final ServerPlayer player;
+    private ServerPlayer player;
     private String action = "join";
 
     private AdvancementProbe(PrintWriter out, ServerLevel world) {
@@ -194,17 +196,154 @@ public final class AdvancementProbe {
         tick();
     }
 
-    private void run(boolean restart) throws Exception {
-        world.setChunkForced(0, 0, true);
+    private boolean earned(String id) {
+        var entry = world.getServer().getAdvancements().get(net.minecraft.resources.Identifier.parse(id));
+        var progress = player.getAdvancements();
+        boolean done = progress.getOrStartProgress(entry).isDone();
+        for (var key : entry.value().criteria().keySet()) progress.revoke(entry, key);
+        return done;
+    }
+
+    private void actions() throws Exception {
+        awaitChunk();
+        var pos = new BlockPos(8, 140, 8);
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
+        world.setBlockAndUpdate(pos, Blocks.CRAFTER.defaultBlockState());
+        var grid = (net.minecraft.world.Container)world.getBlockEntity(pos);
+        for (var mode : GameType.values()) {
+            player.setGameMode(mode);
+            for (double[] offset : new double[][]{{1,0,0},{8,8,8},{8.29,0,0},{8.31,0,0},{8.79,0,0},{8.81,0,0},
+                    {-8.79,0,0},{-8.81,0,0},{9,0,0},{10,0,0},{10.79,0,0},{10.81,0,0},{12,0,0},{16,0,0},{17,0,0},
+                    {0,-9.79,0},{0,-9.81,0},{0,-10.29,0},{0,-10.31,0},{0,8.49,0},{0,8.51,0},{0,10,0},{0,12,0},{0,16,0},{0,17,0}}) {
+                var point = Vec3.atCenterOf(pos).add(offset[0],offset[1],offset[2]);
+                player.setPos(point.x, point.y, point.z);
+                for (int i = 0; i < 9; i++) grid.setItem(i, new ItemStack(switch(i) {
+                    case 4 -> Items.CRAFTING_TABLE;
+                    case 6, 8 -> Items.REDSTONE;
+                    case 7 -> Items.DROPPER;
+                    default -> Items.IRON_INGOT;
+                }));
+                world.getBlockState(pos).tick(world, pos, world.getRandom());
+                if (!grid.isEmpty()) throw new IllegalStateException("Recipe did not run");
+                out.println("craft " + mode + " " + offset[0] + " " + offset[1] + " " + offset[2] + " "
+                    + earned("adventure/crafters_crafting_crafters"));
+            }
+        }
+        player.setGameMode(GameType.SURVIVAL);
+        player.setPos(8.5,140,10.5);
+        world.setBlockAndUpdate(pos, Blocks.JUKEBOX.defaultBlockState());
+        for (var disc : java.util.List.of(Items.MUSIC_DISC_CAT, Items.MUSIC_DISC_13, Items.AIR, Items.MUSIC_DISC_13)) {
+            var stack = new ItemStack(disc);
+            player.setItemInHand(InteractionHand.MAIN_HAND, stack);
+            player.gameMode.useItemOn(player, world, stack, InteractionHand.MAIN_HAND, hit);
+            out.println("record " + disc + " " + player.getStats().getValue(net.minecraft.stats.Stats.CUSTOM.get(
+                net.minecraft.stats.Stats.PLAY_RECORD)));
+        }
+        world.setBlockAndUpdate(pos, Blocks.BEACON.defaultBlockState());
+        var beacon = (net.minecraft.world.level.block.entity.BeaconBlockEntity)world.getBlockEntity(pos);
+        var time = world.getServer().getWorldData().overworldData();
+        for (int n = 1; n <= 4; n++) {
+            for (var p : BlockPos.betweenClosed(pos.offset(-n,-n,-n), pos.offset(n,-n,n)))
+                world.setBlockAndUpdate(p, Blocks.IRON_BLOCK.defaultBlockState());
+            for (int i = 1; i <= 3; i++) {
+                time.setGameTime(80 * (3*n + i));
+                net.minecraft.world.level.block.entity.BeaconBlockEntity.tick(world, pos, beacon.getBlockState(), beacon);
+            }
+            out.println("base " + n + " " + earned("nether/create_beacon") + " " + earned("nether/create_full_beacon"));
+        }
+        var wolf = EntityTypes.WOLF.create(world, EntitySpawnReason.COMMAND);
+        wolf.tame(player);
+        wolf.setPos(8,140,10);
+        world.addFreshEntity(wolf);
+        wolf.setItemSlot(net.minecraft.world.entity.EquipmentSlot.BODY, new ItemStack(Items.WOLF_ARMOR));
+        player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.SHEARS));
+        var dispenser = new BlockPos(8,140,11);
+        world.setBlockAndUpdate(dispenser, Blocks.DISPENSER.defaultBlockState());
+        ((net.minecraft.world.Container)world.getBlockEntity(dispenser)).setItem(0, new ItemStack(Items.SHEARS));
+        wolf.setPos(8.5,140,10.5);
+        world.getBlockState(dispenser).tick(world, dispenser, world.getRandom());
+        out.println("machine " + wolf.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.BODY).isEmpty()
+            + " " + earned("husbandry/remove_wolf_armor"));
+        wolf.setItemSlot(net.minecraft.world.entity.EquipmentSlot.BODY, new ItemStack(Items.WOLF_ARMOR));
+        player.interactOn(wolf, InteractionHand.MAIN_HAND, Vec3.ZERO);
+        out.println("shear " + earned("husbandry/remove_wolf_armor"));
+        world.setBlockAndUpdate(pos, Blocks.ENCHANTING_TABLE.defaultBlockState());
+        player.giveExperienceLevels(40);
+        world.getBlockState(pos).useWithoutItem(world, player, hit);
+        var menu = player.containerMenu;
+        menu.getSlot(0).set(new ItemStack(Items.BOOK));
+        menu.getSlot(1).set(new ItemStack(Items.LAPIS_LAZULI, 3));
+        menu.clickMenuButton(player, 2);
+        out.println("enchant " + menu.getSlot(0).getItem() + " " + earned("test:enchant"));
+        player.closeContainer();
+        deathTrip(false);
+        player.setPos(10000.5, 140, 0.5);
+        deathTrip(true);
+        world.getServer().getPlayerList().remove(player);
+    }
+
+    private void savedEntry(String label) {
+        var data = net.minecraft.world.level.storage.TagValueOutput.createWithContext(
+            net.minecraft.util.ProblemReporter.DISCARDING, world.registryAccess());
+        player.saveWithoutId(data);
+        out.println(label + " " + player.level().dimension().identifier() + " " + data.buildResult().get("entered_nether_pos"));
+    }
+
+    private void deathTrip(boolean anchor) {
+        var server = world.getServer();
+        var nether = server.getLevel(net.minecraft.world.level.Level.NETHER);
+        var pos = new BlockPos(1, 80, 1);
+        player.teleportTo(nether, 1, 80, 1, java.util.Set.of(), 0, 0, true);
+        savedEntry("entry");
+        if (anchor) {
+            command("execute in the_nether run fill -2 79 -2 4 79 4 stone");
+            command("execute in the_nether run fill -2 80 -2 4 84 4 air");
+            command("execute in the_nether run setblock 1 80 1 respawn_anchor[charges=2]");
+            player.setRespawnPosition(new ServerPlayer.RespawnConfig(
+                net.minecraft.world.level.storage.LevelData.RespawnData.of(nether.dimension(), pos, 0, 0), false), false);
+        }
+        player.kill(nether);
+        player = server.getPlayerList().respawn(player, false, net.minecraft.world.entity.Entity.RemovalReason.KILLED);
+        player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        savedEntry("respawn");
+        if (!anchor) {
+            player.setPos(10000.5, 140, 0.5);
+            player.teleportTo(nether, 1, 80, 1, java.util.Set.of(), 0, 0, true);
+            savedEntry("reenter");
+        }
+        command("execute in the_nether run fill 0 79 1 3 83 1 obsidian");
+        command("execute in the_nether run fill 1 80 1 2 82 1 nether_portal[axis=x]");
+        player.setPos(1.5, 80, 1.5);
+        var portal = (net.minecraft.world.level.block.NetherPortalBlock)Blocks.NETHER_PORTAL;
+        player.teleport(portal.getPortalDestination(nether, player, pos));
+        savedEntry("exit");
+        out.println("travel " + anchor + " " + earned("nether/fast_travel"));
+    }
+
+    private void awaitChunk() throws Exception {
+        var server = world.getServer();
+        var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
+        tasks.setAccessible(true);
+        var clock = net.minecraft.server.MinecraftServer.class.getDeclaredField("tickCount");
+        clock.setAccessible(true);
+        for (int x = -1; x <= 1; x++) world.setChunkForced(x, 0, true);
         var poll = net.minecraft.server.MinecraftServer.class.getDeclaredMethod("pollTask");
         poll.setAccessible(true);
         long deadline = System.nanoTime() + 90_000_000_000L;
-        while (!world.areEntitiesActuallyLoadedAndTicking(new net.minecraft.world.level.ChunkPos(0, 0))) {
+        while (!world.areEntitiesActuallyLoadedAndTicking(new net.minecraft.world.level.ChunkPos(0, 0))
+                || !world.areEntitiesActuallyLoadedAndTicking(new net.minecraft.world.level.ChunkPos(1, 0))
+                || !world.areEntitiesActuallyLoadedAndTicking(new net.minecraft.world.level.ChunkPos(-1, 0))) {
+            tasks.invoke(server);
+            clock.setInt(server, clock.getInt(server) + 1);
             for (int i = 0; i < 256 && (boolean) poll.invoke(world.getServer()); i++) {}
             for (int i = 0; i < 64 && world.getChunkSource().pollTask(); i++) {}
             world.tick(() -> true);
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Chunk never started ticking");
         }
+    }
+
+    private void run(boolean restart) throws Exception {
+        awaitChunk();
         world.getServer().setDifficulty(net.minecraft.world.Difficulty.EASY, true);
         player.tickCount = 1;
         command("fill 0 139 0 15 139 15 stone");

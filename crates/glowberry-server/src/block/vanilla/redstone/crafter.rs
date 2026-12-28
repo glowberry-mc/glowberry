@@ -56,6 +56,30 @@ pub(in crate::block) fn craft(level: &mut BlockWorld<'_>, pos: BlockPos, state: 
     else {
         return;
     };
+    let id = recipe.recipe.id();
+    let mut crafted = None;
+    for listener in glowberry_data::advancements::listeners("minecraft:crafter_recipe_crafted") {
+        let conditions = listener.conditions();
+        if conditions
+            .as_ref()
+            .and_then(|c| c.str("recipes"))
+            .is_some_and(|r| {
+                !r.starts_with('#')
+                    && if r.contains(':') {
+                        r != id
+                    } else {
+                        id.strip_prefix("minecraft:") != Some(r)
+                    }
+            })
+        {
+            continue;
+        }
+        if conditions.is_some_and(|c| c.contains("ingredients")) {
+            crafted = Some(Dispense::Crafted(id, slots.as_slice().into()));
+            break;
+        }
+        crafted = Some(Dispense::Crafted(id, Box::default()));
+    }
     *remaining = 6;
     let mut outputs = smallvec::SmallVec::<[ItemStack; 4]>::new();
     outputs.push(recipe.result);
@@ -78,6 +102,9 @@ pub(in crate::block) fn craft(level: &mut BlockWorld<'_>, pos: BlockPos, state: 
     #[cfg(test)]
     if level.world().unwrap().trace.is_some() {
         level.world_mut().unwrap().block_random = glowberry_terrain::random::Legacy::new(42);
+    }
+    if let Some(item) = crafted {
+        level.emit(Effect::Dispense { pos, facing, item });
     }
     for stack in outputs {
         let mut left = stack.count();

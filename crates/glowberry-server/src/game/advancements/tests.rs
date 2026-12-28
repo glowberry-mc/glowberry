@@ -612,6 +612,7 @@ fn disconnect_queues_progress_before_the_next_login() {
         36,
         ItemStack::new(ItemId::from_name("diamond").unwrap(), 1, None),
     );
+    player.progress.nether_entry = Some([8.5, 140., 10.5]);
     let challenge = tree::find("minecraft:adventure/overoverkill").unwrap();
     game.change_advancement(0, challenge, None, true);
     game.leave(conn, None);
@@ -636,6 +637,10 @@ fn disconnect_queues_progress_before_the_next_login() {
     assert!(saved.done(tree::find("minecraft:story/mine_diamond").unwrap()));
     assert!(game.players[0].progress.done(challenge));
     assert_eq!(game.players[0].experience.total, 50);
+    assert_eq!(
+        game.players[0].progress.nether_entry,
+        Some([8.5, 140., 10.5])
+    );
     game.shutdown();
 }
 
@@ -742,5 +747,255 @@ fn block_uses_check_the_removed_finish_and_the_added_charge() {
     assert!(!done(&game, "minecraft:nether/charge_respawn_anchor"));
     click(&mut game, "glowstone");
     assert!(done(&game, "minecraft:nether/charge_respawn_anchor"));
+    game.shutdown();
+}
+
+#[test]
+fn action_criteria_match_vanilla() {
+    use crate::entity::mob::vanilla::companions;
+    use glowberry_block_updates::scheduled::TickStorage;
+    use glowberry_data::block;
+    use glowberry_data::{custom_stat, property::Direction, stat_type};
+    use glowberry_protocol::packets::{
+        block::{BlockHit, BlockPos, Hand, UseItemOn},
+        play::GameMode,
+    };
+
+    use crate::packs::tests::{Server, alone};
+    if !alone() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // Exercise the default namespace without a second, fully qualified listener.
+    Server::write(
+        &dir.path().join("datapacks/actions"),
+        &[(
+            "data/minecraft/advancement/adventure/crafters_crafting_crafters.json",
+            r#"{"criteria":{"crafted":{"trigger":"minecraft:crafter_recipe_crafted","conditions":{"recipes":"crafter"}}}}"#,
+        )],
+    );
+    let mut game = open_game(dir.path());
+    let pos = BlockPos::new(8, 140, 8);
+    crate::game::entity_chunks::tests::load(&mut game, ChunkPos::of_block(pos));
+    let _packets = join_probe(&mut game, [8.5, 140., 10.5]);
+    game.players[0].awaiting_teleport = None;
+    game.players[0].game_mode = GameMode::Survival;
+    let stack = |name| ItemStack::new(ItemId::from_name(name).unwrap(), 1, None);
+    let mut actual = Vec::new();
+    game.world.set_block(pos, glowberry_data::block::JUKEBOX);
+    for name in ["music_disc_cat", "music_disc_13", "air", "music_disc_13"] {
+        game.players[0].inventory.set_slot(36, stack(name));
+        game.use_item_on(
+            0,
+            UseItemOn {
+                hand: Hand::Main,
+                sequence: 1,
+                hit: BlockHit {
+                    pos,
+                    face: Direction::Up,
+                    cursor: [0.5, 1., 0.5],
+                    inside: false,
+                    world_border: false,
+                },
+            },
+        );
+        let count = game.players[0]
+            .statistics
+            .get(stat_type::CUSTOM, custom_stat::PLAY_RECORD);
+        actual.push(format!("record minecraft:{name} {count}"));
+    }
+    assert_eq!(actual.last().unwrap(), "record minecraft:music_disc_13 2");
+    let wolf = game
+        .summon(companions::WOLF, [8., 140., 10.], Default::default())
+        .unwrap();
+    let mob = game.entities.mob_mut(wolf);
+    companions::tame(mob, game.players[0].uuid);
+    mob.equip_loot("body", &stack("wolf_armor"));
+    game.players[0].inventory.set_slot(36, stack("shears"));
+    assert!(game.shear_gear(0, wolf, Hand::Main));
+    game.tick();
+    let done = game.players[0]
+        .progress
+        .done(tree::find("minecraft:husbandry/remove_wolf_armor").unwrap());
+    assert!(done);
+    actual.push(format!("shear {done}"));
+
+    for x in -1..=1 {
+        for z in -1..=1 {
+            crate::game::entity_chunks::tests::load(&mut game, ChunkPos { x, z });
+        }
+    }
+    let award = tree::find("minecraft:adventure/crafters_crafting_crafters").unwrap();
+    let chest = BlockPos::new(8, 140, 7);
+    let craft = |game: &mut Game| {
+        game.world.set_block(
+            pos,
+            block::CRAFTER.with_str("orientation", "north_up").unwrap(),
+        );
+        use crate::block_entity::{BlockEntityData, StorageBlockEntity, StorageKind};
+        let mut crafter = StorageBlockEntity::new(StorageKind::Crafter);
+        let grid = &mut crafter.items;
+        for (i, cell) in grid.iter_mut().enumerate() {
+            *cell = stack(match i {
+                4 => "crafting_table",
+                6 | 8 => "redstone",
+                7 => "dropper",
+                _ => "iron_ingot",
+            });
+        }
+        game.world
+            .set_block_entity(pos, BlockEntityData::Storage(crafter));
+        game.world
+            .schedule_block_tick(pos, block::CRAFTER.block(), 1);
+        game.world.tick();
+        game.run_scheduled_ticks();
+        assert!(
+            game.world
+                .block_entity(pos)
+                .unwrap()
+                .as_storage()
+                .unwrap()
+                .items[0]
+                .is_empty()
+        );
+        let done = game.players[0].progress.done(award);
+        game.change_advancement(0, award, None, false);
+        done
+    };
+    assert!(craft(&mut game));
+    game.world.set_block(chest, block::CHEST);
+    assert!(craft(&mut game));
+    assert_eq!(
+        game.world
+            .block_entity(chest)
+            .unwrap()
+            .as_storage()
+            .unwrap()
+            .items[0]
+            .item(),
+        ItemId::from_name("crafter").unwrap()
+    );
+    if let Ok(path) = std::env::var("GLOWBERRY_ACTIONS") {
+        let trace = std::fs::read_to_string(path).unwrap();
+        for row in actual {
+            assert!(trace.lines().any(|line| line == row), "{row}");
+        }
+        let mut cases = 0;
+        for row in trace.lines().filter(|s| s.starts_with("craft ")) {
+            let fields: Vec<_> = row.split_whitespace().collect();
+            game.players[0].game_mode = match fields[1] {
+                "SURVIVAL" => GameMode::Survival,
+                "CREATIVE" => GameMode::Creative,
+                "ADVENTURE" => GameMode::Adventure,
+                "SPECTATOR" => GameMode::Spectator,
+                _ => panic!("{row}"),
+            };
+            game.players[0].position = std::array::from_fn(|i| {
+                [8.5, 140.5, 8.5][i] + fields[i + 2].parse::<f64>().unwrap()
+            });
+            assert_eq!(craft(&mut game), fields[5] == "true", "{row}");
+            cases += 1;
+        }
+        assert!(cases > 0);
+    }
+    game.shutdown();
+}
+
+#[test]
+fn action_criteria_match_vanilla_enchanting() {
+    use crate::{
+        container::ContainerKind,
+        packs::tests::{Server, alone},
+    };
+    use glowberry_protocol::packets::block::BlockPos;
+    if !alone() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    Server::write(
+        &dir.path().join("datapacks/actions"),
+        &[(
+            "data/test/advancement/enchant.json",
+            include_str!("../../../../../tools/advancement-probe/enchant.json"),
+        )],
+    );
+    let mut game = open_game(dir.path());
+    let pos = BlockPos::new(8, 140, 8);
+    crate::game::entity_chunks::tests::load(&mut game, ChunkPos::of_block(pos));
+    let _packets = join_probe(&mut game, [8.5, 140., 10.5]);
+    game.world
+        .set_block(pos, glowberry_data::block::ENCHANTING_TABLE);
+    game.open_menu(0, pos);
+    let player = &mut game.players[0];
+    player.experience.level = 40;
+    player.enchantment_seed = 42;
+    let menu = player.open_container.as_mut().unwrap();
+    let id = menu.id();
+    let ContainerKind::Workstation(station) = &mut menu.kind else {
+        panic!()
+    };
+    station.inputs[0] = ItemStack::new(ItemId::from_name("book").unwrap(), 1, None);
+    station.inputs[1] = ItemStack::new(ItemId::from_name("lapis_lazuli").unwrap(), 3, None);
+    game.workstation_button(0, id, 2);
+    let done = game.players[0]
+        .progress
+        .done(tree::find("test:enchant").unwrap());
+    assert_eq!(game.players[0].experience.level, 37);
+    assert!(done);
+    if let Ok(path) = std::env::var("GLOWBERRY_ACTIONS") {
+        assert!(
+            std::fs::read_to_string(path)
+                .unwrap()
+                .lines()
+                .any(|row| row == "enchant 1 minecraft:enchanted_book true")
+        );
+    }
+    game.shutdown();
+}
+
+#[test]
+fn action_criteria_match_vanilla_nether_death() {
+    use crate::world::Dimension::{Nether, Overworld};
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let first = [8.5, 140., 10.5];
+    let far = [10000.5, 140., 0.5];
+    let inside = [1., 80., 1.];
+    let _packets = join_probe(&mut game, first);
+    let travel = tree::find("minecraft:nether/fast_travel").unwrap();
+    let trace = std::env::var("GLOWBERRY_ACTIONS")
+        .ok()
+        .map(|path| std::fs::read_to_string(path).unwrap());
+    for anchor in [false, true] {
+        let start = if anchor { far } else { first };
+        game.players[0].position = start;
+        game.change_dimension(0, Nether, inside, None, false);
+        game.players[0].vitals.health = 0.;
+        game.finish_respawn(0, if anchor { Nether } else { Overworld }, inside, [0.; 2]);
+        assert_eq!(game.players[0].progress.nether_entry, Some(start));
+        assert!(!game.players[0].progress.done(travel));
+        if !anchor {
+            game.players[0].position = far;
+            game.change_dimension(0, Nether, inside, None, false);
+        }
+        assert_eq!(game.players[0].progress.nether_entry, Some(far));
+        game.change_dimension(0, Overworld, first, None, false);
+        assert!(game.players[0].progress.nether_entry.is_none());
+        assert!(game.players[0].progress.done(travel));
+        if let Some(trace) = &trace {
+            let saved = if anchor {
+                "respawn minecraft:the_nether [10000.5d,140.0d,0.5d]"
+            } else {
+                "respawn minecraft:overworld [8.5d,140.0d,10.5d]"
+            };
+            assert!(trace.lines().any(|line| line == saved));
+            assert!(
+                trace
+                    .lines()
+                    .any(|line| line == format!("travel {anchor} true"))
+            );
+        }
+        game.change_advancement(0, travel, None, false);
+    }
     game.shutdown();
 }

@@ -24,7 +24,7 @@ use crate::{
 };
 
 pub(crate) struct Craft {
-    recipe: &'static CraftingRecipe,
+    pub recipe: &'static CraftingRecipe,
     pub result: ItemStack,
     /// A book or patterned banner remains in its original cell.
     pub keep: Option<usize>,

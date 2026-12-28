@@ -497,7 +497,7 @@ impl<'a> Check<'a> {
                 .is_some_and(|id| member("minecraft:loot_table", v, id)),
             "to" => v.as_str() == Some(g.dimension().id()),
             "from" => e.from.is_some_and(|dim| v.as_str() == Some(dim.id())),
-            "level" | "num_bees_inside" | "count" | "signal_strength" => {
+            "level" | "levels" | "num_bees_inside" | "count" | "signal_strength" => {
                 e.count.is_some_and(|n| range(v, n))
             }
             "state" => e.state.is_some_and(|s| {

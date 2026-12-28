@@ -286,6 +286,15 @@ impl Game {
             let mob = self.entities.mob_mut(slot);
             mob.unequip(slot_name);
             self.damage_held_item(index, hand == Hand::Off, 1);
+            self.trigger(
+                index,
+                "minecraft:player_sheared_equipment",
+                super::advancements::Event {
+                    mob: Some(slot),
+                    item: Some(&stack),
+                    ..Default::default()
+                },
+            );
             self.mob_drop(pos, stack.clone());
             self.gear_event(slot, &stack, &ItemStack::EMPTY);
             self.world
