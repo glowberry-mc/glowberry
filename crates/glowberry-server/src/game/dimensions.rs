@@ -541,6 +541,9 @@ impl Game {
     pub(super) fn add_player(&mut self, player: Player) -> usize {
         let active = player.game_mode != play::GameMode::Spectator;
         self.players.push(player);
+        if self.tick_chart.is_some() {
+            self.refresh_debug_events();
+        }
         if active {
             self.sleep_progress(false);
         }

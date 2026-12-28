@@ -360,8 +360,8 @@ mod tests {
     }
 
     #[test]
-    fn hive_overlay_matches_vanilla() {
-        use glowberry_data::{debug_subscription, packets::play::clientbound};
+    fn block_overlays_match_vanilla() {
+        use glowberry_data::packets::play::clientbound;
         use glowberry_protocol::Reader;
         let Some(root) = std::env::var_os("GLOWBERRY_OVERLAY_TRACE") else {
             return;
@@ -374,12 +374,14 @@ mod tests {
         replay.run("tp Alice 0 -60 0");
         replay.wait(0.5);
         replay.run("setblock 1 -60 1 beehive");
+        replay.run("setblock 3 -60 3 sculk_sensor");
         replay.run("setblock 2 -61 1 campfire");
         replay.run("setblock 2 -60 1 bee_nest");
         for scene in [
             "subscribe",
             "repeat",
             "change",
+            "listeners",
             "remove",
             "off",
             "again",
@@ -390,9 +392,16 @@ mod tests {
             match scene {
                 "change" => {
                     replay.run("setblock 1 -60 1 beehive[honey_level=4]");
+                    replay.run("setblock 4 -60 3 sculk_shrieker");
                     replay.run("setblock 2 -60 1 bee_nest[honey_level=3]");
                 }
+                "listeners" => {
+                    replay.run("setblock 7 -60 3 sculk_sensor");
+                    replay.run("setblock 8 -60 3 calibrated_sculk_sensor");
+                    replay.run("setblock 9 -60 3 sculk_catalyst");
+                }
                 "remove" => {
+                    replay.run("setblock 7 -60 3 air");
                     replay.run("setblock 1 -60 1 air");
                 }
                 "deop" => {
@@ -402,6 +411,7 @@ mod tests {
                 _ => replay.game.subscribe_chart(
                     0,
                     play::DebugSubscriptions {
+                        listeners: scene != "off",
                         hives: scene != "off",
                         ..Default::default()
                     },
@@ -426,7 +436,13 @@ mod tests {
                     (columns.next()? == scene && columns.next()? == "debug/block_value")
                         .then(|| hex(columns.next().unwrap()))
                 })
-                .filter(|body| i32::from(body[8]) == debug_subscription::BEE_HIVES)
+                .filter(|body| {
+                    matches!(
+                        i32::from(body[8]),
+                        glowberry_data::debug_subscription::BEE_HIVES
+                            | glowberry_data::debug_subscription::GAME_EVENT_LISTENERS
+                    )
+                })
                 .collect();
             actual.sort();
             expected.sort();

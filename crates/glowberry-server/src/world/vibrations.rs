@@ -574,6 +574,8 @@ impl Listeners {
     }
 }
 
+const JUKEBOX_REACH: u8 = 10;
+
 impl World {
     pub(crate) fn listening(&self) -> bool {
         !self.listeners.chunks.is_empty() || self.listeners.ears.is_some()
@@ -591,7 +593,25 @@ impl World {
         let chunk = ChunkPos::containing(eyes[0], eyes[2]);
         let listeners = &mut self.listeners;
         let ears = listeners.ears.get_or_insert_default();
-        let Some(&index) = ears.slots.get(&entity) else {
+        let previous = ears.slots.get(&entity).copied();
+        if let Some(queue) = &mut self.debug_events
+            && queue.subscriptions.listeners
+            && previous.is_none_or(|index| {
+                let ear = &ears.ordered[index];
+                ear.chunk != chunk
+                    || (ear.eyes[1].floor() as i32 >> 4) != (eyes[1].floor() as i32 >> 4)
+            })
+        {
+            use glowberry_protocol::packets::play::EntityListener;
+            queue.listener(super::DebugUpdate::Entity(EntityListener(id, range)));
+            if listens == Listens::Tunes {
+                queue.listener(super::DebugUpdate::Entity(EntityListener(
+                    id,
+                    JUKEBOX_REACH,
+                )));
+            }
+        }
+        let Some(index) = previous else {
             ears.slots.insert(entity, ears.ordered.len());
             ears.prey += usize::from(listens == Listens::Prey);
             ears.ordered.push(Ear {
@@ -629,10 +649,9 @@ impl World {
 
     /// The network ids of those who can hear the jukebox at `pos`.
     pub(crate) fn audience(&self, pos: BlockPos) -> Vec<i32> {
-        const EARSHOT: u8 = 10;
         let ears = self.listeners.ordered().iter();
         ears.filter(|ear| ear.listens == Listens::Tunes)
-            .filter(|ear| within(pos, crate::entity::mob::block_at(ear.eyes), EARSHOT))
+            .filter(|ear| within(pos, crate::entity::mob::block_at(ear.eyes), JUKEBOX_REACH))
             .map(|ear| ear.id)
             .collect()
     }
