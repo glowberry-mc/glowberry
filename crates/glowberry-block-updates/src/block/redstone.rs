@@ -135,9 +135,21 @@ impl<W: Host> BlockWorld<'_, W> {
         towards: Direction,
         wires: Wires,
     ) -> u8 {
+        self.power_given_with(pos, state, towards, wires, |_, _| {})
+    }
+
+    /// Let the caller reuse a conductor's neighbours as we read them in `POWER_ORDER`.
+    pub(super) fn power_given_with(
+        &self,
+        pos: BlockPos,
+        state: BlockState,
+        towards: Direction,
+        wires: Wires,
+        observe: impl FnMut(usize, BlockState),
+    ) -> u8 {
         let own = self.emitted(pos, state, towards, wires);
         if own < 15 && state.data().conducts_redstone() {
-            own.max(self.strong_power_into(pos, wires))
+            own.max(self.strong_power_into_with(pos, wires, observe))
         } else {
             own
         }
@@ -145,10 +157,20 @@ impl<W: Host> BlockWorld<'_, W> {
 
     /// The strongest strong power the neighbours of `pos` push into it.
     pub fn strong_power_into(&self, pos: BlockPos, wires: Wires) -> u8 {
+        self.strong_power_into_with(pos, wires, |_, _| {})
+    }
+
+    fn strong_power_into_with(
+        &self,
+        pos: BlockPos,
+        wires: Wires,
+        mut observe: impl FnMut(usize, BlockState),
+    ) -> u8 {
         let mut best = 0;
-        for direction in POWER_ORDER {
+        for (i, direction) in POWER_ORDER.into_iter().enumerate() {
             let at = relative(pos, direction);
             let state = self.block(at);
+            observe(i, state);
             if wires == Wires::Ignore && state.block() == block::REDSTONE_WIRE.block() {
                 continue;
             }

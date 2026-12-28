@@ -51,9 +51,10 @@ impl<W: Host> Behaviour<W> {
             if level.wire_settled(pos) {
                 return;
             }
-            if wire_base(level, pos) {
+            let base = level.block(relative(pos, Direction::Down));
+            if wire_base(level, base) {
                 let before = level.wire_clock();
-                let changed = update_power(level, pos, state);
+                let changed = update_power(level, pos, state, base);
                 level.settle_wire(pos, before, changed);
             } else {
                 level.effects.push(Effect::Drops { pos, state });
@@ -64,7 +65,8 @@ impl<W: Host> Behaviour<W> {
             if old.block() == state.block() {
                 return;
             }
-            update_power(level, pos, state);
+            let base = level.block(relative(pos, Direction::Down));
+            update_power(level, pos, state, base);
             for direction in [Direction::Down, Direction::Up] {
                 level.notify_neighbours(relative(pos, direction), state.block());
             }
@@ -77,7 +79,8 @@ impl<W: Host> Behaviour<W> {
             for direction in POWER_ORDER {
                 level.notify_neighbours(relative(pos, direction), state.block());
             }
-            update_power(level, pos, state);
+            let base = level.block(relative(pos, Direction::Down));
+            update_power(level, pos, state, base);
             notify_neighbouring_wires(level, pos);
         },
         reshape_diagonals,
@@ -100,23 +103,35 @@ fn wire_power(state: BlockState) -> u8 {
 }
 
 /// The level the wire at `pos` should hold.
-fn target_power<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos) -> u8 {
-    let mut around = [block::AIR; 6];
-    let mut from_blocks = 0;
-    for (state, direction) in around.iter_mut().zip(POWER_ORDER) {
+fn target_power<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, base: BlockState) -> u8 {
+    // A conducting base reads the same four blocks a wire can step down to.
+    // Keep both rows in POWER_ORDER for this calculation only.
+    let mut below = [None; 6];
+    let mut from_blocks = level.power_given_with(
+        relative(pos, Direction::Down),
+        base,
+        Direction::Up,
+        Wires::Ignore,
+        |i, state| below[i] = Some(state),
+    );
+    if from_blocks >= 15 {
+        return from_blocks;
+    }
+    let mut around = [base; 6];
+    for (i, direction) in POWER_ORDER.into_iter().enumerate().skip(1) {
         let at = relative(pos, direction);
-        *state = level.block(at);
-        let power = level.power_given(at, *state, direction.opposite(), Wires::Ignore);
+        around[i] = level.block(at);
+        let power = level.power_given(at, around[i], direction.opposite(), Wires::Ignore);
         from_blocks = from_blocks.max(power);
         if from_blocks >= 15 {
             return from_blocks;
         }
     }
-    let [_, above, sides @ ..] = around;
-    let covered = above.data().conducts_redstone();
+    let covered = around[1].data().conducts_redstone();
     let mut from_wires = 0;
-    for (state, side) in sides.into_iter().zip(&POWER_ORDER[2..]) {
-        let at = relative(pos, *side);
+    for (i, side) in POWER_ORDER.into_iter().enumerate().skip(2) {
+        let at = relative(pos, side);
+        let state = around[i];
         from_wires = from_wires.max(wire_power(state));
         // Wire climbs a step unless something solid sits on this wire, and
         // drops down one unless the block beside is in the way.
@@ -125,7 +140,8 @@ fn target_power<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos) -> u8 {
                 from_wires = from_wires.max(wire_power(level.block(relative(at, Direction::Up))));
             }
         } else {
-            from_wires = from_wires.max(wire_power(level.block(relative(at, Direction::Down))));
+            let step = below[i].unwrap_or_else(|| level.block(relative(at, Direction::Down)));
+            from_wires = from_wires.max(wire_power(step));
         }
     }
     from_blocks.max(from_wires.saturating_sub(1))
@@ -143,8 +159,13 @@ fn notify_order(pos: BlockPos) -> [BlockPos; 7] {
 }
 
 /// Brings the wire to the level it should hold and says whether that is new.
-fn update_power<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) -> bool {
-    let target = target_power(level, pos);
+fn update_power<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+    base: BlockState,
+) -> bool {
+    let target = target_power(level, pos, base);
     if state.get(POWER) == Some(target) {
         return false;
     }

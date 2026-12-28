@@ -386,9 +386,11 @@ impl<W: Host> Behaviour<W> {
     };
 }
 
-pub(super) fn wire_base<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos) -> bool {
-    level.block(relative(pos, Direction::Down)).block() == block::HOPPER.block()
-        || holds(level, pos, Direction::Down, Support::Full)
+fn wire_base<W: Host>(level: &BlockWorld<'_, W>, base: BlockState) -> bool {
+    base.block() == block::HOPPER.block()
+        || level
+            .rules
+            .face_supports(base, Direction::Up, Support::Full)
 }
 
 /// Whether wire reaches out to `side`, which lies `direction` from it.
@@ -421,10 +423,12 @@ fn wire_side<W: Host>(level: &BlockWorld<'_, W>, pos: BlockPos, face: Direction)
     // The cheapest question first: there is seldom a wire up there.
     if wire(relative(side, Direction::Up))
         && !full_conductor(level.block(relative(pos, Direction::Up)))
-        && (wire_base(level, relative(side, Direction::Up))
-            || neighbour.block().name().ends_with("_trapdoor"))
+        && (wire_base(level, neighbour) || neighbour.block().name().ends_with("_trapdoor"))
     {
-        if holds(level, pos, face, Support::Full) {
+        if level
+            .rules
+            .face_supports(neighbour, face.opposite(), Support::Full)
+        {
             "up"
         } else {
             "side"
@@ -484,9 +488,9 @@ impl<W: Host> Behaviour<W> {
                 false,
             ))
         },
-        supported: |level, pos, _| wire_base(level, pos),
+        supported: |level, pos, _| wire_base(level, level.block(relative(pos, Direction::Down))),
         neighbour_changed: |level, pos, _| {
-            if !wire_base(level, pos) {
+            if !wire_base(level, level.block(relative(pos, Direction::Down))) {
                 level.remove_unsupported(pos);
             }
         },
@@ -501,17 +505,18 @@ impl<W: Host> Behaviour<W> {
                 }
                 _ => {}
             }
-            let name = face_name(change.direction);
-            let side = wire_side(level, change.pos, change.direction);
-            let was_connected = change.state.get_str(name) != Some("none");
             let cross = HORIZONTAL
                 .into_iter()
                 .all(|face| change.state.get_str(face_name(face)) != Some("none"));
-            if was_connected == (side != "none") && !cross {
-                change.state.with_str(name, side).unwrap()
-            } else {
-                wire_shape(level, change.pos, change.state, false)
+            if !cross {
+                let name = face_name(change.direction);
+                let side = wire_side(level, change.pos, change.direction);
+                let was_connected = change.state.get_str(name) != Some("none");
+                if was_connected == (side != "none") {
+                    return change.state.with_str(name, side).unwrap();
+                }
             }
+            wire_shape(level, change.pos, change.state, false)
         },
         ..Self::LIVE
     };
