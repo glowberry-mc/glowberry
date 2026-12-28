@@ -411,11 +411,19 @@ impl Cart {
     /// Standard carts lie level and point the way they went, either end first.
     fn turn(&mut self, start: [f64; 3]) {
         self.rotation[1] = 0.;
-        let [x, z] = [0, 2].map(|i| self.pos[i] - start[i]);
+        let [x, z] = [0, 2].map(|i| start[i] - self.pos[i]);
         if x * x + z * z > 0.001 {
-            let yaw = z.atan2(x).to_degrees() as f32;
-            self.flipped = (yaw - self.rotation[0] + 90.).rem_euclid(360.) < 180.;
-            self.rotation[0] = if self.flipped { yaw } else { yaw + 180. };
+            let mut yaw = z.atan2(x).to_degrees() as f32;
+            if self.flipped {
+                yaw += 180.;
+            }
+            // Keep the same end in front around bends. Only a near reversal
+            // changes ends, including a turn of +170 degrees but excluding -170.
+            if (170.0..190.0).contains(&(yaw - self.rotation[0]).rem_euclid(360.)) {
+                self.flipped = !self.flipped;
+                yaw += 180.;
+            }
+            self.rotation[0] = yaw % 360.;
         }
     }
 

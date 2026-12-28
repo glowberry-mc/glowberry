@@ -190,6 +190,28 @@ fn breaking_a_reloaded_hopper_cart_drops_its_inventory_once() {
 }
 
 #[test]
+fn standard_carts_change_ends_only_on_a_near_reversal() {
+    let dir = world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, ORIGIN);
+    let slot = game
+        .summon(Kind::Rideable.name(), [8.5, 100., 8.5], Compound::new())
+        .unwrap();
+    for (yaw, expected) in [(-170., 180.), (-169., 0.), (170., 0.), (171., 180.)] {
+        let cart = game.entities.cart_mut(slot);
+        cart.rotation = [yaw, 5.];
+        cart.flipped = false;
+        cart.velocity = [-0.2, 0., 0.];
+        for _ in 0..2 {
+            game.world.tick();
+            game.tick_entities();
+            assert_eq!(game.entities.cart(slot).rotation, [expected, 0.], "{yaw}");
+        }
+    }
+    game.world.shutdown();
+}
+
+#[test]
 fn command_cart_obeys_the_game_rule() {
     let dir = world();
     let mut game = open_game(&dir.0);

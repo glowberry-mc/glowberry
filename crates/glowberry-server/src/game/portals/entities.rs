@@ -322,9 +322,7 @@ impl Game {
                 Ok(Some(other)) => other,
             };
             let mut standing = gate.standing(pos, width, height);
-            if Vehicle::of(root)
-                .is_some_and(|v| !matches!(v, Vehicle::Root(_)) || root.pool() == entity::TNT)
-            {
+            if Vehicle::of(root).is_some_and(|v| !matches!(v, Vehicle::Root(_))) {
                 standing[2] = 0.;
             }
             (
@@ -1288,8 +1286,7 @@ mod tests {
                 .map(|s| s.trim_matches(['(', ')', ',']).parse().unwrap())
                 .collect();
             // Pin the existing differences in movement before the transfer.
-            // NoAI still moves, boats use air drag, carts keep their angles,
-            // thrown items turn immediately and TNT ignores NoGravity.
+            // NoAI still moves, boats use air drag and thrown items turn immediately.
             for i in 0..8 {
                 let tolerance = if i < 6 { 1e-8 } else { 1e-4 };
                 if (actual[i] - recorded[i]).abs() <= tolerance {
@@ -1299,10 +1296,7 @@ mod tests {
                     ("pig", 1..=5) => [101.01, 1.63, -0.0182, 0.0098, 0.0273][i - 1],
                     ("oak_boat", 3) => -0.018,
                     ("oak_boat", 5) => 0.027,
-                    ("minecart", 6 | 7) => [102., 5.][i - 6],
                     ("snowball" | "ender_pearl", 6 | 7) => [146.30994, 15.50136][i - 6],
-                    ("tnt", 1) => 100.97,
-                    ("tnt", 4) => -0.0294,
                     _ => panic!("{line}: unexpected arrival {actual:?}"),
                 };
                 assert!((actual[i] - known).abs() <= tolerance, "{line}: {actual:?}");
