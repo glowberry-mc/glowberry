@@ -1,6 +1,6 @@
 //! Last values sent to one operator. The client discards them when it
 //! forgets a chunk or stops tracking an entity.
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use glowberry_data::property::HONEY_LEVEL;
 use glowberry_protocol::packets::{
@@ -12,7 +12,7 @@ use glowberry_protocol::packets::{
 };
 
 use crate::{
-    block_entity::BlockEntityData,
+    block_entity::{BlockEntityData, LocalPos},
     entity::{
         Entities,
         mob::{AttackGoal, vanilla::breeze::Phase},
@@ -23,6 +23,7 @@ use crate::{
 
 #[derive(Default)]
 pub(super) struct Values {
+    listeners: VecDeque<(ChunkPos, LocalPos)>,
     structures: FastSet<ChunkPos>,
     raid_chunks: FastSet<ChunkPos>,
     raids: HashMap<ChunkPos, Vec<BlockPos>>,
@@ -31,7 +32,14 @@ pub(super) struct Values {
 }
 
 impl Values {
+    pub(super) fn sent_chunk(&mut self, pos: ChunkPos) {
+        self.listeners.push_back((pos, LocalPos::from_index(0)));
+    }
+
     pub(super) fn keep(&mut self, request: DebugSubscriptions) {
+        if !request.listeners {
+            self.listeners = VecDeque::new();
+        }
         if !request.raids {
             self.raid_chunks = FastSet::default();
             self.raids = HashMap::new();
@@ -55,6 +63,30 @@ impl Values {
         entities: &Entities,
     ) {
         let mut budget = 512;
+        // A listener appears after the chunk packet and before its hive
+        // values. Resume large chunks at the first unsent block entity.
+        self.listeners
+            .retain(|(pos, _)| player.chunks.sent.contains(pos));
+        while let Some((pos, next)) = self.listeners.front_mut() {
+            if let Some(chunk) = world.loaded(*pos) {
+                let entries = chunk.block_entities();
+                let start = entries.partition_point(|e| e.pos < *next);
+                for entry in &entries[start..] {
+                    let at = entry.pos.world_pos(*pos);
+                    if let Some(listener) =
+                        crate::world::DebugEvents::block_listener(at, world.block(at), &entry.data)
+                    {
+                        if budget == 0 || !player.out.can_send_bulk() {
+                            *next = entry.pos;
+                            return;
+                        }
+                        player.send(&listener);
+                        budget -= 1;
+                    }
+                }
+            }
+            self.listeners.pop_front();
+        }
         if request.breezes {
             self.breezes.retain(|id, _| player.tracking.contains(id));
             for &id in &player.tracking {
@@ -144,7 +176,9 @@ impl Values {
         // Forget unloaded chunks silently. Only advance the cache when the
         // packet fits, so the next tick retries any outstanding changes.
         self.hives.retain(|&pos, _| {
-            if !player.chunks.sent.contains(&ChunkPos::of_block(pos)) {
+            if !player.chunks.sent.contains(&ChunkPos::of_block(pos))
+                || world.loaded(ChunkPos::of_block(pos)).is_none()
+            {
                 return false;
             }
             if world.block(pos).get(HONEY_LEVEL).is_none()

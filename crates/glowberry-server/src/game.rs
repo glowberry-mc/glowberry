@@ -3568,6 +3568,7 @@ impl Game {
             self.send_chunks(i, &mut shared);
         }
         drop(shared);
+        self.send_debug_values();
 
         let now = Instant::now();
         let mut timed_out = Vec::new();
@@ -3732,6 +3733,11 @@ impl Game {
                     out.send(body);
                 }
                 chunks.sent_chunk(i);
+                if let Some(chart) = &mut self.tick_chart
+                    && !chunk.block_entities().is_empty()
+                {
+                    chart.sent_chunk(player.conn, pos);
+                }
                 batch_size += 1;
             }
         }

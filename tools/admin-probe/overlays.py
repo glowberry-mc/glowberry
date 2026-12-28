@@ -25,6 +25,10 @@ def record(work, server=None):
                 if subscribe is not None:
                     client.send("debug_subscription_request", var(len(subscribe)) + b"".join(map(var, subscribe)))
                 sync_all(proc, [client], *commands)
+                if label in ("death", "cross_death"):
+                    client.send("client_command", var(0))
+                    client.until("respawn")
+                    client.send("player_loaded")
                 for _ in range(ticks):
                     client.barrier()
                 if label in ("dimension", "return"):
@@ -36,7 +40,7 @@ def record(work, server=None):
                         raise TimeoutError(f"{label}: origin chunk never arrived")
                     client.barrier()
                 for kind, body, *_ in client.reactive:
-                    if kind.startswith("debug/"):
+                    if kind.startswith("debug/") or kind == "debug_sample":
                         print(label, kind, body, sep="\t", file=out, flush=True)
 
             sample("arrive", "effect give Op4 resistance infinite 4", "tp @a 0 -60 0",
@@ -70,7 +74,15 @@ def record(work, server=None):
             sample("again", subscribe=ids)
             sample("dimension", "execute in the_nether run tp @a 0 80 0", ticks=30)
             sample("return", "execute in overworld run tp @a 0 -60 0", ticks=30)
-            sample("renew", subscribe=ids)
+            sample("before_death", "spawnpoint Op4 0 -60 0", subscribe=sorted(v["protocol_id"] for v in entries.values()))
+            sample("death", "kill Op4", ticks=30)
+            sample("after_death", "setblock 11 -60 3 sculk_sensor", "setblock 12 -60 3 beehive",
+                   "summon breeze 3 -60 4 {NoAI:1b}", "summon pig 4 -60 4", "damage @e[type=pig,limit=1] 1")
+            sample("dimension", "execute in the_nether run tp @a 0 80 0", ticks=30)
+            sample("renew", subscribe=sorted(v["protocol_id"] for v in entries.values()))
+            sample("cross_death", "kill Op4", ticks=30)
+            sample("after_cross", "setblock 13 -60 3 sculk_sensor", "setblock 14 -60 3 beehive",
+                   "summon breeze 3 -60 4 {NoAI:1b}", "summon pig 4 -60 4", "damage @e[type=pig,limit=1] 1")
             sample("deop", "deop Op4", "setblock 7 -60 1 beehive")
             sample("denied", "setblock 9 -60 1 beehive", subscribe=ids)
         client.close()
