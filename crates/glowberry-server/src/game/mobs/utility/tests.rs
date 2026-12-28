@@ -848,7 +848,7 @@ fn egg_components_match_vanilla() {
             );
             let tag = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
             let actual = if field == "VillagerData" {
-                tag.compound(field).unwrap().get("type")
+                tag.compound(field).and_then(|data| data.get("type"))
             } else {
                 tag.get(field)
             };
