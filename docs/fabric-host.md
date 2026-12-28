@@ -72,6 +72,42 @@ To repeat the comparison, set distinct first join, private first join, returning
 
 ## Memory with the guest loaded
 
+### Checking the paired pack
+
+[measured] Before measuring RAM, a protocol 778 client joined fresh flat worlds on both servers. Both logs contained `Initializing JamLib on Fabric`, `Initializing Right Click Harvest on FABRIC`, `Simple Warp TPA Home Back 已初始化！` and `[joinleavemessages] Enabled`. JamLib wrote the harvest configuration on both. The guest reported four mods and 15 command roots.
+
+For this check only, enable `first_join_message_enabled`, `custom_first_join_message` and `private_first_join_message` in the join configuration. Set `custom_first_join_message_text=RAM_FIRST` and `private_first_join_message_text=RAM_PRIVATE`. On both servers Alice received both messages, `/sethome base` returned `swthb.home.set_success` with `base`, and using an iron hoe in survival changed wheat above moist farmland from age 7 to age 0 with random ticks disabled. The RAM trials use fresh default configs and stationary clients. They measure the loaded pack without a continuing stream of mod actions.
+
+### Repeating the paired run
+
+Use Linux x86_64, Java 25, the 26.4 server jar and the [guest setup](#running-the-tested-pack). The guest tools were at [c4f3363](https://github.com/glowberry-mc/glowberry-fabric/commit/c4f33636cb1a07652d7b5953235e2cda8e3fb809). Download the four shared jars into `mods/` and put only the Fabric API umbrella in `stock/mods/`. Simple Warp TPA Home Back, RightClickHarvest and JamLib declare Fabric API dependencies. The guest provides their API calls. The benchmark copies the same Minecraft jar into each stock Fabric trial and uses the installer's launcher and libraries directly.
+
+| Download | SHA-256 |
+| --- | --- |
+| [Fabric installer 2.0.1](https://maven.fabricmc.net/net/fabricmc/fabric-installer/2.0.1/fabric-installer-2.0.1.jar) | `156f5daf48d3a50157c79259cb5221ccb775a19ce7ccfb2ebc4c4284e2715f71` |
+| [Fabric Loader 0.20.1](https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar) | `d0c5a082e07410aaff9de7ab196aa6b4236002870f9ba3ad5c1260fcce5110ad` |
+| [Fabric API 0.169.3+26.4](https://cdn.modrinth.com/data/P7dR8mSH/versions/QTMtwM7B/fabric-api-0.169.3%2B26.4.jar) | `53b9c4db99453483854381d6147f1ae4865aed50c348a38c3108765e04cdf926` |
+| [JamLib 2.3.3+26.4.x](https://cdn.modrinth.com/data/IYY9Siz8/versions/RZN27fIi/jamlib-fabric-2.3.3-26.4.x.jar) | `9f14b87aa794f416ade16b2860bc8c7bd011d7ba60a35de4f68575ae01142ce4` |
+| [JoinLeaveMessages 2.1.0](https://cdn.modrinth.com/data/e0GiFWNa/versions/agXH8ACm/joinleavemessages-fabric-26.4-2.1.0.jar) | `efcab220dc876eee5088b5ded0f33623bc36116665b8de90d886c68aa6b5ba17` |
+| [simple-warp-tpa-home-back 26.4-1.4](https://cdn.modrinth.com/data/4Ywm3d1c/versions/o6VMpvxq/simple-warp-tpa-home-back-26.4-1.4.jar) | `56f5aa6116095bb9172e186695ea89ca74b416a082d90e48c7ff1bbdd1b080c3` |
+| [Right Click Harvest 4.7.2+26.4.x](https://cdn.modrinth.com/data/Cnejf5xM/versions/bHcbJKAe/rightclickharvest-fabric-4.7.2-26.4.x.jar) | `76024d0d220276b71e081db1d738c11906bbbc474d8922ffab1bb19389271ef6` |
+
+From the Glowberry checkout, with `pack` set to the absolute directory containing the installer, `mods/`, `stock/` and the guest checkout in `host/`, run the following. Running the trials accepts Mojang's EULA for the temporary servers.
+
+```sh
+export GLOWBERRY_FABRIC_HOME="$pack/host"
+export GLOWBERRY_SERVER_JAR="$PWD/data/server-26.4.jar"
+(cd "$pack/host" && ./gradlew --no-daemon :tier1-host:installGuest)
+java -jar "$pack/fabric-installer-2.0.1.jar" server -dir "$pack/stock" -mcversion 26.4 -loader 0.20.1
+tools/azbot/azalea/fetch.sh
+cargo xtask ram --fabric "$pack/stock" "$pack/mods" --smoke --bots 1
+cargo xtask ram --fabric "$pack/stock" "$pack/mods" --bots 0,1,5 --runs 3
+```
+
+The smoke run checks startup and one client on all four servers. It skips heap probing. The full run prints each sample and the mean and range for each completed group to stderr. The usual median table goes to stdout.
+
+### Earlier single run with ABI 3
+
 [measured] With ABI 3 and five clients, settled RSS on Linux x86_64 was **20.83 MiB** plain and **32.98 MiB** with all four jars. The difference was 12.15 MiB. Anonymous memory rose from 10.07 to 11.15 MiB. Native Image built the 13.94 MiB library in 89 seconds with 1.27 GiB peak RSS. The second launch reused the cache. The two-client gameplay and restart checks above passed again on stock Fabric and the guest.
 
 ### Original matrix with ABI 2
