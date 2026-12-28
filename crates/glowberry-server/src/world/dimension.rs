@@ -2,15 +2,6 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-
-static EXPERIMENTAL_END: AtomicBool = AtomicBool::new(false);
-
-/// Called at startup, before pregen or the game thread can open a world.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn enable_experimental_end() {
-    EXPERIMENTAL_END.store(true, Ordering::Relaxed);
-}
 
 use glowberry_data::{
     DimensionType, FluidId, OVERWORLD_TYPE, SyncedRegistry, THE_END_TYPE, THE_NETHER_TYPE,
@@ -125,11 +116,7 @@ impl Dimension {
         Self::registered()
             .iter()
             .copied()
-            .find(|dimension| dimension.id() == id && dimension.is_available())
-    }
-
-    pub fn is_available(self) -> bool {
-        self != Self::End || EXPERIMENTAL_END.load(Ordering::Relaxed)
+            .find(|dimension| dimension.id() == id)
     }
 
     /// Where vanilla keeps the dimension's regions under the world folder.
@@ -225,15 +212,6 @@ impl Dimension {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_end_is_disabled_by_default() {
-        assert_eq!(Dimension::from_id("minecraft:the_end"), None);
-        assert_eq!(
-            Dimension::from_id("minecraft:the_nether"),
-            Some(Dimension::Nether)
-        );
-    }
 
     #[test]
     fn heights_use_dimension_section_counts_and_skylight() {

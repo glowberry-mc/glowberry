@@ -59,9 +59,8 @@ if [[ $mode == timber ]]; then
     cp -R "$root/examples/mods/timber" mods/
     export GLOWBERRY_AUTO_BUILD=false
 fi
-export GLOWBERRY_ONLINE_MODE=false GLOWBERRY_WHITELIST=false GLOWBERRY_GAMEMODE=survival GLOWBERRY_EXPERIMENTAL_END=false
+export GLOWBERRY_ONLINE_MODE=false GLOWBERRY_WHITELIST=false GLOWBERRY_GAMEMODE=survival
 export GLOWBERRY_EULA=true
-if [[ $mode == dragon ]]; then export GLOWBERRY_EXPERIMENTAL_END=true; fi
 export GLOWBERRY_VIEW_DISTANCE=6 GLOWBERRY_WORLDGEN_THREADS=2
 export RUST_LOG=info NO_COLOR=1
 port=${GLOWBERRY_TEST_PORT:-25650}

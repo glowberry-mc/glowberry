@@ -49,7 +49,7 @@
 //! With `--sleep` it skips the night and respawns beside a bed and a Nether anchor.
 //! With `--nether` it lights a portal, goes to the Nether and comes back.
 //! With `--end` it fills an End portal, travels and tests the credits and exit.
-//! Use `run-end.sh` to start a local Glowberry server with the End enabled.
+//! Use `run-end.sh` to start a local Glowberry server for either End check.
 //! With `--piglin` it barters in the Nether, checks zombified piglin anger and hears their footsteps.
 //! With `--structure-blocks` it saves a build, loads it turned and grows a
 //! street from a jigsaw block. `--structure-blocks-restart` loads it again.

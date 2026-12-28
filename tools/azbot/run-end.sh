@@ -36,7 +36,7 @@ if [[ $mode == --end-eye ]]; then
         exit 1
     fi
 fi
-GLOWBERRY_EXPERIMENTAL_END=true GLOWBERRY_ONLINE_MODE=false GLOWBERRY_BIND="$address" \
+GLOWBERRY_ONLINE_MODE=false GLOWBERRY_BIND="$address" \
     "$server" > server.log 2>&1 &
 pid=$!
 trap 'kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT

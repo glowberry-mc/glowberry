@@ -21,9 +21,6 @@ const END_ARRIVAL: BlockPos = BlockPos::new(100, 49, 0);
 
 impl Game {
     pub(super) fn enter_end_portal(&mut self, index: usize) {
-        if !self.shared.config.experimental_end {
-            return;
-        }
         if self.dimension() == Dimension::End {
             if !self.players[index].seen_credits {
                 self.close_open_container(index, false);
@@ -110,7 +107,6 @@ impl Game {
         };
         if let SpawnTarget::Saved(point) = target {
             if Dimension::from_id(&point.dimension) == Some(travel.to)
-                && (travel.to != Dimension::End || self.shared.config.experimental_end)
                 && point.pos.into_iter().all(|n| n.unsigned_abs() < 30_000_000)
             {
                 self.enter(travel.to);
@@ -232,7 +228,6 @@ fn bottom_centre(pos: BlockPos) -> [f64; 3] {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
 
     use glowberry_anvil::player::RespawnPoint;
     use glowberry_anvil::{ChunkData, Compression, PlayerData, RegionStorage};
@@ -249,19 +244,15 @@ mod tests {
     const PORTAL: BlockPos = BlockPos::new(0, 64, 0);
     const ORIGIN: ChunkPos = ChunkPos { x: 0, z: 0 };
 
-    fn portal_game(experimental_end: bool) -> (TestWorld, Game) {
+    fn portal_game() -> (TestWorld, Game) {
         let dir = TestWorld(std::env::temp_dir().join(format!("glowberry-end-{}", Uuid::new_v4())));
-        let mut game = open_game(&dir.0);
-        Arc::get_mut(&mut game.shared)
-            .unwrap()
-            .config
-            .experimental_end = experimental_end;
+        let game = open_game(&dir.0);
         (dir, game)
     }
 
     #[test]
     fn pig_enters_the_end_and_returns_to_world_spawn() {
-        let (_dir, mut game) = portal_game(true);
+        let (_dir, mut game) = portal_game();
         load(&mut game, ORIGIN);
         let [x, _, z] = game.world.spawn().pos;
         for cx in (x - 1) >> 4..=(x + 1) >> 4 {
@@ -344,7 +335,7 @@ mod tests {
 
     #[test]
     fn credits_hide_the_player_until_return() {
-        let (_dir, mut game) = portal_game(true);
+        let (_dir, mut game) = portal_game();
         game.enter(Dimension::End);
         load(&mut game, ORIGIN);
         let pos = [0.5, 64.4, 0.5];
@@ -365,20 +356,20 @@ mod tests {
     }
 
     #[test]
-    fn standing_in_a_portal_does_not_open_the_end_by_default() {
-        let (_dir, mut game) = portal_game(false);
+    fn the_end_opens_on_demand() {
+        let (_dir, mut game) = portal_game();
         join_at_portal(&mut game);
+        assert!(!game.is_open(Dimension::End));
         game.tick_portal(0);
         game.run_travels();
-        assert!(!game.is_open(Dimension::End));
-        assert!(game.travels.is_empty());
-        game.world.shutdown();
+        assert!(game.is_open(Dimension::End));
+        game.shutdown();
     }
 
     #[test]
     fn missing_saved_spawn_is_forgotten_only_when_returning_from_credits() {
         for seen in [false, true] {
-            let (_dir, mut game) = portal_game(true);
+            let (_dir, mut game) = portal_game();
             load(&mut game, ORIGIN);
             let mut spawn = game.world.spawn();
             spawn.pos = [0, 65, 0];
@@ -425,7 +416,7 @@ mod tests {
 
     #[test]
     fn arrival_rebuilds_the_platform_and_drops_replaced_blocks_and_contents() {
-        let (dir, mut game) = portal_game(true);
+        let (dir, mut game) = portal_game();
         crate::game::commands::console(&mut game, "gamerule spawn_mobs false");
         game.enter(Dimension::End);
         for z in [-1, 0] {

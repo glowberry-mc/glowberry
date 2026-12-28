@@ -379,9 +379,6 @@ fn replay(folder: &str, mode: &'static str) {
     };
     // Far enough to follow what a command moves.
     trace.replay.view = 8;
-    if mode == "environment" {
-        crate::world::enable_experimental_end();
-    }
     let mut reload = None;
     let mut rolled = false;
     let (mut follow, mut again) = (false, false);

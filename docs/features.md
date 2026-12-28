@@ -69,7 +69,7 @@ Light an obsidian frame (from 2x3 up to 21 a side) with flint and steel or a fir
 
 Fill all twelve inward-facing frames of a stronghold portal with eyes of ender to open it. Throw an eye in the overworld to see which way to go: it flies towards the nearest stronghold in a normal world with structures enabled, then drops or shatters.
 
-With `GLOWBERRY_EXPERIMENTAL_END=true`, stepping into the portal takes you to the obsidian arrival platform in the End. Like the Nether, the End opens on demand.
+Stepping into the portal takes you to the obsidian arrival platform in the End. Like the Nether, the End opens on demand.
 
 - **The dragon.** It waits over the central island on your first visit, with its bar and music for everyone within 192 blocks. It circles, charges, spits fireballs that leave harmful breath behind, and lands on the fountain to breathe at whoever is near. Its wings throw you, its head bites and it flies through most blocks while `mob_griefing` is on. Its head takes full damage and the rest of it about a quarter. Arrows do nothing to it while it sits.
 - **Crystals.** Each of the ten obsidian spikes has one, two of them behind iron bars. The dragon heals from the nearest. A hit with a weapon or a wither skull sets one off. A blaze shot stops harmlessly and a ghast blast destroys it without a second explosion. Breaking the one feeding the dragon hurts it.
@@ -84,7 +84,7 @@ Shulkers from cities, spawn eggs or `/summon` cling to floors, walls and ceiling
 
 Beyond the void ring are the outer islands, chorus plants and return gateways. Use `/locate structure minecraft:end_city` to find a city in the End highlands or midlands. Shulkers guard its towers and treasure. Some cities have a ship with a dragon head on the bow, healing potions and an elytra in an item frame. Enter a city or its ship to earn The City at the End of the Game.
 
-Use a fresh test world. Previously saved void chunks stay void. A world that an older Glowberry opened the End in counts as one where the dragon is already dead, as it does in vanilla: respawn it with four crystals.
+Previously saved void chunks stay void. Players who logged out in the End return to their saved coordinates. You may need to bridge from the arrival platform to new terrain. If the centre is empty, the exit fountain can appear at y 1. If an older Glowberry already opened the exit, the fight counts as won. Four crystals can summon another dragon, but it will not drop the first egg.
 
 ## Mobs and entities
 

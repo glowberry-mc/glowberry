@@ -86,8 +86,6 @@ pub(crate) use storage::{block_entry, block_state};
 mod view;
 
 pub use dimension::Dimension;
-#[cfg(not(target_arch = "wasm32"))]
-pub use dimension::enable_experimental_end;
 pub use view::View;
 
 use crate::host::Instant;

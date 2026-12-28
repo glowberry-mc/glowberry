@@ -1155,9 +1155,6 @@ mod tests {
             );
         }
 
-        // Enable End for the gated vanilla replay so `execute in minecraft:the_end` runs.
-        crate::world::enable_experimental_end();
-
         let dir = TestWorld(
             std::env::temp_dir().join(format!("glowberry-time-clocks-replay-{}", Uuid::new_v4())),
         );
