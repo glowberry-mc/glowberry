@@ -256,3 +256,23 @@ exercise direct lists, an extended stock tag, an empty level, all three
 wandering sets, inline predicates, modifiers and counts. A missing trade,
 broken JSON and a named item modifier prevent startup. The item modifier
 registry isn't available when vanilla reads trades.
+
+### Pack dimensions
+
+Run `python3 tools/datapack-probe/dimensions.py /tmp/dims` in a fresh
+location. The probe records configuration, login, respawn and command
+replies in TSV files and copies the saved generation settings after each
+stop. It needs the generated data and the server jar. It accepts the EULA
+for its temporary offline servers.
+
+The pack adds two dimensions to both new and existing saves. The preset
+file stays unchanged. The short level saves under
+`dimensions/test/deep/one`. On replacement, check the old floor at x 0
+and the new floor at x 1024. On removal, the player keeps their position
+in the overworld. Restoring the pack brings back the armour stand and gold
+block. A repeating command block in each level appends to one list for
+three steps. Compare the list with that run's login order. The overworld
+comes first and the remaining order can change between processes.
+
+Use `original` with the preset probe and `overrides` with the worldgen
+harness. Keep the output outside the checkout.

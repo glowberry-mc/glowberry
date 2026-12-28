@@ -61,3 +61,12 @@ Never commit the dumps or probe output: they are Mojang's output.
 
 It needs Java 25 and `cargo xtask datagen`'s download in `data/` (or next to
 `GLOWBERRY_DATA_DIR`). `tools/run-java.sh` compiles it into `target/tools`.
+
+With the data pack probe's generation overrides, run
+`PROBE_PACK=/tmp/dims/overrides tools/worldgen-harness/run.sh /tmp/dim-terrain chunk 42 0 0`.
+The harness loads the directory above vanilla and writes the selected
+registry entries through their codecs to `overrides.tsv`. Compare the
+chunk with a separate run without the pack. The chunk covers terrain
+through the surface. The registry rows also show which carvers, features,
+structures, sets, processors and pools loaded. Use decorated worlds to
+test their placement.

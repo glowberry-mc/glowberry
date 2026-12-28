@@ -94,6 +94,42 @@ public final class Harness {
 
    static final long[] SEEDS = {0L, 1L, -1L, 42L, 1234567890123456789L, -4172144997902289642L, 8091867987493326313L};
 
+   private static HolderLookup.Provider loadPack(Path pack, Path out) throws IOException {
+      Files.createDirectories(out);
+      var packs = new ArrayList<net.minecraft.server.packs.PackResources>();
+      packs.add(net.minecraft.server.packs.repository.ServerPacksSource.createVanillaPackSource().fullResources());
+      var info = new net.minecraft.server.packs.PackLocationInfo("probe", net.minecraft.network.chat.Component.literal("probe"),
+            net.minecraft.server.packs.repository.PackSource.DEFAULT, java.util.Optional.empty());
+      packs.add(new net.minecraft.server.packs.PathPackResources(info, pack));
+      var resources = new net.minecraft.server.packs.resources.MultiPackResourceManager(
+         net.minecraft.server.packs.PackType.SERVER_DATA, packs);
+      var builtin = net.minecraft.core.RegistryAccess.fromRegistryOfRegistries(net.minecraft.core.registries.BuiltInRegistries.REGISTRY);
+      net.minecraft.tags.TagLoader.loadTagsForExistingRegistries(resources, builtin)
+         .forEach(net.minecraft.core.Registry.PendingTags::apply);
+      net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.forEach(net.minecraft.world.level.block.state.BlockBehaviour.BlockStateBase::initCache);
+      var world = net.minecraft.resources.RegistryDataLoader.load(
+         resources, builtin.listRegistries().toList(), net.minecraft.resources.RegistryDataLoader.WORLD_REGISTRIES, Runnable::run).join();
+      var loaded = HolderLookup.Provider.create(java.util.stream.Stream.concat(builtin.listRegistries(), world.listRegistries()));
+      try (var rows = new PrintWriter(Files.newBufferedWriter(out.resolve("overrides.tsv")))) {
+         for (var registry : net.minecraft.resources.RegistryDataLoader.WORLD_REGISTRIES) {
+            recordOverrides(loaded, registry, pack, rows);
+         }
+      }
+      return loaded;
+   }
+
+   private static <T> void recordOverrides(HolderLookup.Provider loaded,
+         net.minecraft.resources.RegistryDataLoader.RegistryData<T> registry, Path pack, PrintWriter rows) {
+      var ops = net.minecraft.resources.RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE, loaded);
+      var kind = registry.key().identifier().getPath();
+      loaded.lookupOrThrow(registry.key()).listElements().forEach(entry -> {
+         var id = entry.key().identifier();
+         if (Files.exists(pack.resolve("data/" + id.getNamespace() + "/" + kind + "/" + id.getPath() + ".json"))) {
+            rows.println(kind + "\t" + id + "\t" + registry.elementCodec().encodeStart(ops, entry.value()).getOrThrow());
+         }
+      });
+   }
+
    public static void main(final String[] input) throws Exception {
       SharedConstants.tryDetectVersion();
       Bootstrap.bootStrap();
@@ -111,7 +147,8 @@ public final class Harness {
          rest.set(0, Path.of(input[0]).resolve(input[1]).toString());
          args = rest.toArray(String[]::new);
       }
-      registries = VanillaRegistries.createWorldLookup();
+      String pack = System.getenv("PROBE_PACK");
+      registries = pack == null ? VanillaRegistries.createWorldLookup() : loadPack(Path.of(pack), Path.of(args[0]));
       noises = registries.lookupOrThrow(Registries.NOISE);
       settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS)
          .getOrThrow(end ? NoiseGeneratorSettings.END : nether ? NoiseGeneratorSettings.NETHER : NoiseGeneratorSettings.OVERWORLD);

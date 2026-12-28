@@ -135,12 +135,30 @@ public final class PresetProbe {
          describe(out.resolve("generators.txt"), saved, registries);
          return;
       }
+      String pack = System.getenv("PROBE_PACK");
+      if (pack != null) {
+         Path from = Path.of(pack);
+         Path to = out.resolve("world/datapacks/probe");
+         try (var paths = Files.walk(from)) {
+            for (Path path : paths.toList()) {
+               Path target = to.resolve(from.relativize(path));
+               if (Files.isDirectory(path)) {
+                  Files.createDirectories(target);
+               } else {
+                  Files.copy(path, target);
+               }
+            }
+         }
+      }
       try (var storage = LevelStorageSource.createDefault(out).validateAndCreateAccess("world")) {
          var packs = ServerPacksSource.createPackRepository(storage);
          var stem = load(packs, read, bonus);
          var server = new OfflineServer(storage, packs, stem, read);
          // Closing a server ends executors the next one needs, so they all stay open until exit.
          server.open(storage);
+         if (pack != null) {
+            describe(out.resolve("generators.txt"), server.getWorldGenSettings(), stem.registries().compositeAccess());
+         }
          var at = stem.worldDataAndGenSettings().data().overworldData().getRespawnData().pos();
          Files.writeString(out.resolve("spawn.txt"), at.getX() + " " + at.getY() + " " + at.getZ() + "\n");
          try (var levels = new PrintWriter(Files.newBufferedWriter(out.resolve("levels.txt")))) {
