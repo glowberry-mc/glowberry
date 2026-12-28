@@ -133,11 +133,11 @@ struct Transfer {
     rot: [f32; 2],
 }
 
-fn dimension(game: &Game, id: c_int) -> Option<Dimension> {
+fn dimension(id: c_int) -> Option<Dimension> {
     match id {
         0 => Some(Dimension::Overworld),
         1 => Some(Dimension::Nether),
-        2 if game.shared.config.experimental_end => Some(Dimension::End),
+        2 => Some(Dimension::End),
         3.. => Dimension::registered().get(id as usize).copied(),
         _ => None,
     }
@@ -145,7 +145,7 @@ fn dimension(game: &Game, id: c_int) -> Option<Dimension> {
 
 // World access may borrow an existing dimension, only travel may open one.
 fn open_dimension(game: &Game, id: c_int) -> Option<Dimension> {
-    dimension(game, id).filter(|&d| game.is_open(d))
+    dimension(id).filter(|&d| game.is_open(d))
 }
 
 fn valid_block(x: i32, y: i32, z: i32) -> bool {
@@ -620,7 +620,7 @@ unsafe extern "C" fn cb_teleport_player(
         {
             return 0;
         }
-        let Some(dest_dim) = dimension(game, target_dim) else {
+        let Some(dest_dim) = dimension(target_dim) else {
             return 0;
         };
         let Some(idx) = game.locate(conn_id as ConnId) else {

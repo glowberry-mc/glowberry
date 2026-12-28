@@ -188,10 +188,6 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
         }
     };
     config.bonus_chest = std::env::args_os().any(|arg| arg == "--bonusChest");
-    if config.experimental_end {
-        world::enable_experimental_end();
-        warn!("Experimental End enabled. Saved void chunks stay void.");
-    }
     if pregen {
         return match world::pregen::run(&config, std::env::args().skip(2), |resources| {
             content::open(eula, None, linked.as_ref(), resources)

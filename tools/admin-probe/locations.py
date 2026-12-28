@@ -82,7 +82,7 @@ class Server:
         } | properties
         (work / "server.properties").write_text(
             "".join(f"{key}={value}\n" for key, value in settings.items()))
-        env = dict(os.environ, GLOWBERRY_DATA_DIR=str(data), GLOWBERRY_EXPERIMENTAL_END="true")
+        env = dict(os.environ, GLOWBERRY_DATA_DIR=str(data))
         env.setdefault("GLOWBERRY_CACHE", str(work.parent / "cache"))
         command = [binary] if binary else [
             "java", "-XX:ActiveProcessorCount=2", "-Xmx2G", "-Djdk.net.hosts.file=hosts",

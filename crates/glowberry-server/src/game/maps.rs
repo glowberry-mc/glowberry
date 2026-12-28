@@ -57,12 +57,7 @@ impl Player {
         let &[x, y, z] = data.int_array("pos")? else {
             return None;
         };
-        // A saved death stays visible even if travel to the End is now disabled.
-        let saved = data.str("dimension")?;
-        let dimension = Dimension::registered()
-            .iter()
-            .copied()
-            .find(|d| d.id() == saved)?;
+        let dimension = Dimension::from_id(data.str("dimension")?)?;
         Some((dimension.id(), BlockPos::new(x, y, z)))
     }
 }

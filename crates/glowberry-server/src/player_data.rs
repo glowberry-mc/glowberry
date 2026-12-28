@@ -353,16 +353,17 @@ mod tests {
     fn players_in_missing_dimensions_start_at_spawn() {
         let mut data = PlayerData::new(UUID, WORLD_VERSION);
         data.set_pos([100.5, 70.0, 0.5]);
-        for dimension in ["example:missing", Dimension::End.id()] {
-            data.set_dimension(dimension);
-            let restored = restore(&data, "test");
-            assert_eq!(restored.position, None);
-            assert_eq!(restored.dimension, Dimension::Overworld);
-        }
-        data.set_dimension(Dimension::Nether.id());
+        data.set_dimension("example:missing");
         let restored = restore(&data, "test");
-        assert_eq!(restored.position, Some([100.5, 70.0, 0.5]));
-        assert_eq!(restored.dimension, Dimension::Nether);
+        assert_eq!(restored.position, None);
+        assert_eq!(restored.dimension, Dimension::Overworld);
+
+        for dimension in Dimension::ALL {
+            data.set_dimension(dimension.id());
+            let restored = restore(&data, "test");
+            assert_eq!(restored.position, data.pos());
+            assert_eq!(restored.dimension, dimension);
+        }
     }
 
     /// A player file vanilla 26.3 wrote comes back unchanged after Glowberry

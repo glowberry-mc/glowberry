@@ -119,8 +119,6 @@ pub struct Config {
     /// Whether a new world gets structures, vanilla's `generate-structures`.
     /// An existing world keeps the setting it was made with.
     pub generate_structures: bool,
-    /// Opt in to the End while the dragon fight is missing.
-    pub experimental_end: bool,
     /// Threads that generate terrain for chunks not on disk yet.
     pub worldgen_threads: usize,
     /// Runs the world's IO and generation on the thread that ticks it, so a
@@ -667,10 +665,6 @@ impl Config {
             bonus_chest: false,
             seed: parse_seed(&seed),
             generate_structures,
-            experimental_end: env_text("GLOWBERRY_EXPERIMENTAL_END")
-                .map(|value| boolean("GLOWBERRY_EXPERIMENTAL_END", &value))
-                .transpose()?
-                .unwrap_or(false),
             #[cfg(test)]
             inline_io: false,
             worldgen_threads: match env_text("GLOWBERRY_WORLDGEN_THREADS") {

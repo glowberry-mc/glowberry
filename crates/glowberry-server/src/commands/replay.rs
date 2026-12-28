@@ -659,17 +659,6 @@ fn replay(trace: &str) {
             continue;
         }
         let replay = now.as_mut().expect("a server");
-        if rest.contains("the_end ") && !Dimension::End.is_available() {
-            while rows
-                .next_if(|row| {
-                    ["reply\t", "outcome\t", "at\t"]
-                        .iter()
-                        .any(|k| row.starts_with(k))
-                })
-                .is_some()
-            {}
-            continue;
-        }
         match kind {
             "world" => world = Some(rest),
             "layout" => label = rest,
@@ -967,10 +956,6 @@ pub(super) fn completions(trace: &str) {
         .filter_map(|row| row.strip_prefix("complete\t"));
     for (n, line) in lines.enumerate() {
         let (input, expected) = line.split_once('\t').unwrap();
-        let end = b"minecraft:the_end";
-        if !Dimension::End.is_available() && hex(expected).windows(end.len()).any(|w| w == end) {
-            continue;
-        }
         while replay.players[0].1.try_recv().is_ok() {}
         complete(&mut replay.game, 0, n as i32 + 1, &format!("/{input}"));
         // The world's own templates come from the disk.

@@ -36,7 +36,6 @@ pub(in crate::game) fn visit(dir: &TestWorld, view_distance: u8) -> (Game, Outbo
         glowberry_anvil::RuleValue::Bool(false),
     );
     let config = &mut Arc::get_mut(&mut game.shared).unwrap().config;
-    config.experimental_end = true;
     config.view_distance = view_distance.into();
     let pos = [100.5, 49., 0.5];
     let packets = join_probe(&mut game, pos);

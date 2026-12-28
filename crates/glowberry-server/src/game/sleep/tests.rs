@@ -1,5 +1,5 @@
 use crate::world::wait::Wait;
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 use glowberry_anvil::{RuleValue, gamerules::find_rule};
 use glowberry_data::{custom_stat as stat, stat_type::CUSTOM};
@@ -24,10 +24,6 @@ const CHUNK: ChunkPos = ChunkPos { x: 0, z: 0 };
 
 fn new_game(dir: &TestWorld) -> Game {
     let mut game = open_game(&dir.0);
-    Arc::get_mut(&mut game.shared)
-        .unwrap()
-        .config
-        .experimental_end = true;
     load(&mut game, CHUNK);
     game
 }

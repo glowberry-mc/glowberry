@@ -205,7 +205,7 @@ spawn-protection=0
 difficulty=peaceful
 allow-nether=true
 """)
-    env = dict(os.environ, GLOWBERRY_DATA_DIR=str(data), GLOWBERRY_EXPERIMENTAL_END="true")
+    env = dict(os.environ, GLOWBERRY_DATA_DIR=str(data))
     env.setdefault("GLOWBERRY_CACHE", str(work.parent / "cache"))
     jar = os.getenv("GLOWBERRY_SERVER_JAR", root / f"data/server-{version['id']}.jar")
     cmd = [server] if server else [

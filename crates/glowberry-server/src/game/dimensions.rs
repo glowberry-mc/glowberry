@@ -126,7 +126,7 @@ impl Game {
     /// dimension.
     pub(super) fn open_forced_dimensions(&mut self) {
         for &dimension in &self.levels[1..] {
-            if dimension.is_available() && self.world.has_forced_chunks(dimension) {
+            if self.world.has_forced_chunks(dimension) {
                 self.enter(dimension);
                 self.enter(Dimension::Overworld);
             }

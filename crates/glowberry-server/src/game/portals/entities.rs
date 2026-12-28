@@ -220,9 +220,6 @@ impl Game {
         let (to, way) = if is_gateway {
             (from, Way::Gateway(Route::new(entry)))
         } else if self.world.block(entry) == block::END_PORTAL {
-            if !self.shared.config.experimental_end {
-                return false;
-            }
             (
                 if from == Dimension::End {
                     Dimension::Overworld

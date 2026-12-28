@@ -788,7 +788,6 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
                 suggestions.extend(
                     Dimension::registered()
                         .iter()
-                        .filter(|d| d.is_available())
                         .map(|d| d.id())
                         .filter(|key| {
                             key.starts_with(&lowercase)

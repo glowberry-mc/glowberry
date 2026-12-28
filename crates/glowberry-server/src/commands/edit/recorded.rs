@@ -360,10 +360,9 @@ fn replay(mode: &str, chance: impl Fn(&str) -> Chance) {
                 let refused = replies
                     .iter()
                     .any(|reply| json(reply).to_string().contains("Glowberry can't place"));
-                let closed = row[1].contains("the_end") && !Dimension::End.is_available();
                 // A chunk stays a while after a command that loaded it.
                 let lingers = row[1].starts_with("execute if loaded");
-                if refused || closed || lingers {
+                if refused || lingers {
                     continue;
                 }
                 compared += 1;
