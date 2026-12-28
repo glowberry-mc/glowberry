@@ -2667,6 +2667,22 @@ At full health a tame adult mule still accepts golden carrots and both
 golden apples. A tame adult zombie nautilus takes fish. Each shows hearts
 and saves `InLove:600`, then refuses a second helping. Neither breeds.
 
+For a frequency check, record and replay the separate repeated plots:
+
+```sh
+tools/mob-probe/run.sh "$ref/rates" script "$PWD/tools/mob-probe/event-rates.txt"
+GLOWBERRY_EVENT_RATES="$ref/rates/event-rates.txt" cargo test -p glowberry-server --lib repeated_mob_events_match_vanilla
+```
+
+Each `rate` names an event, source and affected block. Count it at most once
+within earshot in each of 128 independent tries on both servers. A camel can
+sit with an unsaddled rider, a bat sometimes steps in the pool and a descending
+ghast always steps. Compare the two counts within four standard deviations
+at their pooled rate. When vanilla always or never did it, require that too.
+
+A wet wolf shakes once it has dry ground and no path to follow. Going back
+into water interrupts the shake. The shake sends `entity_action`.
+
 Each recording seeds its plot world's gameplay draws. Other sources of
 randomness can still affect when a mob acts. A plot marked `chance`
 only compares which events came at all, against

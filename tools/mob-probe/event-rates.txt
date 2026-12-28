@@ -1,0 +1,4 @@
+affected
+repeat 128 | plot ; rate entity_action camel - ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon camel 8.5 80 8.5 {Tame:1b,NoAI:0b} ; cmd ride Alice mount @e[type=camel,limit=1] ; tick 70 ; Alice leap 100 ; tick 30
+repeat 128 | plot ; rate step bat - ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd effect give Alice resistance 1000 4 ; cmd effect give Bob resistance 1000 4 ; cmd fill 5 80 5 12 81 12 water ; cmd fill 4 80 4 4 82 13 stone ; cmd fill 13 80 4 13 82 13 stone ; cmd fill 5 80 4 12 82 4 stone ; cmd fill 5 80 13 12 82 13 stone ; put bat 8.5 83 8.5 ; tick 300
+repeat 128 | plot ; rate step ghast - ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd summon ghast 5.5 80.6 8.5 {Motion:[1.2d,-0.4d,0.0d]} ; tick 6

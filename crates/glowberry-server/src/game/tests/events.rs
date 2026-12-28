@@ -1444,3 +1444,57 @@ fn game_events_match_vanilla() {
     }
     assert!(faults.is_empty(), "{} faults in {steps}", faults.len());
 }
+
+/// Unlike a chance plot, every repetition gets exactly one run on both servers.
+#[test]
+fn repeated_mob_events_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_EVENT_RATES") else {
+        return;
+    };
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut replay = Replay::new();
+    replay.game.rng = crate::rng::Rng::seeded(47281);
+    let mut samples = HashMap::<&str, [usize; 3]>::new();
+    for plot in recorded(&text) {
+        let mut event = None;
+        let mut seen = [false; 2];
+        for step in plot {
+            replay.said.clear();
+            if let Some(name) = step.line.strip_prefix("rate ") {
+                event = Some(name);
+                continue;
+            }
+            replay.step(step.line);
+            if let Some(name) = event {
+                for (heard, rows) in seen.iter_mut().zip([&step.rows, &replay.said]) {
+                    *heard |= rows
+                        .iter()
+                        .any(|(_, row)| in_earshot(row) && gist(row) == name);
+                }
+            }
+        }
+        if let Some(name) = event {
+            let counts = samples.entry(name).or_default();
+            counts[0] += 1;
+            counts[1] += usize::from(seen[0]);
+            counts[2] += usize::from(seen[1]);
+        }
+    }
+    assert!(!samples.is_empty());
+    for (event, [n, expected, actual]) in samples {
+        assert!(n >= 128);
+        // Two independent samples of n plots, with a shared event probability.
+        let pooled = (actual + expected) as f64 / (2 * n) as f64;
+        let variance = (2 * n) as f64 * pooled * (1. - pooled);
+        let difference = actual.abs_diff(expected);
+        eprintln!("{event}: vanilla {expected}/{n}, ours {actual}/{n}");
+        assert!(
+            if expected == n || expected == 0 {
+                difference == 0
+            } else {
+                difference as f64 <= 4. * variance.sqrt()
+            },
+            "{event}: vanilla {expected}/{n}, ours {actual}/{n}"
+        );
+    }
+}
