@@ -134,6 +134,21 @@ impl Clientbound for SetHeldSlot {
     }
 }
 
+/// An inventory index independent of the open menu.
+pub struct SetPlayerInventory<'a> {
+    pub slot: u8,
+    pub stack: &'a ItemStack,
+}
+
+impl Clientbound for SetPlayerInventory<'_> {
+    const ID: i32 = clientbound::SET_PLAYER_INVENTORY;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(i32::from(self.slot));
+        self.stack.encode_optional(out, StackCodec::Trusted);
+    }
+}
+
 /// `set_cursor_item`: the stack the player holds on the cursor in a menu.
 pub struct SetCursorItem<'a>(pub &'a ItemStack);
 

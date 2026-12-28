@@ -146,22 +146,45 @@ impl OutboundReceiver {
 
 impl Outbound {
     pub(crate) fn send(&self, body: Bytes) {
+        self.enqueue([body]);
+    }
+
+    /// Both delimiters and the bodies are admitted under one lock. No writer
+    /// can see the opening delimiter of a rejected bundle.
+    pub(crate) fn bundle(&self, packets: &[Bytes], links: &[Bytes]) {
+        const ID: i32 = glowberry_data::packets::play::clientbound::BUNDLE_DELIMITER;
+        const { assert!(ID >= 0 && ID < 128) };
+        let delimiter = Bytes::from_static(&[ID as u8]);
+        self.enqueue(
+            std::iter::once(delimiter.clone())
+                .chain(packets.iter().chain(links).cloned())
+                .chain([delimiter]),
+        );
+    }
+
+    fn enqueue(&self, packets: impl IntoIterator<Item = Bytes>) {
         {
             let mut out = self.queue.outbound.lock().unwrap();
             if out.receiver_closed || out.overflowed {
                 return;
             }
-            if out.failed()
-                || out.bytes.saturating_add(body.len()) > OUTBOUND_MAX_BYTES
-                || out.packets.len() == OUTBOUND_MAX_PACKETS
-            {
-                out.overflowed = true;
-            } else {
+            let start = out.packets.len();
+            let bytes = out.bytes;
+            for body in packets {
+                if out.failed()
+                    || out.bytes.saturating_add(body.len()) > OUTBOUND_MAX_BYTES
+                    || out.packets.len() == OUTBOUND_MAX_PACKETS
+                {
+                    out.packets.truncate(start);
+                    out.bytes = bytes;
+                    out.overflowed = true;
+                    break;
+                }
                 out.bytes += body.len();
                 out.packets.push_back(body);
-                if out.over_limit() && out.stalled_since.is_none() {
-                    out.stalled_since = Some(Instant::now());
-                }
+            }
+            if out.over_limit() && out.stalled_since.is_none() {
+                out.stalled_since = Some(Instant::now());
             }
         }
         self.queue.wake_writer.notify_one();
@@ -347,6 +370,21 @@ mod tests {
             }
             assert_eq!(capacity(), retained);
         }
+    }
+
+    #[test]
+    fn a_bundle_that_cannot_close_never_opens() {
+        let (send, receive) = play_channel();
+        let body = Bytes::from_static(b"body");
+        for _ in 0..OUTBOUND_MAX_PACKETS - 2 {
+            send.send(body.clone());
+        }
+        send.bundle(&[body], &[]);
+        assert_eq!(
+            send.queue.outbound.lock().unwrap().packets.len(),
+            OUTBOUND_MAX_PACKETS - 2
+        );
+        assert!(matches!(receive.pop(), Err(ConnError::OutboundFull)));
     }
 
     #[test]
