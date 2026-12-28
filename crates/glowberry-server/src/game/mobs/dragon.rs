@@ -38,6 +38,10 @@ impl Game {
         } else {
             self.feed_dragon(slot);
             if !self.entities.mob(slot).no_ai {
+                let velocity = self.entities.mob(slot).vel;
+                if self.dragon_mut(slot).wingbeat(velocity) {
+                    self.mob_event(slot, glowberry_data::game_event::FLAP, before);
+                }
                 // It bites where its head and neck were a tick ago.
                 let jaws = [HEAD, dragon::NECK].map(|part| self.dragon(slot).boxes()[part]);
                 if let Some(act) = self.fly_dragon(slot) {

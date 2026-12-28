@@ -148,6 +148,8 @@ pub struct Dragon {
     /// Damage taken while sitting, until that drives it off.
     pub grievance: f32,
     pub spin: f32,
+    wing_cycle: f32,
+    flap_due: bool,
     /// Its height and heading over the last ticks, newest first from `newest`.
     trail: [(f32, f32); TRAIL],
     newest: u8,
@@ -184,6 +186,8 @@ impl Default for Dragon {
             fading: 0,
             grievance: 0.,
             spin: 0.,
+            wing_cycle: 0.,
+            flap_due: false,
             trail: [(f32::NAN, 0.); TRAIL],
             newest: 0,
             blocked: false,
@@ -207,6 +211,26 @@ impl Default for Dragon {
 }
 
 impl Dragon {
+    /// Hovering or perched, the wings beat once in ten turns. In flight
+    /// climbing quickens the beat and forward motion slows it.
+    pub fn wingbeat(&mut self, [x, y, z]: [f64; 3]) -> bool {
+        let advance = if self.phase.sitting() {
+            0.1
+        } else {
+            let lift = if self.blocked { 0.1 } else { 0.2 };
+            (lift * y.exp2() / (1. + 10. * (x * x + z * z).sqrt())) as f32
+        };
+        let before = self.wing_cycle;
+        self.wing_cycle = (before + advance).fract();
+        // The event comes on the turn after the rising wing crosses
+        // -0.3 on its cosine wave, about 70.15% through the cycle.
+        const BEAT: f32 = 0.701_506_7;
+        std::mem::replace(
+            &mut self.flap_due,
+            before < BEAT && before + advance >= BEAT,
+        )
+    }
+
     pub fn enter(&mut self, phase: Phase) {
         if self.phase == phase {
             return;
