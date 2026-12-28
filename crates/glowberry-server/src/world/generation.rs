@@ -2436,6 +2436,9 @@ impl FeatureWorld for Region<'_> {
     }
 
     fn set_block_entity(&mut self, [x, y, z]: [i32; 3], id: &str, data: Compound) {
+        if !self.bounds.contains(y) {
+            return;
+        }
         if let Some(pos) = LocalPos::from_block(BlockPos::new(x, y, z))
             && let Some((slot, _, _)) = self.locate(x, z)
             && let Some(chunk) = &mut self.chunks[slot]
