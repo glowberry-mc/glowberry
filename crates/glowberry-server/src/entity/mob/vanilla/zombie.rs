@@ -58,6 +58,7 @@ pub(super) const ZOMBIE: MobType = MobType {
     sounds: &sounds!("zombie"),
     hooks: MobHooks {
         land_stroll: true,
+        suffer: Some(crate::game::Game::hurt_reinforcing_mob),
         raids_eggs: true,
         breaks_doors: true,
         melee_check_interval: 20,
@@ -288,6 +289,7 @@ pub(super) static DROWNED: MobType = MobType {
         ..ZOMBIE.hostile.unwrap()
     }),
     hooks: MobHooks {
+        suffer: Some(crate::game::Game::hurt_reinforcing_mob),
         raids_eggs: true,
         breaks_doors: true,
         aquatic_hunter: true,

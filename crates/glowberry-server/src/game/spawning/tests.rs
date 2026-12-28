@@ -6,7 +6,7 @@ use crate::game::entity_chunks::tests::{
 };
 use glowberry_data::BlockState;
 
-fn flat_game() -> (Game, TestWorld) {
+pub(super) fn flat_game() -> (Game, TestWorld) {
     let dir = TestWorld(std::env::temp_dir().join(format!("glowberry-spawn-{}", Uuid::new_v4())));
     // Village residents would count towards the population before the first spawn pass.
     let mut game = open_game_with_mobs(&dir.0, crate::entity::mob::MobRegistry::vanilla(), false);
@@ -404,7 +404,7 @@ fn an_idle_enderman_still_chases_a_visible_endermite() {
 }
 
 #[test]
-fn strays_need_direct_sky_to_spawn() {
+fn strays_and_frostbite_need_direct_sky_to_spawn() {
     use glowberry_data::{EntityTypeId, block};
 
     let (mut game, _dir) = flat_game();
@@ -419,10 +419,12 @@ fn strays_need_direct_sky_to_spawn() {
             .unwrap()
     };
     let stray = spawn_rule("minecraft:stray");
+    let frostbite = spawn_rule("minecraft:frostbite");
     let skeleton = spawn_rule("minecraft:skeleton");
     for (powder_state, roof_state, stray_allowed, skeleton_allowed) in [
         (block::AIR, block::AIR, true, true),
         (block::AIR, block::STONE, false, true),
+        (block::AIR, block::POWDER_SNOW, false, true),
         (block::POWDER_SNOW, block::AIR, false, false),
     ] {
         game.world.set_block(powder, powder_state);
@@ -443,6 +445,7 @@ fn strays_need_direct_sky_to_spawn() {
         };
         assert_eq!(rolls(skeleton) > 0, skeleton_allowed);
         assert_eq!(rolls(stray) > 0, stray_allowed);
+        assert_eq!(rolls(frostbite) > 0, stray_allowed);
     }
     game.world.shutdown();
 }

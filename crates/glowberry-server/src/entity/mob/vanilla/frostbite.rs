@@ -13,6 +13,7 @@ const ZOMBIE_HOSTILE: hostile::Hostile = ZOMBIE.hostile.unwrap();
 
 pub(super) static FROSTBITE: MobType = MobType {
     translation: "entity.minecraft.frostbite",
+    natural_spawn: Some(NaturalSpawn::Exposed { baby_chance: 0.05 }),
     navigation: &navigation::Ground {
         costs: navigation::Costs::USUAL.with(&[navigation::Surface::Powder], 0),
         ..navigation::HEAVY_GROUND
@@ -29,6 +30,7 @@ pub(super) static FROSTBITE: MobType = MobType {
     initial_state: [0, 0, 1, 0, 0],
     sounds: &sounds!("frostbite"),
     hooks: MobHooks {
+        suffer: Some(crate::game::Game::hurt_reinforcing_mob),
         raids_eggs: true,
         breaks_doors: true,
         water_conversion: Some(("minecraft:zombie", 1057)),

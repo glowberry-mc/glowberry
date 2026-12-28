@@ -159,6 +159,7 @@ mob copper-golems GLOWBERRY_COPPER_GOLEM_TRACE matches_vanilla_copper_golem_trac
 mob copper-reach GLOWBERRY_COPPER_REACH_TRACE matches_vanilla_copper_reach_trace
 mob swimming GLOWBERRY_SWIMMING_TRACE swimming_routes_match_vanilla
 mob aquatic GLOWBERRY_AQUATIC_TRACE mobs::aquatic
+mob reinforcements GLOWBERRY_REINFORCEMENTS reinforcements_match_vanilla
 mob zombie-variants GLOWBERRY_ZOMBIE_VARIANTS zombie_variants
 mob variant-groups GLOWBERRY_VARIANT_GROUPS 'zombie_variants variant_spawns'
 mob companions GLOWBERRY_COMPANION_TRACE companion_encounters_match_vanilla

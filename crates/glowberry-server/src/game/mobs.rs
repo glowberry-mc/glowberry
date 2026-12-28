@@ -1065,11 +1065,26 @@ impl Game {
         bypass: bool,
     ) -> bool {
         // At the edge of a splash, damage can round to zero and still credit the thrower.
-        let kind = DamageKind::named(source).expect("registered damage type");
-        let potion = source == "minecraft:indirect_magic";
-        if amount == 0.0 && source != "minecraft:thrown" && !potion && !attack.ordered {
+        if amount == 0.0
+            && !matches!(source, "minecraft:thrown" | "minecraft:indirect_magic")
+            && !attack.ordered
+        {
             return false;
         }
+        self.apply_mob_hit(slot, amount, source, attack, looting, bypass)
+    }
+
+    /// A registered hit, including one that deals no damage.
+    pub(super) fn apply_mob_hit(
+        &mut self,
+        slot: Slot,
+        amount: f32,
+        source: &'static str,
+        attack: HitSource,
+        looting: u8,
+        bypass: bool,
+    ) -> bool {
+        let kind = DamageKind::named(source).expect("registered damage type");
         let blow = Blow {
             source: attack,
             damage: amount,

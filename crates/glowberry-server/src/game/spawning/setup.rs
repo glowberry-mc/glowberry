@@ -173,6 +173,14 @@ impl Group {
             world.attach(slot, biome, &mut individual, partner, rng);
         }
         let mob = world.entities.mob_mut(slot);
+        // Fixed level and caller seeds still produce different headings. Use the
+        // individual stream after equipment and jockey rolls so neither shifts.
+        if self.origin == super::Origin::Reinforcement {
+            mob.yaw = individual.next_f32() * 360.;
+            mob.head_yaw = mob.yaw;
+            mob.sync.angles = [mob.yaw, mob.pitch, mob.head_yaw]
+                .map(glowberry_protocol::packets::play::pack_angle);
+        }
         // A jockey's rider finishes its equipment rolls before the pack effect.
         if matches!(kind, Some(Jockey::Spider)) {
             use crate::effects::{Effect, EffectId};
