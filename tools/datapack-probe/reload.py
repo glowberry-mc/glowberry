@@ -856,6 +856,27 @@ def support(work, binary, out):
         advance(35)
         server.command("data get entity @e[tag=stock,limit=1] Health")
         plants()
+
+        # Keep each pig on its own bed after the hit. No steps to jump up
+        # and no running off the edge while we measure vertical motion.
+        server.do("fill 7 -61 0 15 -61 9 air")
+        drops = []
+        for x, bed in [(9, "white_bed"), (12, "straw_bed")]:
+            for z, part in [(2, "foot"), (6, "head")]:
+                for offset, half in enumerate(["foot", "head"]):
+                    server.do(f"setblock {x} -61 {z+offset} {bed}[part={half},facing=south] strict")
+                label = f"{bed}_{part}"
+                drops.append(label)
+                at = z + (part == "head")
+                server.command(f"execute if block {x} -61 {at} {bed}[part={part}]")
+                server.do(f'summon pig {x+0.5} -52 {at+0.5} {{Tags:[{label}],'
+                          'attributes:[{id:"minecraft:movement_speed",base:0d}]}')
+        advance(14)
+        for _ in range(8):
+            advance(1)
+            for label in drops:
+                for field in ["Health", "Motion[1]"]:
+                    server.command(f"data get entity @e[tag={label},limit=1] {field}")
     finally:
         server.stop()
 

@@ -151,6 +151,10 @@ column intact after a side update. Replacing soul sand with stone clears
 all five bubbles on tick five. A pig dropped eight blocks onto a shulker
 box has five health left with or without the box in `beds`. A shulker box
 already precedes beds in the motion tag, so adding it preserves that order.
+After disabling the pack, the same drop onto either half of a white bed
+leaves nine health and bounces the pig on tick 16. Both halves of a straw
+bed leave five health on tick 17 with no bounce. The replay checks health
+and vertical motion on every tick from 15 to 22.
 
 In `blocks`, the iron pickaxe first fails the tier check, then loses stone
 from its mining tag. Only disabling the pack lets it collect cobblestone.
