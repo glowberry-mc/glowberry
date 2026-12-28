@@ -2665,8 +2665,8 @@ axe scraping or unwaxing a copper golem statue. In `splash`, a villager the same
 at the edge of a poison splash can take damage later. Flight widens the
 box used to measure the dose, without widening the search for victims.
 
-A pillager takes a banner and a dolphin takes a toy on the ordinary pickup
-pass, even on dry land. A fire charge lights the TNT in a sulphur cube.
+A bare-handed pillager takes a banner and a dolphin takes a toy on the
+ordinary pickup pass, even on dry land. A fire charge lights the TNT in a sulphur cube.
 A cart entering water takes its first step at full speed. On a descending
 slope its next rail can be two blocks below the high end of the previous one.
 
@@ -2681,14 +2681,29 @@ clock skip these two blocks. Use the live block host to create each fixture
 so an empty brewing stand clears its bottle flags on the first turn.
 
 A wind charge bursts a quarter of a block back from a spike's face. The
-face shifts with the column. A chick hatching on the side of a wall has
-its centre at the impact height unless the floor gets in the way.
+face shifts with the column by up to 1/8 block. Bamboo shifts by up to
+1/4 block and has a wider outline than its collision box. Icicles stay
+centred. A chick hatching on the side of a wall has its centre at the
+impact height unless the floor gets in the way. The top egg comparison
+still depends on which eggs happen to hatch on responsive blocks.
 
 A burning arrow touching the side of a filled cauldron can empty a level
 before `projectile_shoot`. From above it does so between the shot and
 `projectile_land`. Both arrows and small fireballs melt powder snow, light
 TNT and send the break or fuse event before the landing. The rule
 for breaking blocks with projectiles does not prevent the fuse lighting.
+
+With `mob_griefing` off, no shot melts powder snow. Only mob shots lose
+the ability to lower a filled cauldron, light a campfire or prime TNT.
+Adventure players can still lower the contents and light the campfire,
+but cannot prime TNT in either setting. Candles and candle cakes light
+in every case. The shots in this check had a player, skeleton or blaze
+owner, or no owner for the dispenser case.
+
+A floating End crystal places fire that immediately goes out. This
+updates neighbours on every turn and leaves a fire tick pending. An
+observer facing the empty cell pulsed twice in eight ticks. After
+obsidian went underneath, the fire stayed and the pulses stopped.
 
 At full health a tame adult mule still accepts golden carrots and both
 golden apples. A tame adult zombie nautilus takes fish. Each shows hearts
@@ -2699,13 +2714,17 @@ For a frequency check, record and replay the separate repeated plots:
 ```sh
 tools/mob-probe/run.sh "$ref/rates" script "$PWD/tools/mob-probe/event-rates.txt"
 GLOWBERRY_EVENT_RATES="$ref/rates/event-rates.txt" cargo test -p glowberry-server --lib repeated_mob_events_match_vanilla
+tools/mob-probe/run.sh "$ref/flight" script "$PWD/tools/mob-probe/free-ghast.txt"
+GLOWBERRY_EVENT_RATES="$ref/flight/free-ghast.txt" cargo test -p glowberry-server --lib repeated_mob_events_match_vanilla
 ```
 
 Each `rate` names an event, source and affected block. Count it at most once
-within earshot in each of 128 independent tries on both servers. A camel can
-sit with an unsaddled rider, a bat sometimes steps in the pool and a descending
-ghast always steps. Compare the two counts within four standard deviations
-at their pooled rate. When vanilla always or never did it, require that too.
+within earshot per try. In 128 tries a camel can sit with an unsaddled
+rider, a bat sometimes steps in the pool and a ghast pushed downwards
+always steps. In 512 free flights from five blocks up, lasting 300
+ticks each, five vanilla ghasts and four here stepped on the floor. Compare the two counts within
+four standard deviations at their pooled rate. Require at least one
+occurrence if vanilla saw any, and match an always or never result exactly.
 
 A wet wolf shakes once it has dry ground and no path to follow. Going back
 into water interrupts the shake. The shake sends `entity_action`.
