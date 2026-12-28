@@ -79,7 +79,8 @@ def hooks(work, out, binary):
         for stage in ("setup", "teardown"):
             lines = [
                 f'data modify storage probe:s log append value "{name}_{stage}"',
-                "execute store result storage probe:s during int 1 run gamerule random_tick_speed",
+                "data modify storage probe:s speeds append value 0",
+                "execute store result storage probe:s speeds[-1] int 1 run gamerule random_tick_speed",
             ]
             if name.startswith(stage):
                 command = "stop" if name.endswith("stop") else "run probe:plain"
@@ -102,7 +103,7 @@ def hooks(work, out, binary):
         for name in cases:
             p.do("test stop")
             p.do("gamerule random_tick_speed 7")
-            p.do("data merge storage probe:s {log:[],during:0}")
+            p.do("data merge storage probe:s {log:[],speeds:[]}")
             p.ask(f"test run probe:{name}" + (" 3" if name == "repeat" else ""))
             p.idle(0.5)
             for _ in range(2):
@@ -124,8 +125,10 @@ def observations(path):
         if reply.get("translate") == "commands.gamerule.query":
             speed = int(flatten(reply["with"][1]))
         if reply.get("translate") == "commands.data.storage.query":
-            log = re.findall(r"[a-z_]+_(?:setup|teardown)", flatten(reply["with"][1]))
-            result.append((speed, log))
+            storage = flatten(reply["with"][1])
+            log = re.findall(r"[a-z_]+_(?:setup|teardown)", storage)
+            speeds = json.loads(re.search(r"speeds: *(\[[0-9, ]+\])", storage)[1])
+            result.append((speed, log, speeds))
     assert len(result) == 10, result
     return result
 
@@ -144,5 +147,6 @@ if __name__ == "__main__":
             vanilla = observations(Path(sys.argv[2]) / "hooks.tsv")
             actual = observations(folder / "hooks.tsv")
             # Vanilla leaks 23 when teardown runs a replacement. Require restoration here.
-            assert vanilla[-1][0] == 23 and actual[-1][0] == 7, (vanilla, actual)
-            assert vanilla[:-1] == actual[:-1] and vanilla[-1][1] == actual[-1][1], (vanilla, actual)
+            assert vanilla[:-1] == actual[:-1], (vanilla, actual)
+            assert vanilla[-1] == (23, vanilla[-1][1], [23, 23, 23, 7]), vanilla
+            assert actual[-1] == (7, vanilla[-1][1], [23, 23, 23, 23]), actual

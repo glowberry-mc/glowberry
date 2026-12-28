@@ -34,6 +34,19 @@ pub(super) struct Request {
     pub verify: bool,
 }
 
+pub(super) fn cancel(game: &mut Game) {
+    // A stop issued by setup runs teardown after the original settings
+    // return. A replacement instead tears down with the overrides in force.
+    if game
+        .game_tests
+        .as_ref()
+        .is_some_and(|batch| batch.setting_up)
+    {
+        environment::restore(game);
+    }
+    stop(game);
+}
+
 pub(super) fn stop(game: &mut Game) {
     game.test_generation = game.test_generation.wrapping_add(1);
     if let Some(batch) = game.game_tests.take() {
@@ -337,6 +350,7 @@ impl Request {
                 dimension: game.dimension(),
                 groups,
                 active: 0,
+                setting_up: false,
                 models,
                 optional: 0,
                 areas,
@@ -520,6 +534,7 @@ pub(in crate::game) struct Batch {
     source: chain::Source,
     groups: Vec<Group>,
     active: usize,
+    setting_up: bool,
     models: Vec<(&'static str, Model)>,
     optional: usize,
     areas: Vec<(Dimension, Area)>,
@@ -548,13 +563,15 @@ impl Batch {
             .flat_map(|(_, area)| area.chunks().map(|center| View { center, radius: 1 }))
     }
 
-    fn start(self: Box<Self>, game: &mut Game) {
+    fn start(mut self: Box<Self>, game: &mut Game) {
         // Make the batch visible to /test stop even inside its own setup.
         let changes = self.groups[self.active].changes.clone();
         game.views_changed = true;
+        self.setting_up = true;
         game.game_tests = Some(self);
         if environment::start(game, &changes) {
             let mut batch = game.game_tests.take().expect("unchanged batch");
+            batch.setting_up = false;
             batch.place(game);
             game.game_tests = Some(batch);
         }
