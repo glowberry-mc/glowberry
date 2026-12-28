@@ -865,6 +865,8 @@ pub struct MobHooks {
     /// Falls hurt this much less.
     pub fall_cushion: f32,
     pub eating_volume: f32,
+    /// Some sterile adults still accept food and show hearts.
+    pub sterile_feeding: Option<fn(&Mob) -> &'static str>,
     /// Adjust the target after the shared animal goals and before navigation.
     pub(crate) goal: Option<GoalHook>,
     /// Steer by yaw and prepare the next step, including the take-off impulse.
@@ -1269,6 +1271,7 @@ impl MobHooks {
         sunshade: None,
         fall_cushion: 0.,
         eating_volume: 1.,
+        sterile_feeding: None,
         goal: None,
         prepare_step: None,
         generated_litter: None,
@@ -1421,6 +1424,10 @@ impl MobType {
 
     pub fn is_food(&self, item: ItemId) -> bool {
         self.food.is_some_and(|food| food.contains(item.0))
+    }
+
+    pub fn can_love(&self) -> bool {
+        self.breeding.is_some() || self.hooks.sterile_feeding.is_some()
     }
 }
 
@@ -2397,7 +2404,7 @@ impl Mob {
         if self.ty.hooks.flight == Some(FlightGoal::Roost) {
             vanilla::bat::set_roosting(self, false);
         }
-        if self.ty.breeding.is_some() {
+        if self.ty.can_love() {
             self.goals.set_in_love(0);
         }
         let most = self.max_absorption();
@@ -3320,13 +3327,10 @@ impl Mob {
             if larva && !self.flags.age_locked() {
                 self.age = self.age.saturating_add(1);
             }
-            if self.ty.breeding.is_some() {
-                let ticks = self.goals.in_love();
-                if self.age != 0 {
-                    self.goals.set_in_love(0);
-                } else if ticks > 0 {
-                    self.goals.set_in_love(ticks - 1);
-                }
+            let ticks = self.goals.in_love();
+            if ticks > 0 && self.ty.can_love() {
+                self.goals
+                    .set_in_love(if self.age == 0 { ticks - 1 } else { 0 });
             }
             let flower = self.effects.flower_ticks();
             if flower != 0 {

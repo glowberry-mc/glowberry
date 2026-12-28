@@ -2663,6 +2663,10 @@ axe scraping or unwaxing a copper golem statue. In `splash`, a villager the same
 at the edge of a poison splash can take damage later. Flight widens the
 box used to measure the dose, without widening the search for victims.
 
+At full health a tame adult mule still accepts golden carrots and both
+golden apples. A tame adult zombie nautilus takes fish. Each shows hearts
+and saves `InLove:600`, then refuses a second helping. Neither breeds.
+
 Each recording seeds its plot world's gameplay draws. Other sources of
 randomness can still affect when a mob acts. A plot marked `chance`
 only compares which events came at all, against

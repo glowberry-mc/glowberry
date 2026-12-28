@@ -119,7 +119,9 @@ impl Game {
             let breed = match kind {
                 Kind::Camel => true,
                 Kind::Llama | Kind::Trader => name == "minecraft:hay_block",
-                Kind::Horse | Kind::Donkey => tags::item::HORSE_TEMPT_ITEMS.contains(held.item().0),
+                Kind::Horse | Kind::Donkey | Kind::Mule => {
+                    tags::item::HORSE_TEMPT_ITEMS.contains(held.item().0)
+                }
                 _ => false,
             };
             let love = tame && breed && mob.age == 0 && mob.goals.in_love() <= 0;

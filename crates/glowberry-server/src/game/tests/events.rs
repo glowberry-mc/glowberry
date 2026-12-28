@@ -98,11 +98,9 @@ const DELIBERATE: [&str; 11] = [
 ];
 
 const FIREBALL: &str = "side:small_fireball top:small_fireball";
-const FISH: &str = "pufferfish_bucket salmon_bucket cod_bucket tropical_fish_bucket cod salmon \
-                    tropical_fish pufferfish cooked_cod cooked_salmon";
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 33] = [
+const GAPS: [(&str, &str, &str); 30] = [
     (
         "put spider 8.5 85 8.5 ; tick 60",
         "",
@@ -130,11 +128,6 @@ const GAPS: [(&str, &str, &str); 33] = [
         "side:arrow{Fire:200s,HasVisualFire:1b} side:arrow{Fire:200s,HasVisualFire:1b}! \
          top:arrow{Fire:200s,HasVisualFire:1b} top:arrow{Fire:200s,HasVisualFire:1b}!",
         "puts a burning arrow out once it has landed",
-    ),
-    (
-        "T mule",
-        "golden_apple enchanted_golden_apple golden_carrot",
-        "refused at full health",
     ),
     ("T sulfur_cube", "fire_charge", "doesn't light a fuse"),
     (
@@ -164,7 +157,6 @@ const GAPS: [(&str, &str, &str); 33] = [
     ),
     ("put ender_dragon", "", "stays in storage"),
     ("summon pillager", "", "picks up no banners"),
-    ("summon zombie_nautilus", "", "eats nothing at full health"),
     (
         "summon wolf 8.5 80 8.5 {NoAI:0b",
         "",
@@ -215,7 +207,6 @@ const GAPS: [(&str, &str, &str); 33] = [
         "side:egg top:egg",
         "may hatch, and the chick has feet",
     ),
-    ("T zombie_nautilus", FISH, "eats nothing at full health"),
     (
         "summon dolphin 8.5 80 8.5 {CanPickUpLoot:1b",
         "",
