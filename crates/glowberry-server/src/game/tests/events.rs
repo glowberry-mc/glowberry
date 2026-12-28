@@ -99,7 +99,7 @@ const DELIBERATE: [&str; 11] = [
 
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 12] = [
+const GAPS: [(&str, &str, &str); 11] = [
     (
         "put spider 8.5 85 8.5 ; tick 60",
         "",
@@ -133,11 +133,6 @@ const GAPS: [(&str, &str, &str); 12] = [
         "S minecraft:brewing_stand",
         "",
         "its state promises bottles it doesn't hold",
-    ),
-    (
-        "S minecraft:powder_snow",
-        "",
-        "doesn't melt for a burning shot",
     ),
     (
         "S ",

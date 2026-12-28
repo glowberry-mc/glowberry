@@ -9,6 +9,27 @@ use glowberry_protocol::packets::block::{BlockPos, LevelEvent};
 use super::{Behaviour, BlockWorld, flags};
 use crate::block::{Actor, relative};
 
+pub(super) static POWDER_SNOW: Behaviour = Behaviour {
+    interior_effect: Some(|_| {
+        Some(crate::block::InsideEffect {
+            shape: glowberry_data::Aabb {
+                min: [0.; 3],
+                max: [1.; 3],
+            },
+            action: crate::block::InsideAction::MeltOnShot(|level, pos| {
+                if level
+                    .world()
+                    .is_none_or(|world| world.game_rules().get_bool("minecraft:mob_griefing", true))
+                    && level.clear_block(pos)
+                {
+                    level.emit_break(pos, block::POWDER_SNOW);
+                }
+            }),
+        })
+    }),
+    ..Behaviour::DEFAULT
+};
+
 pub static ICE: Behaviour = Behaviour {
     family: glowberry_block_updates::block::vanilla::Family::Ice,
     after_break: mined,

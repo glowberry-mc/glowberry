@@ -154,7 +154,8 @@ impl World {
                             contact.bush = true;
                             contact.prickly |= prickly;
                         }
-                        InsideAction::Extinguish(lower) => {
+                        InsideAction::MeltOnShot(_) if !matches!(kind, Contact::Projectile) => {}
+                        InsideAction::MeltOnShot(lower) | InsideAction::Extinguish(lower) => {
                             if !contact.water.iter().any(|&(at, _)| at == pos) {
                                 contact.water.push((pos, lower));
                             }

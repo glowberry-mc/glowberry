@@ -149,6 +149,7 @@ pub enum InsideAction<W: Host> {
     Damage(glowberry_data::DamageKind, f32),
     BerryBush { prickly: bool },
     Wither,
+    MeltOnShot(fn(&mut BlockWorld<'_, W>, BlockPos)),
     Extinguish(fn(&mut BlockWorld<'_, W>, BlockPos)),
     Lava,
 }
