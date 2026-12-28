@@ -253,3 +253,21 @@ fn starts_match_vanilla() {
         "only {checked} starts checked"
     );
 }
+
+#[test]
+fn overlay_keeps_piece_order_and_expands_only_the_start() {
+    use glowberry_nbt::Tag;
+    use glowberry_structures::Bounds;
+
+    let boxes = [
+        Bounds::spanning([4, 3, 2], [12, 6, 8]),
+        Bounds::spanning([-3, 2, 6], [2, 4, 10]),
+    ];
+    let tag = Compound::new().with("ChunkX", 0).with("ChunkZ", 0).with(
+        "Children",
+        Tag::list(boxes.map(|b| Tag::from(Compound::new().with("BB", b.nbt())))),
+    );
+    let (bounds, pieces) = Start::saved_bounds("minecraft:stronghold", &tag, |b| b).unwrap();
+    assert_eq!(pieces, boxes);
+    assert_eq!(bounds, Bounds::spanning([-15, -10, -10], [24, 18, 22]));
+}
