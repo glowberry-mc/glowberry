@@ -303,3 +303,13 @@ Run `tools/replays.sh record "$ref" input-order` and `tools/replays.sh run "$ref
 Both command packets see the state before movement, a held slot change, a container swap, digging, emptying a composter, throwing a snowball and hitting a cow. Neither a client tick boundary nor a separate write after a list reply makes the server apply the slot change early. Between two messages the unsigned command answers first. The signed command answers between the messages once chat is active. A cold first chat can arrive after either command. The signed command packet carries no argument signatures on this offline server. The chat probe covers signed arguments.
 
 The completion case sends a tab request immediately before a list command. Stock replies with suggestions before the list reply.
+
+## Gameplay
+
+Run `python3 tools/admin-probe/gameplay.py /tmp/gameplay`, then
+`GLOWBERRY_GAMEPLAY_TRACE=/tmp/gameplay python3 tools/admin-probe/gameplay.py target/debug/glowberry`.
+Alice clicks lights in all four game modes while Bob listens for placement.
+Bob moves 200 blocks away for the Wither charge, once with global sounds
+and once without. The TNT cases check saved numbers and blast packets,
+leaving the capped charge unexploded. A stick with death protection orders
+two sounds around effect removal, teleportation and a new effect.
