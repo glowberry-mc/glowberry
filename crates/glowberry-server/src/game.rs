@@ -1896,6 +1896,7 @@ impl Game {
         let Some(index) = self.locate(conn) else {
             return;
         };
+        self.leave_pearl_riders(Some(self.players[index].uuid.as_u128()));
         let was_sleeping = self.wake_without_progress(index);
         // The cursor, open container and crafting grid go back in, or on the
         // floor. That can earn one more reward.

@@ -359,6 +359,7 @@ impl Game {
         if self.guest.is_some() {
             self.guest_server_stopping();
         }
+        self.leave_pearl_riders(None);
         for dimension in Dimension::ALL {
             if self.is_open(dimension) {
                 self.enter(dimension);

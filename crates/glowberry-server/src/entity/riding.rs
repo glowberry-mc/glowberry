@@ -537,10 +537,6 @@ impl Entities {
     pub fn carries(&self, slot: Slot) -> bool {
         match Vehicle::of(slot) {
             Some(Vehicle::Prop(slot)) => !self.prop(slot).is_marker(),
-            // Player pearls save with their owner, outside the passenger tree.
-            Some(Vehicle::Root(slot)) if slot.pool() == super::PEARLS => {
-                !self.fireball(slot).player_pearl
-            }
             vehicle => vehicle.is_some(),
         }
     }
@@ -718,7 +714,23 @@ impl Entities {
 
     fn snapshot_tree_with(&self, slot: Slot, include_dying: bool) -> Option<EntityTree> {
         let entity = self.snapshot_single_with(slot, include_dying)?;
-        let id = self.identity(slot).0;
+        Some(self.with_riders(self.identity(slot).0, entity, include_dying))
+    }
+
+    // Player pearls and their riders belong in the owner's file, never a chunk.
+    pub(crate) fn pearl_tree(
+        &self,
+        pearl: &super::fireball::Fireball,
+        include_dying: bool,
+    ) -> EntityTree {
+        self.with_riders(
+            pearl.id,
+            StoredEntity::Fireball(pearl.clone()),
+            include_dying,
+        )
+    }
+
+    fn with_riders(&self, id: i32, entity: StoredEntity, include_dying: bool) -> EntityTree {
         let mut passengers = Vec::new();
         for i in self.links.seats_of(id) {
             // Player ids are absent from the pools and have their own files.
@@ -728,7 +740,7 @@ impl Entities {
                 passengers.push(tree);
             }
         }
-        Some(EntityTree { entity, passengers })
+        EntityTree { entity, passengers }
     }
 
     /// Encodes a live entity (including its passenger tree and dying mobs) for
@@ -739,7 +751,7 @@ impl Entities {
         let mut nbt = match slot.pool() {
             super::BOBBERS if !self.removed(slot) => self.bobber(slot).command_data(),
             super::PEARLS if self.fireball(slot).player_pearl && !self.removed(slot) => {
-                super::saved::write_fireball(self.fireball(slot).clone())
+                self.pearl_tree(self.fireball(slot), true).into_nbt().ok()?
             }
             _ => self.snapshot_tree_with(slot, true)?.into_nbt().ok()?,
         };

@@ -138,6 +138,10 @@ impl Homes {
         self.lock().dimensions[self.dimension].queued > 0
     }
 
+    pub fn has_unwritten(&self) -> bool {
+        self.lock().dimensions[self.dimension].unwritten != 0
+    }
+
     /// Whether the IO thread has no entity work left, so nothing is lost by
     /// closing the dimension.
     pub fn is_settled(&self) -> bool {

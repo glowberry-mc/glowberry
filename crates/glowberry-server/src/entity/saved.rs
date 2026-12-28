@@ -1920,6 +1920,7 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
             "LeftOwner",
             "HasBeenShot",
             "fall_distance",
+            "Passengers",
             "ender_pearl_dimension",
             "acceleration_power",
             "ExplosionPower",
@@ -1931,12 +1932,19 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     entity
 }
 
-pub(crate) fn read_pearl(nbt: &Compound) -> Option<Fireball> {
+pub(crate) fn read_pearl(
+    nbt: &Compound,
+    mobs: &MobRegistry,
+) -> Option<(Fireball, Vec<EntityTree>)> {
     let name = nbt.str("id")?;
     if name != projectile::PEARL.name {
         return None;
     }
-    Some(read_fireball(nbt, Base::read(nbt)?, name))
+    let tree = EntityTree::read(nbt, mobs, 0)?;
+    let StoredEntity::Fireball(pearl) = tree.entity else {
+        return None;
+    };
+    Some((pearl, tree.passengers))
 }
 
 pub(crate) fn write_fireball(mut entity: Fireball) -> Compound {
