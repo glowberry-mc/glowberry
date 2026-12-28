@@ -19,6 +19,8 @@ use crate::{
     world::{ChunkHasher, chunk::ChunkPos},
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use ground::reset_surfaces;
 pub use ground::{
     Afloat, Costs, FARM_GROUND, GOLEM_GROUND, Ground, HEAVY_GROUND, Surface, VILLAGE_GROUND,
     WILD_GROUND, surface_changed,
@@ -335,6 +337,11 @@ impl OpenSet {
 }
 
 impl SearchScratch {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn reset_cells(&mut self) {
+        self.cells = ground::Cache::default();
+    }
+
     pub fn surfaces(
         &mut self,
         terrain: &dyn Terrain,

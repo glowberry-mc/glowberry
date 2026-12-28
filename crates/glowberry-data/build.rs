@@ -131,7 +131,7 @@ fn main() {
     );
     let data = data_dir.join("data");
     println!("cargo:rerun-if-changed={}", data.display());
-    let block_tags = gen_tags(&mut out, &data, &ids);
+    gen_tags(&mut out, &data, &ids);
     gen_fluids(&mut out, &ids["minecraft:fluid"]);
     let items = data_dir.join("reports/minecraft/components/item");
     println!("cargo:rerun-if-changed={}", items.display());
@@ -141,7 +141,6 @@ fn main() {
         &out_dir,
         &blocks,
         &static_registries,
-        &block_tags,
     );
     enchantments::generate(&out_dir, &items, &static_registries);
     food::generate(&out_dir, &items, &static_registries);
@@ -601,15 +600,41 @@ fn collect_json_ids(root: &Path, namespace: &str, out: &mut Vec<String>) {
     });
 }
 
+/// Holder sets use #id. Block predicates also have a bare tag field.
+fn generation_tags(value: &Value, found: &mut std::collections::BTreeSet<String>) {
+    match value {
+        Value::Object(fields) => {
+            for (key, child) in fields {
+                if key == "tag"
+                    && let Some(name) = child.as_str()
+                {
+                    found.insert(name.to_owned());
+                } else {
+                    generation_tags(child, found);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                generation_tags(child, found);
+            }
+        }
+        Value::String(name) if name.starts_with('#') => {
+            found.insert(name[1..].to_owned());
+        }
+        _ => {}
+    }
+}
+
 /// Flattens every tag of every networked registry into id lists. Tags for
 /// registries the client never sees (structures, presets, trades) are skipped,
-/// as vanilla does. Returns the resolved block tags for tool rule generation.
+/// as vanilla does.
 ///
 /// Each tag is written twice: in vanilla's order, which the client receives
 /// and world generation picks from by index, and sorted, for membership. The
 /// two share their ids where the orders agree. Everything sits in one array
 /// of `u16` and one string, with offsets, so the tables need no relocations.
-fn gen_tags(out: &mut String, data_root: &Path, ids: &IdMaps) -> TagMap {
+fn gen_tags(out: &mut String, data_root: &Path, ids: &IdMaps) {
     let mut raw: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
     let namespaces: Vec<_> = fs::read_dir(data_root)
         .unwrap()
@@ -636,7 +661,26 @@ fn gen_tags(out: &mut String, data_root: &Path, ids: &IdMaps) -> TagMap {
         }
     }
 
-    let mut block_tags = BTreeMap::new();
+    // The generator also reads tags named in compiled mods' worldgen files.
+    let mut referenced = std::collections::BTreeSet::new();
+    for namespace in &namespaces {
+        let dir = data_root.join(namespace).join("worldgen");
+        if dir.is_dir() {
+            visit_files(&dir, &dir, &mut |path| {
+                if path.extension().is_some_and(|ext| ext == "json") {
+                    generation_tags(&read_json(&dir.join(path)), &mut referenced);
+                }
+            });
+        }
+    }
+    out.push_str("#[cfg(not(target_arch = \"wasm32\"))] const WORLDGEN_BLOCK_TAGS: &[TagKey] = &[");
+    for name in referenced {
+        if raw["minecraft:block"].contains_key(&name) {
+            writeln!(out, "{},", tag_key("minecraft:block", &name)).unwrap();
+        }
+    }
+    out.push_str("];\n");
+
     let mut members: Vec<u16> = Vec::new();
     let mut names = String::new();
     let mut keys = String::from("/// A key for each vanilla tag, by registry.\npub mod tags {\n");
@@ -706,9 +750,6 @@ fn gen_tags(out: &mut String, data_root: &Path, ids: &IdMaps) -> TagMap {
                 "pub const {constant}: TagKey = TagKey::new({registry_index}, {index});"
             )
             .unwrap();
-            if registry == "minecraft:block" {
-                block_tags.insert(name.clone(), sorted);
-            }
         }
         out.push_str("] },\n");
         if !mod_keys.is_empty() {
@@ -731,7 +772,6 @@ use crate::TagKey;
         members.len()
     )
     .unwrap();
-    block_tags
 }
 
 /// The module holding a registry's tag keys: `minecraft:worldgen/biome`
@@ -760,9 +800,6 @@ fn tag_key(registry: &str, name: &str) -> String {
     };
     format!("crate::tags::{module}::{constant}")
 }
-
-/// Tag name to its resolved, sorted entry ids.
-type TagMap = BTreeMap<String, Vec<u32>>;
 
 fn gen_fluids(out: &mut String, ids: &HashMap<String, u32>) {
     out.push_str("impl FluidId {\n");

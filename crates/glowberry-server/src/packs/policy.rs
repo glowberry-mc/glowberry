@@ -28,12 +28,8 @@ pub const UNAPPLIED_OVERRIDE: Verdict = Verdict::Warn;
 pub fn verdict(kind: Kind<'_>, namespace: &str, baked: bool) -> Verdict {
     match kind {
         Kind::Tags("trade_set") => Verdict::Warn,
-        Kind::Tags(kind)
-            if !changes_world_generation(kind, namespace)
-                && !(baked && matches!(kind, "block" | "fluid")) =>
-        {
-            Verdict::Apply
-        }
+        // The resolved tables check block and fluid tags, including indirect edits.
+        Kind::Tags(kind) if !changes_world_generation(kind, namespace) => Verdict::Apply,
         Kind::Tags(_) => Verdict::Refuse,
         // Generating vanilla terrain into a world made with other terrain
         // leaves seams that never go away, so this is never just a warning.
@@ -134,7 +130,7 @@ fn outside_generation(pattern: &str) -> bool {
 /// read the tags of.
 fn leaves_generation_tags(path: &str) -> bool {
     path.split_once('/').is_some_and(|(registry, _)| {
-        !matches!(registry, "block" | "fluid" | "worldgen")
+        registry != "worldgen"
             && !registry.contains('.')
             && !changes_world_generation(registry, "minecraft")
     })

@@ -626,7 +626,8 @@ impl ItemData {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolBlocks {
     Single(BlockId),
-    /// Sorted list of block ids (resolved from a block tag or explicit list).
+    Tag(crate::TagKey),
+    /// Sorted explicit list of block ids.
     List(&'static [BlockId]),
 }
 
@@ -634,6 +635,7 @@ impl ToolBlocks {
     pub fn contains(self, block: BlockId) -> bool {
         match self {
             Self::Single(id) => id == block,
+            Self::Tag(key) => key.contains(block.0),
             Self::List(ids) => ids.binary_search(&block).is_ok(),
         }
     }

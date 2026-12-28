@@ -481,6 +481,7 @@ fn stage(layers: &[Layer], stock: usize, kept: &Kept, running: bool) -> Result<S
         trades: None,
         definitions: None,
     };
+    check_generation_tags(&next, layers)?;
     let definitions = named(below, above, kept, &mut bytes)?;
 
     // A filter can hide any file, so work out what is left of each kind.
@@ -986,6 +987,92 @@ fn resource_id(name: &str) -> Option<String> {
 
 /// A tag's members, or `None` if it was dropped.
 type Members = Option<Vec<u16>>;
+
+/// Workers may still be placing a chunk when we swap. Compare resolved
+/// members in order, since a nested tag or filter can change them too.
+fn check_generation_tags(next: &Generation<'_>, layers: &[Layer]) -> Result<(), Error> {
+    use crate::tags::{block, fluid};
+    // Direct reads in the terrain, feature and structure code. Data-driven
+    // reads come from the worldgen files scanned by the build script.
+    const READS: &[TagKey] = &[
+        block::BANNERS,
+        block::BASE_STONE_OVERWORLD,
+        block::BENEATH_BAMBOO_PODZOL_REPLACEABLE,
+        block::BENEATH_TREE_PODZOL_REPLACEABLE,
+        block::CANNOT_SUPPORT_SNOW_LAYER,
+        block::CORALS,
+        block::CROPS,
+        block::DOORS,
+        block::FEATURES_CANNOT_REPLACE,
+        block::FENCES,
+        block::FENCE_GATES,
+        block::FIRE,
+        block::ICE,
+        block::JUNGLE_LOGS,
+        block::LEAVES,
+        block::LOGS,
+        block::REPLACEABLE_BY_MUSHROOMS,
+        block::REPLACEABLE_BY_TREES,
+        block::SAPLINGS,
+        block::SCULK_GROWTH_INHIBITORS,
+        block::SCULK_REPLACEABLE,
+        block::SCULK_REPLACEABLE_WORLD_GEN,
+        block::SHULKER_BOXES,
+        block::SMALL_FLOWERS,
+        block::SNOW,
+        block::SOUL_FIRE_BASE_BLOCKS,
+        block::STAIRS,
+        block::STANDING_SIGNS,
+        block::SUPPORTS_AZALEA,
+        block::SUPPORTS_BAMBOO,
+        block::SUPPORTS_CACTUS,
+        block::SUPPORTS_CHORUS_PLANT,
+        block::SUPPORTS_CRIMSON_FUNGUS,
+        block::SUPPORTS_CRIMSON_ROOTS,
+        block::SUPPORTS_CROPS,
+        block::SUPPORTS_DRY_VEGETATION,
+        block::SUPPORTS_LILY_PAD,
+        block::SUPPORTS_NETHER_SPROUTS,
+        block::SUPPORTS_SMALL_DRIPLEAF,
+        block::SUPPORTS_SUGAR_CANE,
+        block::SUPPORTS_SUGAR_CANE_ADJACENTLY,
+        block::SUPPORTS_VEGETATION,
+        block::SUPPORTS_WARPED_FUNGUS,
+        block::SUPPORTS_WARPED_ROOTS,
+        block::SUPPORT_OVERRIDE_SNOW_LAYER,
+        block::UNCARVABLE,
+        block::WALLS,
+        block::WALL_CORALS,
+        block::WALL_POST_OVERRIDE,
+        block::WALL_SIGNS,
+        block::WOODEN_FENCES,
+        fluid::WATER,
+        fluid::LAVA,
+    ];
+    for &key in READS.iter().chain(crate::WORLDGEN_BLOCK_TAGS) {
+        let tags = &next.tags[usize::from(key.registry)];
+        let at = usize::from(key.index);
+        if !tags.tags[at].present() || next.ids(key) != BAKED.ids(key) {
+            let path = bake::tag_dir(tags.registry);
+            let file = glowberry_bake::resource_path(&path, tags.name(at));
+            let packs: Vec<_> = layers
+                .iter()
+                .filter(|layer| {
+                    layer.hides.is_some()
+                        || layer.files.keys().any(|name| {
+                            split(name).is_some_and(|(_, rest)| rest.starts_with(&path))
+                        })
+                })
+                .map(|layer| layer.pack.as_str())
+                .collect();
+            return Err(Error::new(format!(
+                "data packs [{}] change {file}, which world generation reads",
+                packs.join(", ")
+            )));
+        }
+    }
+    Ok(())
+}
 
 /// Every registry's tags with the packs applied. A registry no pack touches
 /// keeps its baked table.

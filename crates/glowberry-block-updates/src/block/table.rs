@@ -110,14 +110,6 @@ impl<W: Host> Table<W> {
             rules.set_streams(block, streams(name));
             rules.set_bears_up(block, bears_up(name));
         }
-        for (tag, drag) in [
-            (tags::block::ENABLES_BUBBLE_COLUMN_DRAG_DOWN, true),
-            (tags::block::ENABLES_BUBBLE_COLUMN_PUSH_UP, false),
-        ] {
-            for &block in tag.ids() {
-                rules.set_bubble_base(BlockId(block), drag);
-            }
-        }
         item_placements(blocks.entries, &mut rules.items);
         rules
     }
@@ -145,7 +137,16 @@ impl<W: Host> Table<W> {
     }
 
     pub fn bubble_base(&self, state: BlockState) -> Option<bool> {
-        self.blocks[usize::from(state.block().0)].bubble_drag
+        let id = state.block().0;
+        self.blocks[usize::from(id)].bubble_drag.or_else(|| {
+            if tags::block::ENABLES_BUBBLE_COLUMN_PUSH_UP.contains(id) {
+                Some(false)
+            } else {
+                tags::block::ENABLES_BUBBLE_COLUMN_DRAG_DOWN
+                    .contains(id)
+                    .then_some(true)
+            }
+        })
     }
 
     pub fn set_streams(&mut self, block: BlockId, streams: Streams) {

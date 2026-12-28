@@ -42,7 +42,7 @@ pub(super) struct Parked {
     entity_chunks: HashMap<ChunkPos, EntityChunkState>,
     changes: Changes,
     bolts: Vec<super::lightning::Bolt>,
-    pathfinder: SearchScratch,
+    pub(super) pathfinder: SearchScratch,
     pub(super) views_changed: bool,
     pub(super) retire_view: bool,
     /// The tick it was last seen with a player or a chunk.
