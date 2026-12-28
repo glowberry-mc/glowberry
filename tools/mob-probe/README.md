@@ -2229,6 +2229,10 @@ lists the lines it leaves out and why.
 
 Vanilla takes no painting variant written out in place of its name. Where it
 finds one, it keeps the variant it had or falls back on `minecraft:alban`.
+An unknown name with or without a namespace and a missing name all display
+and save as `minecraft:alban` on vanilla. Glowberry displays the same canvas
+but saves an unknown name unchanged until the variant is edited, so a pack
+can be removed and restored without losing its paintings.
 
 ### Fixture interactions
 

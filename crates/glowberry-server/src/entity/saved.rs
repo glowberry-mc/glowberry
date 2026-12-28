@@ -360,7 +360,7 @@ impl StoredEntity {
                 read_frame(nbt, base).map(Self::Frame)
             }
             stand::NAME => read_stand(nbt, base).map(Self::Stand),
-            painting::NAME => read_painting(nbt, base).map(Self::Painting),
+            painting::NAME => Some(Self::Painting(read_painting(nbt, base))),
             cushion::NAME => Some(Self::Cushion(read_cushion(nbt, base))),
             crystal::NAME => read_crystal(nbt, base).map(Self::Crystal),
             "minecraft:evoker_fangs" => Some(Self::Fangs(super::Fangs {
@@ -1253,17 +1253,18 @@ fn fixture_block(nbt: &Compound, pos: [f64; 3]) -> BlockPos {
     BlockPos::new(x, y, z)
 }
 
-/// Vanilla shows the first painting in place of any it doesn't know, and turns
-/// a facing it doesn't know into one it does. One with a variant from a data
-/// pack that has gone stays as it was saved, so it is back with its pack.
-fn read_painting(nbt: &Compound, base: Base) -> Option<Painting> {
+/// Display the first painting for an unknown name, keeping the name in
+/// the extra fields in case the pack that supplies it comes back.
+fn read_painting(nbt: &Compound, base: Base) -> Painting {
     let name = nbt.str("variant");
     let variant = name.and_then(painting::Variant::named);
-    if variant.is_none() && name.is_some_and(|name| name.contains(':')) {
-        return None;
-    }
+    let fields: &[&str] = if name.is_some() && variant.is_none() {
+        &["block_pos", "facing"]
+    } else {
+        &["block_pos", "facing", "variant"]
+    };
     let facing = (nbt.byte("facing").unwrap_or(0) % 4).unsigned_abs();
-    Some(Painting {
+    Painting {
         id: 0,
         uuid: base.uuid,
         anchor: fixture_block(nbt, base.pos),
@@ -1274,8 +1275,8 @@ fn read_painting(nbt: &Compound, base: Base) -> Option<Painting> {
         variant: variant.unwrap_or_else(painting::Variant::first),
         support_ticks: 0,
         removed: false,
-        saved: SavedFields::read(nbt, &["block_pos", "facing", "variant"], None),
-    })
+        saved: SavedFields::read(nbt, fields, None),
+    }
 }
 
 fn read_cushion(nbt: &Compound, base: Base) -> Cushion {
@@ -1332,10 +1333,12 @@ fn write_painting(p: Painting) -> Compound {
         Tag::int_array([p.anchor.x, p.anchor.y, p.anchor.z]),
     );
     nbt.insert("facing", facing as i8);
-    nbt.insert(
-        "variant",
-        painting::variants().entries[usize::from(p.variant.id)],
-    );
+    if !nbt.contains("variant") || p.variant.id != painting::Variant::first().id {
+        nbt.insert(
+            "variant",
+            painting::variants().entries[usize::from(p.variant.id)],
+        );
+    }
     nbt
 }
 

@@ -764,7 +764,23 @@ impl Replay {
         }
         let mobs = self.game.world.mob_registry();
         let stored = StoredEntity::read_counting(nbt, mobs, &mut Default::default());
-        let mut saved = stored.ok()?.into_nbt().ok()?;
+        let stored = stored.ok()?;
+        let displayed = match &stored {
+            StoredEntity::Painting(p) => {
+                Some(entity::painting::variants().entries[usize::from(p.variant.id)])
+            }
+            _ => None,
+        };
+        let mut saved = stored.into_nbt().ok()?;
+        // Compare what vanilla displays. Glowberry also preserves the original
+        // name on disk, checked separately below.
+        if let Some(displayed) = displayed
+            && saved
+                .str("variant")
+                .is_some_and(|name| Variant::named(name).is_none())
+        {
+            saved.insert("variant", displayed);
+        }
         saved.remove("id");
         saved.remove("UUID");
         Some(saved)
@@ -1821,15 +1837,34 @@ fn a_painting_from_a_data_pack_is_left_as_it_was_saved() {
     let nbt = probe_tag(
         r#"{id:"minecraft:painting",UUID:[I;1,2,3,4],Motion:[0.0d,0.0d,0.0d],Pos:[8.5d,81.5d,8.03125d],Rotation:[0.0f,0.0f],block_pos:[I;8,81,8],facing:0b,variant:"mod:sunset"}"#,
     );
-    let game = Replay::new().game;
-    let registry = game.world.mob_registry();
-    let read = |nbt| StoredEntity::read_counting(nbt, registry, &mut Default::default());
-    let stored = read(nbt.clone()).ok().unwrap();
-    assert!(matches!(stored, StoredEntity::Raw(_)));
-    assert_eq!(stored.into_nbt().unwrap(), nbt);
-    // Only its variant is to blame.
-    let known = read(nbt.with("variant", "minecraft:kebab")).ok().unwrap();
-    assert!(matches!(known, StoredEntity::Painting(_)));
+    for name in ["mod:sunset", "nope", "minecraft:nope"] {
+        let mut replay = Replay::new();
+        replay.step("cmd setblock 8 81 7 stone");
+        let game = &mut replay.game;
+        let stored = StoredEntity::read_counting(
+            nbt.clone().with("variant", name),
+            game.world.mob_registry(),
+            &mut Default::default(),
+        )
+        .ok()
+        .unwrap();
+        let id = game.next_entity_id;
+        game.next_entity_id += 1;
+        game.restore_entity(stored, id);
+        replay.game_tick();
+        let slot = replay.game.entities.by_id(id).unwrap();
+        assert_eq!(
+            replay.game.entities.painting(slot).variant.id,
+            Variant::first().id
+        );
+        assert_eq!(replay.saved(slot).str("variant"), Some(name));
+        replay
+            .step(r#"cmd data merge entity @e[type=painting,limit=1] {variant:"minecraft:kebab"}"#);
+        assert_eq!(replay.saved(slot).str("variant"), Some("minecraft:kebab"));
+        replay.step("cmd setblock 8 81 7 air");
+        replay.step("tick 105");
+        assert!(replay.game.entities.by_id(id).is_none());
+    }
 }
 
 /// Against `/data get entity` in a vanilla debug world.

@@ -15,7 +15,7 @@ plot edits
 cmd fill 4 80 7 12 86 7 stone
 cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:"minecraft:kebab"}
 tick 2
-each {variant:{asset_id:"minecraft:earth",width:2,height:2}} {variant:{asset_id:"minecraft:earth",width:3,height:2,title:"New"}} {variant:{title:"Newer"}} {variant:"minecraft:wind"} {variant:"minecraft:nope"} {variant:{asset_id:"minecraft:earth",width:99,height:2}} {facing:1b} {facing:0b} {block_pos:[I;9,82,8]} {Rotation:[90f,0f]} {Invulnerable:1b} | cmd data merge entity @e[type=painting,limit=1] $ ; tick 2
+each {variant:{asset_id:"minecraft:earth",width:2,height:2}} {variant:{asset_id:"minecraft:earth",width:3,height:2,title:"New"}} {variant:{title:"Newer"}} {variant:"minecraft:wind"} {variant:"minecraft:nope"} {variant:"mod:sunset"} {variant:"nope"} {variant:{asset_id:"minecraft:earth",width:99,height:2}} {facing:1b} {facing:0b} {block_pos:[I;9,82,8]} {Rotation:[90f,0f]} {Invulnerable:1b} | cmd data merge entity @e[type=painting,limit=1] $ ; tick 2
 cmd data remove entity @e[type=painting,limit=1] variant
 tick 2
 cmd data get entity @e[type=painting,limit=1] variant
@@ -45,7 +45,7 @@ Bob hit e1
 Bob tap e1 0 0.2 0
 tick 1
 plot loaded
-each {} {variant:"minecraft:kebab"} {variant:"minecraft:nope"} {variant:{asset_id:"minecraft:earth",width:2,height:2}} {variant:{asset_id:"minecraft:earth",width:2,height:2,title:"Mine",author:{text:"Me",color:"red"}}} {variant:{asset_id:"minecraft:earth",width:0,height:2}} {variant:{asset_id:"minecraft:earth",width:17,height:2}} {facing:1b,variant:{asset_id:"minecraft:earth",width:4,height:4},block_pos:[I;8,80,8]} {facing:1b,variant:{asset_id:"minecraft:earth",width:4,height:4},block_pos:[I;28,80,8]} {facing:7b,variant:"minecraft:kebab"} {facing:-1b,variant:"minecraft:kebab"} | load painting $
+each {} {variant:"minecraft:kebab"} {variant:"minecraft:nope"} {variant:"mod:sunset"} {variant:"nope"} {variant:{asset_id:"minecraft:earth",width:2,height:2}} {variant:{asset_id:"minecraft:earth",width:2,height:2,title:"Mine",author:{text:"Me",color:"red"}}} {variant:{asset_id:"minecraft:earth",width:0,height:2}} {variant:{asset_id:"minecraft:earth",width:17,height:2}} {facing:1b,variant:{asset_id:"minecraft:earth",width:4,height:4},block_pos:[I;8,80,8]} {facing:1b,variant:{asset_id:"minecraft:earth",width:4,height:4},block_pos:[I;28,80,8]} {facing:7b,variant:"minecraft:kebab"} {facing:-1b,variant:"minecraft:kebab"} | load painting $
 plot removed by blocks
 cmd fill 4 80 7 12 86 7 stone
 cmd summon painting 8 81 8 {facing:0b,block_pos:[I;8,81,8],variant:{asset_id:"minecraft:earth",width:2,height:2}}
