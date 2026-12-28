@@ -1290,10 +1290,24 @@ saved `NoActionTime`.
 
 Replay with `tools/replays.sh run "$root" idle-walks` after recording with
 `tools/replays.sh record "$root" idle-walks`. The replay compares the share
-moving within 400 ticks over 96 trials against the 192 vanilla trials,
+moving by tick 100 and by tick 400 over 96 trials against 192 vanilla trials,
 allowing four pooled standard errors. For a stationary group it checks
 eight trials and fails on any movement. The clock and reset checks are
 exact.
+
+The companion plot `walk-surfaces` runs 384 trials per row. Record and
+replay it the same way. Each trial starts with just a spectator nearby.
+
+* `lava` gives the starting x cell, sample size and first paths towards
+  stone and lava. With lava starting at x 9, all 384 striders starting at
+  x 6 picked lava. From x 11, 166 found a path, all towards lava.
+* `room` counts mobs moving within 400 ticks. The west end has two blocks
+  of headroom and the east has a row of pillars with one block gaps.
+  224 pigs, 213 horses and 310 iron golems moved.
+* `pool` gives the starting idle count, sample size and crossings by tick
+  34 and from tick 35 to 120. At noon, all drowned reached water from
+  3.5 blocks away, even starting with 100 idle counts. Only 20 fresh
+  and 19 idle drowned made it across by tick 34.
 
 ## Farm animals
 
