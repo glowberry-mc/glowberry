@@ -568,6 +568,7 @@ pub(crate) static METHODS: &[Method] = {
             ("message", Text),
             |game, message| {
                 set(game, "motd", |c| &c.motd, text(message).to_owned());
+                game.refresh_server_data();
                 Ok(message.clone())
             },
         ),

@@ -426,6 +426,7 @@ fn handle_next(
 }
 
 pub(crate) struct Game {
+    server_data: Bytes,
     pending_input: VecDeque<Event>,
     pending_chat: VecDeque<Event>,
     profiles: commands::profiles::Profiles,
@@ -967,6 +968,27 @@ impl ChunkSender {
 }
 
 impl Game {
+    fn encode_server_data(shared: &Shared) -> Bytes {
+        #[cfg(not(target_arch = "wasm32"))]
+        let icon = {
+            use base64::prelude::*;
+            shared.icon.as_deref()
+                .and_then(|url| url.split_once(','))
+                .and_then(|(_, png)| BASE64_STANDARD.decode(png).ok())
+        };
+        #[cfg(target_arch = "wasm32")]
+        let icon: Option<Vec<u8>> = None;
+        encode(&play::ServerData {
+            motd: &Text::plain(shared.config.motd.get()),
+            icon: icon.as_deref(),
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn refresh_server_data(&mut self) {
+        self.server_data = Self::encode_server_data(&self.shared);
+    }
+
     fn new(shared: Arc<Shared>, world: World) -> Self {
         let commands = commands::Commands::load(|feature| world.has_feature(feature));
         let mut game = Self::with_commands(shared, world, commands);
@@ -1013,6 +1035,7 @@ impl Game {
             command_runs: 0,
             notices,
             saving: false,
+            server_data: Self::encode_server_data(&shared),
             shared,
             // Vanilla freezes the debug world each time it starts.
             pace: pace::Pace::new(world.is_debug()),
@@ -1598,20 +1621,7 @@ impl Game {
             pitch: player.pitch,
             relative_flags: 0,
         });
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            use base64::prelude::*;
-            let icon = self
-                .shared
-                .icon
-                .as_deref()
-                .and_then(|url| url.split_once(','))
-                .and_then(|(_, png)| BASE64_STANDARD.decode(png).ok());
-            player.send(&play::ServerData {
-                motd: &Text::plain(self.shared.config.motd.get()),
-                icon: icon.as_deref(),
-            });
-        }
+        player.send_bytes(self.server_data.clone());
         player.restore_post_effects();
         player.send_post_effects();
         let entries: Vec<_> = self.all_players().map(Player::list_entry).collect();
@@ -1924,6 +1934,11 @@ impl Game {
     /// Closes player `index`'s open container, returning its cursor and grid
     /// items to their inventory (or queuing them to be thrown).
     pub(super) fn close_open_container(&mut self, index: usize, notify: bool) {
+        self.release_container(index, Some(notify));
+    }
+
+    /// A departing player still returns stacks but needs no menu updates.
+    fn release_container(&mut self, index: usize, notify: Option<bool>) {
         let Some(menu) = self.players[index].open_container.as_ref() else {
             return;
         };
@@ -1943,7 +1958,11 @@ impl Game {
             } = &mut self.players[index];
             open_container.take().map(|container| {
                 let info = container.release(&mut self.world);
-                container.close(inventory, notify, &mut Player::sink(out));
+                if let Some(notify) = notify {
+                    container.close(inventory, notify, &mut Player::sink(out));
+                } else {
+                    container.close(inventory, false, &mut |_| {});
+                }
                 info
             })
         };
@@ -1973,7 +1992,7 @@ impl Game {
 
     /// Return transient slots before the last save of a session.
     fn return_menu_items(&mut self, index: usize) {
-        self.close_open_container(index, false);
+        self.release_container(index, None);
         self.players[index].inventory.close(&mut |_| {});
         // A disconnect can arrive between a click and the next player tick.
         self.inventory_criteria(index);
