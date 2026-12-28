@@ -152,20 +152,7 @@ fn execute_outcomes_match_vanilla() {
             }
         }
         while rx.try_recv().is_ok() {}
-        let parsed = game.commands.dispatcher.parse(cmd, 0, 4);
-        let mut actual = Vec::new();
-        if let Some(run_cmd) = parsed.execute.filter(|_| parsed.cursor == cmd.len()) {
-            run::line(
-                &mut game,
-                Sender::Player(0),
-                cmd,
-                &parsed.context,
-                run_cmd,
-                |n| actual.push(n),
-            );
-        } else {
-            dispatch(&mut game, Sender::Player(0), cmd, 4);
-        }
+        let actual = replay::player_results(&mut game, cmd, 4);
         assert_eq!(actual, outcomes, "{cmd}");
         if cmd.starts_with("execute ") {
             assert_eq!(chat_messages(&mut rx), feedback, "{cmd}");
