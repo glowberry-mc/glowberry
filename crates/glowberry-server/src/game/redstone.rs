@@ -322,7 +322,8 @@ impl super::Game {
             entity_type: glowberry_data::EntityTypeId::from_name(name),
             kind,
             may_break,
-            shooter: shooter.map(|i| self.players[i].entity_id),
+            burning,
+            shooter: self.fireball_shooter(owner).map(|(id, _)| id),
         };
         let mut level = blocks!(self);
         if burning && crate::block::interactions::lightable(state) {

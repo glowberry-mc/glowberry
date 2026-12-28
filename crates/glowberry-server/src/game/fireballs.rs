@@ -651,11 +651,12 @@ impl Game {
                     self.apply_effects(deferred_drops);
                 }
             } else {
-                if let Some(score) = self.hit_target_block((pos, face), stop, 8, false, projectile)
+                let small = !guided && slot.pool() != LARGE_FIREBALLS;
+                if let Some(score) = self.hit_target_block((pos, face), stop, 8, small, projectile)
                 {
                     self.target_criteria(slot, stop, score);
                 }
-                if !guided && slot.pool() != LARGE_FIREBALLS {
+                if small {
                     self.fireball_lights(slot, crate::block::relative(pos, face));
                 }
                 self.lands_on(pos);
