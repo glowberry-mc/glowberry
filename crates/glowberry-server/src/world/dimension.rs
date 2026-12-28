@@ -43,6 +43,7 @@ struct Extra {
     kind: String,
     settings: DimensionType,
     environment: Dimension,
+    ceiling: bool,
     terrain: Dimension,
     source: Source,
     border: String,
@@ -92,6 +93,14 @@ impl Dimension {
         match self {
             Self::Overworld | Self::Nether | Self::End => self,
             _ => self.extra().environment,
+        }
+    }
+
+    pub fn has_ceiling(self) -> bool {
+        match self {
+            Self::Nether => true,
+            Self::Overworld | Self::End => false,
+            _ => self.extra().ceiling,
         }
     }
 

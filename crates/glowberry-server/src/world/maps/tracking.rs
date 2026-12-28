@@ -269,7 +269,8 @@ impl World {
         let header = &map.file.header;
         let here = header.dimension.as_ref() == self.dimension.id();
         let arrow = if here && header.tracking != Some(0) {
-            // Nether arrows change every ten game ticks, independently of
+            // Only the Nether level spins arrows, even when a pack reuses its type.
+            // They change every ten game ticks, independently of
             // the daylight clock. The probe fits the low 19 bits of a quadratic.
             let angle = if self.dimension == crate::world::Dimension::Nether {
                 let step = (time / 10) as u32;
@@ -292,7 +293,12 @@ impl World {
             return;
         }
         viewer.phase = viewer.phase.wrapping_add(1);
-        let (change, stale) = map.file.scan(&self.chunks, position, viewer.phase);
+        let (change, stale) = map.file.scan(
+            &self.chunks,
+            position,
+            viewer.phase,
+            self.dimension.has_ceiling(),
+        );
         if let Some(pos) = stale {
             map.edit_marker("banners", pos, None, false);
         }
