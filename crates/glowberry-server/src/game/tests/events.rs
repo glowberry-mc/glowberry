@@ -99,7 +99,7 @@ const DELIBERATE: [&str; 11] = [
 
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 6] = [
+const GAPS: [(&str, &str, &str); 5] = [
     (
         "put dolphin 8.5 83 8.5",
         "",
@@ -112,7 +112,6 @@ const GAPS: [(&str, &str, &str); 6] = [
         "",
         "accelerates, but target acquisition varies the tick and position of its first step",
     ),
-    ("S minecraft:trial_spawner", "", "wakes up meanwhile"),
     (
         "S ",
         "top:egg",
@@ -463,7 +462,7 @@ fn matrix(text: &str, faults: &mut Vec<String>) -> usize {
         let nothing = [String::new()];
         for with in &lists[usize::from(!full)] {
             // Each shot takes four ticks, including those still in GAPS.
-            // Older recordings lack the phase of the once-a-second updates.
+            // Older recordings lack the phase of periodic block updates.
             if let Some(time) = &mut shot_time {
                 if replay.game.world.game_time() != *time {
                     replay.game.world.tick_at(*time);
@@ -472,7 +471,9 @@ fn matrix(text: &str, faults: &mut Vec<String>) -> usize {
             } else if kind == "S"
                 && matches!(
                     name,
-                    "minecraft:daylight_detector" | "minecraft:potent_sulfur"
+                    "minecraft:daylight_detector"
+                        | "minecraft:potent_sulfur"
+                        | "minecraft:trial_spawner"
                 )
             {
                 continue;

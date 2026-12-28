@@ -278,7 +278,7 @@ impl Game {
         match phase {
             TrialPhase::Inactive | TrialPhase::WaitingForPlayers => {
                 if !self.has_trial_mob(pos, ominous) {
-                    if phase != TrialPhase::Inactive {
+                    if phase != TrialPhase::Inactive && self.trials_allowed() {
                         self.set_trial(pos, state, TrialPhase::Inactive, ominous);
                     }
                 } else if phase == TrialPhase::Inactive {

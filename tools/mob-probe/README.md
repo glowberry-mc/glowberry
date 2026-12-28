@@ -2780,6 +2780,11 @@ plot checks which events that produces. In `bee`, a wither rose gives a bee
 40 ticks of Wither instead of feeding it, even as a baby or in love.
 The first point of damage comes on the next tick.
 
+With `spawn_mobs` off, an empty trial spawner in the active state returns
+to waiting on the first tick and stays there. An empty reward queue closes
+on the next multiple of 30 game ticks. The shot matrix uses the recorded
+clock to check the resulting block state.
+
 An empty dispenser or dropper sends `block_activate`. So does a lever
 switched on or a button pressed by a wind charge, with no source in either
 case. Flint and steel sends `block_place` at the block clicked, a fire charge
