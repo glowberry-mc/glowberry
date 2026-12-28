@@ -2,42 +2,28 @@
 //! applies the resulting command, after checking its sender's permissions again.
 //! A single short-lived worker handles blocking network requests in sequence.
 use super::*;
-use crate::net::offline_uuid;
-use std::collections::VecDeque;
 #[cfg(not(target_arch = "wasm32"))]
-use std::time::{Duration, Instant};
+use crate::admin::cache::{valid_online_name, valid_online_profile};
+use crate::net::offline_uuid;
+use std::cell::RefCell;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{collections::VecDeque, time::Duration};
 
 pub(crate) type Profile = (Uuid, String);
 
 #[derive(Default)]
 pub(in crate::game) struct Profiles {
-    cache: VecDeque<Profile>,
-    #[cfg(not(target_arch = "wasm32"))]
-    // The entire cache expires five minutes after its first insertion.
-    expires: Option<Instant>,
+    pub(in crate::game) cache: RefCell<crate::admin::cache::Cache>,
     #[cfg(not(target_arch = "wasm32"))]
     pending: VecDeque<Request>,
     #[cfg(not(target_arch = "wasm32"))]
     active: Option<std::thread::JoinHandle<Option<Profile>>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Profiles {
-    /// Whether a command waits for a profile.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::game) fn is_busy(&self) -> bool {
-        !self.pending.is_empty()
-    }
-
-    pub(super) fn remember(&mut self, profile: Profile) {
-        self.cache
-            .retain(|(id, name)| *id != profile.0 && !name.eq_ignore_ascii_case(&profile.1));
-        if self.cache.len() == 64 {
-            self.cache.pop_front();
-        }
-        self.cache.push_back(profile);
-        #[cfg(not(target_arch = "wasm32"))]
-        self.expires
-            .get_or_insert_with(|| Instant::now() + Duration::from_secs(300));
+        !self.pending.is_empty() || self.cache.borrow().needs_write()
     }
 }
 
@@ -66,46 +52,39 @@ pub(super) fn register(commands: &mut Dispatcher) {
 }
 
 pub(super) fn named(game: &Game, name: &str) -> Option<Profile> {
+    let cached = game.profiles.cache.borrow_mut().named(name);
     game.all_players()
         .find(|p| p.name.eq_ignore_ascii_case(name))
         .map(|p| (p.uuid, p.name.clone()))
+        .or(cached)
         .or_else(|| {
-            game.profiles
-                .cache
-                .iter()
-                .find(|p| p.1.eq_ignore_ascii_case(name))
-                .cloned()
+            if game.shared.config.online_mode || !crate::net::is_valid_name(name) {
+                return None;
+            }
+            let name = name.to_ascii_lowercase();
+            let profile = (offline_uuid(&name), name);
+            game.profiles.cache.borrow_mut().add(profile.clone());
+            Some(profile)
         })
-        .or_else(|| {
-            game.shared
-                .admin
-                .read()
-                .expect("admin lock poisoned")
-                .find_known_profile(name)
-        })
-        .or_else(|| {
-            (!game.shared.config.online_mode && crate::net::is_valid_name(name))
-                .then(|| (offline_uuid(name), name.to_owned()))
-        })
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn valid(name: &str) -> bool {
-    (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 pub(super) fn by_id(game: &Game, id: Uuid) -> Option<Profile> {
+    let cached = game.profiles.cache.borrow_mut().by_id(id);
     game.all_players()
         .find(|p| p.uuid == id)
         .map(|p| (id, p.name.clone()))
-        .or_else(|| game.profiles.cache.iter().find(|p| p.0 == id).cloned())
-        .or_else(|| {
-            game.shared
-                .admin
-                .read()
-                .expect("admin lock poisoned")
-                .profile_by_id(id)
-        })
+        .or(cached)
+}
+
+// A join may have superseded a lookup while it was in flight.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn remember_lookup(game: &mut Game, profile: Profile) {
+    if !game
+        .all_players()
+        .any(|p| p.uuid == profile.0 || p.name.eq_ignore_ascii_case(&profile.1))
+    {
+        game.profiles.cache.get_mut().add(profile);
+    }
 }
 
 fn fetch(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), CommandError> {
@@ -147,7 +126,6 @@ fn fetch(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), Command
             None,
         ));
     };
-    game.profiles.remember((uuid, name.clone()));
     let component = format!(
         "{{name:{},id:\"{uuid}\"}}",
         serde_json::to_string(&name).unwrap()
@@ -220,7 +198,9 @@ impl Query {
         if let Some(id) = player["id"].as_str() {
             return Uuid::parse_str(id).ok().map(Self::Id);
         }
-        let name = player["name"].as_str().filter(|name| valid(name))?;
+        let name = player["name"]
+            .as_str()
+            .filter(|name| valid_online_name(name))?;
         Some(Self::Name(name.to_owned()))
     }
 
@@ -252,7 +232,7 @@ impl Query {
         let data: serde_json::Value = serde_json::from_str(&body).ok()?;
         let name = data["name"].as_str()?;
         let uuid = Uuid::parse_str(data["id"].as_str()?).ok()?;
-        if !valid(name)
+        if !valid_online_profile(uuid, name)
             || !match self {
                 Self::Name(n) => name.eq_ignore_ascii_case(n),
                 Self::Id(id) => *id == uuid,
@@ -284,7 +264,7 @@ pub(super) fn defer(game: &mut Game, source: Sender, input: &str, c: &Context<'_
     } else {
         return false;
     };
-    if matches!(&query,Query::Name(name) if !valid(name)) || query.cached(game) {
+    if matches!(&query,Query::Name(name) if !valid_online_name(name)) || query.cached(game) {
         return false;
     }
     if game.profiles.pending.len() >= 16 {
@@ -305,10 +285,7 @@ pub(super) fn defer(game: &mut Game, source: Sender, input: &str, c: &Context<'_
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::game) fn poll(game: &mut Game) {
-    if game.profiles.expires.is_some_and(|t| Instant::now() >= t) {
-        game.profiles.cache.clear();
-        game.profiles.expires = None;
-    }
+    game.profiles.cache.get_mut().poll();
     let Some(request) = game.profiles.pending.front() else {
         return;
     };
@@ -317,7 +294,7 @@ pub(in crate::game) fn poll(game: &mut Game) {
             return;
         }
         if let Ok(Some(profile)) = game.profiles.active.take().unwrap().join() {
-            game.profiles.remember(profile);
+            remember_lookup(game, profile);
         }
     } else if !request.query.cached(game) {
         let server = game.shared.config.session_server.clone();
@@ -387,6 +364,40 @@ mod tests {
     }
 
     #[test]
+    fn restarted_commands_use_the_latest_owner_without_a_lookup() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = Uuid::from_u128(1);
+        let new = Uuid::from_u128(2);
+        {
+            let mut cache = crate::admin::cache::Cache::load(dir.path(), true);
+            cache.add((old, "Plum".into()));
+            cache.add((old, "Pear".into()));
+            cache.poll();
+            cache.add((new, "Pear".into()));
+        }
+        let mut game = open_game(dir.path());
+        let config = &mut Arc::get_mut(&mut game.shared).unwrap().config;
+        config.online_mode = true;
+        config.session_server = "http://127.0.0.1:1".into();
+        game.profiles
+            .cache
+            .replace(crate::admin::cache::Cache::load(dir.path(), true));
+        game.shared
+            .admin
+            .write()
+            .unwrap()
+            .whitelist_add(old, "Plum".into());
+        assert!(named(&game, "Plum").is_none());
+        console(&mut game, "op pEAR");
+        assert!(game.profiles.pending.is_empty());
+        let lists = game.shared.admin.read().unwrap();
+        assert!(lists.is_operator(new));
+        assert!(!lists.is_operator(old));
+        drop(lists);
+        game.shutdown();
+    }
+
+    #[test]
     fn profile_service_is_shared_by_admin_commands_and_never_guesses_online_ids() {
         let dir = tempfile::tempdir().unwrap();
         let mut game = open_game(dir.path());
@@ -449,7 +460,7 @@ mod tests {
         let admin = game.shared.admin.read().unwrap();
         assert_eq!(admin.op_names(), ["Alice"]);
         assert_eq!(admin.permission(alice), 4);
-        assert_eq!(admin.find_known_profile("Bob"), Some((bob, "Bob".into())));
+        assert_eq!(admin.whitelist()[0].uuid, bob);
         assert_eq!(admin.whitelist_names(), ["Bob"]);
         drop(admin);
         fixture.join().unwrap();

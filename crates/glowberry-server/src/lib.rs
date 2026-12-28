@@ -318,12 +318,14 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
         return ExitCode::FAILURE;
     }
     let game_failure = failure.clone();
+    let cache = admin::cache::Cache::load(std::path::Path::new("."), shared.config.online_mode);
     let game = std::thread::Builder::new()
         .name("game".into())
         .spawn(move || {
             game::run(
                 game_shared,
                 game::Inbox {
+                    cache,
                     events: receiver,
                     remote,
                     bell: weak_bell,

@@ -863,11 +863,7 @@ fn resolve(game: &Game, player: &Value) -> Option<(Uuid, String)> {
         return profiles::named(game, player["name"].as_str()?);
     };
     let id = Uuid::parse_str(id).ok()?;
-    profiles::by_id(game, id).or_else(|| {
-        // Offline ids follow from the name, so a matching pair needs no lookup.
-        let known = profiles::named(game, player["name"].as_str()?)?;
-        (known.0 == id).then_some(known)
-    })
+    profiles::by_id(game, id)
 }
 
 /// Vanilla skips players it can't identify.
