@@ -216,7 +216,7 @@ impl Game {
             return None;
         }
         let near = |p: &Player| {
-            let range = hostile::visible_range(p, TOO_CLOSE, None);
+            let range = hostile::visible_range(p, TOO_CLOSE, mob.type_id);
             hostile::attackable(p)
                 && distance_squared(mob.pos, p.position) <= range * range
                 && sees(mob, p.actor().eye_position(), &self.world)

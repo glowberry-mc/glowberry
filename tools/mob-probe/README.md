@@ -1181,7 +1181,10 @@ GLOWBERRY_CHARGED_TRACE="$ref/burst/charged.txt" \
 The recording applies and clears every registered effect on a survival
 player and a pig. It captures level one modifier templates, level two
 health, absorption and speed, air at eye depth, mining speed, luck and
-zombie targeting at five distances. Health Boost is refreshed, covered
+zombie targeting at five distances. The head rows compare seven observer
+types against default gear, removals and command patches, including an
+entity tag and equipment in the wrong slot. The layer rows combine a
+zombie head with patched boots or a held stick. Health Boost is refreshed, covered
 by two shorter doses, saved and loaded. The replay rejoins with the
 saved player, checks the effect packets as each dose expires and drinks
 milk. The final plots check immunity, damage and the tick when the

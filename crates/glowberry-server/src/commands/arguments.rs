@@ -1918,7 +1918,14 @@ fn spells_out(given: &Tag, full: &Tag) -> bool {
                 .all(|(given, full)| spells_out(given, full));
     }
     match (given, full) {
-        (Tag::String(given), Tag::String(full)) => *normalise_id(given) == **full,
+        // Registry selections save a single id without the surrounding list.
+        (Tag::List(ids), Tag::String(_)) if ids.len() == 1 => spells_out(&ids[0], full),
+        (Tag::String(given), Tag::String(full)) => {
+            match (given.strip_prefix('#'), full.strip_prefix('#')) {
+                (Some(tag), Some(name)) => normalise_id(tag) == name,
+                _ => *normalise_id(given) == **full,
+            }
+        }
         (Tag::Compound(given), Tag::Compound(full)) => given.iter().all(|(key, value)| match full
             .get(key)
             .or_else(|| full.get(&normalise_id(key)))

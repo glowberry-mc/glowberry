@@ -153,7 +153,6 @@ pub(super) static BREEZE: MobType = MobType {
             search_interval: 1,
             // Walls don't make it lose interest.
             unseen_updates: u8::MAX,
-            disguise: None,
             min_range: 0.,
         },
         despawn: Despawn::MONSTER,

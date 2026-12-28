@@ -286,6 +286,13 @@ impl ItemId {
         self.data().tool()
     }
 
+    /// Only a handful of items change detection range by default.
+    pub fn mob_visibility(self, observer: EntityTypeId) -> Option<f32> {
+        MOB_VISIBILITY
+            .iter()
+            .find_map(|&(item, mob, scale)| (item == self.0 && mob == observer.0).then_some(scale))
+    }
+
     pub fn damage_resistance(self) -> Option<crate::TagKey> {
         let index = ITEM_DAMAGE_TAGS
             .binary_search_by_key(&self.0, |entry| entry.0)

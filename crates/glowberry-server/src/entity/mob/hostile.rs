@@ -35,7 +35,6 @@ pub struct PlayerTargeting {
     /// Number of full goal updates, which run every other tick. Zero disables targeting.
     pub search_interval: u32,
     pub unseen_updates: u8,
-    pub disguise: Option<&'static str>,
     /// Targets closer than this distance (in blocks) are skipped during acquisition.
     pub min_range: f64,
 }

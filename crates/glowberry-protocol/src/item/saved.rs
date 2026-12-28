@@ -194,6 +194,14 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         "break_sound" => Component::Other(sound(tag)?),
         "blocks_attacks" => Component::Other(blocks_attacks(tag.as_compound()?)?),
         "enchantable" => Component::Other(ComponentValue::VarInt(tag.as_compound()?.int("value")?)),
+        "mob_visibility" => {
+            use ComponentValue as V;
+            let data = tag.as_compound()?;
+            let targets =
+                registry_selection(data.get("targeting_entity_types")?, "minecraft:entity_type")?;
+            let scale = data.float("visibility")?;
+            Component::Other(V::Record([targets, V::Float(scale.to_bits())].into()))
+        }
         "repairable" => Component::Other(registry_selection(
             tag.as_compound()?.get("items")?,
             "minecraft:item",
@@ -554,7 +562,9 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
         }
         "banner_patterns" => Component::Other(banner_patterns(tag.as_list()?)?),
         "potion_contents" => Component::Other(potion(tag.as_compound()?)?),
-        "death_protection" => Component::Other(consume_effects(tag.as_compound()?, "death_effects")?),
+        "death_protection" => {
+            Component::Other(consume_effects(tag.as_compound()?, "death_effects")?)
+        }
         "consumable" => Component::Other(consumable(tag.as_compound()?)?),
         "equippable" => Component::Other(equippable(tag.as_compound()?)?),
         "tooltip_display" => Component::Other(tooltip(tag.as_compound()?)?),
@@ -890,7 +900,10 @@ fn blocks_attacks(data: &Compound) -> Option<ComponentValue> {
 
 fn consume_effects(saved: &Compound, key: &str) -> Option<ComponentValue> {
     Some(ComponentValue::List(
-        saved.list(key).unwrap_or_default().iter()
+        saved
+            .list(key)
+            .unwrap_or_default()
+            .iter()
             .map(|effect| consume_effect(effect.as_compound()?))
             .collect::<Option<_>>()?,
     ))
@@ -920,9 +933,7 @@ fn consume_effect(saved: &Compound) -> Option<ComponentValue> {
             ]
             .into(),
         ),
-        "remove_effects" => {
-            registry_selection(saved.get("effects")?, "minecraft:mob_effect")?
-        }
+        "remove_effects" => registry_selection(saved.get("effects")?, "minecraft:mob_effect")?,
         "clear_all_effects" => V::Unit,
         "teleport_randomly" => V::Record(
             [

@@ -3,7 +3,10 @@
 //! behaviour isn't built yet still take the click, so the held block isn't
 //! placed against them, as in vanilla.
 
-use glowberry_data::{BlockId, BlockState, property::{CHARGES, LEVEL}};
+use glowberry_data::{
+    BlockId, BlockState,
+    property::{CHARGES, LEVEL},
+};
 use glowberry_protocol::packets::block::{BlockHit, BlockPos, Hand};
 
 use crate::block::{Effect, HeldItemChange};

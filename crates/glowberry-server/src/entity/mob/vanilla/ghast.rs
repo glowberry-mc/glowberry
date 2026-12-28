@@ -35,7 +35,6 @@ pub(super) static GHAST: MobType = MobType {
         targeting: PlayerTargeting {
             search_interval: 10,
             unseen_updates: 30,
-            disguise: None,
             min_range: 0.,
         },
         despawn: Despawn::MONSTER,

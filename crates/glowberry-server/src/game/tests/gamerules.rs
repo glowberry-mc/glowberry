@@ -2964,7 +2964,6 @@ fn hook_only_neutral_mob_angers_from_hit() {
             targeting: PlayerTargeting {
                 search_interval: 5,
                 unseen_updates: 30,
-                disguise: None,
                 min_range: 0.0,
             },
             despawn: Despawn::MONSTER,

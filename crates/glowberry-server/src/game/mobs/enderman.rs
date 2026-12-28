@@ -234,7 +234,7 @@ impl Game {
             let mut nearest = None;
             for (index, player) in self.players.iter().enumerate() {
                 let distance = distance_squared(mob.pos, player.position);
-                let reach = visible_range(player, range, None).max(2.0);
+                let reach = visible_range(player, range, mob.type_id).max(2.0);
                 if attackable(player)
                     && distance <= reach * reach
                     && nearest.is_none_or(|(_, best)| distance < best)
