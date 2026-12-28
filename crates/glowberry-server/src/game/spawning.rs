@@ -1,6 +1,7 @@
 //! Natural spawning runs after scheduled ticks and before random block ticks.
 mod jockeys;
 mod patrol;
+mod reinforcements;
 mod setup;
 mod trader;
 
@@ -289,6 +290,7 @@ pub(super) enum Origin {
     #[default]
     Natural,
     Spawner,
+    Reinforcement,
     Egg,
 }
 

@@ -66,6 +66,7 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
         ..sounds!("zombified_piglin")
     },
     hooks: MobHooks {
+        suffer: Some(crate::game::Game::hurt_reinforcing_mob),
         raids_eggs: true,
         breaks_doors: true,
         neutral: Some(NeutralAnger {

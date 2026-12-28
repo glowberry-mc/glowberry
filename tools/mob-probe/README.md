@@ -2934,3 +2934,36 @@ temptation range, follow range and water movement efficiency. It checks the
 limits of food and targeting goals before removing the goals for motion. The water rows
 record both coasting and a forward input, with and without ground contact.
 Run `tools/replays.sh record <directory> tuning` to record it.
+
+## Reinforcements
+
+Run `tools/mob-probe/run.sh /tmp/calls reinforcements` in a fresh directory.
+Use `GLOWBERRY_REINFORCEMENTS=/tmp/calls/mobs.txt` and the server test
+`reinforcements_match_vanilla`. The replay compares the first successful
+position or a failed search for each of 512 seeds on a flat midnight plot.
+The caller and world are seeded separately. A normal hit takes two draws
+before the chance roll. The void plot leaves the caller 300 draws further
+on, from 50 triples of distance (7 through 40) and sign (including zero).
+Light draws belong to the world.
+
+The single pad isolates the seven block exclusion, floor, headroom,
+liquid and entity checks. Creative players block a site, spectators do
+not. Neither becomes a target. A second stronger blow during the damage
+cooldown skips the pitch draws. Each success adds another penalty to the
+caller. The ally has its own separate penalty.
+
+The rate columns are attempts, calls, armed allies and babies. Zombies,
+husks, zombie villagers, frostbite and zombified piglins each call their
+own kind. Drowned exhaust the search, even in water. Husks and frostbite
+need sky. Piglins succeed in daylight. A living attacker suffices, including
+an arrow's owner. An existing target takes priority and even permits
+environmental damage. Both spawning rules must be on. NoAI, age, mob
+griefing and lethal or zero damage do not prevent a successful hit calling.
+
+The cover plots compare natural and reinforcement checks at midnight over
+512 seeds each. Frostbite pass in open sky and fail under stone, a layer of
+powder snow, powder at head height or a solid column of powder. The single
+pad fixes the caller and world seeds. Both streams give the same next draw
+each time, while the ally faces a different way. Glowberry draws its yaw
+from the individual's stream after setup so equipment and jockey rolls keep
+their order.

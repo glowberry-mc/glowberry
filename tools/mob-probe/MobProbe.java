@@ -2296,7 +2296,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
+            boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
                 "bee-routes", "wolf-hunts", "noai-motion", "chase", "shulkers", "horse-turns", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -2415,6 +2415,7 @@ public final class MobProbe {
                     case "tamePack" -> tamePack(server.overworld());
                     case "companionBehaviour" -> companionBehaviour(server.overworld());
                     case "companionDetails" -> companionDetails(server.overworld());
+                    case "reinforcements" -> reinforcements(server.overworld());
                     case "zombie-variants" -> zombieVariants(server.overworld());
                     case "swimming" -> swimming(server.overworld());
                     case "variant-groups" -> variantGroups(server.overworld());
@@ -12034,6 +12035,154 @@ public final class MobProbe {
             o.discard();
         }
         server.getPlayerList().remove(player);
+    }
+
+    static void reinforcements(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        forceArea(world, 4);
+        var player = anchor(world, 1, 2, 100, 0, false);
+        var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 3, 100, 0);
+        var attr = Attributes.SPAWN_REINFORCEMENTS_CHANCE;
+        var area = new net.minecraft.world.phys.AABB(-42, 55, -42, 42, 145, 42);
+        server.setDifficulty(Difficulty.HARD, true);
+        world.getGameRules().set(GameRules.SPAWN_MOBS, true, server);
+        var site = new BlockPos(0, 100, 0);
+        platform(world, -16, -16, 16, 16, 99);
+        cmd(world, "time set midnight");
+        world.updateSkyBrightness();
+        for (var plot : List.of("open", "roof", "powder", "head", "column")) {
+            for (var at : BlockPos.betweenClosed(-16, 100, -16, 16, 103, 16)) {
+                var cover = switch (plot) {
+                    case "roof" -> at.getY() == 103 ? Blocks.STONE : Blocks.AIR;
+                    case "powder" -> at.getY() == 103 ? Blocks.POWDER_SNOW : Blocks.AIR;
+                    case "head" -> at.getY() == 101 ? Blocks.POWDER_SNOW : Blocks.AIR;
+                    case "column" -> Blocks.POWDER_SNOW;
+                    default -> Blocks.AIR;
+                };
+                world.setBlock(at, cover.defaultBlockState(), Block.UPDATE_CLIENTS);
+            }
+            awaitRoofLight(world);
+            for (var reason : List.of(EntitySpawnReason.NATURAL, EntitySpawnReason.REINFORCEMENT)) {
+                for (var type : List.of(EntityTypes.FROSTBITE, EntityTypes.STRAY)) {
+                    int count = 0;
+                    for (int i = 0; i < 512; i++)
+                        if (SpawnPlacements.checkSpawnRules(type, world, reason, site, new LegacyRandomSource(7919L * i + 13))) count++;
+                    dump.println("cover " + plot + " " + type + " " + reason + " " + count);
+                }
+            }
+        }
+        for (var at : BlockPos.betweenClosed(-16, 99, -16, 16, 103, 16))
+            world.setBlock(at, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+        cmd(world, "time set noon");
+        world.updateSkyBrightness();
+        awaitRoofLight(world);
+        var pad = new BlockPos(0, 99, 22);
+        for (String test : List.of("survival", "creative", "spectator", "edge", "inside", "glass", "solid", "liquid", "occupied", "repeat")) {
+            player.setGameMode(switch(test) {
+                case "creative" -> GameType.CREATIVE;
+                case "spectator" -> GameType.SPECTATOR;
+                default -> GameType.SURVIVAL;
+            });
+            double distance = switch(test) {
+                case "edge" -> 7;
+                case "inside", "creative", "spectator" -> 6.99;
+                default -> 10;
+            };
+            player.setPos(distance, 100, 22);
+            world.setBlockAndUpdate(pad, (test.equals("glass") ? Blocks.GLASS : Blocks.STONE).defaultBlockState());
+            world.setBlockAndUpdate(pad.above(2), (test.equals("solid") ? Blocks.STONE : test.equals("liquid") ? Blocks.WATER : Blocks.AIR).defaultBlockState());
+            pig.setPos(test.equals("occupied") ? 0 : 3, 100, 22);
+            var z = placeMob(world, EntityTypes.ZOMBIFIED_PIGLIN.create(world, EntitySpawnReason.COMMAND), .5, 100, .5);
+            z.getAttribute(attr).setBaseValue(1);
+            for (int round = 0; round <= (test.equals("repeat") ? 1 : 0); round++) {
+                world.getRandom().setSeed(211);
+                z.getRandom().setSeed(13);
+                if (round == 1) { z.getRandom().nextFloat(); z.getRandom().nextFloat(); }
+                z.hurtServer(world, world.damageSources().playerAttack(player), 1 + round);
+                var allies = world.getEntitiesOfClass(Mob.class, area, m -> m != z && m != pig);
+                dump.println("pad " + test + " " + allies.size() + " " + z.getAttributeValue(attr));
+                for (var ally : allies) {
+                    dump.println("yaw " + test + " " + ally.getYRot() + " " + world.getRandom().nextInt() + " " + z.getRandom().nextInt());
+                    dump.println("focus " + test + " " + (ally.getTarget() == player) + " " + saveMob(world, ally));
+                    ally.discard();
+                }
+            }
+            z.discard();
+        }
+        world.setBlockAndUpdate(pad, Blocks.AIR.defaultBlockState());
+        player.setGameMode(GameType.SURVIVAL);
+        player.setPos(2, 100, 0);
+        pig.setPos(3, 100, 0);
+        var arrow = EntityTypes.ARROW.create(world, EntitySpawnReason.COMMAND);
+        arrow.setOwner(player);
+        for (var test : List.of("void", "day", "night", "normal", "off", "monsters", "generic", "target", "mob", "both", "arrow", "unowned",
+                "fatal", "zero", "noai", "half", "baby", "grief", "roof", "water", "blocked")) {
+            if (test.equals("day")) platform(world, -41, -41, 41, 41, 99);
+            if (test.equals("night")) cmd(world, "time set midnight");
+            world.updateSkyBrightness();
+            if (test.equals("roof")) platform(world, -57, -57, 57, 57, 103);
+            if (test.equals("water")) cmd(world, "fill -41 100 -41 41 100 41 water");
+            if (test.equals("blocked")) platform(world, -41, -41, 41, 41, 101);
+            if (test.equals("roof")) {
+                var lighting = world.getChunkSource().getLightEngine();
+                for (int x = -4; x <= 3; x++) for (int z = -4; z <= 3; z++) {
+                    var ready = lighting.waitForPendingTasks(x, z);
+                    for (int wait = 0; !ready.isDone() && wait < 30000; wait++) {
+                        lighting.tryScheduleUpdate();
+                        world.getChunkSource().pollTask();
+                        Thread.sleep(1);
+                    }
+                    if (!ready.isDone()) throw new IllegalStateException("Light did not settle");
+                }
+            }
+            awaitRoofLight(world);
+            dump.println("light " + test + " " + world.getBrightness(LightLayer.SKY, new BlockPos(0,100,0)) + " " + world.getSkyDarken());
+            server.setDifficulty(test.equals("normal") ? Difficulty.NORMAL : Difficulty.HARD, true);
+            world.getGameRules().set(GameRules.SPAWN_MOBS, !test.equals("off"), server);
+            world.getGameRules().set(GameRules.SPAWN_MONSTERS, !test.equals("monsters"), server);
+            cmd(world, "gamerule mob_griefing " + !test.equals("grief"));
+            for (var type : List.of(EntityTypes.ZOMBIE, EntityTypes.HUSK, EntityTypes.DROWNED,
+                    EntityTypes.ZOMBIE_VILLAGER, EntityTypes.ZOMBIFIED_PIGLIN, EntityTypes.FROSTBITE)) {
+                if (type != EntityTypes.ZOMBIE && !List.of("night", "roof", "water").contains(test)) continue;
+                int calls = 0, armed = 0, young = 0;
+                int runs = test.equals("half") || test.equals("night") ? 512 : 32;
+                for (int i = 0; i < runs; i++) {
+                    var z = placeMob(world, type.create(world, EntitySpawnReason.COMMAND), .5, 100, .5);
+                    z.getAttribute(attr).setBaseValue(test.equals("half") ? .5 : 1);
+                    z.setNoAi(test.equals("noai"));
+                    z.setBaby(test.equals("baby"));
+                    if (test.equals("target") || test.equals("both")) z.setTarget(pig);
+                    long seed = 7919L * i + 13;
+                    z.getRandom().setSeed(seed);
+                    world.getRandom().setSeed(seed);
+                    var source = switch(test) {
+                        case "target", "generic" -> world.damageSources().generic();
+                        case "arrow" -> world.damageSources().arrow(arrow, player);
+                        case "unowned" -> world.damageSources().arrow(arrow, null);
+                        case "mob" -> world.damageSources().mobAttack(pig);
+                        default -> world.damageSources().playerAttack(player);
+                    };
+                    boolean hurt = z.hurtServer(world, source, test.equals("fatal") ? 40 : test.equals("zero") ? 0 : 1);
+                    if (i == 0) dump.println("draw " + test + " " + type + " " + hurt + " " + z.getRandom().nextInt());
+                    for (var ally : world.getEntitiesOfClass(Mob.class, area, m -> m != z && m != pig)) {
+                        if (ally.getAttribute(attr) != null) {
+                            if (calls++ < 3) dump.println("ally " + test + " " + type + " " + seed + " " + ally.getType()
+                                + " " + ally.position() + " " + (ally.getTarget() == player ? "player" : ally.getTarget() == pig ? "pig" : "none")
+                                + " " + z.getAttribute(attr).getModifiers() + " " + ally.getAttribute(attr).getModifiers()
+                                + " " + ally.getMainHandItem());
+                            if (!ally.getMainHandItem().isEmpty()) armed++;
+                            if (ally.isBaby()) young++;
+                            if (test.equals("night") && type == EntityTypes.ZOMBIE)
+                                dump.println("point " + seed + " " + ally.getX() + " " + ally.getY() + " " + ally.getZ());
+                        }
+                        ally.discard();
+                    }
+                    z.discard();
+                }
+                dump.printf("rate %s %s %d %d %d %d%n", test, BuiltInRegistries.ENTITY_TYPE.getKey(type), runs, calls, armed, young);
+                dump.flush();
+            }
+        }
     }
 
     static void zombieVariants(ServerLevel world) {
