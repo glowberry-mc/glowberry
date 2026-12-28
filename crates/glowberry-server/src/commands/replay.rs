@@ -226,7 +226,7 @@ impl Replay {
         self.welcome(name, packets);
     }
 
-    fn joining(&self, name: &str) -> (crate::game::Joining, OutboundReceiver) {
+    pub(super) fn joining(&self, name: &str) -> (crate::game::Joining, OutboundReceiver) {
         let (out, packets) = crate::net::play_channel();
         let joining = crate::game::Joining {
             conn: self.players.len() as u64 + 1,

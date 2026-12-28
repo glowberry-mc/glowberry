@@ -206,14 +206,13 @@ impl Game {
             {
                 continue;
             }
-            self.enter(dimension);
-            if self.entity_sets().any(|(_, _, entities)| {
-                entities
-                    .all_slots()
-                    .any(|slot| entities.identity(slot).1 == pearl.uuid)
-            }) {
+            if self
+                .entity_sets()
+                .any(|(_, _, entities)| entities.live_uuids().any(|id| id == pearl.uuid))
+            {
                 continue;
             }
+            self.enter(dimension);
             pearl.owner = player.uuid.as_u128();
             pearl.owner_id = player.entity_id;
             pearl.player_pearl = true;
@@ -227,8 +226,8 @@ impl Game {
                 let elsewhere = self.parked.iter().any(|other| {
                     other
                         .entities
-                        .all_slots()
-                        .any(|slot| child.contains_uuid(other.entities.identity(slot).1))
+                        .live_uuids()
+                        .any(|id| child.contains_uuid(id))
                 });
                 if !elsewhere && self.tree_uuids_available(&child) {
                     self.world.homes().returned_mount(&child);

@@ -25,6 +25,17 @@ pub(crate) struct Watched {
 }
 
 impl Watched {
+    #[cfg(test)]
+    pub(crate) fn probe() -> (Self, impl Fn() -> bool) {
+        let turn = Arc::new(AtomicU64::new(2));
+        let watched = Self {
+            turn: turn.clone(),
+            count: 2,
+            watchdog: thread::current(),
+        };
+        (watched, move || turn.load(Relaxed) == RESTING)
+    }
+
     pub fn new(limit: Duration) -> Self {
         let turn = Arc::new(AtomicU64::new(2));
         let watched = turn.clone();
@@ -54,6 +65,10 @@ impl Watched {
             count: 2,
             watchdog: thread.thread().clone(),
         }
+    }
+
+    pub fn on_duty(&self) -> bool {
+        self.turn.load(Relaxed) & 1 != 0
     }
 
     /// The game thread starts on something that has to end.

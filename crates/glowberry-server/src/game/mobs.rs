@@ -295,10 +295,7 @@ impl Game {
 
     pub(super) fn uuid_available(&self, uuid: u128) -> bool {
         !self.players.iter().any(|p| p.uuid.as_u128() == uuid)
-            && !self
-                .entities
-                .all_slots()
-                .any(|slot| self.entities.identity(slot).1 == uuid)
+            && !self.entities.live_uuids().any(|id| id == uuid)
     }
 
     pub(super) fn tree_uuids_available(&self, tree: &saved::EntityTree) -> bool {
