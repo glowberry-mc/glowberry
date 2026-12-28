@@ -183,7 +183,11 @@ Use `whitelist add alice`, `whitelist list` and `whitelist remove alice`, or edi
 
 An entry the server can't use in any of these four files is ignored and logged with its position. It keeps its place in the file for you to correct. The server won't start if it can't read `banned-players.json` or `banned-ips.json` at all, since that would lift every ban. If `ops.json` or `whitelist.json` can't be read, that list starts empty, so an enabled whitelist lets only operators in. The first change keeps the old file beside the new one as `ops.json.unreadable-1` or `whitelist.json.unreadable-1`. A failed `whitelist reload` keeps the list already in use, even if the file has gone. Changes to read-only lists last only in memory.
 
-At level 2 or above, use `fetchprofile name alice`, `fetchprofile id <uuid>` or `fetchprofile entity @p`. Online lookups run in the background. Even in offline mode, vanilla asks Mojang first for name lookups such as `fetchprofile name`, `op`, `whitelist add` and `ban`. It uses the premium UUID when available. Glowberry always derives the offline UUID locally in offline mode, matching the UUID the player will log in with. A UUID alone needs a known profile in offline mode.
+At level 2 or above, use `fetchprofile name alice`, `fetchprofile id <uuid>` or `fetchprofile entity @p`. Online lookups run in the background. The dedicated server keeps the 1,000 most recently used profiles in `usercache.json` beside `ops.json`. A join or a successful lookup sets the expiry to one calendar month later. Using a cached name does not extend it. A UUID lookup can still find an expired entry until a name lookup removes it.
+
+Protect this file like the admin lists. Online commands trust an unexpired name until a join or lookup replaces it. A name can change hands in the meantime. A new owner replaces the previous mapping and a rename drops the old name. A damaged cache is backed up before replacement.
+
+Offline joins keep the spelling used at login. For an unknown name, vanilla tries Mojang first. Glowberry skips the network and uses vanilla's fallback, deriving the UUID from the lowercased name. For a mixed case name, let the player join before granting permissions so the cache has their case-sensitive login UUID. A UUID alone needs a known profile in offline mode.
 
 ## What players see when they join
 
