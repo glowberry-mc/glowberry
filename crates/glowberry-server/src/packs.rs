@@ -378,6 +378,7 @@ impl Registries {
                 value,
             });
         }
+        crate::world::dimension::pack::prepare(&mut dimensions, &self.packs)?;
         Ok(dimensions)
     }
 
