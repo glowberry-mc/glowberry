@@ -433,7 +433,7 @@ impl Replay {
                 "t" => {
                     let from = at;
                     let brought = |line: &str| {
-                        ["sound ", "event ", "voice "]
+                        ["sound ", "event ", "voice ", "dust "]
                             .iter()
                             .any(|kind| line.starts_with(kind))
                     };
@@ -1366,11 +1366,17 @@ fn simultaneous_impacts_match_vanilla() {
         let game = &mut replay.game;
         game.entities.remove_where(|_, _| true);
         console(game, "fill 0 100 0 0 112 0 air strict");
-        let slot = replay
-            .summon(&["cow", "0.5", height, "0.5", "{NoGravity:1b}"])
-            .unwrap();
         let height = height.parse::<i32>().unwrap();
-        let game = &mut replay.game;
+        let slot = game
+            .summon(
+                "minecraft:cow",
+                [0.5, f64::from(SITE + height), 0.5],
+                glowberry_nbt::Compound::new().with("NoGravity", true),
+            )
+            .unwrap();
+        let id = game.entities.mob(slot).id;
+        game.players[0].tracking.insert(id);
+        game.tick_mob(slot, 0);
         match block {
             "air" => game.entities.mob_mut(slot).fire = 40,
             "drown" => {
@@ -1398,6 +1404,7 @@ fn simultaneous_impacts_match_vanilla() {
             if turn != 0 {
                 continue;
             }
+            let mut damage = Vec::new();
             let mut sounds = Vec::new();
             let mut events = Vec::new();
             for row in frame.lines() {
@@ -1409,16 +1416,28 @@ fn simultaneous_impacts_match_vanilla() {
                         y.parse::<f64>().unwrap(),
                         volume.parse::<f32>().unwrap(),
                     )),
+                    ["damage", "Near", kind] => damage.push(kind),
                     ["event", name, _, y, ..] => events.push((name, y.parse::<f64>().unwrap())),
                     _ => {}
                 }
             }
             let mut heard = Vec::new();
             while let Ok(body) = replay.ears[0].1.try_recv() {
+                let mut reader = Reader::new(&body);
+                if reader.varint().unwrap() == play::DamageEvent::ID {
+                    assert_eq!(reader.varint().unwrap(), id);
+                    let index = reader.varint().unwrap() as usize;
+                    let name = glowberry_data::SyncedRegistry::get("minecraft:damage_type")
+                        .unwrap()
+                        .entries[index];
+                    let kind = glowberry_data::DamageKind::named(name).unwrap();
+                    assert_eq!(damage.pop(), Some(kind.death_message().0), "{label}");
+                }
                 if let Some((name, source, at, [volume, _])) = read_sound(&body) {
                     heard.push((name.trim_start_matches("minecraft:"), source, at[1], volume));
                 }
             }
+            assert!(damage.is_empty(), "{label}");
             assert_eq!(heard, sounds, "{label}");
             let felt: Vec<_> = game
                 .world
