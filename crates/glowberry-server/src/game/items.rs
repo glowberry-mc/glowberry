@@ -329,9 +329,14 @@ impl Game {
                 }
                 let packets = pairing_packets
                     .get_or_insert_with(|| super::edits::introduce(entities, slot, kinds));
-                for packet in packets {
-                    player.send_bytes(packet.clone());
-                }
+                let links = if Vehicle::of(slot).is_some_and(|v| {
+                    !matches!(v, Vehicle::Root(_)) || entities.links.has_root_riders()
+                }) {
+                    super::leads::link_packets(entities, player, id)
+                } else {
+                    Default::default()
+                };
+                player.out.bundle(packets, &links);
                 if player.camera == Some(id) {
                     player.send(&play::SetCamera(id));
                 }
@@ -340,11 +345,6 @@ impl Game {
                     && let Some(orders) = super::carts::orders(entities.cart(slot))
                 {
                     player.send_bytes(orders);
-                }
-                if Vehicle::of(slot).is_some_and(|v| {
-                    !matches!(v, Vehicle::Root(_)) || entities.links.has_root_riders()
-                }) {
-                    super::leads::pair_links(entities, player, id);
                 }
             }
         }
@@ -519,9 +519,7 @@ pub(super) fn pairing_of(
         ARROWS => super::projectiles::pairing(entities.arrow(slot))
             .into_iter()
             .collect(),
-        FALLING_BLOCKS => super::falling_blocks::pairing(entities.falling_block(slot))
-            .into_iter()
-            .collect(),
+        FALLING_BLOCKS => super::falling_blocks::pairing(entities.falling_block(slot)),
         crate::entity::BOATS => super::boats::pairing(entities.boat(slot))
             .into_iter()
             .collect(),
@@ -533,8 +531,6 @@ pub(super) fn pairing_of(
             .collect(),
         FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
             super::fireballs::pairing(entities.fireball(slot))
-                .into_iter()
-                .collect()
         }
         CLOUDS => super::potions::pairing(entities.cloud(slot))
             .into_iter()

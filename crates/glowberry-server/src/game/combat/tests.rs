@@ -47,6 +47,36 @@ fn arena() -> (TestWorld, Game, [OutboundReceiver; 2]) {
 }
 
 #[test]
+fn combat_outlasts_kill_credit_and_ends_on_the_next_check() {
+    let (_dir, mut game, [mut alice, mut bob]) = arena();
+    let attacker = Some((game.players[0].entity_id, game.players[0].position));
+    game.players[1].age = 2;
+    assert!(game.hurt_from(1, DamageKind::PlayerAttack, 1., attacker));
+    let combat = |rx: &mut OutboundReceiver| {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|body| {
+                matches!(
+                    Reader::new(body).varint().unwrap(),
+                    ids::PLAYER_COMBAT_ENTER | ids::PLAYER_COMBAT_END
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(combat(&mut bob), [encode(&play::PlayerCombatEnter)]);
+    for age in 3..320 {
+        game.players[1].age = age;
+        game.tick_combat(1);
+    }
+    assert_eq!(game.players[1].combat.credit, 0);
+    assert!(combat(&mut bob).is_empty());
+    game.players[1].age = 320;
+    game.tick_combat(1);
+    assert_eq!(combat(&mut bob), [encode(&play::PlayerCombatEnd(318))]);
+    assert!(combat(&mut alice).is_empty());
+    game.shutdown();
+}
+
+#[test]
 fn peers_see_punches_at_the_vanilla_cadence() {
     use crate::effects::{Effect, EffectId};
 

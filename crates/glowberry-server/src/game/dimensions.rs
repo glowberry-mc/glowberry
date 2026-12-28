@@ -763,10 +763,8 @@ impl Game {
                         player.pairing_packets(self.player_entity_type, base)
                     });
                     viewer.peers.insert(id);
-                    for packet in packets {
-                        viewer.send_bytes(packet.clone());
-                    }
-                    super::leads::pair_links(&self.entities, viewer, id);
+                    let links = super::leads::link_packets(&self.entities, viewer, id);
+                    viewer.out.bundle(packets, &links);
                     if viewer.camera == Some(id) {
                         viewer.send(&play::SetCamera(id));
                     }

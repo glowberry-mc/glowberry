@@ -38,6 +38,22 @@ Two clients compare the join announcement with position, tab list and spawn pack
 The probe also compares repeated difficulty commands from a player and the console,
 public announcements and the absence of private or suppressed messages in the log.
 
+The same clients record the MOTD packet after the first position, three play
+ping replies, spawn delimiters and the motion and power bundle after changing
+a stationary fireball's velocity and acceleration. A successful gravel landing
+sends the block update and its temporary rendering before entity removal.
+Closing a crafting grid returns the stack by inventory index before the usual
+menu updates. Pick block, hand swaps, ordinary pickups and `/item` used the
+usual menu packets. Bob takes a hit from Alice and dies. Only Bob sees combat
+start before damage and end after death.
+
+To check low space on Linux, run the temporary server in a private mount
+namespace with a small tmpfs mounted at its world directory before startup.
+Use a fresh flat world, give just one of the two clients operator status and
+run `save-all`. Below 64 MiB free only the operator receives the empty
+`low_disk_space_warning` packet. Swapping operators swaps the recipient.
+Keep the jar, libraries and cache outside the mount. No disk needs filling.
+
 ## Game modes
 
 Run `python3 tools/admin-probe/modes.py "$ref"` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for two temporary offline servers on loopback. Set `GLOWBERRY_SERVER_JAR` to select another bundled jar. Replay both recordings with `GLOWBERRY_MODE_TRACE="$ref" python3 tools/admin-probe/modes.py target/debug/glowberry`.

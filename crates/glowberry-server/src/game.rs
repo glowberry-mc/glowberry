@@ -1598,6 +1598,20 @@ impl Game {
             pitch: player.pitch,
             relative_flags: 0,
         });
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use base64::prelude::*;
+            let icon = self
+                .shared
+                .icon
+                .as_deref()
+                .and_then(|url| url.split_once(','))
+                .and_then(|(_, png)| BASE64_STANDARD.decode(png).ok());
+            player.send(&play::ServerData {
+                motd: &Text::plain(self.shared.config.motd.get()),
+                icon: icon.as_deref(),
+            });
+        }
         player.restore_post_effects();
         player.send_post_effects();
         let entries: Vec<_> = self.all_players().map(Player::list_entry).collect();
@@ -1960,7 +1974,7 @@ impl Game {
     /// Return transient slots before the last save of a session.
     fn return_menu_items(&mut self, index: usize) {
         self.close_open_container(index, false);
-        self.players[index].inventory.close();
+        self.players[index].inventory.close(&mut |_| {});
         // A disconnect can arrive between a click and the next player tick.
         self.inventory_criteria(index);
         self.flush_book(index);
@@ -2396,7 +2410,9 @@ impl Game {
                     self.finish_end_credits(index);
                     return;
                 }
-                play::Serverbound::KeepAlive(_) | play::Serverbound::ChunkBatchReceived { .. } => {}
+                play::Serverbound::PingRequest(_)
+                | play::Serverbound::KeepAlive(_)
+                | play::Serverbound::ChunkBatchReceived { .. } => {}
                 _ => return,
             }
         }
@@ -2414,6 +2430,7 @@ impl Game {
             play::Serverbound::DebugSubscriptions(subscriptions) => {
                 self.subscribe_chart(index, subscriptions);
             }
+            play::Serverbound::PingRequest(id) => player.send(&play::PongResponse(id)),
             play::Serverbound::KeepAlive(id) => {
                 if player.keep_alive_pending == Some(id) {
                     player.keep_alive_pending = None;
@@ -2676,7 +2693,7 @@ impl Game {
                     self.throw_from_inventory(index);
                 } else if container_id == 0 {
                     let Player { inventory, out, .. } = player;
-                    inventory.close();
+                    inventory.close(&mut Player::sink(out));
                     inventory.send_changes(&mut Player::sink(out));
                     self.throw_from_inventory(index);
                 }
@@ -3759,6 +3776,17 @@ impl Game {
         self.entities_saved();
         self.world.save_level_files();
         self.enter(here);
+        #[cfg(unix)]
+        if let Ok(space) = rustix::fs::statvfs(&self.shared.config.world)
+            && space.f_bavail.saturating_mul(space.f_frsize) < 64 * 1024 * 1024
+        {
+            tracing::warn!("Low disk space! The world might not save.");
+            let warning = encode(&play::LowDiskSpaceWarning);
+            let admin = self.shared.admin.read().expect("admin lock poisoned");
+            for player in self.all_players().filter(|p| admin.is_operator(p.uuid)) {
+                player.send_bytes(warning.clone());
+            }
+        }
     }
 
     /// As [`Self::save`], and waits until the save is on disk: every

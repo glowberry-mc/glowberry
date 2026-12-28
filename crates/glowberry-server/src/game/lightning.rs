@@ -185,7 +185,7 @@ impl Game {
         let chunk = ChunkPos::of_block(block_at(position));
         for player in &self.players {
             if player.chunks.sent.contains(&chunk) {
-                player.send_bytes(packet.clone());
+                player.out.bundle(std::slice::from_ref(&packet), &[]);
             }
         }
         id

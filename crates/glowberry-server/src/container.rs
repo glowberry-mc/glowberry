@@ -823,23 +823,23 @@ impl OpenContainer {
     /// to the client.
     pub fn close(mut self, inventory: &mut Inventory, notify: bool, send: &mut impl FnMut(Bytes)) {
         let id = self.sync.container_id;
-        inventory.add_or_throw(std::mem::take(&mut self.carried));
+        inventory.return_stack(std::mem::take(&mut self.carried), send);
         if let ContainerKind::CraftingTable { grid, .. } = &mut self.kind {
             for stack in grid.iter_mut() {
                 let item = std::mem::take(stack);
                 if !item.is_empty() {
-                    inventory.add_or_throw(item);
+                    inventory.return_stack(item, send);
                 }
             }
         }
         if let ContainerKind::Workstation(station) = &mut self.kind {
             for item in &mut station.inputs {
-                inventory.add_or_throw(std::mem::take(item));
+                inventory.return_stack(std::mem::take(item), send);
             }
         }
         if let ContainerKind::Merchant(merchant) = &mut self.kind {
             for item in &mut merchant.payments {
-                inventory.add_or_throw(std::mem::take(item));
+                inventory.return_stack(std::mem::take(item), send);
             }
         }
         if notify {
