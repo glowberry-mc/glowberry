@@ -276,8 +276,15 @@ pub(crate) fn take_turn(level: &mut BlockWorld<'_>, pos: BlockPos, depth: Option
         Phase::Dormant => Phase::Erupting,
         _ => Phase::Dormant,
     };
-    if let Some(state) = state.with(POTENT_SULFUR_STATE, next) {
-        level.set_block(pos, state, flags::DEFAULT);
+    if let Some(state) = state.with(POTENT_SULFUR_STATE, next)
+        && level.set_block(pos, state, flags::DEFAULT)
+    {
+        let event = if is_active(next) {
+            glowberry_data::game_event::BLOCK_ACTIVATE
+        } else {
+            glowberry_data::game_event::BLOCK_DEACTIVATE
+        };
+        level.emit_game_event(pos, event, state);
     }
 }
 
