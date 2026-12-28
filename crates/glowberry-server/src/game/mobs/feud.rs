@@ -35,7 +35,7 @@ impl Game {
             let [x, y, z] = [10, 7, 10].map(|n| self.rng.between(-n, n) as i32);
             let guess = BlockPos::new(from.x + x, from.y + y, from.z + z);
             let mob = self.entities.mob(slot);
-            let at = self.pathfinder.surfaces(&self.world, mob, guess);
+            let at = self.pathfinder.surfaces(&self.world, mob, guess, 0);
             let feet = [guess.x, guess.y, guess.z].map(|n| f64::from(n) + 0.5);
             let held = post.is_some_and(|post| distance_squared(post, feet) > TETHER * TETHER);
             at.filter(|&at| at == guess && !held)

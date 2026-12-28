@@ -295,6 +295,7 @@ pub(super) static DROWNED: MobType = MobType {
         breaks_doors: true,
         aquatic_hunter: true,
         seeks_shore: true,
+        goal: Some(crate::game::Game::seek_pool),
         preferred_weapons: Some(tags::item::DROWNED_PREFERRED_WEAPONS),
         metadata: Some(|mob, values| values.push((16, EntityData::Bool(mob.age < 0)))),
         read_field: Some(|mob, key, tag| match key {

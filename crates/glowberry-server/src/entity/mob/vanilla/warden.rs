@@ -316,6 +316,7 @@ pub(super) static WARDEN: MobType = MobType {
             mind.scan = UNSET;
             Box::new(mind)
         }),
+        land_stroll: LandStroll::Roam,
         stroll_speed: Some(0.5),
         hushed: true,
         fire_immune: true,

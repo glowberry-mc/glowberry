@@ -982,8 +982,12 @@ impl Navigation for Ground {
         };
         let vertical = if panic { 4 } else { 7 };
         let avoid_water = !panic && (wet || rng.next_f32() >= 0.001);
+        let afloat = mob.ty.hooks.lava_walker && physics::is_lava(view.terrain.block(start));
         let ordinary = mob.ty.hooks.land_stroll != LandStroll::Other && !panic && !wet;
-        let level = mob.ty.hooks.land_stroll == LandStroll::Level || !avoid_water;
+        let level = matches!(
+            mob.ty.hooks.land_stroll,
+            LandStroll::Level | LandStroll::RoamLevel
+        ) || !avoid_water;
         let home = match mob.ty.hooks.comfort {
             Some(crate::entity::mob::Comfort::Home(block)) => Some(block),
             None if mob.ty.breeding.is_some() => Some(block::GRASS_BLOCK),
@@ -999,28 +1003,39 @@ impl Navigation for Ground {
                 rng.between(-horizontal, horizontal) as i32,
             );
             if ordinary {
-                if mob.ty.hooks.lava_walker && physics::is_lava(view.terrain.block(at)) {
-                    if let Some(lava) = self.random_point(view, mob, at, false)
-                        && lava != start
-                    {
-                        return smallvec::smallvec![lava];
+                if mob.ty.hooks.lava_walker {
+                    // From land an air guess can drop onto exposed lava.
+                    // Afloat, only guesses in the pool itself count.
+                    let mut pool = at;
+                    if !afloat && view.loaded(at) {
+                        while pool.y > start.y - vertical as i32
+                            && view.terrain.block(pool).data().is_air()
+                        {
+                            pool.y -= 1;
+                        }
                     }
-                    continue;
+                    if pool != start
+                        && physics::is_lava(view.terrain.block(pool))
+                        && self.costs.of(self.surface(view, mob, pool)) == 0.0
+                    {
+                        return smallvec::smallvec![pool];
+                    }
+                    if afloat {
+                        continue;
+                    }
                 }
                 // A guess inside the floor can lead up to its surface. A
                 // guess in mid-air cannot lead down to a platform below.
-                let Some(surface) = self.surfaces(view, at) else {
+                let Some(surface) =
+                    self.surfaces(view, mob, at, if level { 0 } else { vertical as i32 })
+                else {
                     continue;
                 };
-                if (level && surface != at)
-                    || surface == start
-                    || surface.y.abs_diff(start.y) > vertical as u32
+                if !mob.ty.hooks.lava_walker
+                    && home.is_none_or(|block| {
+                        view.terrain.block(shift(surface, 0, -1, 0)).block() == block.block()
+                    })
                 {
-                    continue;
-                }
-                if home.is_none_or(|block| {
-                    view.terrain.block(shift(surface, 0, -1, 0)).block() == block.block()
-                }) {
                     return smallvec::smallvec![surface];
                 }
                 if other.is_empty() {
@@ -1046,17 +1061,34 @@ impl Navigation for Ground {
         water
     }
 
-    fn surfaces(&self, view: &mut View<'_>, guess: BlockPos) -> Option<BlockPos> {
+    fn surfaces(
+        &self,
+        view: &mut View<'_>,
+        mob: &Mob,
+        guess: BlockPos,
+        rise: i32,
+    ) -> Option<BlockPos> {
+        let start = block_at(mob.pos);
         let solid = |at| view.terrain.block(at).data().is_solid();
         if !view.loaded(guess)
             || !(MIN_Y..=TOP).contains(&guess.y)
+            || (rise == 0 && solid(guess))
             || !solid(shift(guess, 0, -1, 0))
         {
             return None;
         }
-        let up = (0..=TOP - guess.y).find(|&up| !solid(shift(guess, 0, up, 0)))?;
-        let at = shift(guess, 0, up, 0);
-        let safe = self.costs.of(view.surface(at)) == 0.0
+        let mut at = guess;
+        if rise > 0 {
+            let top = TOP.min(start.y + rise);
+            while solid(at) {
+                if at.y >= top {
+                    return None;
+                }
+                at.y += 1;
+            }
+        }
+        let safe = at != start
+            && self.costs.of(self.surface(view, mob, at)) == 0.0
             && view.terrain.block(at).data().fluid.is_empty();
         safe.then_some(at)
     }

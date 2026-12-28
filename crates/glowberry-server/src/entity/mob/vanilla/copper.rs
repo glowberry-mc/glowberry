@@ -78,8 +78,8 @@ pub(super) static GOLEM: MobType = MobType {
         ..MobSounds::OWN
     },
     hooks: MobHooks {
-        land_stroll: LandStroll::Roam,
-        stroll_interval: 12,
+        land_stroll: LandStroll::RoamLevel,
+        stroll_interval: 20,
         route_range: 48.,
         partial_visits: true,
         belongings: Some(Mob::shed_kept),
