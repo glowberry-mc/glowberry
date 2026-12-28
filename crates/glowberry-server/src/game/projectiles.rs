@@ -610,6 +610,14 @@ impl Game {
             arrow.pos = stop;
             self.press_in_flight(slot, before);
             let arrow = self.entities.arrow_mut(slot);
+            if arrow.fire > 0 {
+                let bounds = arrow.hitbox();
+                if self.douse_shot(bounds, before, stop) {
+                    self.entities.arrow_mut(slot).fire = 0;
+                    self.cauldron_extinguish_sound(stop, 6);
+                }
+            }
+            let arrow = self.entities.arrow_mut(slot);
             let velocity_sign = |v: f64| if v == 0.0 { 0.0 } else { v.signum() };
             arrow.pos = std::array::from_fn(|axis| {
                 stop[axis] - velocity_sign(arrow.velocity[axis]) * f64::from(0.05_f32)

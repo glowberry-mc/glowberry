@@ -97,10 +97,9 @@ const DELIBERATE: [&str; 11] = [
     "item_interact_finish",
 ];
 
-const FIREBALL: &str = "side:small_fireball top:small_fireball";
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 14] = [
+const GAPS: [(&str, &str, &str); 12] = [
     (
         "put spider 8.5 85 8.5 ; tick 60",
         "",
@@ -117,12 +116,6 @@ const GAPS: [(&str, &str, &str); 14] = [
         "vertical_direction=up",
         "side:wind_charge side:wind_charge!",
         "a burst starts a touch nearer to the spike",
-    ),
-    (
-        "S minecraft:water_cauldron",
-        "side:arrow{Fire:200s,HasVisualFire:1b} side:arrow{Fire:200s,HasVisualFire:1b}! \
-         top:arrow{Fire:200s,HasVisualFire:1b} top:arrow{Fire:200s,HasVisualFire:1b}!",
-        "puts a burning arrow out once it has landed",
     ),
     (
         "put ravager 8.5 85 8.5",
@@ -146,7 +139,6 @@ const GAPS: [(&str, &str, &str); 14] = [
         "",
         "doesn't melt for a burning shot",
     ),
-    ("cauldron", FIREBALL, "doesn't put out a small fireball"),
     (
         "S ",
         "side:egg top:egg",

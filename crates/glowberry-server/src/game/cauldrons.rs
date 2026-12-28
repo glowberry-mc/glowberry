@@ -37,7 +37,7 @@ enum Contact {
     Lava {
         burning: bool,
     },
-    Arrow,
+    Projectile,
     Portals,
 }
 
@@ -104,7 +104,7 @@ impl World {
                         }
                         continue;
                     }
-                    if matches!(kind, Contact::Arrow | Contact::Lava { .. })
+                    if matches!(kind, Contact::Projectile | Contact::Lava { .. })
                         && physics::is_lava(state)
                         && let Some((surface, _)) = physics::fluid_at(self, pos)
                         && overlaps(Aabb {
@@ -114,7 +114,7 @@ impl World {
                     {
                         contact.lava = true;
                     }
-                    let Some(effect) = self
+                    let Some(mut effect) = self
                         .block_rules
                         .behaviour(state)
                         .interior_effect
@@ -128,6 +128,16 @@ impl World {
                     ) && matches!(effect.action, InsideAction::Extinguish(_))
                     {
                         continue;
+                    }
+                    // A projectile can overlap the contents from outside
+                    // the wall before its centre hits the cauldron.
+                    if matches!(kind, Contact::Projectile)
+                        && matches!(effect.action, InsideAction::Extinguish(_))
+                    {
+                        for axis in [0, 2] {
+                            effect.shape.min[axis] = 0.;
+                            effect.shape.max[axis] = 1.;
+                        }
                     }
                     let origin = [x, y, z].map(f64::from);
                     if !overlaps(Aabb {
@@ -365,6 +375,18 @@ impl Game {
         }
     }
 
+    /// The last stretch ends at impact, before the shot backs out or disappears.
+    pub(super) fn douse_shot(&mut self, bounds: Aabb, from: [f64; 3], to: [f64; 3]) -> bool {
+        let contact = self
+            .world
+            .swept_block_contact(Contact::Projectile, bounds, from, to);
+        if contact.water.is_empty() {
+            return false;
+        }
+        self.use_cauldron_water(contact, None);
+        true
+    }
+
     pub(super) fn tick_arrow_cauldron(&mut self, slot: Slot, before: [f64; 3]) -> bool {
         let arrow = self.entities.arrow(slot);
         if arrow.removed
@@ -376,9 +398,9 @@ impl Game {
         }
         let burning = arrow.fire > 0;
         let pos = arrow.pos;
-        let contact = self
-            .world
-            .swept_block_contact(Contact::Arrow, arrow.hitbox(), before, pos);
+        let contact =
+            self.world
+                .swept_block_contact(Contact::Projectile, arrow.hitbox(), before, pos);
         let queued = self.entity_portal(slot, contact.portal);
         let fire = if burning && !contact.water.is_empty() {
             self.use_cauldron_water(contact, None);
