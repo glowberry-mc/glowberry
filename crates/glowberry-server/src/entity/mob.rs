@@ -807,6 +807,8 @@ pub struct MobHooks {
     pub data: Option<fn() -> Box<dyn MobData>>,
     /// Width, height and eye height of a baby, when it isn't half the adult.
     pub baby_dimensions: Option<[f64; 3]>,
+    /// Pick a supported destination for a land stroll and stop starting walks when idle.
+    pub land_stroll: bool,
     /// The speed modifier for an idle stroll, 1 unless the type says.
     pub stroll_speed: Option<f64>,
     /// Continue a visit beyond the follow range in several short paths.
@@ -1237,6 +1239,7 @@ impl MobHooks {
         death_drop: None,
         data: None,
         baby_dimensions: None,
+        land_stroll: false,
         stroll_speed: None,
         partial_visits: false,
         // Animal navigation requires at least 16 blocks of path length even

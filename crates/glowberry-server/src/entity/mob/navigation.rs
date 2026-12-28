@@ -1161,6 +1161,10 @@ impl Mob {
                 && swimmer.amphibious
                 && self.travel_fluid(terrain) == Some(super::TravelFluid::Water);
             !settling && rng.below(swimmer.stroll) == 0
+        } else if self.ty.hooks.land_stroll && self.goals.hostile().idle_ticks >= 100 {
+            // Distant monsters finish a walk but stop picking fresh ones.
+            // The despawn clock advances three times as fast in bright light.
+            false
         } else {
             rng.below(if self.ty.hooks.seeks_shore {
                 20

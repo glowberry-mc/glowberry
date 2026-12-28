@@ -369,6 +369,13 @@ Use the same record and run commands with these names.
   4,800 ticks. Arrivals include smaller slimes after a split. `farm-end`
   runs a raised endermite lure above a drop for 2,400 ticks. Both report
   survivors separately as a disappearance need not be a kill.
+  The glass under the lure hides it from endermen close to the shaft.
+  On this one-block floor a random walk needs a guess just above the
+  stone. The distant player lets the idle counter reach 100 in 34 ticks
+  under the End sky, after which no new walks start. Compare shaft entries
+  as well as pearls. For a longer sample, record with
+  `python3 tools/farm-probe/farms.py DIR --mode end --runs 24` and replay
+  with `GLOWBERRY_PLAYER_FARMS=DIR/end.json python3 tools/farm-probe/farms.py SERVER`.
 * `farm-plants` measures items reaching hoppers from eight columns each of
   cane, bamboo, cactus, kelp, melon and pumpkin over 6,000 random ticking
   game ticks plus 100 ticks to drain. Cane and cactus start near maturity.
