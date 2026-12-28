@@ -250,6 +250,57 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "release timing of portal lookups"]
+    fn bench_portal_lookup() {
+        use std::{
+            hint::black_box,
+            time::{Duration, Instant},
+        };
+
+        let border = black_box(crate::world::border::Border::default());
+        for count in [0, 1, 8, 256, 10_000] {
+            let mut portals = Portals::default();
+            for i in 0..count {
+                let x = -40 - (i % 100) * 512;
+                let z = -40 - (i / 100) * 512;
+                for y in 64..67 {
+                    for dx in 0..2 {
+                        let pos = BlockPos::new(x + dx, y, z);
+                        portals.block_changed(pos, block::AIR, block::NETHER_PORTAL);
+                    }
+                }
+            }
+
+            for radius in [16, 128] {
+                let measure = |case: &str, to, expected| {
+                    assert_eq!(portals.nearest_inside(to, radius, border), expected);
+                    let batch = |repeats: u32| {
+                        let start = Instant::now();
+                        for _ in 0..repeats {
+                            let index = black_box(&portals);
+                            black_box(index.nearest_inside(black_box(to), radius, border));
+                        }
+                        start.elapsed()
+                    };
+                    let mut repeats = 1;
+                    while repeats < (1 << 24) && batch(repeats) < Duration::from_millis(20) {
+                        repeats *= 2;
+                    }
+                    let mut samples = [repeats; 5].map(batch);
+                    samples.sort_unstable();
+                    let ns = samples[2].as_nanos() as f64 / f64::from(repeats);
+                    println!("{count} portals, radius {radius}, {case}: median {ns:.1} ns/lookup");
+                };
+                measure("miss", BlockPos::new(-296, 65, -296), None);
+                if count > 0 {
+                    let nearest = BlockPos::new(-39, 65, -40);
+                    measure("hit", BlockPos::new(-30, 65, -30), Some(nearest));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_nearest_portal_is_within_a_square_and_lowest_on_a_tie() {
         let mut portals = Portals::default();
         let lit = block::NETHER_PORTAL;
