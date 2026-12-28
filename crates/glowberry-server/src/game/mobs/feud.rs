@@ -1,7 +1,7 @@
 //! What pandas and polar bears share: hitting back, picking a fight and
 //! strolling about in between.
 use super::*;
-use crate::entity::mob::block_at;
+use crate::entity::mob::{LandStroll, block_at};
 use crate::game::effects::Living;
 use glowberry_anvil::Difficulty;
 use glowberry_data::Aabb;
@@ -11,27 +11,23 @@ use vanilla::feud::{
 };
 use wander::TETHER;
 
-/// The odds that it sets off for a stroll at a goal update.
-const STROLL: u32 = 60;
 /// Ticks between blows, and between thoughts of going for somebody.
 const BLOW: u8 = 20;
 const REACH: f64 = 0.828_285_648_512_600_4;
 
 impl Game {
-    /// Runs its clocks for the tick.
+    /// Counts down the wait before the next chase.
     pub(super) fn keeps_time(&mut self, slot: Slot) {
         let mob = self.entities.mob_mut(slot);
         set_patience(mob, patience(mob).saturating_sub(1));
     }
 
-    /// Somewhere to stroll to, if the mood takes it. One that doesn't `climb`
-    /// has no use for a guess inside the ground.
-    pub(super) fn whim_to_stroll(&mut self, slot: Slot, climb: bool) -> Option<BlockPos> {
+    pub(super) fn whim_to_stroll(&mut self, slot: Slot) -> Option<BlockPos> {
         let mob = self.entities.mob(slot);
-        if mob.idle_ticks() >= 100 || self.rng.below(STROLL) != 0 {
+        if mob.idle_ticks() >= 100 || self.rng.below(mob.ty.hooks.stroll_interval) != 0 {
             return None;
         }
-        if climb {
+        if mob.ty.hooks.land_stroll == LandStroll::Climb {
             return self.stroll_place(slot, [10, 7]);
         }
         let (from, post) = (block_at(mob.pos), self.lead_post(slot));

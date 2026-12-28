@@ -1277,7 +1277,23 @@ watches from 20 blocks away. In `near` the same player is creative. In
 probe checks despawning before every turn. Movement includes other goals
 such as leaping and flight, so the plot alone cannot identify the goal
 that moved a mob. The last rows check player distance, feeding, damage,
-saving and persistence separately.
+saving and persistence separately. Each `clock` row counts four dark ticks
+with AI and four without. The `noon` rows repeat the first four in daylight.
+Witches, illagers, ravagers and blazes count 12 and 8 even in darkness.
+Zombies count 4 and 0 there, then 12 in daylight.
+
+Pigs first moved in 74 of 192 trials alone on the thin floor and 119
+on the thick floor. None started at 100 idle counts. The nearby player
+raised the thin floor total to 160. A player 32 blocks away left the
+count alone, as did a carrot. A hit reset it. Neither pigs nor zombies
+saved `NoActionTime`.
+
+Replay with `tools/replays.sh run "$root" idle-walks` after recording with
+`tools/replays.sh record "$root" idle-walks`. The replay compares the share
+moving within 400 ticks over 96 trials against the 192 vanilla trials,
+allowing four pooled standard errors. For a stationary group it checks
+eight trials and fails on any movement. The clock and reset checks are
+exact.
 
 ## Farm animals
 

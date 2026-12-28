@@ -424,7 +424,7 @@ impl Game {
         if settled(mob) || looks {
             return;
         }
-        if let Some(to) = self.whim_to_stroll(slot, true) {
+        if let Some(to) = self.whim_to_stroll(slot) {
             self.panda_turns_to(slot, Act::Stroll);
             self.sets_off(slot, to, Errand::Amble);
         }

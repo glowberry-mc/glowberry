@@ -2430,7 +2430,7 @@ impl Mob {
             damage - self.last_damage
         };
         self.last_damage = damage;
-        if self.ty.hooks.land_stroll.checks_idle() || self.despawn_clock() {
+        if self.has_idle_clock() {
             self.set_idle_ticks(0);
         }
         if self.ty.hooks.flight == Some(FlightGoal::Roost) {
@@ -2507,6 +2507,10 @@ impl Mob {
         self.ty.hostile.is_some()
             || self.ty.hooks.swimmer.is_some()
             || self.ty.riding.despawn_when_far.is_some()
+    }
+
+    pub(crate) fn has_idle_clock(&self) -> bool {
+        self.ty.hooks.land_stroll.checks_idle() || self.despawn_clock()
     }
 
     pub(crate) fn idle_ticks(&self) -> u16 {
