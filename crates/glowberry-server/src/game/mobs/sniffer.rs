@@ -127,11 +127,16 @@ impl Game {
                     self.sniffer_done(slot);
                 }
             }
-            Act::Sniff => {
+            Act::Sniff | Act::HiddenSniff => {
                 if !settled || leashed {
                     self.sniffer_done(slot);
                 } else if count_down(mob) == 0 {
                     begin(mob, Act::Whiff, 0);
+                } else if wait(mob) > 0 {
+                    set_wait(mob, wait(mob) - 1);
+                    if wait(mob) == 0 {
+                        begin(mob, Act::HiddenSniff, sniffer::timer(mob));
+                    }
                 }
             }
             Act::Whiff => {
@@ -252,8 +257,9 @@ impl Game {
                     }
                 }
                 Whim::Sniff => {
-                    let ready = !happy
-                        && mob.age >= 0
+                    // A sniff can interrupt happiness, but a recent dig
+                    // still rules it out for the whole cooldown.
+                    let ready = mob.age >= 0
                         && rest(mob) == 0
                         && !mob.has_path()
                         && mob.on_ground
@@ -261,7 +267,10 @@ impl Game {
                         && mob.vehicle == 0
                         && !mob.flags.leashed();
                     if ready {
-                        begin(self.entities.mob_mut(slot), Act::Sniff, length);
+                        let remaining = if happy { sniffer::timer(mob) } else { 0 };
+                        let mob = self.entities.mob_mut(slot);
+                        begin(mob, Act::Sniff, length);
+                        set_wait(mob, remaining);
                         self.sniffer_sound(slot, SNIFFING, 1.);
                     }
                     ready
@@ -288,7 +297,7 @@ impl Game {
             }
         }
         let mob = self.entities.mob_mut(slot);
-        if wait(mob) == 0 {
+        if act(mob) != Act::Sniff && wait(mob) == 0 {
             set_wait(mob, 1);
         }
     }

@@ -25,6 +25,8 @@ pub enum Act {
     Lost,
     Scent,
     Sniff,
+    /// The happy memory ended during a sniff. The search still follows.
+    HiddenSniff,
     /// Done sniffing, with somewhere to pick on its next turn.
     Whiff,
     Search,
@@ -40,11 +42,12 @@ pub enum Act {
 }
 
 impl Act {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Idle,
         Self::Lost,
         Self::Scent,
         Self::Sniff,
+        Self::HiddenSniff,
         Self::Whiff,
         Self::Search,
         Self::Arrived,
@@ -58,7 +61,7 @@ impl Act {
     /// The state clients are sent.
     pub fn shown(self) -> u8 {
         match self {
-            Self::Idle | Self::Whiff | Self::Risen => 0,
+            Self::Idle | Self::Whiff | Self::Risen | Self::HiddenSniff => 0,
             Self::Happy => 1,
             Self::Scent => 2,
             Self::Sniff => 3,
@@ -113,7 +116,8 @@ pub fn set_rest(mob: &mut Mob, ticks: u16) {
     mob.state[2..4].copy_from_slice(&ticks.to_le_bytes());
 }
 
-/// Ticks until it makes up its mind again, or how long this dig will take.
+/// Ticks until it makes up its mind again, the length of a dig, or the
+/// happy memory left during a sniff.
 pub fn wait(mob: &Mob) -> u8 {
     mob.state[4]
 }

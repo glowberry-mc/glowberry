@@ -1441,7 +1441,11 @@ its nose, places it already remembers, and a hit, fire, food, water, a lead, a
 minecart and a save partway through each stage. Others cover feeding, breeding,
 names, deaths and what two viewers are sent. The replay takes the lengths of a
 dig and of a good mood from the recording. A sniff can cut that mood short
-or give a sniffer a new destination after an interrupted walk. The replay
+or give a sniffer a new destination after an interrupted walk. In 100 plots
+with just the happy memory set, 40 went straight from happy to sniffing.
+After 100 actual digs none did, as the dig starts a cooldown. No scent
+started during the happy memory in either set. If the memory expires during
+a sniff, the client sees idle while the sniff runs to completion. The replay
 takes that destination from memory and checks the walk that follows.
 A plot that forces a search can start
 in the middle of a scent. Vanilla then shows the sniffer as idle when the scent
