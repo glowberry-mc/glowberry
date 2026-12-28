@@ -20,7 +20,10 @@ fn recipes() -> View<CraftingRoot> {
     let sources = bake::section_data(|root| root.sources);
     let source = MemorySource::unpack(sources.slice(*sources.root())).unwrap();
     let mut docs = bake::recipe_docs(&source).unwrap();
-    for (id, last) in [(IRON, "minecraft:iron_ingot"), (OAK, "minecraft:oak_planks")] {
+    for (id, last) in [
+        (IRON, "minecraft:iron_ingot"),
+        (OAK, "minecraft:oak_planks"),
+    ] {
         let mut ingredients = ["#minecraft:planks"; 9];
         ingredients[8] = last;
         docs.push((
