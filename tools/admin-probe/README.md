@@ -199,6 +199,14 @@ Run `python3 tools/admin-probe/world_edit.py "$ref/<mode>" <mode>` in the reposi
 | `structures-0` to `structures-3` | `/place structure` for all of them |
 | `complete` | Tab completions |
 
+In `features-0`, vanilla accepts both spellings of `void_start_platform` and
+a `simple_block` with `to_place:{id:"minecraft:gold_block"}`. Each returns 1
+with `commands.place.feature.success.inline`. A bare gold block id names a
+provider instead and fails to parse, as do the old `simple_state_provider`
+form, an unknown type and a missing type. Glowberry refuses inline definitions
+before placement. The [world edit limits](../../docs/features.md#world-editing-commands)
+explain why.
+
 In 26.4, `structures-2` includes `place structure nether_fossil 24 -60 24`.
 Both attempts replace the grass at y = -61. The replay compares every bone
 block the client sees, including its axis.
