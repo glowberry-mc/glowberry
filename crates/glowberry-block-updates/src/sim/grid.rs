@@ -94,6 +94,7 @@ impl LightWorld for Columns {
 }
 
 pub(super) struct Grid {
+    pub rules: Rules,
     pub bounds: Bounds,
     columns: Columns,
     light: Relighter,
@@ -118,6 +119,13 @@ impl Grid {
         // drives coral and dripleaf, the 48-bit stream drives block actions.
         let mut seeds = Rng::seeded(42);
         Self {
+            rules: {
+                static TABLE: std::sync::OnceLock<crate::block::Table<Grid>> =
+                    std::sync::OnceLock::new();
+                TABLE.get_or_init(|| {
+                    crate::block::Table::vanilla(crate::block::vanilla::Family::behaviour)
+                })
+            },
             bounds,
             columns: Columns::default(),
             light: Relighter::new(Height::OVERWORLD),
@@ -306,6 +314,9 @@ impl BlockEntities for Grid {
 impl Host for Grid {
     type Entities<'a> = ();
     type Rules = Rules;
+    fn block_rules(&self) -> &Self::Rules {
+        &self.rules
+    }
     type Random = ();
     type BlockRandom = u64;
     fn tip_age() -> u8 {

@@ -738,7 +738,10 @@ fn replay(
                         }
                     }
                 }
-                if !prefix.is_empty() || name.starts_with("sponge_") || name.starts_with("bucket_")
+                if !prefix.is_empty()
+                    || name.starts_with("sponge_")
+                    || name.starts_with("bucket_")
+                    || name == "bubble_kelp"
                 {
                     let at = super::ChunkPos { x: 0, z: 0 };
                     let mut extra = glowberry_nbt::Compound::new();

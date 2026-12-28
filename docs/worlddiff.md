@@ -226,9 +226,8 @@ On seed 42 at (31, -79), radius 4, the cold ocean ruin already matched
 all 6,154 blocks in its pieces, 68 block entities and 21 drowned and
 riders. Five outlying ruins left 15 of the 24 layers at y 90 in the
 start record. Their origins and bounding boxes now start at y 47.
-The 81 chunks match on blocks, light and block entities. Three block
-tick lists and three fluid tick lists still differ around water and
-bubble columns. These are tracked in #488.
+The 81 chunks match on blocks, light, block entities and both tick queues.
+Two vanilla runs agreed on every tick and its position in the list.
 
 The abandoned bamboo jungle camp at `(-56, -125)` on seed 7 and the forest
 camp at `(-103, 16)` on seed 42 match all 1,012 and 812 blocks inside their
@@ -315,8 +314,17 @@ ticks later. Removing both marks at (20, 83, -32) left water. Each new
 bubble wakes water beside it before the blocks below and above. Water spreading over gravel at
 (50, 86, -57) and (51, 86, -57) schedules two-tick gravity checks.
 
-To record and replay the sample, run `tools/replays.sh record <folder> generated-ticks`
-and `tools/replays.sh run <folder> generated-ticks`.
+The `ruin-ticks` replay covers the 81 chunks around the cold ocean ruin at
+(31, -79) on seed 42. Terrain marks each fluid position once, in X then Z
+order down each column. This includes water in carved openings. At
+(549, 34, -1242) the first bubble wakes three sources before the seagrass
+at (549, 32, -1237) gets its turn. Decoration keeps repeat marks. Three
+layers of the ruin put magma at (491, 46, -1276), so the first visit builds
+the column and a later one schedules its check. Each bubble wakes kelp
+beside it before the water above it.
+
+To record and replay both samples, run `tools/replays.sh record <folder> generated-ticks ruin-ticks`
+and `tools/replays.sh run <folder> generated-ticks ruin-ticks`.
 
 ### Growth across chunk edges
 

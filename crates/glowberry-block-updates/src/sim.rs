@@ -11,7 +11,7 @@ use glowberry_data::{BlockState, ParseBlockStateError, block, property::FACING};
 use glowberry_light::Height;
 use glowberry_protocol::item::ItemStack;
 pub use glowberry_protocol::packets::block::BlockPos as Pos;
-use grid::{Grid, Rules};
+use grid::Grid;
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
@@ -48,7 +48,6 @@ fn parse(text: &str) -> Result<BlockState, Error> {
 /// A bounded, initially empty overworld. Only edited chunks need storage.
 pub struct Sim {
     world: Grid,
-    rules: Rules,
     changes: Changes,
     events: Vec<Event>,
 }
@@ -64,13 +63,6 @@ impl Sim {
         );
         Self {
             world: Grid::new(bounds),
-            rules: {
-                static TABLE: std::sync::OnceLock<crate::block::Table<Grid>> =
-                    std::sync::OnceLock::new();
-                TABLE.get_or_init(|| {
-                    crate::block::Table::vanilla(crate::block::vanilla::Family::behaviour)
-                })
-            },
             changes: Changes::default(),
             events: Vec::new(),
         }
@@ -84,7 +76,8 @@ impl Sim {
     }
 
     fn edit<T>(&mut self, apply: impl FnOnce(&mut BlockWorld<'_, Grid>) -> T) -> T {
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes);
+        let rules = self.world.rules;
+        let mut level = BlockWorld::new(&mut self.world, &rules, &mut self.changes);
         let result = apply(&mut level);
         for effect in level.effects {
             match effect {
@@ -253,4 +246,62 @@ fn standalone_air_fill_keeps_untouched_chunks_sparse() {
     sim.fill(min, max, "air").unwrap();
     assert_eq!(sim.world.chunk_count(), 1);
     assert_eq!(sim.get(min), "minecraft:air");
+}
+
+#[test]
+fn rising_bubbles_queue_kelp_water_in_shape_order() {
+    use crate::scheduled::ChunkPos;
+    // The fluid probe's bubble_kelp layout, with heights relative to the pool.
+    let min = Pos::new(1, -1, 5);
+    let max = Pos::new(14, 3, 9);
+    let mut sim = Sim::new(min, max);
+    sim.fill(min, max, "stone").unwrap();
+    sim.fill(Pos::new(2, 0, 6), Pos::new(13, 2, 8), "water")
+        .unwrap();
+    for x in [3, 11] {
+        sim.set(Pos::new(x, 0, 7), "kelp").unwrap();
+    }
+    for x in [5, 9] {
+        sim.fill(Pos::new(x, 0, 7), Pos::new(x, 1, 7), "kelp_plant")
+            .unwrap();
+        sim.set(Pos::new(x, 2, 7), "kelp").unwrap();
+    }
+    let tip = Pos::new(7, 1, 7);
+    sim.set(tip, "kelp").unwrap();
+    while sim.tick() < 7 {
+        sim.step();
+    }
+    for (x, base) in [(4, "magma_block"), (10, "soul_sand"), (7, "magma_block")] {
+        sim.set(Pos::new(x, -1, 7), base).unwrap();
+    }
+    while sim.tick() < 27 {
+        sim.step();
+    }
+    let at = ChunkPos { x: 0, z: 0 };
+    let mut pending = Vec::new();
+    sim.world
+        .ticks(at)
+        .unwrap()
+        .for_each_pending(Kind::Fluid, at, 27, |_, pos, delay, _| {
+            if pos.y == 0 || pos == tip {
+                assert_eq!(delay, 5);
+                pending.push(pos);
+            }
+        });
+    // West and east (including kelp), north and south, then the bubble
+    // below the next one or the unsupported kelp above the last column.
+    let mut expected = Vec::new();
+    for x in [4, 10, 7] {
+        expected.extend([
+            Pos::new(x - 1, 0, 7),
+            Pos::new(x + 1, 0, 7),
+            Pos::new(x, 0, 6),
+            Pos::new(x, 0, 8),
+            if x == 7 { tip } else { Pos::new(x, 0, 7) },
+        ]);
+    }
+    assert_eq!(pending, expected);
+    assert_eq!(sim.world.block(tip).block(), block::KELP.block());
+    sim.step();
+    assert_eq!(sim.world.block(tip), block::WATER);
 }

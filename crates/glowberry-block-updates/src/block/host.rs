@@ -114,6 +114,8 @@ pub trait Host:
     fn block_random(&mut self) -> &mut Self::BlockRandom;
     /// Queue the fluid in a newly written state using the dimension delay. Never run it inline.
     fn schedule_fluid(&mut self, pos: BlockPos, state: BlockState);
+    /// Registration table for writes made directly through the host.
+    fn block_rules(&self) -> &Self::Rules;
     /// Record the insertion index for a deferred effect without changing its order. Optional.
     fn trace_effect(&mut self, _index: usize) {}
     /// Ordered burnout history shared by all torches in this dimension. Retain it across ticks.

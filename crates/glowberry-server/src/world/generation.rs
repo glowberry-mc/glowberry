@@ -646,22 +646,31 @@ impl Overworld {
             })
         });
         timing::TERRAIN.measure(|| {
-            let generated = self.generator.generate_carved_with_density(
+            let mut generated = self.generator.generate_carved_with_density(
                 scratch,
                 pos.x,
                 pos.z,
                 density.as_ref(),
                 |chunk, carving| {
+                    let before = chunk.fluid_updates.len();
                     let terrain = &mut CarvedTerrain { chunk, carving };
                     timing::CARVING
                         .measure(|| carvers.carve(self.seed, (pos.x, pos.z), OVERWORLD, terrain));
+                    // Terrain visits each wet cell once, including carved openings.
+                    // Decoration can then mark a position again, in placement order.
+                    if chunk.fluid_updates.len() != before {
+                        chunk.fluid_updates.sort_unstable_by_key(|&index| {
+                            let p = LocalPos::from_index(index);
+                            (p.x(), p.z(), Reverse(p.y()))
+                        });
+                        chunk.fluid_updates.dedup();
+                    }
                 },
             );
             let mut chunk = convert(&generated, Height::OVERWORLD);
             chunk.generation.as_mut().unwrap().post_processing = generated
                 .fluid_updates
-                .iter()
-                .copied()
+                .drain(..)
                 .map(LocalPos::from_index)
                 .collect();
             scratch.recycle(generated);
@@ -2412,14 +2421,15 @@ impl FeatureWorld for Region<'_> {
                     let pos = LocalPos::from_block(BlockPos::new(x, y, z)).unwrap();
                     chunk.remove_block_entity(pos);
                 }
-                // A vent can sit under gravel as well as water or seagrass.
-                if matches!(state, block::MAGMA_BLOCK | block::SOUL_SAND) {
-                    let above = self.block(x, y + 1, z);
-                    if above.data().fluid.is_water()
-                        || glowberry_features::block::falling(above.block())
-                    {
-                        self.mark_post_processing(x, y + 1, z);
-                    }
+            }
+            // Several layers of a ruin can place the same vent. Each
+            // placement marks the block above, even on an unchanged write.
+            if matches!(state, block::MAGMA_BLOCK | block::SOUL_SAND) {
+                let above = self.block(x, y + 1, z);
+                if above.data().fluid.is_water()
+                    || glowberry_features::block::falling(above.block())
+                {
+                    self.mark_post_processing(x, y + 1, z);
                 }
             }
         }

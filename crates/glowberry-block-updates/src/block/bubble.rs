@@ -31,6 +31,7 @@ impl<W: Host> Behaviour<W> {
 
 impl<W: Host> Behaviour<W> {
     pub const BUBBLE_COLUMN: Self = Behaviour {
+        wakes_beside_bubble: true,
         schedule_neighbour_ticks: |level, change: NeighbourChange| {
             level.schedule_fluid(change.pos, FluidId::WATER, 5);
             if change.direction == Direction::Down

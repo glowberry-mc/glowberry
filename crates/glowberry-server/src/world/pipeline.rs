@@ -129,7 +129,10 @@ pub struct Pipeline {
     pub(super) parallel_workers: bool,
 }
 
-pub(super) fn around(pos: ChunkPos, radius: i32) -> impl DoubleEndedIterator<Item = ChunkPos> {
+pub(super) fn around(
+    pos: ChunkPos,
+    radius: i32,
+) -> impl DoubleEndedIterator<Item = ChunkPos> + Clone {
     (-radius..=radius).flat_map(move |dz| {
         (-radius..=radius).map(move |dx| ChunkPos {
             x: pos.x + dx,

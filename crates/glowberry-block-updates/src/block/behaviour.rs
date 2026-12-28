@@ -48,6 +48,8 @@ pub struct Behaviour<W: Host> {
     pub family: super::vanilla::Family,
     /// The placement shape permits entities inside the block.
     pub place_through_entities: bool,
+    /// Queue this block's water in shape order as each bubble rises.
+    pub wakes_beside_bubble: bool,
     /// The state a player places. `None` means the block can't go here.
     pub placement: fn(&Placing<'_, '_, W>, BlockId) -> Option<BlockState>,
     /// While placing: may the new block take this one's place?
@@ -201,6 +203,7 @@ impl<W: Host> Behaviour<W> {
     pub const DEFAULT: Self = Self {
         family: super::vanilla::Family::Plain,
         place_through_entities: false,
+        wakes_beside_bubble: false,
         placement: default_placement,
         replaceable: default_replaceable,
         supported: |_, _, _| true,
