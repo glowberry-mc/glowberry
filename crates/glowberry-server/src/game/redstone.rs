@@ -439,6 +439,28 @@ impl super::Game {
                     self.spawn_cart(cart, at);
                 }
             }
+            Dispense::Crafted(recipe, ingredients) => {
+                let region = Aabb {
+                    min: [pos.x - 8, pos.y - 8, pos.z - 8].map(f64::from),
+                    max: [pos.x + 9, pos.y + 9, pos.z + 9].map(f64::from),
+                };
+                for index in 0..self.players.len() {
+                    let player = &self.players[index];
+                    if player.game_mode != GameMode::Spectator
+                        && intersects(&region, &player.hitbox())
+                    {
+                        self.trigger(
+                            index,
+                            "minecraft:crafter_recipe_crafted",
+                            super::advancements::Event {
+                                recipe: Some(recipe),
+                                ingredients: &ingredients,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                }
+            }
             Dispense::Craft { stack, try_vehicle } => {
                 use glowberry_terrain::random::Rng;
                 let mut left = stack.count();

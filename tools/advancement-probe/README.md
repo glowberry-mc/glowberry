@@ -51,3 +51,26 @@ The Azalea `advancements` scenario checks the actual pickups, recipe
 notifications, client menu and server restart.
 
 Keep recordings and game files outside the repository.
+
+## Player actions
+
+Run `tools/advancement-probe/run.sh /tmp/actions actions` in a fresh directory.
+Replay `actions.tsv` with `GLOWBERRY_ACTIONS` and `action_criteria_match_vanilla`.
+The crafter makes another crafter with the player at offsets from its centre.
+The player's hitbox must overlap the block expanded by eight in each direction.
+Spectators miss out. Load neighbouring chunks too, or crossing a chunk edge
+can look like the distance limit.
+
+The same player inserts and ejects discs, builds a working beacon a layer
+at a time, tries a dispenser and then shears on a tame wolf, enchants a book
+with the third offer and travels to the Nether. Only insertion counts. The
+beacon awards the first layer only, even after revocation. The pack checks
+the enchanted book and three levels spent together. The entry rows show
+the saved overworld coordinates.
+
+The two death trips record the saved entry after an overworld respawn
+and after a charged anchor respawn. Both retain it. Entering again from
+the overworld replaces it. The first trip starts near the exit, so only
+the second entry, 10,000 blocks away, qualifies for Subspace Bubble.
+The anchor trip uses its original distant entry. Returning through the
+portal clears the field in both cases.

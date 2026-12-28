@@ -40,6 +40,28 @@ pub(super) struct Progress {
 }
 
 impl Progress {
+    pub fn load(saved: Saved, data: Option<&glowberry_nbt::Compound>) -> Self {
+        use glowberry_nbt::Tag::Double;
+        let mut progress = Self::new(saved);
+        if let Some([Double(x), Double(y), Double(z)]) =
+            data.and_then(|d| d.list("entered_nether_pos"))
+        {
+            progress.nether_entry = Some([*x, *y, *z]);
+        }
+        progress
+    }
+
+    pub fn save_entry(&self, data: &mut glowberry_nbt::Compound) {
+        if let Some(pos) = self.nether_entry {
+            data.insert(
+                "entered_nether_pos",
+                pos.map(glowberry_nbt::Tag::Double).to_vec(),
+            );
+        } else {
+            data.remove("entered_nether_pos");
+        }
+    }
+
     /// Progress may have been read before the reload that is now in use.
     pub fn new(mut saved: Saved) -> Self {
         saved.renumber();
