@@ -405,7 +405,7 @@ pub(super) fn begin(
         };
         level - centre[1]
     } else {
-        let highest = bounds.size()[1] + terrain.min_y() + 1;
+        let highest = bounds.size()[1] + terrain.generator_min_y() + 1;
         let spare = terrain.sea_level() - 10 - highest;
         highest
             + if spare > 0 {

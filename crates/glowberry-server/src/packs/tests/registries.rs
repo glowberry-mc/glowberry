@@ -427,6 +427,19 @@ fn pack_level_uses_its_own_type_and_folder() {
             ("data/test/dimension/deep/one.json", level),
         ],
     );
+    kind["min_y"] = 0.into();
+    kind["height"] = 16.into();
+    kind["logical_height"] = 0.into();
+    let decorated = level
+        .replace("test:short", "test:tiny")
+        .replace(r#""structure_overrides":[]"#, r#""features":true"#);
+    Server::write(
+        &dir.path().join("datapacks/tiny"),
+        &[
+            ("data/test/dimension_type/tiny.json", &kind.to_string()),
+            ("data/test/dimension/tiny.json", &decorated),
+        ],
+    );
     let mut world = open_world(dir.path());
     let dim = Dimension::from_id("test:deep/one").unwrap();
     assert_eq!(dim.coordinate_scale(), 2.);
@@ -450,6 +463,13 @@ fn pack_level_uses_its_own_type_and_folder() {
     assert_eq!(chunk.block(0, -30, 0), block::AIR);
     extra.hand_over(&mut world);
     extra.shutdown();
+    let mut tiny = world.open_dimension(Dimension::from_id("test:tiny").unwrap());
+    world.hand_over(&mut tiny);
+    tiny.chunk(pos);
+    tiny.wait_for_chunks();
+    assert_eq!(tiny.loaded(pos).unwrap().max_y(), 16);
+    tiny.hand_over(&mut world);
+    tiny.shutdown();
     world.shutdown();
     assert!(
         dir.path()

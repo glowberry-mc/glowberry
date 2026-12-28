@@ -329,6 +329,10 @@ impl Game {
         let height = bounds.max[1] - bounds.min[1];
         let bottom = self.world.min_y();
         let top = bottom + self.dimension().logical_height() - 1;
+        // Vanilla accepts zero logical height but throws when clamping the landing.
+        if top < bottom {
+            return None;
+        }
         for attempt in 0..16 {
             let origin = target.position(self);
             let mut point = origin.map(|v| v + (draw(&mut self.rng) - 0.5) * f64::from(diameter));

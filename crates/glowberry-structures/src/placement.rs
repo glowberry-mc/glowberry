@@ -58,6 +58,11 @@ pub trait Terrain {
     fn min_y(&self) -> i32 {
         glowberry_features::value::OVERWORLD.min_y
     }
+    /// Underground layouts use the generator's own floor before clipping
+    /// its range to the dimension.
+    fn generator_min_y(&self) -> i32 {
+        self.min_y()
+    }
     /// The highest block the terrain's generator fills.
     fn top_y(&self) -> i32 {
         glowberry_features::value::OVERWORLD.max_y

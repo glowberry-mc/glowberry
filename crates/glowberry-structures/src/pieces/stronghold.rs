@@ -481,7 +481,7 @@ pub(super) fn begin(
         .iter()
         .map(|section| section.bounds)
         .reduce(Bounds::joined)?;
-    let baseline = bounds.size()[1] + terrain.min_y() + 1;
+    let baseline = bounds.size()[1] + terrain.generator_min_y() + 1;
     let ceiling = terrain.sea_level() - 10;
     let highest = if baseline < ceiling {
         baseline + random.below(ceiling - baseline)

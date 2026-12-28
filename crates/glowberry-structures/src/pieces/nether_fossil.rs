@@ -60,7 +60,11 @@ pub fn begin(
     let x = corner[0] + random.below(16);
     let z = corner[2] + random.below(16);
     let highest = terrain.top_y() - below_top;
-    let mut y = lowest + random.below(highest - lowest + 1);
+    let mut y = if highest < lowest {
+        lowest
+    } else {
+        random.between(lowest, highest)
+    };
     let column = terrain.column(x, z);
     let bottom = terrain.column_bottom();
     let at = |y: i32| {

@@ -982,6 +982,10 @@ impl glowberry_structures::Terrain for FlatGenerator {
         flat_generation(self.height).min_y
     }
 
+    fn generator_min_y(&self) -> i32 {
+        0
+    }
+
     fn top_y(&self) -> i32 {
         flat_generation(self.height).max_y
     }
@@ -1010,7 +1014,7 @@ impl Ground for FlatGenerator {
 }
 
 /// The heights features and structures place themselves in. Vanilla measures
-/// them from y 0 in every flat world, however deep the dimension goes.
+/// them from the higher of y 0 and the bottom of the dimension.
 fn flat_generation(height: Height) -> Heights {
     let bounds = bounds(height);
     Heights {
