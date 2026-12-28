@@ -478,6 +478,7 @@ impl World {
             ),
             clocks,
             clocks_extra,
+            test_settings: None,
             overworld_clock_id,
             weather,
             structures: structures::Shelf::new(self.io.requests()),

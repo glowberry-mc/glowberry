@@ -240,6 +240,44 @@ pub struct TimeWeatherStep {
     pub thunder_level: Option<f32>,
 }
 
+/// Only settings named by the running environment. Immediate file writes
+/// and full saves must both see the pre-test values, including in hooks.
+#[derive(Default)]
+pub(crate) struct TestSettings {
+    pub clocks: Vec<(u32, ClockState)>,
+    pub rules: Vec<(&'static RuleDef, RuleValue)>,
+    pub difficulty: Option<Difficulty>,
+    pub weather: Option<(WeatherData, f32, f32)>,
+}
+
+impl TestSettings {
+    fn protect(&self, file: &mut LevelFile) {
+        match file {
+            LevelFile::Level(level) => {
+                if let Some(difficulty) = self.difficulty {
+                    level.set_difficulty(difficulty);
+                }
+            }
+            LevelFile::GameRules(rules) => {
+                for &(rule, value) in &self.rules {
+                    rules.set(rule, value);
+                }
+            }
+            LevelFile::Weather(weather) => {
+                if let Some((original, _, _)) = &self.weather {
+                    *weather = original.clone();
+                }
+            }
+            LevelFile::Clocks(clocks) => {
+                for &(id, state) in &self.clocks {
+                    clocks.set_state(glowberry_data::world_clocks()[id as usize], state);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// What every dimension of a world shares: `level.dat`, rules, maps,
 /// clocks and weather. One game thread works in one dimension at a
 /// time, so this travels with the dimension it is in (see
@@ -274,6 +312,7 @@ struct LevelState {
     fluid_sources: fluid::Sources,
     clocks: Box<[ClockState]>,
     clocks_extra: Option<Box<WorldClocks>>,
+    test_settings: Option<Box<TestSettings>>,
     overworld_clock_id: usize,
     weather: WeatherData,
     board: scoreboard::Board,
@@ -886,6 +925,7 @@ impl World {
             game_rules,
             clocks,
             clocks_extra,
+            test_settings: None,
             overworld_clock_id,
             weather,
             storage: command_storage::Storage::open(dir),
@@ -987,6 +1027,7 @@ impl World {
             sky_darken: sky::darken(clocks[overworld_clock_id].total_ticks, 0.0, 0.0),
             clocks,
             clocks_extra,
+            test_settings: None,
             overworld_clock_id,
             weather,
             board: Default::default(),
@@ -1233,6 +1274,29 @@ impl World {
 
     pub fn game_time(&self) -> i64 {
         self.time
+    }
+
+    pub(crate) fn begin_test(&mut self, mut originals: TestSettings, weather: bool) {
+        let state = self.state_mut();
+        if weather {
+            originals.weather =
+                Some((state.weather.clone(), state.rain_level, state.thunder_level));
+        }
+        state.test_settings = Some(Box::new(originals));
+    }
+
+    pub(crate) fn end_test(&mut self) -> Option<Box<TestSettings>> {
+        let state = self.state_mut();
+        let mut originals = state.test_settings.take()?;
+        for &(id, clock) in &originals.clocks {
+            state.clocks[id as usize] = clock;
+        }
+        if let Some((weather, rain, thunder)) = originals.weather.take() {
+            state.weather = weather;
+            state.rain_level = rain;
+            state.thunder_level = thunder;
+        }
+        Some(originals)
     }
 
     pub fn clocks(&self) -> &[ClockState] {
@@ -1981,7 +2045,10 @@ impl World {
     /// Queues one of the level's files to be written as it stands now. The
     /// IO thread writes them in the order they are queued, so a later
     /// change is never written over by an earlier one.
-    fn save_file(&self, file: LevelFile) {
+    fn save_file(&self, mut file: LevelFile) {
+        if let Some(test) = &self.state().test_settings {
+            test.protect(&mut file);
+        }
         self.send_file_request(Request::File(file));
     }
 

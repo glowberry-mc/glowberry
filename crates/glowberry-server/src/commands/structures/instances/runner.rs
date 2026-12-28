@@ -1,5 +1,5 @@
 //! One replacement batch at a time, as in the two frozen requests in
-//! test_instances.py. Only a live batch owns the model and chunk views.
+//! test_instances.py. Only a live batch owns the models and chunk views.
 
 use super::*;
 use crate::block::flags::SEND;
@@ -39,6 +39,7 @@ pub(super) fn stop(game: &mut Game) {
     if let Some(batch) = game.game_tests.take() {
         let here = game.dimension();
         game.enter(batch.dimension);
+        environment::finish(game, &batch.groups[batch.active].changes);
         game.views_changed = true;
         game.enter(here);
     }
@@ -86,9 +87,41 @@ impl Request {
         }
     }
 
-    pub fn prepare(self, game: &mut Game, test: TestInfo) -> Work {
+    pub fn prepare(self, game: &mut Game, tests: Vec<TestInfo>) -> Result<Work, CommandError> {
+        if tests.len() > COPIES {
+            return Err(CommandError::new("Too many tests in this batch."));
+        }
+        let mut groups = Vec::<Group>::new();
+        for test in &tests {
+            if !groups.iter().any(|g| g.name == test.environment) {
+                groups.push(Group {
+                    name: test.environment,
+                    changes: environment::parse(*test)?,
+                    sites: Vec::new(),
+                });
+            }
+        }
         stop(game);
-        let mut work = Work::new(find(test.structure, move |game, source, found| {
+        let stage = self.templates(tests, groups, Vec::new());
+        let mut work = Work::new(stage);
+        work.test = Some((game.test_generation, 1200));
+        Ok(work)
+    }
+
+    fn templates(
+        self,
+        tests: Vec<TestInfo>,
+        groups: Vec<Group>,
+        mut models: Vec<(&'static str, Model)>,
+    ) -> Stage {
+        let missing = |models: &[(&str, Model)]| {
+            tests
+                .iter()
+                .copied()
+                .find(|test| !models.iter().any(|(id, _)| *id == test.structure))
+        };
+        let test = missing(&models).expect("a selection needs a template");
+        find(test.structure, move |game, source, found| {
             if authorised(game, source).is_none() {
                 return Ok(ControlFlow::Break(0));
             }
@@ -109,28 +142,54 @@ impl Request {
                 }
                 return Ok(ControlFlow::Break(0));
             };
-            self.load(game, test, model)
-        }));
-        work.test = Some((game.test_generation, 1200));
-        work
+            let size = model.size();
+            if !fits_size(size) || size.contains(&0) {
+                return Err(too_large());
+            }
+            models.push((test.structure, model));
+            if tests
+                .iter()
+                .any(|test| !models.iter().any(|(id, _)| *id == test.structure))
+            {
+                return Ok(ControlFlow::Continue(self.templates(tests, groups, models)));
+            }
+            self.load(game, tests, groups, models)
+        })
     }
 
-    fn load(self, game: &mut Game, test: TestInfo, model: Model) -> Step {
-        let size = model.size();
-        if !fits_size(size) || size.contains(&0) {
-            return Err(too_large());
-        }
-        let mut sites = Vec::new();
+    fn load(
+        self,
+        game: &mut Game,
+        tests: Vec<TestInfo>,
+        mut groups: Vec<Group>,
+        models: Vec<(&'static str, Model)>,
+    ) -> Step {
         let mut areas = Vec::new();
         let mut cells = 0;
-        let mut add = |pos: BlockPos, mut block: Instance| {
+        let ordered_names: Vec<_> = groups.iter().map(|g| g.name).collect();
+        let mut weight = 0usize;
+        let mut add = |test: TestInfo, pos: BlockPos, mut block: Instance| {
+            let index = models
+                .iter()
+                .position(|(id, _)| *id == test.structure)
+                .expect("loaded template");
+            let model = &models[index].1;
+            let size = model.size();
+            if let Model::Saved(saved) = model {
+                weight = weight.saturating_add(saved.weight());
+                if weight > 16 << 20 {
+                    return Err(CommandError::new(
+                        "Too much structure data in this test batch.",
+                    ));
+                }
+            }
             block.test = Some(test.id.into());
             if !matches!(self.target, Target::Reset) {
                 block.size = size;
             }
             block.status = TestStatus::Cleared;
             block.error = None;
-            let plan = layout(pos, &block, &model).ok_or_else(too_large)?;
+            let plan = layout(pos, &block, model).ok_or_else(too_large)?;
             let mut space = if matches!(self.target, Target::Reset) {
                 plan.needed.around(Area::new(pos, pos))
             } else {
@@ -140,11 +199,13 @@ impl Request {
                 for rotation in &Rotation::ALL[1..] {
                     let mut turned = block.clone();
                     turned.rotation = *rotation;
-                    let other = layout(pos, &turned, &model).ok_or_else(too_large)?;
+                    let other = layout(pos, &turned, model).ok_or_else(too_large)?;
                     space = space.around(other.enclosed());
                 }
             }
             let site = Site {
+                test,
+                model: index,
                 pos,
                 block,
                 plan,
@@ -152,7 +213,7 @@ impl Request {
             };
             check_area(game, space)?;
             cells += space.volume();
-            if cells > CELLS || sites.len() >= COPIES {
+            if cells > CELLS || areas.len() >= COPIES {
                 return Err(CommandError::new("Too many blocks in this test batch."));
             }
             if areas
@@ -162,8 +223,13 @@ impl Request {
                 return Err(CommandError::new("Test boxes overlap."));
             }
             areas.push((game.dimension(), space));
-            sites.push(site);
-            Ok(())
+            groups
+                .iter_mut()
+                .find(|g| g.name == test.environment)
+                .expect("selected group")
+                .sites
+                .push(site);
+            Ok(size)
         };
         if let Target::New {
             first,
@@ -172,37 +238,40 @@ impl Request {
             rotation,
         } = self.target
         {
-            let [mut width, _, mut depth] = size;
-            if self.verify {
-                width = width.max(depth);
-                depth = width;
-            } else if rotation.swaps_axes() {
-                std::mem::swap(&mut width, &mut depth);
-            }
-            for i in 0..copies {
+            let mut offset = [0; 3];
+            let mut row = 0;
+            let mut ordered = tests;
+            ordered.sort_by_key(|test| {
+                ordered_names
+                    .iter()
+                    .position(|name| *name == test.environment)
+            });
+            for (i, test) in ordered
+                .into_iter()
+                .flat_map(|test| std::iter::repeat_n(test, copies))
+                .enumerate()
+            {
                 let mut block = Instance::default();
                 block.rotation = rotation;
-                let pos = first.offset([
-                    (i % columns) as i32 * (width + 5),
-                    0,
-                    (i / columns) as i32 * (depth + 7),
-                ]);
-                add(pos, block)?;
+                let [mut width, _, mut depth] = add(test, first.offset(offset), block)?;
+                if self.verify {
+                    width = width.max(depth);
+                    depth = width;
+                } else if rotation.swaps_axes() {
+                    std::mem::swap(&mut width, &mut depth);
+                }
+                row = row.max(depth);
+                offset[0] += width + 5;
+                if (i + 1).is_multiple_of(columns) {
+                    offset[0] = 0;
+                    offset[2] += row + 7;
+                    row = 0;
+                }
             }
         } else {
-            for (pos, block) in &self.existing {
-                add(*pos, block.clone())?;
+            for (test, (pos, block)) in tests.into_iter().zip(&self.existing) {
+                add(test, *pos, block.clone())?;
             }
-        }
-        if sites.is_empty() {
-            return Ok(ControlFlow::Break(0));
-        }
-        if let Model::Saved(saved) = &model
-            && saved.weight().saturating_mul(sites.len()) > 16 << 20
-        {
-            return Err(CommandError::new(
-                "Too much structure data in this test batch.",
-            ));
         }
         when_loaded(game, &areas.clone(), move |game, source| {
             if authorised(game, source).is_none()
@@ -213,11 +282,11 @@ impl Request {
             {
                 return Ok(ControlFlow::Break(0));
             }
-            let count = sites.len() as i32;
+            let count = areas.len() as i32;
             if matches!(self.target, Target::Reset) {
-                for site in sites {
-                    site.place(game, &model, false);
-                    reset_message(game, source, test.id);
+                for site in groups.into_iter().flat_map(|g| g.sites) {
+                    site.place(game, &models[site.model].1, false);
+                    reset_message(game, source, site.test.id);
                 }
                 feedback(
                     game,
@@ -230,7 +299,10 @@ impl Request {
             if editor {
                 source.reply(
                     game,
-                    Text::translate("test_instance_block.starting", [test.id.into()]),
+                    Text::translate(
+                        "test_instance_block.starting",
+                        [groups[0].sites[0].test.id.into()],
+                    ),
                 );
             } else if !self.verify {
                 source.reply(
@@ -240,9 +312,10 @@ impl Request {
             }
             let mut batch = Batch {
                 dimension: game.dimension(),
-                test,
-                model,
-                sites,
+                groups,
+                active: 0,
+                models,
+                optional: 0,
                 areas,
                 source: chain::Source::new(game, source),
                 editor,
@@ -264,7 +337,15 @@ impl Request {
     }
 }
 
+struct Group {
+    name: &'static str,
+    changes: Vec<environment::Change>,
+    sites: Vec<Site>,
+}
+
 struct Site {
+    test: TestInfo,
+    model: usize,
     pos: BlockPos,
     block: Instance,
     plan: Layout,
@@ -416,9 +497,10 @@ impl Site {
 pub(in crate::game) struct Batch {
     dimension: Dimension,
     source: chain::Source,
-    test: TestInfo,
-    model: Model,
-    sites: Vec<Site>,
+    groups: Vec<Group>,
+    active: usize,
+    models: Vec<(&'static str, Model)>,
+    optional: usize,
     areas: Vec<(Dimension, Area)>,
     editor: bool,
     verify: bool,
@@ -441,6 +523,10 @@ impl Batch {
     }
 
     fn start(&mut self, game: &mut Game) {
+        let group = &mut self.groups[self.active];
+        if self.round == 0 {
+            environment::start(game, &group.changes);
+        }
         if !self.editor {
             let n = if self.verify { self.round as i32 } else { 0 };
             feedback(
@@ -448,11 +534,11 @@ impl Batch {
                 Sender::Branch(self.source),
                 Text::translate(
                     "commands.test.batch.starting",
-                    [self.test.environment.into(), n.into()],
+                    [group.name.into(), n.into()],
                 ),
             );
         }
-        for site in &mut self.sites {
+        for site in &mut group.sites {
             site.block.status = TestStatus::Cleared;
             site.block.error = None;
             site.signals.clear();
@@ -462,17 +548,19 @@ impl Batch {
                     clear(game, site.plan.inside);
                 }
                 site.block.rotation = Rotation::ALL[self.round];
-                site.plan = layout(site.pos, &site.block, &self.model).expect("checked rotation");
+                site.plan = layout(site.pos, &site.block, &self.models[site.model].1)
+                    .expect("checked rotation");
             }
-            site.place(game, &self.model, true);
+            site.place(game, &self.models[site.model].1, true);
         }
         self.age = 0;
     }
 
     fn advance(&mut self, game: &mut Game, frozen: bool) -> bool {
         let source = Sender::Branch(self.source);
+        let group = &mut self.groups[self.active];
         if authorised(game, source).is_none()
-            || self
+            || group
                 .sites
                 .iter()
                 .any(|site| game.world.instance(site.pos) != Some(&site.block))
@@ -484,21 +572,22 @@ impl Batch {
         }
         self.age += 1;
         self.elapsed += 1;
-        let Some(tick) = self.age.checked_sub(self.test.setup + 2) else {
-            return true;
-        };
-        if tick == 0 {
+        if self.age == 1 {
             self.began = Instant::now();
         }
         let mut waiting = false;
-        for site in &mut self.sites {
+        for site in &mut group.sites {
             if site.block.status == TestStatus::Finished {
                 continue;
             }
+            let Some(tick) = self.age.checked_sub(site.test.setup + 2) else {
+                waiting = true;
+                continue;
+            };
             let result = if self.elapsed >= TIME {
                 Some(Err(Text::plain("Test batch timed out")))
             } else {
-                site.step(game, self.test, tick)
+                site.step(game, site.test, tick)
             };
             let Some(result) = result else {
                 if tick == 0 {
@@ -508,7 +597,7 @@ impl Batch {
                 continue;
             };
             self.total += 1;
-            let name = self.test.id;
+            let name = site.test.id;
             let ms = self.began.elapsed().as_millis();
             let (mut line, color, error) = match result {
                 Ok(()) => (
@@ -518,9 +607,10 @@ impl Batch {
                 ),
                 Err(message) => {
                     self.failed += 1;
+                    self.optional += usize::from(!site.test.required);
                     (
                         format!("{name} failed! {}", names::plain(&message)),
-                        if self.test.required { "red" } else { "yellow" },
+                        if site.test.required { "red" } else { "yellow" },
                         Some(message.to_nbt()),
                     )
                 }
@@ -554,10 +644,17 @@ impl Batch {
         }
         self.round += 1;
         if (self.times == 0 || self.round < self.times)
-            && self.total + self.sites.len() <= REPORTS
+            && self.total + group.sites.len() <= REPORTS
             && self.elapsed < TIME
             && !(self.until_failed && self.failed != 0)
         {
+            self.start(game);
+            return true;
+        }
+        if self.active + 1 < self.groups.len() && self.elapsed < TIME {
+            environment::finish(game, &self.groups[self.active].changes);
+            self.active += 1;
+            self.round = 0;
             self.start(game);
             return true;
         }
@@ -568,21 +665,21 @@ impl Batch {
                 Text::translate("commands.test.summary", [(self.total as i32).into()])
                     .color("white"),
             );
-            if !self.test.required || self.failed == 0 {
+            if self.failed == self.optional {
                 feedback(
                     game,
                     Sender::Branch(self.source),
                     Text::translate("commands.test.summary.all_required_passed", []).color("green"),
                 );
             }
-            if self.failed > 0 {
-                let key = if self.test.required {
-                    "commands.test.summary.failed"
-                } else {
-                    "commands.test.summary.optional_failed"
-                };
-                CommandError::with_args(key, [(self.failed as i32).into()], None)
-                    .send(game, source, "");
+            for (count, key) in [
+                (self.failed - self.optional, "commands.test.summary.failed"),
+                (self.optional, "commands.test.summary.optional_failed"),
+            ] {
+                if count != 0 {
+                    CommandError::with_args(key, [(count as i32).into()], None)
+                        .send(game, source, "");
+                }
             }
         }
         false
@@ -597,6 +694,7 @@ impl Game {
         if batch.dimension != self.dimension() || batch.advance(self, frozen) {
             self.game_tests = Some(batch);
         } else {
+            environment::finish(self, &batch.groups[batch.active].changes);
             self.views_changed = true;
         }
     }
@@ -628,6 +726,133 @@ mod tests {
             wait.on_world(&game.world);
             game.tick();
         }
+    }
+
+    #[test]
+    fn game_test_environments_restore_named_settings_even_on_disk() {
+        use crate::game::commands::replay::Replay;
+        use glowberry_anvil::{Difficulty, GameRules, LevelData, WeatherData, WorldClocks};
+        if !crate::packs::tests::alone() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("datapacks/tests");
+        let write = |name: &str, body: &str| {
+            let file = pack.join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, body).unwrap();
+        };
+        write(
+            "pack.mcmeta",
+            r#"{"pack":{"description":"Tests","min_format":129,"max_format":129}}"#,
+        );
+        write(
+            "data/p/test_environment/a.json",
+            r#"{"type":"all_of","definitions":[
+            {"type":"clock_time","clock":"overworld","time":7000},
+            {"type":"game_rules","rules":{"random_tick_speed":13}},
+            {"type":"weather","weather":"thunder"},
+            {"type":"difficulty","difficulty":"hard"},
+            {"type":"function","setup":"p:up","teardown":"p:down"}
+        ]}"#,
+        );
+        write(
+            "data/p/function/up.mcfunction",
+            "gamerule fall_damage false",
+        );
+        write(
+            "data/p/function/down.mcfunction",
+            "data merge storage p:s {done:1b}",
+        );
+        write(
+            "data/p/test_environment/b.json",
+            r#"{"type":"difficulty","difficulty":"normal"}"#,
+        );
+        write(
+            "data/p/test_environment/unsupported.json",
+            r#"{"type":"all_of","definitions":[{"type":"timeline_attributes","timelines":[]}]}"#,
+        );
+        for (name, environment) in [
+            ("run_a", "a"),
+            ("run_b", "b"),
+            ("run_c", "a"),
+            ("bad", "unsupported"),
+        ] {
+            write(
+                &format!("data/p/test_instance/{name}.json"),
+                &format!(
+                    r#"{{"type":"function","function":"minecraft:always_pass","structure":"minecraft:empty","environment":"p:{environment}","max_ticks":20,"setup_ticks":10}}"#
+                ),
+            );
+        }
+        let mut replay = Replay::open_on_threads(dir, r#"{"level-type":"minecraft:flat"}"#);
+        replay.join("Alice");
+        replay.arrive();
+        let game = &mut replay.game;
+        builder(game);
+        let clock = glowberry_data::world_clock_id("minecraft:overworld").unwrap();
+        for cmd in [
+            "tick freeze",
+            "time set 1200",
+            "difficulty easy",
+            "gamerule random_tick_speed 7",
+            "weather clear",
+        ] {
+            execute(game, 0, cmd);
+        }
+        execute(game, 0, "test run p:*");
+        assert!(game.game_tests.is_none() && game.later.is_empty());
+        execute(game, 0, "test run p:run*");
+        ready(game);
+        assert_eq!(game.world.clock(clock).total_ticks, 7000);
+        assert_eq!(game.world.difficulty(), Difficulty::Hard);
+        assert_eq!(
+            game.world
+                .game_rules()
+                .get_int("minecraft:random_tick_speed", 0),
+            13
+        );
+        assert!(
+            !game
+                .world
+                .game_rules()
+                .get_bool("minecraft:fall_damage", true)
+        );
+        for cmd in [
+            "time set 4000",
+            "difficulty normal",
+            "gamerule random_tick_speed 23",
+        ] {
+            execute(game, 0, cmd);
+        }
+        game.save_and_flush();
+        let path = replay.dir.path();
+        let clocks = WorldClocks::read(path).unwrap().unwrap();
+        assert_eq!(clocks.overworld_ticks(), 1200);
+        assert_eq!(
+            LevelData::read(path).unwrap().unwrap().difficulty(),
+            Difficulty::Easy
+        );
+        let rules = GameRules::read(path).unwrap().unwrap();
+        assert_eq!(rules.get_int("minecraft:random_tick_speed", 0), 7);
+        assert!(!rules.get_bool("minecraft:fall_damage", true));
+        assert!(!WeatherData::read(path).unwrap().unwrap().raining);
+        execute(game, 0, "test stop");
+        assert_eq!(game.world.clock(clock).total_ticks, 1200);
+        assert_eq!(game.world.difficulty(), Difficulty::Easy);
+        assert!(game.world.command_storage("p:s").unwrap().contains("done"));
+        execute(game, 0, "test run p:run*");
+        ready(game);
+        for _ in 0..12 {
+            game.tick_game_tests(false);
+        }
+        assert_eq!(game.world.difficulty(), Difficulty::Normal);
+        assert_eq!(game.world.clock(clock).total_ticks, 1200);
+        for _ in 0..12 {
+            game.tick_game_tests(false);
+        }
+        assert!(game.game_tests.is_none());
+        assert_eq!(game.world.difficulty(), Difficulty::Easy);
     }
 
     #[test]
