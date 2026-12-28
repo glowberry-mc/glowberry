@@ -417,6 +417,8 @@ fn pack_level_uses_its_own_type_and_folder() {
     kind["height"] = 128.into();
     kind["logical_height"] = 128.into();
     kind["coordinate_scale"] = 2.0.into();
+    // Vanilla's own file has 0.0 here.
+    kind["ambient_light"] = 0.into();
     let level = r#"{"type":"test:short","generator":{"type":"minecraft:flat","settings":{
         "biome":"minecraft:plains","structure_overrides":[],
         "layers":[{"block":"minecraft:stone","height":2}]}}}"#;
