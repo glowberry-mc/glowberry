@@ -889,6 +889,42 @@ mod tests {
     }
 
     #[test]
+    fn primed_tnt_keeps_its_offset_through_both_portals() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = open_game(dir.path());
+        for x in -1..=1 {
+            for z in -1..=1 {
+                game.world.add_test_chunk(ChunkPos { x, z }, 0);
+            }
+        }
+        gate(&mut game, Axis::X);
+        nether_fixture(&mut game);
+        let start = [7.75, 101., 8.375];
+        let slot = game
+            .summon(
+                "minecraft:tnt",
+                start,
+                Compound::new().with("NoGravity", true),
+            )
+            .unwrap();
+        let id = game.entities.tnt(slot).id;
+        for (to, expected) in [
+            (Dimension::Nether, [1.375, 101., 1.75]),
+            (Dimension::Overworld, start),
+        ] {
+            game.tick_entities();
+            game.run_crossings();
+            game.run_crossings();
+            game.enter(to);
+            let slot = game.entities.by_id(id).unwrap();
+            let tnt = game.entities.tnt_mut(slot);
+            assert_eq!(tnt.pos, expected);
+            assert_eq!(tnt.portal_cooldown, 300);
+            tnt.portal_cooldown = 0;
+        }
+    }
+
+    #[test]
     fn a_guided_shot_crosses_and_falls_without_its_target() {
         use crate::entity::{fireball, saved};
         let dir = tempfile::tempdir().unwrap();
