@@ -203,7 +203,7 @@ pub(super) enum Stage {
     List(Receiver<Vec<String>>, Option<Completion>),
 }
 
-/// Looks for the template `id`: one of the world's own hides the jar's.
+/// Looks for `id` in the world, the enabled packs and then the jar.
 pub(super) fn find(
     id: &str,
     then: impl FnOnce(&mut Game, Sender, Option<Known>) -> Step + 'static,

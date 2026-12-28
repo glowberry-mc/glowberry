@@ -994,7 +994,7 @@ impl World {
                     .map(|saved| saved.map(|(data, _)| data)),
             ),
             maps: Maps::new(last_map, io.requests()),
-            structures: structures::Shelf::new(io.requests()),
+            structures: structures::Shelf::new(io.requests()).with_templates(loaded.templates),
             files: io.requests(),
             _lock: Some(lock),
             level,

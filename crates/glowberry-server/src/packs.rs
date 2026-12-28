@@ -274,6 +274,7 @@ pub struct Loaded {
     /// How many of the layers sit below vanilla's own data.
     pub below: usize,
     pub functions: FunctionFiles,
+    pub templates: BTreeMap<String, Vec<u8>>,
     pub registries: Registries,
 }
 
@@ -384,6 +385,9 @@ impl Loaded {
                     !hides(namespace, &format!("{dir}/{path}.{extension}"))
                 };
                 functions.retain(|id, _| kept(id, "function", "mcfunction"));
+                loaded
+                    .templates
+                    .retain(|id, _| kept(id, "structure", "nbt"));
                 let Registries { packs, hidden, .. } = &mut loaded.registries;
                 let seen = |path: &str| {
                     let path = path.strip_prefix("data/").and_then(|p| p.split_once('/'));
@@ -411,6 +415,7 @@ impl Loaded {
             for file in report.functions.into_iter().map(file) {
                 functions.insert(file.id.clone(), file);
             }
+            loaded.templates.extend(report.templates);
             clocks.extend(report.clocks);
             for (path, clock) in report.timelines {
                 timelines.insert(format!("data/{path}"), (pack.id.clone(), clock));

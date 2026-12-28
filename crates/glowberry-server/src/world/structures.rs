@@ -1,10 +1,11 @@
-//! Structures saved in the world's `generated` folder. Only the overworld's
+//! Structures in the world's `generated` folder or in packs. Only the overworld's
 //! IO thread reads and writes them. The game thread keeps the last few it
 //! used, so a structure block on a clock doesn't wait for the disk.
 //!
 //! Where a name leads and which are refused were read off
 //! `tools/admin-probe/structure_blocks.py`.
 
+use std::collections::BTreeMap;
 use std::sync::{
     Arc, OnceLock,
     mpsc::{Receiver, Sender, channel},
@@ -34,13 +35,17 @@ const DEEPEST: usize = 64;
 #[cfg(not(target_arch = "wasm32"))]
 const TEMPORARY: &str = ".glowberry~tmp";
 
+/// One immutable snapshot of the enabled packs, shared by outstanding
+/// requests. No allocation for a world without pack templates.
+type Templates = Option<Arc<BTreeMap<String, Vec<u8>>>>;
+
 /// What the IO thread is asked to do with the folder.
 pub enum Errand {
-    Read(Box<str>, Sender<Answer>),
+    Read(Box<str>, Templates, Sender<Answer>),
     /// Says there whether it reached the disk.
     Write(Box<str>, Arc<Saved>, Written),
     /// Names that `fits` takes, up to a number of them.
-    List(Fits, usize, Sender<Vec<String>>),
+    List(Fits, usize, Templates, Sender<Vec<String>>),
 }
 
 /// What a file holds, or nothing if there isn't one or it is damaged. A file
@@ -110,15 +115,25 @@ pub(super) trait Folder {
 impl Errand {
     pub(super) fn run(self, folder: &(impl Folder + ?Sized)) {
         match self {
-            Self::Read(id, reply) => {
-                let found = path(&id).map_or(Ok(None), |path| folder.read(&path));
-                let found = found.or_else(|error| {
-                    warn!(%id, %error, "cannot read a saved structure");
+            Self::Read(id, templates, reply) => {
+                let unreadable = |error: std::io::Error| {
+                    warn!(%id, %error, "cannot read a structure");
                     match error.kind() {
                         std::io::ErrorKind::FileTooLarge => Err(error.to_string()),
                         _ => Ok(None),
                     }
-                });
+                };
+                let found = path(&id)
+                    .map_or(Ok(None), |path| folder.read(&path))
+                    .or_else(unreadable);
+                // World files win. Apply the same size limits to pack
+                // templates before the caller tries the jar.
+                let found = match (found, templates.as_ref().and_then(|all| all.get(&*id))) {
+                    (Ok(None), Some(bytes)) => {
+                        Saved::read(bytes.as_slice()).map(Some).or_else(unreadable)
+                    }
+                    (found, _) => found,
+                };
                 let _ = reply.send(found);
             }
             Self::Write(id, saved, answer) => {
@@ -130,12 +145,19 @@ impl Errand {
                 });
                 let _ = answer.set(written);
             }
-            Self::List(fits, limit, reply) => {
+            Self::List(fits, limit, templates, reply) => {
                 let mut names = Vec::new();
                 folder.each(&mut |path| {
                     names.extend(id(path).filter(|id| fits(id)));
                     names.len() < limit
                 });
+                if let Some(templates) = templates {
+                    let seen: std::collections::HashSet<_> = names.iter().cloned().collect();
+                    let more = templates
+                        .keys()
+                        .filter(|id| fits(id) && !seen.contains(*id));
+                    names.extend(more.take(limit.saturating_sub(names.len())).cloned());
+                }
                 let _ = reply.send(names);
             }
         }
@@ -257,6 +279,7 @@ struct Kept {
 /// The structures this level has saved or used, by the game thread.
 pub struct Shelf {
     files: Sender<Request>,
+    templates: Templates,
     /// Oldest first.
     kept: Vec<Kept>,
     /// Counts the saves and reloads, which leave a read under way out of date.
@@ -284,9 +307,21 @@ impl Shelf {
     pub(super) fn new(files: Sender<Request>) -> Self {
         Self {
             files,
+            templates: None,
             kept: Vec::new(),
             changes: 0,
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_templates(mut self, templates: BTreeMap<String, Vec<u8>>) -> Self {
+        self.set_templates(templates);
+        self
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_templates(&mut self, templates: BTreeMap<String, Vec<u8>>) {
+        self.templates = (!templates.is_empty()).then(|| Arc::new(templates));
     }
 
     fn ask<T>(&self, errand: impl FnOnce(Sender<T>) -> Errand) -> Receiver<T> {
@@ -302,7 +337,7 @@ impl Shelf {
             return Found::Here(Arc::clone(&kept.saved), Arc::clone(&kept.author));
         }
         Found::Reading(Reading {
-            answer: self.ask(|reply| Errand::Read(id.into(), reply)),
+            answer: self.ask(|reply| Errand::Read(id.into(), self.templates.clone(), reply)),
             since: self.changes,
         })
     }
@@ -389,7 +424,7 @@ impl Shelf {
     }
 
     pub fn list(&self, fits: Fits, limit: usize) -> Receiver<Vec<String>> {
-        self.ask(|reply| Errand::List(fits, limit, reply))
+        self.ask(|reply| Errand::List(fits, limit, self.templates.clone(), reply))
     }
 }
 
