@@ -436,6 +436,62 @@ mod tests {
     }
 
     #[test]
+    fn idle_breeze_overlay_matches_vanilla() {
+        use glowberry_data::{debug_subscription, packets::play::clientbound};
+        use glowberry_protocol::Reader;
+        let Some(root) = std::env::var_os("GLOWBERRY_OVERLAY_TRACE") else {
+            return;
+        };
+        let rows = fs::read_to_string(std::path::Path::new(&root).join("values.tsv")).unwrap();
+        let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+        replay.join("Alice");
+        replay.arrive();
+        replay.run("op Alice");
+        replay.run("difficulty normal");
+        replay.run("tp Alice 0 -60 0");
+        replay.wait(0.5);
+        replay.game.subscribe_chart(
+            0,
+            play::DebugSubscriptions {
+                breezes: true,
+                ..Default::default()
+            },
+        );
+        replay.seen = Some(Vec::new());
+        replay.run("summon breeze 3 -60 4 {NoAI:1b}");
+        replay.wait(0.5);
+        let actual: Vec<_> = replay
+            .seen
+            .take()
+            .unwrap()
+            .into_iter()
+            .filter_map(|(_, body)| {
+                let mut reader = Reader::new(&body);
+                if reader.varint().unwrap() != clientbound::DEBUG_ENTITY_VALUE {
+                    return None;
+                }
+                reader.varint().unwrap();
+                Some(reader.bytes(reader.remaining()).unwrap().to_vec())
+            })
+            .collect();
+        // Network ids vary with the other mobs spawned in the plot.
+        let expected = rows
+            .lines()
+            .filter_map(|line| {
+                let body = hex(line.strip_prefix("listeners\tdebug/entity_value\t")?);
+                let mut reader = Reader::new(&body);
+                reader.varint().unwrap();
+                let value = reader.bytes(reader.remaining()).unwrap();
+                (i32::from(value[0]) == debug_subscription::BREEZES && value[2] == 0)
+                    .then(|| value.to_vec())
+            })
+            .next()
+            .unwrap();
+        assert_eq!(actual, [expected]);
+        replay.game.shutdown();
+    }
+
+    #[test]
     fn neighbour_overlay_matches_vanilla() {
         use glowberry_data::packets::play::clientbound;
         use glowberry_protocol::Reader;
