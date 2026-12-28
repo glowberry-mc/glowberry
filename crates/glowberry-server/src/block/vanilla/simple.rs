@@ -52,3 +52,10 @@ pub(in crate::block::vanilla) static HOPPER: Behaviour = Behaviour {
     },
     ..Behaviour::HOPPER
 };
+
+/// A carrier left without a moving block clears on use. A live piston
+/// passes the click through to the held item.
+pub(super) static MOVING_PISTON: Behaviour = Behaviour {
+    interact: |level, pos, _, _| level.moving_block(pos).is_none() && level.clear_block(pos),
+    ..Behaviour::DEFAULT
+};

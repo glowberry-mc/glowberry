@@ -100,7 +100,7 @@ const DELIBERATE: [&str; 11] = [
 const FIREBALL: &str = "side:small_fireball top:small_fireball";
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 15] = [
+const GAPS: [(&str, &str, &str); 14] = [
     (
         "put spider 8.5 85 8.5 ; tick 60",
         "",
@@ -110,11 +110,6 @@ const GAPS: [(&str, &str, &str); 15] = [
         "put dolphin 8.5 83 8.5",
         "",
         "a dolphin hardly ever touches the bottom, where vanilla's steps now and then",
-    ),
-    (
-        "U minecraft:moving_piston",
-        "",
-        "gives way to an entity set down in it",
     ),
     ("S minecraft:end_portal", "", "is closed unless asked for"),
     ("S minecraft:end_gateway", "", "takes nobody anywhere yet"),
