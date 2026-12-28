@@ -113,9 +113,9 @@ async fn wait_long(
 async fn check(bot: &Client) -> Result<()> {
     wait_for_spawn(bot).await?;
     for command in [
-        // A trial spawner waits while `spawn_mobs` is off, so noon keeps
-        // other mobs away until it is done.
+        // The trial needs spawn_mobs. Keep natural monsters such as slimes away.
         "time set noon",
+        "gamerule spawn_monsters false",
         "difficulty normal",
         "tp @s 41.5 -60 40.5 0 0",
         "effect give @s resistance infinite 2",
