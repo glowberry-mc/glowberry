@@ -26,7 +26,7 @@ use crate::world::wait::Wait;
 
 /// Fields of an entity that aren't modelled as vanilla does. Some of them
 /// only differ because nothing ticks in the recording.
-const UNKEPT: [&str; 17] = [
+const UNKEPT: [&str; 16] = [
     "Bred",
     "BatFlags",
     "ChestedHorse",
@@ -42,7 +42,6 @@ const UNKEPT: [&str; 17] = [
     "anger_end_time",
     "attributes",
     "home_pos",
-    "item_based_steering",
     "a",
 ];
 

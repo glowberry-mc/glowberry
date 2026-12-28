@@ -77,6 +77,8 @@ pub(super) static STRIDER: MobType = MobType {
     },
     hooks: MobHooks {
         comfort: Some(Comfort::Anywhere),
+        read_field: Some(read_boost),
+        write_fields: Some(write_boost),
         lava_walker: true,
         fire_immune: true,
         water_sensitive: true,

@@ -8,7 +8,7 @@ use crate::entity::{
     item::BLOCK_DROP_DELAY,
     mob::{
         Hazard, Mob, Pursuit, Target, block_at,
-        vanilla::{happy_ghast, mounts, nautilus::Reins},
+        vanilla::{Boost, happy_ghast, mounts, nautilus::Reins},
     },
     physics,
     riding::{Drive, Exit, Steering, Vehicle, put_on_saddle},
@@ -56,13 +56,11 @@ pub(super) fn controls(player: &Player, mob: &Mob) -> bool {
     }
 }
 
-// Pig and strider reserve their final four state bytes for the elapsed and
-// total boost ticks. The first byte remains available for temperature.
-pub(super) fn boost_duration(mob: &Mob) -> Option<u16> {
+pub(super) fn boost_duration(mob: &Mob) -> Option<i32> {
     let Steering::Stick { .. } = steering(mob)? else {
         return None;
     };
-    Some(u16::from_ne_bytes([mob.state[3], mob.state[4]]))
+    Some(Boost::get(mob).total.unwrap_or_default())
 }
 
 fn steering_speed(mob: &mut Mob) -> f32 {
@@ -70,16 +68,21 @@ fn steering_speed(mob: &mut Mob) -> f32 {
         return mob.speed() as f32;
     };
     let base = mob.speed() as f32 * scale(mob);
-    let Some(total @ 1..) = boost_duration(mob) else {
+    let mut boost = Boost::get(mob);
+    let Some(total) = boost.total else {
         return base;
     };
-    let elapsed = u16::from_ne_bytes([mob.state[1], mob.state[2]]) + 1;
-    if elapsed > total + 1 {
-        mob.state[1..].fill(0);
+    let ended = boost.elapsed > total;
+    boost.elapsed = boost.elapsed.wrapping_add(1);
+    if ended {
+        boost.total = None;
         mob.sync.mark_boost_changed();
+    }
+    boost.set(mob);
+    if ended || total == 0 {
         return base;
     }
-    mob.state[1..3].copy_from_slice(&elapsed.to_ne_bytes());
+    let elapsed = boost.elapsed;
     // The measured curve is rounded to the nearest of 65536 angular
     // steps and includes one tick just beyond the half turn.
     let step = (f64::from(elapsed) * 32768. / f64::from(total)).round();
@@ -533,12 +536,15 @@ impl Game {
             || player.game_mode == GameMode::Spectator
             || !controls(player, mob)
             || held.item().name() != item
-            || boost_duration(mob) != Some(0)
+            || Boost::get(mob).total.is_some()
         {
             return;
         }
-        let total = 140 + self.rng.below(841) as u16;
-        mob.state[3..].copy_from_slice(&total.to_ne_bytes());
+        Boost {
+            elapsed: 0,
+            total: Some(140 + self.rng.below(841) as i32),
+        }
+        .set(mob);
         mob.sync.mark_boost_changed();
         let patch = held.patch().cloned();
         self.damage_held_item(index, hand == Hand::Off, wear);

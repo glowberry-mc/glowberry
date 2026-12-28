@@ -450,6 +450,15 @@ tools/mob-probe/run.sh <directory> riding
 GLOWBERRY_RIDING_TRACE=<directory> cargo test -p glowberry-server --lib riding_matches_vanilla
 ```
 
+To check steering through a relog, run
+`tools/run-java.sh tools/spawn-probe/TrialProbe.java <directory> "$PWD/tools/mob-probe/steering.txt"`.
+The pig keeps its elapsed and total boost ticks, and another use of the
+stick cannot start a new boost while that one runs. For a four-tick
+boost the fifth tick is still active. The sixth leaves the elapsed time
+at six and clears the duration. A saved strider uses the same fields.
+The Rust test `steering_continues_across_a_restart_and_ends_after_the_extra_tick`
+checks both animals through a world restart.
+
 The probe tries a saddle and an empty hand before forcing a seat for the
 offset measurement. The bee takes a lead with an elastic distance of six
 blocks and a snap distance of twelve. The [bee probe](#bees) also checks
