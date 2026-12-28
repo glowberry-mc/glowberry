@@ -3,6 +3,7 @@ use glowberry_data::{Aabb, block};
 use glowberry_protocol::packets::{block::BlockPos, play::GameMode};
 
 use super::{ChunkPos, Compound, ItemId, ItemStack, Tag, TestWorld, join_probe, load, open_game};
+use crate::entity::mob::navigation::Errand;
 use crate::rng::Rng;
 
 const START: [f64; 3] = [8.5, -60.0, 8.5];
@@ -98,6 +99,14 @@ fn trace(case: &str, ticks: usize) -> Vec<Sample> {
     mob.vel[1] = -0.0784;
     if kind != "cow" {
         mob.goal_target = player_id;
+    } else if case == "stroll" {
+        // The movement probe triggers the walk to measure acceleration.
+        assert!(mob.set_off(
+            &game.world,
+            &mut game.pathfinder,
+            BlockPos::new(8, -60, 16),
+            Errand::Stroll,
+        ));
     }
 
     let mut samples = Vec::with_capacity(ticks);
