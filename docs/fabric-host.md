@@ -127,7 +127,7 @@ Use Linux x86_64, Java 25, the 26.4 server jar and the [guest setup](#running-th
 | [simple-warp-tpa-home-back 26.4-1.4](https://cdn.modrinth.com/data/4Ywm3d1c/versions/o6VMpvxq/simple-warp-tpa-home-back-26.4-1.4.jar) | `56f5aa6116095bb9172e186695ea89ca74b416a082d90e48c7ff1bbdd1b080c3` |
 | [Right Click Harvest 4.7.2+26.4.x](https://cdn.modrinth.com/data/Cnejf5xM/versions/bHcbJKAe/rightclickharvest-fabric-4.7.2-26.4.x.jar) | `76024d0d220276b71e081db1d738c11906bbbc474d8922ffab1bb19389271ef6` |
 
-From the Glowberry checkout, with `pack` set to the absolute directory containing the installer, `mods/`, `stock/` and the guest checkout in `host/`, run the following. Running the trials accepts Mojang's EULA for the temporary servers.
+From the Glowberry checkout, with `pack` set to the absolute directory containing the installer, `mods/`, `stock/` and the guest checkout in `host/`, set `GRAALVM_HOME` as in the guest setup, run `cargo xtask datagen` once and then run the following. Running the trials accepts Mojang's EULA for the temporary servers.
 
 ```sh
 export GLOWBERRY_FABRIC_HOME="$pack/host"

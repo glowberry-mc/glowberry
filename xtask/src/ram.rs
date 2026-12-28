@@ -653,7 +653,7 @@ impl Benchmark {
                 if let Some(error) = workload_error(bot, &log)? {
                     if stock_fabric
                         && !log.contains("ram chunk")
-                        && error.contains("Disconnect(None)")
+                        && log.contains("Disconnect(None)")
                     {
                         return Err(format!(
                             "Fabric closed RamBot{index} before chunk delivery: {error}"
