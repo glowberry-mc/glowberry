@@ -149,7 +149,7 @@ impl Game {
 
     /// Whether what a player would point at reaches the underside of a
     /// cushion. Nothing if some of that isn't loaded.
-    fn cushion_held(&self, pos: [f64; 3]) -> Option<bool> {
+    pub(super) fn cushion_held(&self, pos: [f64; 3]) -> Option<bool> {
         let bounds = cushion::bounds(pos);
         let below = pos[1] - SKIN;
         // A lectern stands an eighth taller than its cell.
@@ -161,8 +161,12 @@ impl Game {
                     .loaded(ChunkPos::of_block(BlockPos::new(x, 0, z)))?;
                 for y in lowest..pos[1].ceil() as i32 {
                     let cell = BlockPos::new(x, y, z);
-                    let corner = [x, y, z].map(f64::from);
-                    held |= self.world.block(cell).outline().boxes().iter().any(|part| {
+                    let state = self.world.block(cell);
+                    let corner = state
+                        .data()
+                        .shifted_outline_origin([x, y, z])
+                        .unwrap_or_else(|| [x, y, z].map(f64::from));
+                    held |= state.outline().boxes().iter().any(|part| {
                         let reach = |axis: usize, min: f64, max: f64| {
                             part.min[axis] + corner[axis] < max
                                 && part.max[axis] + corner[axis] > min

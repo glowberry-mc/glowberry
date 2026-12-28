@@ -58,3 +58,14 @@ offset, 19 shift only the outline, three shift both shapes and 17 shift
 neither. A dandelion shifts its outline but short grass does not. Refresh
 `glowberry/block_data.json` with `cargo xtask datagen` when upgrading from
 a report without these fields.
+
+Run `tools/movement-probe/run.sh "$work" support` in a fresh directory
+to check how the same shifts affect support, campfire smoke and drips.
+The `seat` rows give the outline height in world coordinates and whether
+a cushion survives 105 ticks at local X of -0.25, 0.5, 1 and 1.25.
+The `boat` rows give the remaining Z velocity after one tick starting at
+0.1 over the edge of a bamboo stalk. A supported boat keeps 60 percent
+and one in the air keeps 90 percent. Smoke from two cells below bamboo
+and water from a stalactite two cells above both pass at (0, 0). The
+shifted stalk blocks both at (7, 9), (-8, 3) and (15, -2). The default
+`column_offsets` tests cover these cases without a trace file.

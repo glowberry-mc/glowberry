@@ -73,16 +73,8 @@ fn source(level: &BlockWorld<'_>, pos: BlockPos) -> Option<Source> {
     }
 }
 
-fn clear_path(state: BlockState) -> bool {
-    let data = state.data();
-    data.fluid.is_empty()
-        && !data.collision.boxes().iter().any(|bounds| {
-            [0, 2]
-                .into_iter()
-                .all(|axis| bounds.min[axis] < 0.625 && bounds.max[axis] > 0.375)
-                && bounds.min[1] < 1.0
-                && bounds.max[1] > 0.0
-        })
+fn clear_path(pos: BlockPos, state: BlockState) -> bool {
+    state.data().fluid.is_empty() && !super::blocks_centre(pos, state)
 }
 
 fn sample_drip(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, chance: f32) {
@@ -117,7 +109,7 @@ fn sample_drip(level: &mut BlockWorld<'_>, pos: BlockPos, state: BlockState, cha
             level.schedule_tick(at, 50 + distance as u32);
             break;
         }
-        if !clear_path(state) {
+        if !clear_path(at, state) {
             break;
         }
     }
@@ -140,7 +132,7 @@ pub fn drip_above(level: &BlockWorld<'_>, cauldron: BlockPos) -> Option<bool> {
             }
             return None;
         }
-        if !clear_path(state) {
+        if !clear_path(at, state) {
             return None;
         }
     }
@@ -209,8 +201,27 @@ fn grow_floor(level: &mut BlockWorld<'_>, end: BlockPos) {
             level.set_block(at, block::POINTED_DRIPSTONE, flags::DEFAULT);
             return;
         }
-        if !clear_path(here) {
+        if !clear_path(at, here) {
             return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn column_offsets_for_smoke_and_drips() {
+        for (x, z, passes) in [(0, 0, true), (7, 9, false), (-8, 3, false), (15, -2, false)] {
+            let stalk = BlockPos::new(x, 100, z);
+            assert_eq!(clear_path(stalk, block::BAMBOO), passes);
+            let smoke = crate::block::hive::smoke_from(offset(stalk, 1), |pos| match pos.y {
+                100 => block::BAMBOO,
+                98 => block::CAMPFIRE,
+                _ => block::AIR,
+            });
+            assert_eq!(smoke, passes);
         }
     }
 }

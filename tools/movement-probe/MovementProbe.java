@@ -83,6 +83,11 @@ public final class MovementProbe {
             player.setPos(X, y, Z + 20);
             player.setGameMode(GameType.SURVIVAL);
             world.addNewPlayer(player);
+            if (args.length > 0 && args[0].equals("support")) {
+                OffsetProbe.support(world, trace);
+                if (trace.checkError()) throw new IllegalStateException("Could not write trace");
+                return;
+            }
             if (args.length > 0 && args[0].equals("offset")) {
                 OffsetProbe.record(world, player, trace);
                 if (trace.checkError()) throw new IllegalStateException("Could not write trace");
