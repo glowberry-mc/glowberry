@@ -19,6 +19,8 @@ use uuid::Uuid;
 #[cfg(not(target_arch = "wasm32"))]
 use super::ConnError;
 use super::PendingConnection;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::game::client::Visit;
 
 /// Vanilla's player name check: up to 16 characters from `!` to `~`.
 pub(crate) fn is_valid_name(name: &str) -> bool {
@@ -46,6 +48,10 @@ struct Pending {
     packets: VecDeque<Bytes>,
     bytes: usize,
     sender_closed: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    visit: Option<Box<Visit>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    replies: bool,
     receiver_closed: bool,
     overflowed: bool,
     stalled_since: Option<Instant>,
@@ -94,6 +100,10 @@ pub(crate) struct Outbound {
     /// The count of [`glowberry_data::swaps`] when the client was sent its
     /// tags. A reload since then has left them out of date.
     pub(crate) tables: u32,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) required_pack: Option<Uuid>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) returning: Option<Box<Visit>>,
 }
 
 pub(crate) struct OutboundReceiver(Arc<Queue>);
@@ -105,9 +115,33 @@ pub(crate) fn play_channel() -> (Outbound, OutboundReceiver) {
             queue: queue.clone(),
             pending: None,
             tables: glowberry_data::swaps(),
+            #[cfg(not(target_arch = "wasm32"))]
+            required_pack: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            returning: None,
         },
         OutboundReceiver(queue),
     )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Outbound {
+    pub(crate) fn enable_replies(&self) {
+        self.queue.outbound.lock().unwrap().replies = true;
+    }
+    pub(crate) fn handoff(&self, visit: Box<Visit>) {
+        self.queue.outbound.lock().unwrap().visit = Some(visit);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl OutboundReceiver {
+    pub(super) fn replies(&self) -> bool {
+        self.0.outbound.lock().unwrap().replies
+    }
+    pub(crate) fn visit(&self) -> Option<Box<Visit>> {
+        self.0.outbound.lock().unwrap().visit.take()
+    }
 }
 
 impl Outbound {

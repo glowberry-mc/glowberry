@@ -13,3 +13,19 @@ Lists that a stock server sends in hash order are sorted first. The probe leaves
 `live.py` checks all three services while a bot is online. Run it with `tools/azbot/run-e2e.sh remote <server> <bot>`. `clients.py` holds the clients both scripts use.
 
 Run `python3 tools/remote-probe/startup.py "$work"` with a fresh directory to connect during world creation. Append the server binary to observe Glowberry. Use a cold cache so there is time to connect. On stock 26.4 the six requests return error -32600 naming the method, followed by saving, saved and started notices. Glowberry has no initial world save at that point and only sends started. The management socket test checks the transition without a race against world generation.
+
+## Extension packets
+
+A stock server has no command for these operations. Drive the packet codecs from its bundled jar and compare both phases with the same payloads.
+
+```sh
+tools/run-java.sh tools/remote-probe/ClientPackets.java "$ref/codecs" > "$ref/packets.txt"
+GLOWBERRY_CLIENT_PACKETS="$ref/packets.txt" cargo test -p glowberry-protocol client_updates_match_the_stock_packet_codecs
+```
+
+For a socket round trip, build the server and its sibling plugin compiler, then run the optional fixture. The bot removes all packs, accepts a replacement, echoes a binary cookie and acknowledges the switch. It checks a removal by UUID and report details during configuration, answers a missing cookie and waits for the plugin to confirm the reply after the second play login.
+
+```sh
+cargo build --release --target wasm32-unknown-unknown -p glowberry-plugin --example client_config
+GLOWBERRY_CLIENT_PLUGIN=target/wasm32-unknown-unknown/release/examples/client_config.wasm tools/azbot/run-e2e.sh client-config <server> <bot>
+```

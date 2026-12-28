@@ -35,38 +35,102 @@ impl Clientbound for ConfigurationTransfer<'_> {
     }
 }
 
-/// What a client did with a resource pack it was offered. Its id isn't kept:
-/// vanilla takes an answer about any pack as one about its own.
+/// Preserve the UUID and every intermediate result for extension callbacks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PackAnswer {
-    /// Accepted or downloaded, with more to come.
-    Working,
-    Declined,
-    /// Loaded, dropped or failed one way or another. Vanilla lets them all in.
-    Settled,
+pub struct PackAnswer {
+    pub id: uuid::Uuid,
+    pub status: u8,
 }
 
 impl PackAnswer {
     pub(super) fn read(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        r.uuid()?;
-        Ok(match r.varint()? {
-            1 => Self::Declined,
-            3 | 4 => Self::Working,
-            // Loaded, download failed, invalid address, reload failed, discarded.
-            0 | 2 | 5..=7 => Self::Settled,
-            _ => return Err(DecodeError::Invalid("resource pack answer")),
-        })
+        let id = r.uuid()?;
+        match r.varint()? {
+            status @ 0..=7 => Ok(Self {
+                id,
+                status: status as u8,
+            }),
+            _ => Err(DecodeError::Invalid("resource pack answer")),
+        }
+    }
+
+    pub fn finished(self) -> bool {
+        !matches!(self.status, 3 | 4)
     }
 }
 
-/// Checks a cookie and drops it.
-pub(super) fn read_cookie(r: &mut Reader<'_>) -> Result<(), DecodeError> {
-    r.identifier()?;
-    if r.bool()? {
+#[derive(Debug)]
+pub struct Cookie {
+    pub key: String,
+    pub value: Option<Box<[u8]>>,
+}
+
+pub(super) fn read_cookie(r: &mut Reader<'_>) -> Result<Cookie, DecodeError> {
+    let key = r.identifier()?;
+    let value = if r.bool()? {
         let len = crate::item::read_len(r, 5120)?;
-        r.bytes(len)?;
+        Some(r.bytes(len)?.into())
+    } else {
+        None
+    };
+    Ok(Cookie {
+        key: key.into(),
+        value,
+    })
+}
+
+pub struct StartConfiguration;
+impl Clientbound for StartConfiguration {
+    const ID: i32 = play::clientbound::START_CONFIGURATION;
+    fn write(&self, _: &mut BytesMut) {}
+}
+
+/// Common payloads have different packet ids in play and configuration.
+pub enum ClientUpdate<'a> {
+    Push(super::config::ResourcePackPush<'a>),
+    Remove(Option<uuid::Uuid>),
+    Store(&'a str, &'a [u8]),
+    Request(&'a str),
+    Details(&'a [(String, String)]),
+}
+
+impl ClientUpdate<'_> {
+    pub fn encode(&self, configuring: bool) -> bytes::Bytes {
+        use configuration::clientbound as config;
+        use play::clientbound as game;
+        let ids = match self {
+            Self::Push(_) => (game::RESOURCE_PACK_PUSH, config::RESOURCE_PACK_PUSH),
+            Self::Remove(_) => (game::RESOURCE_PACK_POP, config::RESOURCE_PACK_POP),
+            Self::Store(..) => (game::STORE_COOKIE, config::STORE_COOKIE),
+            Self::Request(_) => (game::COOKIE_REQUEST, config::COOKIE_REQUEST),
+            Self::Details(_) => (game::CUSTOM_REPORT_DETAILS, config::CUSTOM_REPORT_DETAILS),
+        };
+        let mut out = BytesMut::new();
+        out.put_varint(if configuring { ids.1 } else { ids.0 });
+        match self {
+            Self::Push(pack) => pack.write(&mut out),
+            Self::Remove(id) => {
+                out.put_bool(id.is_some());
+                if let Some(id) = id {
+                    out.put_uuid(*id);
+                }
+            }
+            Self::Store(key, value) => {
+                out.put_string(key);
+                out.put_varint(value.len() as i32);
+                out.extend_from_slice(value);
+            }
+            Self::Request(key) => out.put_string(key),
+            Self::Details(entries) => {
+                out.put_varint(entries.len() as i32);
+                for (key, value) in *entries {
+                    out.put_string(key);
+                    out.put_string(value);
+                }
+            }
+        }
+        out.freeze()
     }
-    Ok(())
 }
 
 /// Vanilla's allowance for the tag in a click, far below other packets'.
@@ -161,5 +225,47 @@ mod tests {
             payload.as_ref(),
             b"\x09localhost\x9f\xc8\x01\x01\x05route\x04test"
         );
+    }
+
+    use crate::packets::config::ResourcePackPush;
+
+    #[test]
+    fn client_updates_match_the_stock_packet_codecs() {
+        let Some(path) = std::env::var_os("GLOWBERRY_CLIENT_PACKETS") else {
+            return;
+        };
+        let expected = std::fs::read_to_string(path).unwrap();
+        let id = uuid::Uuid::from_u128(42);
+        let details = [("Build".into(), "42".into())];
+        let updates = [
+            ClientUpdate::Push(ResourcePackPush {
+                id,
+                url: "https://example.org/a",
+                hash: "",
+                required: true,
+                prompt: None,
+            }),
+            ClientUpdate::Remove(Some(id)),
+            ClientUpdate::Remove(None),
+            ClientUpdate::Store("demo:key", &[0, 255]),
+            ClientUpdate::Request("demo:key"),
+            ClientUpdate::Details(&details),
+        ];
+        for configuring in [false, true] {
+            let mut payload = BytesMut::new();
+            for update in &updates {
+                let body = update.encode(configuring);
+                let mut reader = Reader::new(&body);
+                reader.varint().unwrap();
+                payload.extend_from_slice(reader.bytes(reader.remaining()).unwrap());
+            }
+            StartConfiguration.write(&mut payload);
+            let mut hex = String::new();
+            for byte in payload {
+                use std::fmt::Write;
+                write!(hex, "{byte:02x}").unwrap();
+            }
+            assert_eq!(hex, expected.trim());
+        }
     }
 }

@@ -114,6 +114,23 @@ struct ModBreak<'a> {
 }
 
 impl native::BlockBreak for ModBreak<'_> {
+    fn client(&mut self, handle: native::ClientHandle, action: native::ClientAction) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            handle.0 < self.game.clients.len()
+                && self.game.client_action(
+                    self.index,
+                    super::client::Owner::Native(handle.0),
+                    action,
+                )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (handle, action);
+            false
+        }
+    }
+
     fn sneaking(&self) -> bool {
         self.game.players[self.index].sneaking
     }

@@ -329,7 +329,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
                     bell: weak_bell,
                 },
                 world,
-                registrations.after_break,
+                registrations,
                 launch_plan,
                 started,
                 game_failure,

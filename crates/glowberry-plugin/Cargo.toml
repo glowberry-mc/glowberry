@@ -8,3 +8,7 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[[example]]
+name = "client_config"
+crate-type = ["cdylib"]

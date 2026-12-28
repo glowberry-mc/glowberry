@@ -3,6 +3,14 @@ mod ffi {
     #[link(wasm_import_module = "glowberry")]
     unsafe extern "C" {
         pub fn register_command(name: *const u8, len: usize, level: u32, handler: i32) -> i32;
+        pub fn client_update(
+            player: i32,
+            kind: i32,
+            key: *const u8,
+            key_len: usize,
+            value: *const u8,
+            value_len: usize,
+        ) -> i32;
         pub fn random_f64() -> f64;
         pub fn teleport(player: i32, x: f64, y: f64, z: f64, feedback: i32) -> i32;
         pub fn send_message(player: i32, text: *const u8, len: usize) -> i32;
@@ -117,6 +125,17 @@ macro_rules! plugin {
             $handler($crate::Player::from_raw(player), handler);
         }
     };
+    (@export client $handler:path) => {
+        #[allow(unsafe_code)]
+        #[unsafe(no_mangle)]
+        extern "C" fn glowberry_client_buffer() -> *mut u8 { $crate::client_buffer::pointer() }
+
+        #[allow(unsafe_code)]
+        #[unsafe(no_mangle)]
+        extern "C" fn on_client(player:i32,kind:u32,key:usize,len:usize) {
+            $crate::client_buffer::receive(player,kind,key,len,$handler);
+        }
+    };
     (@export chat $handler:path) => {
         #[allow(unsafe_code)]
         #[unsafe(no_mangle)]
@@ -130,4 +149,126 @@ macro_rules! plugin {
             $crate::chat_buffer::receive($crate::Player::from_raw(player), ptr, len, $handler) as i32
         }
     };
+}
+
+/// A pack result is the protocol status (0 to 7). A missing cookie is
+/// distinct from a stored cookie with an empty value.
+pub enum ClientReply<'a> {
+    Pack {
+        id: [u8; 16],
+        status: u8,
+    },
+    Cookie {
+        key: &'a str,
+        value: Option<&'a [u8]>,
+    },
+}
+
+impl Player {
+    #[allow(unsafe_code)]
+    fn update(self, kind: i32, key: &[u8], value: &[u8]) -> bool {
+        unsafe {
+            ffi::client_update(
+                self.0,
+                kind,
+                key.as_ptr(),
+                key.len(),
+                value.as_ptr(),
+                value.len(),
+            ) == 0
+        }
+    }
+
+    pub fn push_pack(
+        self,
+        id: [u8; 16],
+        url: &str,
+        hash: &str,
+        required: bool,
+        prompt: Option<&str>,
+    ) -> bool {
+        if url.contains('\0') || hash.contains('\0') {
+            return false;
+        }
+        let mut data = format!("{url}\0{hash}");
+        if let Some(text) = prompt {
+            data.push('\0');
+            data.push_str(text);
+        }
+        self.update(i32::from(required), &id, data.as_bytes())
+    }
+
+    pub fn remove_pack(self, id: Option<[u8; 16]>) -> bool {
+        self.update(2, id.as_ref().map_or(&[], |v| &v[..]), &[])
+    }
+
+    pub fn store_cookie(self, key: &str, value: &[u8]) -> bool {
+        self.update(3, key.as_bytes(), value)
+    }
+
+    pub fn request_cookie(self, key: &str) -> bool {
+        self.update(4, key.as_bytes(), &[])
+    }
+
+    pub fn report_details(self, entries: &[(&str, &str)]) -> bool {
+        let mut data = Vec::new();
+        for &(key, value) in entries {
+            for part in [key, value] {
+                if part.contains('\0') {
+                    return false;
+                }
+                data.extend_from_slice(part.as_bytes());
+                data.push(0);
+            }
+        }
+        self.update(5, &[], &data)
+    }
+
+    /// Further client updates in this callback run before returning to play.
+    pub fn reconfigure(self) -> bool {
+        self.update(6, &[], &[])
+    }
+}
+
+#[doc(hidden)]
+pub mod client_buffer {
+    use super::{ClientReply, Player};
+    static mut BUFFER: [u8; 5376] = [0; 5376];
+
+    pub fn pointer() -> *mut u8 {
+        (&raw mut BUFFER).cast()
+    }
+
+    #[allow(unsafe_code)]
+    pub fn receive(
+        player: i32,
+        kind: u32,
+        key: usize,
+        len: usize,
+        handler: fn(Player, ClientReply<'_>),
+    ) {
+        if key > len || len > 5376 {
+            return;
+        }
+        // The host filled this buffer synchronously. Writes from a handler
+        // are queued, so it cannot re-enter the guest while it is borrowed.
+        let (key, value) = unsafe { std::slice::from_raw_parts(pointer(), len) }.split_at(key);
+        let reply = match kind {
+            0..=7 if key.len() == 16 => ClientReply::Pack {
+                id: key.try_into().unwrap(),
+                status: kind as u8,
+            },
+            8 | 9 => {
+                let Ok(key) = std::str::from_utf8(key) else {
+                    return;
+                };
+                ClientReply::Cookie {
+                    key,
+                    value: (kind == 9).then_some(value),
+                }
+            }
+            _ => return,
+        };
+        handler(Player::from_raw(player), reply);
+    }
 }

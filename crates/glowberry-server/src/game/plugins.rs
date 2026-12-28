@@ -169,6 +169,31 @@ impl Game {
         self.finish_plugin_event(source, result);
     }
 
+    pub(super) fn failed_plugin_reply(
+        &mut self,
+        entity: i32,
+        id: u64,
+        event: glowberry_mod_api::ClientEvent<'_>,
+    ) {
+        if let Some(host) = self.plugins.as_mut()
+            && host.reply(id, entity, event).unloaded
+        {
+            self.sync_plugins();
+        }
+    }
+
+    pub(super) fn plugin_reply(
+        &mut self,
+        source: usize,
+        id: u64,
+        event: glowberry_mod_api::ClientEvent<'_>,
+    ) {
+        if let Some(host) = self.plugins.as_mut() {
+            let result = host.reply(id, self.players[source].entity_id, event);
+            self.finish_plugin_event(source, result);
+        }
+    }
+
     fn finish_plugin_event(&mut self, source: usize, result: Dispatch) {
         for action in result.actions {
             match action {
@@ -192,6 +217,9 @@ impl Game {
                             teleport_location_response(true, who, position),
                         );
                     }
+                }
+                Action::Client(id, action) => {
+                    self.client_action(source, super::client::Owner::Plugin(id), action);
                 }
                 Action::SendMessage(text) => system(&self.players[source], Text::plain(text)),
             }

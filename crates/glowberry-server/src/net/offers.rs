@@ -31,6 +31,7 @@ struct Conduct {
 }
 
 pub(crate) struct Pack {
+    pub id: Uuid,
     pub packet: Bytes,
     pub required: bool,
 }
@@ -91,7 +92,7 @@ fn bug_report_link(url: &str) -> Option<Bytes> {
 
 /// Whether the client would take this as a link. It wants a host and escapes
 /// for the characters a link can't hold.
-fn is_web_link(url: &str) -> bool {
+pub(crate) fn is_web_link(url: &str) -> bool {
     let Some((scheme, rest)) = url.split_once("://") else {
         return false;
     };
@@ -140,6 +141,7 @@ fn pack(settings: &PackSettings) -> Option<Pack> {
         return None;
     };
     Some(Pack {
+        id,
         packet: encode(&packet::ResourcePackPush {
             id,
             url,

@@ -58,7 +58,14 @@ pub async fn run(name: &str, address: &str) -> AppExit {
 const ASKS: &[&str] = &["links", "conduct", "pack"];
 
 async fn visits(name: &str, address: &str) -> Result<()> {
-    let refused = join(name, address, ClientIntention::Login, Action::Declined, ASKS).await?;
+    let refused = join(
+        name,
+        address,
+        ClientIntention::Login,
+        Action::Declined,
+        ASKS,
+    )
+    .await?;
     let Err(reason) = refused else {
         bail!("joined without the required pack");
     };
@@ -72,6 +79,9 @@ async fn visits(name: &str, address: &str) -> Result<()> {
     let mut play = join(name, address, ClientIntention::Login, accept, ASKS)
         .await?
         .map_err(|reason| eyre::eyre!("refused with the pack: {reason}"))?;
+    if std::env::var_os("GLOWBERRY_CLIENT_PLUGIN").is_some() {
+        play = switch(play).await?;
+    }
     let (host, port) = address.rsplit_once(':').unwrap();
     let command = format!("transfer {host} {port}");
     play.conn
@@ -206,5 +216,127 @@ async fn until_transfer(play: &mut Play) -> Result<ClientboundTransfer> {
 impl Play {
     pub async fn next(&mut self) -> Result<ClientboundGamePacket> {
         Ok(self.conn.read((&self.registries).into()).await?)
+    }
+}
+
+async fn switch(mut play: Play) -> Result<Play> {
+    use azalea::protocol::packets::{config, game};
+    play.conn
+        .write(
+            Default::default(),
+            ServerboundChatCommand {
+                command: "clientconfig".into(),
+            },
+        )
+        .await?;
+    let mut cleared = false;
+    let mut cookie = None;
+    let mut pack = None;
+    loop {
+        match play.next().await? {
+            ClientboundGamePacket::ResourcePackPop(p) => cleared = p.id.is_none(),
+            ClientboundGamePacket::ResourcePackPush(p) => {
+                ensure!(
+                    cleared && p.url == "https://example.org/a" && p.required && p.prompt.is_some()
+                );
+                pack = Some(p.id);
+                play.conn
+                    .write(
+                        Default::default(),
+                        game::ServerboundResourcePack {
+                            id: p.id,
+                            action: game::s_resource_pack::Action::SuccessfullyLoaded,
+                        },
+                    )
+                    .await?;
+            }
+            ClientboundGamePacket::StoreCookie(p) => cookie = Some(p),
+            ClientboundGamePacket::CookieRequest(p) => {
+                let saved = cookie
+                    .take()
+                    .ok_or_else(|| eyre::eyre!("cookie was not stored"))?;
+                ensure!(saved.key == p.key && saved.payload == [0, 255]);
+                play.conn
+                    .write(
+                        Default::default(),
+                        game::ServerboundCookieResponse {
+                            key: p.key,
+                            payload: Some(saved.payload),
+                        },
+                    )
+                    .await?;
+            }
+            ClientboundGamePacket::StartConfiguration(_) => break,
+            ClientboundGamePacket::Disconnect(p) => bail!("disconnected: {}", p.reason),
+            _ => {}
+        }
+    }
+    play.conn
+        .write(
+            Default::default(),
+            game::ServerboundConfigurationAcknowledged,
+        )
+        .await?;
+    let mut conn = play.conn.config();
+    let mut registries = RegistryHolder::default();
+    let mut removed = false;
+    let mut details = false;
+    loop {
+        match conn.read(Default::default()).await? {
+            ClientboundConfigPacket::SelectKnownPacks(_) => {
+                conn.write(
+                    Default::default(),
+                    ServerboundSelectKnownPacks {
+                        known_packs: Vec::new(),
+                    },
+                )
+                .await?
+            }
+            ClientboundConfigPacket::RegistryData(p) => {
+                let entries = p
+                    .entries
+                    .into_iter()
+                    .map(|(id, tag)| (id, tag.map(Into::into)));
+                registries.append(p.registry_id, entries.collect());
+            }
+            ClientboundConfigPacket::ResourcePackPop(p) => removed = pack.is_some() && p.id == pack,
+            ClientboundConfigPacket::CustomReportDetails(p) => {
+                details = p.details.get("Build").is_some_and(|s| s == "42")
+            }
+            ClientboundConfigPacket::CookieRequest(p) => {
+                conn.write(
+                    Default::default(),
+                    config::ServerboundCookieResponse {
+                        key: p.key,
+                        payload: None,
+                    },
+                )
+                .await?;
+            }
+            ClientboundConfigPacket::FinishConfiguration(_) => {
+                ensure!(removed && details);
+                conn.write(Default::default(), ServerboundFinishConfiguration)
+                    .await?;
+                break;
+            }
+            ClientboundConfigPacket::Disconnect(p) => bail!("disconnected: {}", p.reason),
+            _ => {}
+        }
+    }
+    let mut play = Play {
+        conn: conn.game(),
+        registries,
+    };
+    let mut joined = false;
+    loop {
+        match play.next().await? {
+            ClientboundGamePacket::Login(_) => joined = true,
+            ClientboundGamePacket::CustomReportDetails(p) => {
+                ensure!(joined && p.details.get("Result").is_some_and(|s| s == "returned"));
+                return Ok(play);
+            }
+            ClientboundGamePacket::Disconnect(p) => bail!("disconnected: {}", p.reason),
+            _ => {}
+        }
     }
 }

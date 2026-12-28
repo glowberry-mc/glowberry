@@ -156,8 +156,7 @@ pub enum Serverbound {
     RecipeBookSeenRecipe(i32),
     SeenAdvancements(Option<String>),
     ResourcePack(PackAnswer),
-    /// Nobody asks for cookies yet, so only its shape is checked.
-    CookieResponse,
+    CookieResponse(super::common::Cookie),
     ModList,
     CustomPayload {
         channel: String,
@@ -488,10 +487,7 @@ impl Serverbound {
                 _ => Self::Other(id),
             },
             serverbound::RESOURCE_PACK => Self::ResourcePack(PackAnswer::read(&mut r)?),
-            serverbound::COOKIE_RESPONSE => {
-                read_cookie(&mut r)?;
-                Self::CookieResponse
-            }
+            serverbound::COOKIE_RESPONSE => Self::CookieResponse(read_cookie(&mut r)?),
             serverbound::CUSTOM_CLICK_ACTION => {
                 read_click(&mut r)?;
                 Self::Other(id)
