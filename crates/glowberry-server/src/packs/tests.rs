@@ -44,7 +44,7 @@ impl Server {
         }
     }
 
-    fn open(&self, level: Option<&LevelData>) -> Result<(Packs, Option<Lists>), String> {
+    pub(super) fn open(&self, level: Option<&LevelData>) -> Result<(Packs, Option<Lists>), String> {
         open(&self.folders(), level, &Config::default()).map(|opened| (opened.packs, opened.lists))
     }
 

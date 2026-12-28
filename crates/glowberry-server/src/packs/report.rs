@@ -175,6 +175,12 @@ impl Report {
                     report.function_tags.insert(id, bytes);
                     continue;
                 }
+                Kind::Element(kind) if kind.starts_with("worldgen/") => {
+                    let bytes = read(&path, MAX_RESOURCE, true)
+                        .map_err(|e| io::Error::other(format!("data/{path}: {e}")))?;
+                    report.registries.insert(format!("data/{path}"), bytes);
+                    continue;
+                }
                 Kind::Element(kind @ ("dimension" | "dimension_type"))
                     if namespace != "minecraft" =>
                 {

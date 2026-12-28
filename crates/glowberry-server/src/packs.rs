@@ -13,6 +13,8 @@
 mod create;
 #[cfg(not(target_arch = "wasm32"))]
 mod filter;
+#[cfg(not(target_arch = "wasm32"))]
+mod generation;
 pub(crate) mod meta;
 #[cfg(not(target_arch = "wasm32"))]
 mod policy;
@@ -476,6 +478,7 @@ impl Loaded {
         if !refusals.is_empty() {
             return Err(refusals.join("\n"));
         }
+        generation::validate(&entries, &loaded.registries.packs)?;
         loaded.functions.functions = functions.into_values().collect();
         loaded.registries.files = (!entries.is_empty()).then(|| MemorySource::new(entries));
         Ok(loaded)
