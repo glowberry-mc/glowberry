@@ -6,7 +6,7 @@ use super::*;
 use crate::game::{
     mobs::{
         allay::tests::{Watch, parsed},
-        replay::{Beliefs, Case, cases, differences, look_on, recorded, seen, staged},
+        replay::{Beliefs, Case, check_plots, differences, recorded, seen, staged},
     },
     trials::tests::canonical,
 };
@@ -214,21 +214,7 @@ fn matches_vanilla_armadillo_trace() {
     let trace = std::fs::read_to_string(path).unwrap();
     let script = include_str!("../../../../../../tools/mob-probe/armadillos.txt");
     let only = std::env::var("GLOWBERRY_ARMADILLO_CASE").unwrap_or_default();
-    let (_dir, mut watch) = Watch::open();
-    watch.replay.game.players[0].spawn_protection = 0;
-    look_on(&mut watch.replay.game);
-    let mut failures = Vec::new();
-    let cases = cases(script, &trace, &only);
-    for case in &cases {
-        failures.extend(play(&mut watch, case));
-    }
-    watch.replay.game.world.shutdown();
-    println!(
-        "{} of {} plots agree",
-        cases.len() - failures.len(),
-        cases.len()
-    );
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    check_plots(script, &trace, &only, play);
 }
 
 /// What lies on the ground.

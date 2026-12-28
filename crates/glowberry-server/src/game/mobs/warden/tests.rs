@@ -16,6 +16,7 @@ use glowberry_protocol::{
 };
 
 use super::{super::ItemStack, *};
+use crate::game::mobs::replay::{double, int, put, recorded_plots};
 use crate::{
     effects::EffectId,
     entity::{mob::vanilla::warden::NAME, saved::StoredEntity},
@@ -29,14 +30,6 @@ use crate::{
 };
 
 const SITE: BlockPos = BlockPos::new(8, 160, 8);
-
-fn int(reader: &mut Reader) -> i32 {
-    i32::from_be_bytes(reader.bytes(4).unwrap().try_into().unwrap())
-}
-
-fn double(reader: &mut Reader) -> f64 {
-    f64::from_be_bytes(reader.bytes(8).unwrap().try_into().unwrap())
-}
 
 /// What a client saw and heard of it, in the trace's words.
 fn seen(packets: &mut OutboundReceiver, names: &HashMap<i32, String>) -> Vec<String> {
@@ -264,12 +257,6 @@ pub(super) fn pin(game: &mut Game, slot: Slot) {
     let before = mob.pos;
     put(mob, place);
     game.entities.refile(slot, before);
-}
-
-fn put(mob: &mut Mob, [x, y, z, dx, dy, dz, yaw, pitch, head]: [f64; 9]) {
-    mob.pos = [x, y, z];
-    mob.vel = [dx, dy, dz];
-    (mob.yaw, mob.pitch, mob.head_yaw) = (yaw as f32, pitch as f32, head as f32);
 }
 
 fn avoided() -> u16 {
@@ -698,11 +685,7 @@ impl Watch {
 }
 
 fn replay(script: &str, trace: &str) -> (usize, usize) {
-    let plots = plots(script)
-        .into_iter()
-        .map(|plot| (plot.name.clone(), plot))
-        .collect::<HashMap<_, _>>();
-    let only = std::env::var("GLOWBERRY_WARDEN_CASE").ok();
+    let only = std::env::var("GLOWBERRY_WARDEN_CASE").unwrap_or_default();
     let (_dir, opened) = open_replay();
     let mut watch = Watch {
         replay: opened,
@@ -717,27 +700,8 @@ fn replay(script: &str, trace: &str) -> (usize, usize) {
     };
     console(watch.game(), "gamerule random_tick_speed 0");
     let (mut cases, mut failures) = (0, 0);
-    for case in trace.split("\ncase ").skip(1) {
-        let (head, body) = case.split_once('\n').unwrap_or((case, ""));
-        let (name, start) = head.split_once(' ').unwrap();
-        let start = start.trim().parse::<i64>().unwrap();
-        let Some(plot) = plots.get(name) else {
-            continue;
-        };
-        if only
-            .as_ref()
-            .is_some_and(|only| !name.starts_with(only.as_str()))
-        {
-            continue;
-        }
-        let mut ticks: Vec<(i64, Vec<&str>)> = Vec::new();
-        for row in body.lines() {
-            if row.starts_with("t ") {
-                ticks.push((row.split(' ').nth(1).unwrap().parse().unwrap(), vec![]));
-            } else if let Some((_, rows)) = ticks.last_mut() {
-                rows.push(row);
-            }
-        }
+    for (plot, start, ticks) in recorded_plots(&plots(script), trace, &only) {
+        let name = plot.name.as_str();
         // The ridden plot ends with a player still on the pig.
         for index in 0..watch.replay.game.players.len() {
             watch.replay.game.dismount(index);
