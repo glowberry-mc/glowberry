@@ -377,3 +377,19 @@ across namespaces. Adding `a:temple` or `test:zzz` leaves the pieces, loot
 and blocks identical. Adding `test:aaa` moves the temple from index 25 to
 26. The piece stays put, all four loot seeds change and 542 blocks differ.
 The replay compares each case to its own vanilla recording.
+
+### Pack terrain
+
+Use fresh recording folders and an absolute path to a debug or release server in `server`. Set `GLOWBERRY_SERVER_JAR` and `GLOWBERRY_DATA_DIR` to the matching jar and generated data.
+
+```sh
+python3 tools/datapack-probe/terrain.py /tmp/terrain
+python3 tools/datapack-probe/biome_sources.py /tmp/sources record
+GLOWBERRY_PACK_TERRAIN_REF=/tmp/terrain cargo test -p glowberry-server --lib pack_surface_matches_harness
+python3 tools/datapack-probe/terrain.py /tmp/terrain "$server"
+python3 tools/datapack-probe/biome_sources.py /tmp/sources "$server"
+```
+
+The terrain probe runs the worldgen harness before decoration and the preset probe for the extra level. At seed 42 the raw overworld chunk at (0, 0) has 98,304 block states and 1,536 quart biomes. The two decorated worlds use the same density graph and sea level 68. The extra level replaces surface material with granite over bedrock.
+
+The second script checks a checkerboard crossing zero, a three-way depth selection and a pack changing coal size, exposure, placement range and swamp hut set weights. It leaves structures enabled. A fourth case uses a swamp with a candidate at the origin and checks the hut start, including its pieces. Both scripts replay each level’s recorded decoration order over a seven by seven square and compare blocks, biomes and heightmaps in the inner five by five. The Java probe leaves the outer ring unprocessed for cross-border shape updates. For a second replay use a fresh Glowberry output folder so the server cannot load the first run's chunks.
