@@ -138,6 +138,7 @@ public final class WorldDiffProbe {
                   chunks.getChunk(x, z, ChunkStatus.FULL, true);
                }
             }
+            if (System.getenv("PROBE_SHORT") != null) ShortLevels.record(level);
             var growth = System.getenv("PROBE_EDGE_GROWTH") == null ? null : new ArrayList<String>();
             // Leave one full ring for shape updates that read across chunk borders.
             for (int z = minZ + 1; z < maxZ; z++) {
@@ -171,6 +172,7 @@ public final class WorldDiffProbe {
          recording.dump(trace);
       }
 
+      if (System.getenv("PROBE_REOPEN") != null) return;
       var events = RecordingFile.readAllEvents(trace).stream()
          .filter(event -> event.getEventType().getName().equals(ChunkGenerationEvent.EVENT_NAME))
          .toList();

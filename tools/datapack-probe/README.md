@@ -301,3 +301,27 @@ python3 tools/datapack-probe/dimension_chunks.py /tmp/gb-levels "$server"
 python3 tools/datapack-probe/dimension_chunks.py compare /tmp/vanilla-levels /tmp/gb-levels
 python3 tools/datapack-probe/dimension_chunks.py ordered /tmp/ordered-levels "$server"
 ```
+
+### Short flat dimensions
+
+Run with fresh directories to record vanilla and then check Glowberry's
+origin chunks with the recorded decoration order.
+
+```sh
+python3 tools/datapack-probe/short_levels.py /tmp/short-levels
+python3 tools/datapack-probe/short_levels.py /tmp/short-levels /tmp/short-replay "$server"
+```
+
+The levels have features and structures enabled. At seed 42 the mineshaft
+starting in chunk (4, 0) has the same first room at y 7 to 13 with floors
+at -32, 0 and 64. Height providers instead see the higher of zero and the
+floor. Each sample logs the following random long to check the draw count.
+Vanilla accepts logical heights from zero to the dimension height inclusive.
+At zero the chorus fruit effect throws an invalid range exception. Glowberry
+treats that as no landing.
+
+The ceiling flag changes the centre pixel on a map. The arrow stays steady
+in a custom level even with the built-in Nether type. Reopening after a
+skylight change succeeds in both directions. At the sample above the floor,
+switching skylight off gives zero and switching it on in the saved dark
+chunk still gives zero. Glowberry recalculates incompatible imported light.
