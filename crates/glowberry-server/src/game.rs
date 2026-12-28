@@ -2079,6 +2079,7 @@ impl Game {
                 data: snapshot,
                 ids,
                 pass,
+                #[cfg(not(target_arch = "wasm32"))]
                 waits,
                 leaving,
             },
