@@ -2975,15 +2975,12 @@ impl Mob {
                 && if mob.ty.hooks.lifeless {
                     physics::touches_block(terrain, mob.bbox(), block::POWDER_SNOW)
                 } else {
-                    // A stationary body pressing down on solid ground has
-                    // no momentum to lose. Avoid a block lookup at rest.
-                    let [x, y, z] = mob.vel;
-                    !snow_walker
-                        && (!mob.on_ground || x != 0. || z != 0. || y > 0.)
-                        && terrain.block(block_at(mob.pos)) == block::POWDER_SNOW
+                    !snow_walker && terrain.block(block_at(mob.pos)) == block::POWDER_SNOW
                 }
         };
-        let sunk = !web && !caught && sinks(self);
+        let [x, y, z] = self.vel;
+        let resting = on_ground && x == 0. && z == 0. && y <= 0.;
+        let sunk = !web && !caught && !resting && sinks(self);
         if sunk {
             let [across, down] = [f64::from(0.9_f32), 1.5];
             self.vel = [
@@ -2992,7 +2989,7 @@ impl Mob {
                 self.vel[2] * across,
             ];
         }
-        let stuck = caught || web || sunk;
+        let mut stuck = caught || web || sunk;
         let mut moved = if self.ty.hooks.flight == Some(FlightGoal::Charge) {
             physics::Moved {
                 delta: self.vel,
@@ -3001,6 +2998,13 @@ impl Mob {
         } else {
             collide(terrain, &b, self.vel)
         };
+        // At rest, skip the snow lookup unless the floor just gave way.
+        // Only the vertical speed can change on that first drop.
+        if resting && moved.delta[1] < 0. && !stuck && sinks(self) {
+            self.vel[1] *= 1.5;
+            moved = collide(terrain, &b, self.vel);
+            stuck = true;
+        }
         let blocked = moved.collided[0] || moved.collided[2];
         let leaving_water = wet
             && (self.ty.hooks.seeks_shore || swimmer.is_some_and(|s| s.ashore && s.steps_ashore))

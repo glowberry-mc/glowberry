@@ -1469,3 +1469,27 @@ fn repeated_mob_events_match_vanilla() {
         );
     }
 }
+
+#[test]
+fn powder_snow_cushions_a_vertical_fall_even_on_the_landing_tick() {
+    let mut replay = Replay::new();
+    replay.step("cmd setblock 8 80 8 powder_snow");
+    replay.step("cmd summon pig 8.5 91 8.5 {attributes:[{id:movement_speed,base:0}]}");
+    let slot = replay
+        .game
+        .entities
+        .by_id(replay.newest().unwrap())
+        .unwrap();
+    replay.step("tick 30");
+    let pig = replay.game.entities.mob(slot);
+    assert_eq!(pig.health, 10.);
+    assert_eq!(pig.pos[1], 80.);
+    replay.step("cmd setblock 8 79 8 air");
+    replay.step("tick 1");
+    let pig = replay.game.entities.mob(slot);
+    assert!(
+        (pig.pos[1] - 79.88239999771118).abs() < 1e-7,
+        "{:?}",
+        pig.pos
+    );
+}
