@@ -1,0 +1,58 @@
+"""Record map modifiers, command stores and merchant packets on a flat world."""
+import json
+from pathlib import Path
+import sys
+
+from functions import FLAT
+from trades import FARM, SET, Trades, group, trade
+
+
+def modifiers(destination):
+    return [{"type": "exploration_map", "destination": destination, "decoration": "village_plains",
+             "skip_existing_chunks": False, "search_radius": 10},
+            {"type": "filtered", "item_filter": {"predicates": {"minecraft:map_id": {}}},
+             "on_fail": {"type": "discard"}}]
+
+
+def record(folder, out):
+    FLAT["generate-structures"] = "true"
+    files = {FARM: group(["t:hit"], 1)}
+    for part, name in zip(("buying", "uncommon", "common"), ("hit", "miss", "hit")):
+        files[SET + f"wandering_trader/{part}.json"] = group(["t:" + name], 1)
+    for name, target in (("hit", "#minecraft:village"), ("miss", "minecraft:monument")):
+        changes = modifiers(target)
+        files[f"data/t/villager_trade/{name}.json"] = trade(
+            "plains_village_map", given_item_modifier=changes,
+            wants={"id": "stick", "count": {"type": "uniform", "min": 1, "max": 30}})
+        entry = {"type": "item", "name": "plains_village_map", "modifier": changes}
+        files[f"data/t/loot_table/{name}.json"] = json.dumps({
+            "random_sequence": "t:sequence", "pools": [
+                {"rolls": 1, "entries": [entry, entry]}]})
+        files["t:" + name] = (
+            "execute store success storage t:out ok int 1 store result storage t:out n int 1 "
+            f"run loot insert 2 -60 0 loot t:{name}\n"
+            "data modify storage t:out after set from block 2 -60 0 Items\n"
+            "data modify storage t:out result set from storage t:out n")
+    server = Trades(folder / "server", out, None, {"maps": {"p": files}}, "maps")
+    try:
+        server.join()
+        server.watch("tp @s 0.5 -60 0.5")
+        server.do("random reset t:sequence 42 false false")
+        for name in ("hit", "miss"):
+            server.do("setblock 2 -60 0 air")
+            server.do("setblock 2 -60 0 barrel")
+            server.command("function t:" + name)
+            server.command("data get storage t:out")
+            server.command("random value 1..1000000 t:sequence")
+        for name in ("farmer", "wandering"):
+            server.offers(name)
+            server.command("random value 1..1000000 t:sequence")
+    finally:
+        server.stop()
+
+
+if __name__ == "__main__":
+    root = Path(sys.argv[1]).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / "maps.tsv").open("w") as output:
+        record(root, output)
