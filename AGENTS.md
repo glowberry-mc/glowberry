@@ -460,7 +460,9 @@ structures on, to measure what they cost. Each trial uses a fresh world under `/
 mode and both distances set to 10. The world is flat unless you pass
 `--level normal` (with `--seed 42`, say; the default seed is 1). On flat worlds
 vanilla uses the plains biome and matching bedrock, dirt and grass layers. Both
-servers run with structures disabled and peaceful difficulty. The servers use loopback ports 25731 and 25732. The benchmark
+servers run with structures disabled and peaceful difficulty. The empty-server
+pause is set to 120 seconds so Glowberry can report its first idle chunk count.
+The servers use loopback ports 25731 and 25732. The benchmark
 removes its trial directories and stops its children on exit or Ctrl-C.
 
 On both flat and normal terrain the bots teleport in creative to y 320 at
