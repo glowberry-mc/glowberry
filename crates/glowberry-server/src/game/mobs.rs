@@ -1918,12 +1918,14 @@ impl Game {
             .pack_voice(action.key())
             .and_then(|sound| sound.range)
             .map_or_else(|| earshot(voice(mob, action, volume).0), f64::from);
-        if mob.flags.silent()
-            || !self
-                .players
-                .iter()
-                .any(|p| distance_squared(mob.pos, p.position) < range * range)
-        {
+        let heard = self
+            .players
+            .iter()
+            .any(|p| distance_squared(mob.pos, p.position) < range * range);
+        // A redstone recording hears sounds even in an empty world.
+        #[cfg(test)]
+        let heard = heard || self.world.trace.is_some();
+        if mob.flags.silent() || !heard {
             return;
         }
         let pos = mob.pos;
