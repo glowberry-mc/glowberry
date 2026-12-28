@@ -26,6 +26,12 @@ pub(crate) trait EnchantRandom {
     fn fraction(&mut self) -> f32;
 }
 
+/// The surcharge for a single randomly chosen enchantment.
+pub(crate) fn trade_cost(rng: &mut impl EnchantRandom, level: u8) -> i32 {
+    let level = i32::from(level);
+    2 + rng.below((5 + level * 10) as u32) as i32 + 3 * level
+}
+
 impl EnchantRandom for crate::rng::Rng {
     fn below(&mut self, bound: u32) -> u32 {
         crate::rng::Rng::below(self, bound)

@@ -307,7 +307,9 @@ Changing the trade and set files takes a restart. Changing the tag reaches
 the next farmer on reload. Removing the tag leaves the last list in force.
 The original offers survive even a restart without their files. Later starts
 exercise direct lists, an extended stock tag, an empty level, all three
-wandering sets, inline predicates, modifiers and counts. A missing trade,
+wandering sets, inline predicates, modifiers and counts. The `costs` stage covers both
+enchanting modifiers, a zero base price, a second payment and doubling
+for a named stored enchantment. A missing trade,
 broken JSON and a named item modifier prevent startup. The item modifier
 registry isn't available when vanilla reads trades.
 

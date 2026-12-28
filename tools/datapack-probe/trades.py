@@ -45,6 +45,18 @@ stages = {
                           given_item_modifier={"type": "set_count", "count": {"type": "uniform", "min": 3, "max": 3}},
                           wants={"id": "stick", "count": {"type": "uniform", "min": 2, "max": 2}}),
                FARM: group(["t:stone"])},
+    "costs": {
+        FARM: group(["t:stone", "t:levels", "t:double"], 3),
+        NEW: trade("enchanted_book", wants={"id": "emerald", "count": 0}, additional_wants={"id": "book"},
+                   given_item_modifier={"type": "enchant_randomly", "only_compatible": False, "options": ["mending"],
+                                        "include_additional_cost_component": True}),
+        "data/t/villager_trade/levels.json": trade("iron_sword", given_item_modifier={
+            "type": "enchant_with_levels", "options": ["sharpness"], "levels": 8,
+            "include_additional_cost_component": True}),
+        "data/t/villager_trade/double.json": trade("enchanted_book", double_trade_price_enchantments=["unbreaking"],
+            given_item_modifier={"type": "enchant_randomly", "only_compatible": False, "options": ["unbreaking"],
+                                 "include_additional_cost_component": True}),
+    },
     "modifier": {NEW: trade("diamond", given_item_modifier="t:two"),
                  FARM: group(["t:stone"]),
                  "data/t/item_modifier/two.json": json.dumps({"type": "set_count", "count": "t:n"}),
@@ -98,7 +110,7 @@ def record(work, out):
         server.watch("kill @e[type=villager,tag=!original]", 1.5)
     finally:
         server.stop()
-    for stage in ("removed", "extended", "empty", "wandering", "inline", "modifier", "missing", "broken"):
+    for stage in ("removed", "extended", "empty", "wandering", "inline", "costs", "modifier", "missing", "broken"):
         server.files(stage)
         server.row("restart", stage)
         server.entity = None
