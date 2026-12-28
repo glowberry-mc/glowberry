@@ -40,7 +40,9 @@ public announcements and the absence of private or suppressed messages in the lo
 
 The same clients record the MOTD packet after the first position, three play
 ping replies, spawn delimiters and the motion and power bundle after changing
-a stationary fireball's velocity and acceleration. A successful gravel landing
+a stationary fireball's velocity and acceleration. A dispensed charge pairs
+with its item, a blaze shot without it. Clearing a blue wither skull's
+`dangerous` flag sends field 8 as false to existing viewers only. A successful gravel landing
 sends the block update and its temporary rendering before entity removal.
 Closing a crafting grid returns the stack by inventory index before the usual
 menu updates. Pick block, hand swaps, ordinary pickups and `/item` used the
@@ -52,7 +54,8 @@ namespace with a small tmpfs mounted at its world directory before startup.
 Use a fresh flat world, give just one of the two clients operator status and
 run `save-all`. Below 64 MiB free only the operator receives the empty
 `low_disk_space_warning` packet. Swapping operators swaps the recipient.
-Keep the jar, libraries and cache outside the mount. No disk needs filling.
+Glowberry checks on the overworld IO thread, so allow for a later tick
+before checking the operator's packets. Keep the jar, libraries and cache outside the mount. No disk needs filling.
 
 ## Game modes
 
