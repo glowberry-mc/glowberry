@@ -468,6 +468,11 @@ fn replay(folder: &str, mode: &'static str) {
                     replay.join(row[1]);
                 }
                 replay.arrive();
+                // The probe client acknowledges the initial teleport and loading
+                // before commands begin, ending the protection after joining.
+                if row[1] == "Alice" {
+                    replay.act(glowberry_protocol::packets::play::Serverbound::PlayerLoaded);
+                }
                 // Whatever the last visit left forced.
                 replay.wait(0.);
                 replay.chat();

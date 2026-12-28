@@ -329,6 +329,8 @@ def strike(effect, **more):
 
 BROKEN = {
     "good": one("damage_type", damage("x")),
+    "empty_drops_missing": effects(equipment_drops=[{"effect": {"type": "minecraft:all_of", "effects": []}}]),
+    "empty_drops_invalid": effects(equipment_drops=[{"enchanted": "invalid", "effect": {"type": "minecraft:all_of", "effects": []}}]),
     "damage_json": one("damage_type", "{"),
     "damage_blank": one("damage_type", ""),
     "damage_list": one("damage_type", []),
@@ -634,6 +636,15 @@ def enchant_new(p):
     p.show("entity @e[tag=combined,limit=1]", "Health")
     p.do("item replace entity Alice weapon.mainhand with diamond_sword")
     p.value("enchant Alice t:steady")
+    # The unenchanted helmet shows the same hit really wore armour.
+    p.do("gamemode survival Alice")
+    p.do("item replace entity Alice armor.head with leather_helmet")
+    p.do('item replace entity Alice armor.feet with leather_boots[enchantments={"t:steady":1}]')
+    p.value("damage Alice 5 minecraft:cactus")
+    p.show("entity Alice", "equipment.head")
+    p.show("entity Alice", "equipment.feet")
+    p.do("gamemode creative Alice")
+    p.do("clear Alice")
     for held in HELD:
         for name in ("keen", "shell", "ward", "stout", "plain", "hot"):
             p.do(f"item replace entity Alice weapon.mainhand with {held}")

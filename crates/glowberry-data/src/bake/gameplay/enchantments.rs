@@ -1245,7 +1245,7 @@ impl Baker<'_> {
         let mut raw = EffectRecord::zeroed();
         match component {
             "minecraft:crossbow_charge_time" | "minecraft:trident_spin_attack_strength" => {
-                self.value_effects(out, component, value, &Value::Null, None)?
+                self.value_effects(out, component, value, &Value::Null)?
             }
             "minecraft:prevent_armor_change" | "minecraft:prevent_equipment_drop" => {
                 self.spend()?;
@@ -1284,6 +1284,12 @@ impl Baker<'_> {
                 }
                 let entries = self.file.array(value, component)?;
                 for entry in entries {
+                    if component == "minecraft:equipment_drops" && entry["enchanted"] != "attacker"
+                    {
+                        return Err(self.file.invalid(format!(
+                            "{component} is only supported on what the attacker holds"
+                        )));
+                    }
                     let action = &entry["effect"];
                     if known && action["type"] == "minecraft:all_of" {
                         let fields: &[&str] = if component == "minecraft:equipment_drops" {
@@ -1292,13 +1298,7 @@ impl Baker<'_> {
                             &["effect", "requirements"]
                         };
                         self.only(component, entry, fields)?;
-                        self.value_effects(
-                            out,
-                            component,
-                            action,
-                            &entry["requirements"],
-                            entry.get("enchanted"),
-                        )?;
+                        self.value_effects(out, component, action, &entry["requirements"])?;
                     } else if component == "minecraft:location_changed"
                         && matches!(
                             action["type"].as_str(),
@@ -1372,7 +1372,6 @@ impl Baker<'_> {
         component: &str,
         action: &Value,
         requirements: &Value,
-        enchanted: Option<&Value>,
     ) -> Result<(), Error> {
         if action["type"] == "minecraft:all_of" {
             self.spend()?;
@@ -1384,7 +1383,7 @@ impl Baker<'_> {
                     .invalid("requirements on an empty value group aren't supported"));
             }
             for child in children {
-                self.value_effects(out, component, child, requirements, enchanted)?;
+                self.value_effects(out, component, child, requirements)?;
             }
         } else {
             let mut effect = if matches!(
@@ -1393,11 +1392,7 @@ impl Baker<'_> {
             ) {
                 self.effect(component, action)?
             } else {
-                let mut entry = json!({"effect": action});
-                if let Some(target) = enchanted {
-                    entry["enchanted"] = target.clone();
-                }
-                self.effect(component, &entry)?
+                self.effect(component, &json!({"effect": action}))?
             };
             let mut inputs = Inputs::for_effect(&effect);
             inputs.random = false;
@@ -1465,11 +1460,6 @@ impl Baker<'_> {
             let Some(op) = OPERATIONS.iter().position(|(name, _, _)| *name == kind) else {
                 return Err(unsupported());
             };
-            if component == "minecraft:equipment_drops" && entry["enchanted"] != "attacker" {
-                return Err(file.invalid(format!(
-                    "{component} is only supported on what the attacker holds"
-                )));
-            }
             self.only(kind, effect, &["type", OPERATIONS[op].2])?;
             raw.arg = value_kind as u8;
             raw.op = op as u8;
