@@ -2307,6 +2307,23 @@ mod tests {
     }
 
     #[test]
+    fn kinetic_weapon_limits() {
+        for field in [
+            "contact_cooldown_ticks:-1",
+            "delay_ticks:-1",
+            "damage_conditions:{max_duration_ticks:-1}",
+            "damage_multiplier:Infinity",
+            "damage_multiplier:1e39f",
+        ] {
+            let text = format!("stick[kinetic_weapon={{{field}}}]");
+            assert!(
+                parse_item_stack(&mut Cursor::new(&text, 0)).is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
     fn item_stack_parser_handles_components_removals_and_errors() {
         let mut cursor = Cursor::new("diamond_sword[minecraft:damage=5,unbreakable={}]", 0);
         let sword = parse_item_stack(&mut cursor).ok().unwrap();

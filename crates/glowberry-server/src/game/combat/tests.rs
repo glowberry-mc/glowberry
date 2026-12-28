@@ -155,6 +155,39 @@ fn use_hand(game: &mut Game, index: usize, hand: Hand) {
 }
 
 #[test]
+fn overflowing_kinetic_damage_cannot_kill_an_immune_player() {
+    use crate::effects::{Effect, EffectId};
+    let (_dir, mut game, _clients) = arena();
+    let weapon = crate::game::commands::probe_item(
+        "stick[kinetic_weapon={damage_multiplier:1e38f,damage_conditions:{max_duration_ticks:10}}]",
+    );
+    game.players[0].inventory.set_slot(36, weapon);
+    game.players[1]
+        .inventory
+        .set_slot(6, item("iron_chestplate"));
+    game.add_effect(
+        Living::Player(1),
+        Effect::new(
+            EffectId::named("minecraft:resistance").unwrap(),
+            60,
+            4,
+            true,
+        ),
+    );
+    use_hand(&mut game, 0, Hand::Main);
+    game.players[0].known_movement = [0., 0., 0.5];
+    game.ticks += 1;
+    game.tick_spear(0);
+    assert!(game.players[0].draw.as_ref().unwrap().contacts.is_some());
+    assert_eq!(game.players[1].vitals.health, 20.);
+    assert_eq!(
+        game.players[1].inventory.slot(6).item(),
+        item("iron_chestplate").item()
+    );
+    assert_eq!(damage(game.players[1].inventory.slot(6)), 0);
+}
+
+#[test]
 fn a_spear_with_only_knockback_takes_wear_without_launching_a_laden_cube() {
     let (_dir, mut game, _clients) = arena();
     game.players[1].position[0] = 1.;

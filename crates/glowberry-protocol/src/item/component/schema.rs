@@ -75,7 +75,7 @@ const TRIM_MATERIAL: Shape =
 const TRIM_PATTERN: Shape =
     RegistryOrInline("minecraft:trim_pattern", &record!(Identifier, Text, Bool));
 const FIREWORK_EXPLOSION: Shape = record!(VarInt, list!(Int), list!(Int), Bool, Bool);
-const KINETIC_CONDITION: Shape = record!(VarInt, Float, Float);
+const KINETIC_CONDITION: Shape = record!(Range(0, i32::MAX), Float, Float);
 const FILTERABLE_TEXT: Shape = record!(Text, optional!(Text));
 const FILTERABLE_TITLE: Shape = record!(String(32), optional!(String(32)));
 const WRITABLE_PAGE: Shape = record!(String(1024), optional!(String(1024)));
@@ -194,13 +194,13 @@ pub(super) fn component_shape(name: &str) -> Result<Shape, DecodeError> {
         ),
         "piercing_weapon" => record!(Bool, Bool, optional!(SOUND), optional!(SOUND)),
         "kinetic_weapon" => record!(
-            VarInt,
-            VarInt,
+            Range(0, i32::MAX),
+            Range(0, i32::MAX),
             optional!(KINETIC_CONDITION),
             optional!(KINETIC_CONDITION),
             optional!(KINETIC_CONDITION),
             Float,
-            Float,
+            FloatRange(f32::MIN, f32::MAX),
             optional!(SOUND),
             optional!(SOUND),
         ),
