@@ -129,6 +129,30 @@ fn registry() -> &'static StaticRegistry {
     StaticRegistry::get("minecraft:attribute").expect("vanilla attributes")
 }
 
+/// The protocol registry has 40 attributes. A single mask also coalesces
+/// both hands of a swap into one update per attribute.
+#[derive(Clone, Copy, Default)]
+pub(super) struct AttributeSet(u64);
+
+impl AttributeSet {
+    pub(super) fn insert(&mut self, name: &str) {
+        if let Some(id) = registry().id_of(name) {
+            self.0 |= 1u64 << id;
+        }
+    }
+
+    pub(super) fn names(mut self) -> impl Iterator<Item = &'static str> {
+        std::iter::from_fn(move || {
+            if self.0 == 0 {
+                return None;
+            }
+            let index = self.0.trailing_zeros() as usize;
+            self.0 &= self.0 - 1;
+            Some(registry().entries[index])
+        })
+    }
+}
+
 impl Player {
     pub(super) fn attribute_base(&self, name: &str) -> Option<f64> {
         let usual = if name == "minecraft:movement_speed" {
@@ -140,7 +164,7 @@ impl Player {
         Some(entry.and_then(attributes::base).unwrap_or(usual))
     }
 
-    /// What isn't gear, which clients work out for themselves.
+    /// Modifiers independent of the equipment slots.
     fn worn_in(&self, name: &str) -> Gathered {
         let mut all = Gathered::default();
         all.effects(&self.effects, name);
@@ -171,31 +195,54 @@ impl Player {
         all
     }
 
-    /// Taking an item off also removes a replacement modifier with the
-    /// same id that a command added while the item was still equipped.
-    /// Tells the player, and returns the packets for whoever sees them.
-    pub(super) fn gear_changed(&mut self, slot: usize) -> SmallVec<[bytes::Bytes; 1]> {
-        let mut changed = SmallVec::<[&'static str; 1]>::new();
+    pub(super) fn gear_changed(
+        &mut self,
+        slot: usize,
+        stack: &ItemStack,
+        changed: &mut AttributeSet,
+    ) {
+        let previous = &self.sent_equipment[slot];
+        if !previous.same_kind(stack) {
+            for &name in registry().entries {
+                if UNSENT.contains(&name) || self.attribute_base(name).is_none() {
+                    continue;
+                }
+                let mut worn = Gathered::default();
+                worn.wear(&self.effects, slot, previous, name);
+                worn.wear(&self.effects, slot, stack, name);
+                if !worn.0.is_empty() {
+                    changed.insert(name);
+                }
+            }
+        }
+        changed.0 |= self.remove_gear_overrides(slot).0;
+    }
+
+    /// Taking an item off also removes replacements added with /attribute.
+    pub(super) fn remove_gear_overrides(&mut self, slot: usize) -> AttributeSet {
+        let mut changed = AttributeSet::default();
         let removed = self.effects.gear_changed(slot);
         if let Some(list) = &mut self.attributes {
             for modifier in removed {
                 let name = modifier.attribute;
                 let base = attributes::player_base(name).unwrap_or_default();
                 attributes::change_implicit(list, name, base, Change::Remove(&modifier.id));
-                changed.push(name);
+                changed.insert(name);
             }
             if list.is_empty() {
                 self.attributes = None;
             }
         }
-        let bodies: SmallVec<[bytes::Bytes; 1]> = changed
-            .iter()
-            .filter_map(|name| self.attribute_packet(name))
-            .collect();
-        for body in &bodies {
-            self.send_bytes(body.clone());
+        changed
+    }
+
+    fn equipped_modifiers(&self, name: &str) -> Gathered {
+        let mut all = Gathered::default();
+        for (slot, stack) in self.equipment() {
+            all.wear(&self.effects, usize::from(slot), &stack, name);
         }
-        bodies
+        all.saved(self.worn_in(name).0.iter().map(Modifier::view));
+        all
     }
 
     /// `usual` works out an attribute that nothing has changed, which is
@@ -218,11 +265,7 @@ impl Player {
     }
 
     fn equipped_attribute(&self, name: &str) -> f64 {
-        let mut all = Gathered::default();
-        for (slot, stack) in self.equipment() {
-            all.wear(&self.effects, usize::from(slot), &stack, name);
-        }
-        all.saved(self.worn_in(name).0.iter().map(Modifier::view));
+        let all = self.equipped_modifiers(name);
         let base = self.attribute_base(name).unwrap_or_default();
         attributes::value(name, base, || all.0.iter().map(Modifier::view))
     }
@@ -323,7 +366,7 @@ impl Player {
             self.entity_id,
             name,
             self.attribute_base(name)?,
-            &self.worn_in(name).0,
+            &self.equipped_modifiers(name).0,
         )
     }
 }
@@ -451,10 +494,7 @@ impl Living {
         match self {
             Self::Player(index) => {
                 let player = &game.players[index];
-                for (slot, stack) in player.equipment() {
-                    all.wear(&player.effects, usize::from(slot), &stack, name);
-                }
-                all.saved(player.worn_in(name).0.iter().map(Modifier::view));
+                all = player.equipped_modifiers(name);
             }
             Self::Mob(slot) => {
                 let mob = game.entities.mob(slot);
@@ -666,7 +706,7 @@ impl Game {
         let (id, modifiers) = match target {
             Living::Player(index) => {
                 let player = &self.players[index];
-                (player.entity_id, player.worn_in(name))
+                (player.entity_id, player.equipped_modifiers(name))
             }
             Living::Mob(slot) => {
                 let mob = self.entities.mob(slot);
@@ -684,6 +724,18 @@ impl Game {
             self.broadcast_player(id, body);
         } else {
             self.broadcast_entity(id, body);
+        }
+    }
+}
+
+impl Game {
+    pub(super) fn send_player_attributes(&mut self, index: usize, changed: AttributeSet) {
+        self.players[index].paired_attributes.0 |= changed.0;
+        let player = &self.players[index];
+        for name in changed.names() {
+            if let Some(body) = player.attribute_packet(name) {
+                self.broadcast_player(player.entity_id, body);
+            }
         }
     }
 }

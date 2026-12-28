@@ -127,39 +127,40 @@ impl Player {
         changed: AttributeUpdate,
         mut send: impl FnMut(bytes::Bytes),
     ) {
-        send_attributes(
-            &self.effects,
-            self.entity_id,
-            changed,
-            |name, modifiers| {
-                let entry = attributes::entry(self.attributes.as_deref(), name);
-                // changed_attributes already included the effects on any saved attribute.
-                if matches!(changed, AttributeUpdate::Join | AttributeUpdate::Pair)
-                    && entry.is_some()
-                {
-                    return None;
+        let registry = StaticRegistry::get("minecraft:attribute").unwrap();
+        let mut updates = if matches!(changed, AttributeUpdate::Pair) {
+            let mut attributes = self.paired_attributes;
+            attributes.insert("minecraft:block_interaction_range");
+            attributes.insert("minecraft:entity_interaction_range");
+            attributes
+        } else {
+            Default::default()
+        };
+        if matches!(changed, AttributeUpdate::Pair)
+            || matches!(changed, AttributeUpdate::Join) && self.frozen_ticks > 0
+        {
+            updates.insert("minecraft:movement_speed");
+        }
+        for row in glowberry_data::EFFECT_MODIFIERS {
+            let relevant = match changed {
+                AttributeUpdate::Join | AttributeUpdate::Pair => {
+                    self.effects.modifiers(row.attribute).next().is_some()
                 }
-                modifiers.extend(attributes::modifiers(entry));
-                if name == "minecraft:movement_speed" {
-                    for modifier in self.location_modifiers("minecraft:movement_speed") {
-                        modifiers.push(modifier);
-                    }
-                }
-                matches!(
-                    name,
-                    "minecraft:movement_speed"
-                        | "minecraft:max_health"
-                        | "minecraft:max_absorption"
-                        | "minecraft:luck"
-                        | "minecraft:attack_speed"
-                        | "minecraft:safe_fall_distance"
-                )
-                .then(|| self.attribute_base(name))?
-            },
-            self.frozen_ticks,
-            self.sprinting,
-            |packet| send(encode(packet)),
-        );
+                AttributeUpdate::Effect(id) => id.0 == row.effect,
+            };
+            if relevant {
+                updates.insert(registry.entries[usize::from(row.attribute)]);
+            }
+        }
+        for name in updates.names() {
+            // Pairing and login already sent every saved attribute.
+            if (matches!(changed, AttributeUpdate::Effect(_))
+                || attributes::entry(self.attributes.as_deref(), name).is_none())
+                && let Some(body) = self.attribute_packet(name)
+            {
+                send(body);
+            }
+        }
     }
 }
 
