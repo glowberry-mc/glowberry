@@ -2582,28 +2582,27 @@ impl AttributeModifiers {
         let Some(replacement) = patch.get(ty) else {
             return false;
         };
-        patched_modifiers(replacement, attribute, groups, |_, amount, operation| {
-            self.add(operation, amount);
+        patched_modifiers(replacement, groups, |name, _, amount, operation| {
+            if name == attribute {
+                self.add(operation, amount);
+            }
         });
         true
     }
 }
 
-fn patched_modifiers<'a>(
-    replacement: Option<&'a Component>,
-    attribute: &str,
+fn patched_modifiers(
+    replacement: Option<&Component>,
     groups: &[i32],
-    mut each: impl FnMut(&'a str, f64, i32),
+    mut each: impl FnMut(&str, &str, f64, i32),
 ) {
     let Some(Component::Other(ComponentValue::List(modifiers))) = replacement else {
         return;
     };
-    let Some(attribute) = SyncedRegistry::get("minecraft:attribute")
-        .and_then(|r| r.id_of(attribute))
-        .or_else(|| StaticRegistry::get("minecraft:attribute").and_then(|r| r.id_of(attribute)))
-    else {
-        return;
-    };
+    let names = SyncedRegistry::get("minecraft:attribute").map_or_else(
+        || StaticRegistry::get("minecraft:attribute").unwrap().entries,
+        |r| r.entries,
+    );
     for modifier in modifiers.iter() {
         if let ComponentValue::Record(fields) = modifier
             && let [
@@ -2614,22 +2613,20 @@ fn patched_modifiers<'a>(
                 ComponentValue::VarInt(slot),
                 _,
             ] = fields.as_ref()
-            && *id == attribute as i32
+            && let Some(attribute) = names.get(*id as usize)
             && groups.contains(slot)
         {
-            each(name, f64::from_bits(*bits), *operation);
+            each(attribute, name, f64::from_bits(*bits), *operation);
         }
     }
 }
 
 /// The modifiers a stack gives whoever has it in a network equipment slot,
-/// by id. This reads the item report, so it is for commands and for the few
-/// attributes one has changed.
+/// read together so a slot change parses the item report once.
 pub(super) fn stack_modifiers(
     stack: &ItemStack,
     slot: usize,
-    attribute: &str,
-    mut each: impl FnMut(String, f64, i32),
+    mut each: impl FnMut(&str, &str, f64, i32),
 ) {
     const GROUPS: [&str; 11] = [
         "any", "mainhand", "offhand", "hand", "feet", "legs", "chest", "head", "armor", "body",
@@ -2647,9 +2644,7 @@ pub(super) fn stack_modifiers(
     };
     let ty = ComponentType::from_name("minecraft:attribute_modifiers").unwrap();
     if let Some(replacement) = stack.patch().and_then(|patch| patch.get(ty)) {
-        return patched_modifiers(replacement, attribute, groups, |id, amount, operation| {
-            each(id.to_owned(), amount, operation);
-        });
+        return patched_modifiers(replacement, groups, each);
     }
     let Some(list) = stack
         .item()
@@ -2662,12 +2657,12 @@ pub(super) fn stack_modifiers(
         let operation = crate::entity::attributes::OPERATIONS
             .iter()
             .position(|&name| entry["operation"] == name);
-        if entry["type"] == attribute
+        if let Some(attribute) = entry["type"].as_str()
             && groups.iter().any(|&at| GROUPS[at as usize] == group)
             && let Some(operation) = operation
             && let (Some(id), Some(amount)) = (entry["id"].as_str(), entry["amount"].as_f64())
         {
-            each(id.to_owned(), amount, operation as i32);
+            each(attribute, id, amount, operation as i32);
         }
     }
 }

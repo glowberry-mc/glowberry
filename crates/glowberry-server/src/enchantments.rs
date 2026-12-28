@@ -297,19 +297,25 @@ pub fn immune(stack: &ItemStack, slot: u8, context: Context) -> bool {
     })
 }
 
+pub fn equipment_modifiers(
+    stack: &ItemStack,
+    slot: u8,
+) -> impl Iterator<Item = (&'static str, &'static str, u8, f64)> + '_ {
+    effects(stack, slot).filter_map(move |(level, effect)| {
+        let Action::Attribute(mask, name, id, operation, amount) = effect.action else {
+            return None;
+        };
+        (mask == slot).then(|| (name, id, operation, f64::from(amount.value(level))))
+    })
+}
+
 pub fn attributes(
     stack: &ItemStack,
     slot: u8,
     attribute: &str,
 ) -> SmallVec<[(&'static str, u8, f64); 2]> {
-    effects(stack, slot)
-        .filter_map(|(level, effect)| {
-            let Action::Attribute(mask, name, id, operation, amount) = effect.action else {
-                return None;
-            };
-            (mask == slot && name == attribute)
-                .then(|| (id, operation, f64::from(amount.value(level))))
-        })
+    equipment_modifiers(stack, slot)
+        .filter_map(|(name, id, op, amount)| (name == attribute).then_some((id, op, amount)))
         .collect()
 }
 
