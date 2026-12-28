@@ -89,6 +89,8 @@ pub struct Fireball {
     pub removed: bool,
     /// Player pearls keep chunks loaded and save with their owner.
     pub player_pearl: bool,
+    /// Flight ticks until the centre chunk ticket is renewed.
+    pub pearl_renewal: u8,
     pub no_gravity: bool,
     pub flight_ticks: u8,
     pub fall: f64,
@@ -170,6 +172,7 @@ impl Fireball {
             on_ground: false,
             removed: false,
             player_pearl: false,
+            pearl_renewal: 0,
             no_gravity: false,
             flight_ticks: 0,
             fall: 0.,

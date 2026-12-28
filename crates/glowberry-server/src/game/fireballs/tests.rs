@@ -1059,3 +1059,47 @@ fn wither_blasts_match_vanilla() {
         }
     }
 }
+
+#[test]
+fn frozen_pearl_expiry_matches_vanilla() {
+    let Some(root) = std::env::var_os("GLOWBERRY_PEARL_TRACE") else {
+        return;
+    };
+    for (scene, crossing) in [("isolated", false), ("prepared", true)] {
+        let rows =
+            std::fs::read_to_string(std::path::Path::new(&root).join(scene).join("trace.tsv"))
+                .unwrap();
+        let (_dir, mut game) = fixture();
+        load_chunk(&mut game, ChunkPos { x: 1, z: 0 });
+        let slot = launch(&mut game, "ender_pearl", Hand::Main);
+        let shot = game.entities.fireball_mut(slot);
+        shot.no_gravity = true;
+        shot.velocity = [0.; 3];
+        let mut elapsed = 0;
+        for row in rows
+            .lines()
+            .filter_map(|line| line.strip_prefix("expiry\t"))
+        {
+            let (age, last) = row.split_once('\t').unwrap();
+            let age = age.parse::<i32>().unwrap();
+            game.set_frozen(false);
+            while elapsed < age {
+                let shot = game.entities.fireball_mut(slot);
+                shot.velocity[0] = if crossing && elapsed == 10 { 9. } else { 0. };
+                game.tick_fireball(slot);
+                elapsed += 1;
+            }
+            game.set_frozen(true);
+            game.retire_pearl(slot);
+            let (pos, expires) = game.entities.pearl_holds.pop().unwrap();
+            assert_eq!(pos.x, i32::from(crossing));
+            // The recording samples at the start of a tick. Expiry happens at its end.
+            assert_eq!(
+                expires - game.world.game_time() - 1,
+                last.parse::<i64>().unwrap(),
+                "{scene} at {age}"
+            );
+        }
+        game.shutdown();
+    }
+}
