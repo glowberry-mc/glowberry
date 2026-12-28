@@ -392,6 +392,7 @@ fn component_limits_match_vanilla() {
             ["instant", protect, item, values @ ..] => {
                 let (_dir, mut subject, _rx) = fixture();
                 let player = &mut subject.players[0];
+                player.spawn_protection = 0;
                 player.vitals.health = 10.;
                 player.vitals.food = 10;
                 player.vitals.saturation = 0.;
