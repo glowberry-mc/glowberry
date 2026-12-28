@@ -393,3 +393,11 @@ python3 tools/datapack-probe/biome_sources.py /tmp/sources "$server"
 The terrain probe runs the worldgen harness before decoration and the preset probe for the extra level. At seed 42 the raw overworld chunk at (0, 0) has 98,304 block states and 1,536 quart biomes. The two decorated worlds use the same density graph and sea level 68. The extra level replaces surface material with granite over bedrock.
 
 The second script checks a checkerboard crossing zero, a three-way depth selection and a pack changing coal size, exposure, placement range and swamp hut set weights. It leaves structures enabled. A fourth case uses a swamp with a candidate at the origin and checks the hut start, including its pieces. Both scripts replay each level’s recorded decoration order over a seven by seven square and compare blocks, biomes and heightmaps in the inner five by five. The Java probe leaves the outer ring unprocessed for cross-border shape updates. For a second replay use a fresh Glowberry output folder so the server cannot load the first run's chunks.
+
+The replay compares the saved species and positions of initial animal groups in the fixed plains, checkerboard and climate worlds. UUIDs and individual traits vary. For the quart coordinates and climate tie sequence used by the biome source tests, use a fresh folder.
+
+```sh
+PROBE_PACK_BIOMES=1 python3 tools/datapack-probe/biome_sources.py /tmp/source-points record tiles big climate
+```
+
+Read `vanilla/<case>/server/pack-biomes.txt`. For checkerboards the first column is quart X at Y and Z zero. For climate lists it is quantised depth with the other coordinates zero. The sequence visits both sides of a tie to check that the previous entry wins.
