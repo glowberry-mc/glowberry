@@ -243,7 +243,8 @@ impl Cart {
         obstacles: &[Aabb],
     ) -> Passage {
         let before = Immersion::of(world, self.bounds());
-        let water = before.water().is_some();
+        // Water starts limiting speed and gravity after the first move.
+        let water = !self.first && before.water().is_some();
         let lava = before.lava().is_some();
         if lava {
             self.fall *= 0.5;
@@ -457,6 +458,14 @@ impl Cart {
             track.ends[0][1].max(track.ends[1][1]),
             origin[2] + dz,
         ];
+        // Across the low end of a slope the next rail can be two blocks
+        // below the height used for clearance. Look from the exit there.
+        if track.ends[exit][1] < self.pos[1]
+            && (self.pos[0].floor() != f64::from(track.at.x)
+                || self.pos[2].floor() != f64::from(track.at.z))
+        {
+            self.pos[1] = track.ends[exit][1];
+        }
         let mut forward = dir;
         let mut drop = 0.;
         if let Some(next) = Track::under(course.terrain, self.pos, 0.0625) {
