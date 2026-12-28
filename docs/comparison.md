@@ -6,10 +6,12 @@ I started Glowberry to find out how small a Minecraft server can get when you bu
 
 | Metric (flat world) | Glowberry | Vanilla |
 | --- | --- | --- |
-| Idle RAM | ~6 MiB | 651 MiB |
-| RAM with one player | ~12 MiB | 880 MiB |
+| Idle RAM | ~23 MiB | 732 MiB |
+| RAM with one player | ~30 MiB | 900 MiB |
 | Time to accept players | <0.1 s | ~10 s |
 | Filling a new player's view | ~5x faster | baseline |
+
+The RAM figures are averages of three runs on a flat world with structures off, a view distance of 10 and a bot that stays still. Vanilla used its default heap settings. [The full table](fabric-host.md#paired-comparison-on-264) also has vanilla with the smallest heap that passed. To repeat it, run `cargo xtask ram --level flat --bots 0,1`.
 
 To be fair on view fill speed, vanilla still does more work per chunk today.
 
