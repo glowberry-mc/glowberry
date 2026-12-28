@@ -1003,6 +1003,7 @@ impl Game {
     }
 
     fn with_commands(shared: Arc<Shared>, world: World, commands: commands::Commands) -> Self {
+        tables::bind_mobs(world.weak_mobs());
         let spawning = spawning::Cycle::new();
         let notices = shared
             .admin

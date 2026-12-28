@@ -64,9 +64,13 @@ pub(super) fn start(game: &Game, ask: Ask) -> Stage {
         dispatcher: Arc::clone(&game.commands.dispatcher),
         level: game.shared.config.function_permission_level,
     };
+    let mobs = game.world.weak_mobs();
     let thread = std::thread::Builder::new()
         .name("packs".into())
-        .spawn(move || work.run(ask));
+        .spawn(move || {
+            tables::bind_mobs(mobs);
+            work.run(ask)
+        });
     match thread {
         Ok(thread) => Stage::Working(thread),
         Err(error) => Stage::Done(Box::new(Answer::Reloaded(Err(format!(

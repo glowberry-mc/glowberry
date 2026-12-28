@@ -214,6 +214,19 @@ impl MobRegistry {
         self.types.len()
     }
 
+    pub(crate) fn supplies_component(&self, name: &str) -> bool {
+        self.types.iter().any(|ty| {
+            ty.hooks()
+                .item_components
+                .iter()
+                .any(|component| component.0 == name)
+                || [&ty.definition.appearance, &ty.definition.voice]
+                    .into_iter()
+                    .flatten()
+                    .any(|v| v.component == name)
+        })
+    }
+
     pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.types.iter().map(|ty| ty.id.name())
     }

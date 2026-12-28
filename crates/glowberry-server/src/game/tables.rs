@@ -12,6 +12,7 @@ mod check;
 mod conditions;
 mod decode;
 mod entity;
+pub(crate) use entity::bind_mobs;
 mod entries;
 mod environment;
 mod functions;

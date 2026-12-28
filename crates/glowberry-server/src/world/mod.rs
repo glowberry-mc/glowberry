@@ -844,7 +844,12 @@ impl World {
         let mut missing = None;
         let (tables, ()) = glowberry_data::reload::prepare(loaded.layers, loaded.below, || {
             missing = glowberry_data::registries::check_tags().err();
-            crate::game::tables::check()
+            // Opening another world, even unsuccessfully, must not change
+            // which components the current game accepts.
+            let previous = crate::game::tables::bind_mobs(Arc::downgrade(&mobs));
+            let result = crate::game::tables::check();
+            crate::game::tables::bind_mobs(previous);
+            result
         })
         .map_err(|e| format!("can't load the data packs: {e}"))?;
         if let Some(missing) = missing {
@@ -1296,6 +1301,10 @@ impl World {
     /// The highest block y.
     pub fn max_y(&self) -> i32 {
         self.height.max_y() - 1
+    }
+
+    pub(crate) fn weak_mobs(&self) -> std::sync::Weak<MobRegistry> {
+        Arc::downgrade(&self.mobs)
     }
 
     pub fn mob_registry(&self) -> &MobRegistry {
