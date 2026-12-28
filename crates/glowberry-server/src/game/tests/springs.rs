@@ -131,6 +131,7 @@ impl Replay {
     fn game_tick(&mut self) {
         self.tick += 1;
         for player in &mut self.game.players {
+            player.keep_alive_pending = None;
             player.awaiting_teleport = None;
             for x in -1..=1 {
                 for z in -1..=1 {
@@ -580,6 +581,21 @@ fn a_snowball_counts_its_fall_until_it_crosses_the_water_surface() {
         let fall = shot.fall;
         let saved = replay.game.entities.snapshot_data(slot).unwrap();
         assert_eq!(saved.double("fall_distance"), Some(fall));
+    }
+}
+
+#[test]
+fn a_submerged_snowball_feels_water_drag_from_its_second_tick() {
+    let mut replay = Replay::new();
+    replay.step("plot submerged");
+    replay.step("cmd fill 7 80 7 9 84 9 water");
+    replay.step("cmd summon snowball 8.5 82.5 8.5 {Motion:[0d,-0.3d,0d],fall_distance:5d}");
+    let slot = replay.slots()[0];
+    for speed in [-0.326700003147, -0.285360006770, -0.252288009175] {
+        replay.game_tick();
+        let shot = replay.game.entities.fireball(slot);
+        assert!((shot.velocity[1] - speed).abs() < 1e-9);
+        assert_eq!(shot.fall, 0.);
     }
 }
 

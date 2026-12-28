@@ -2027,8 +2027,9 @@ step the client reports.
 | `frost` | Sliding off stone onto water or existing ice at several speeds, including airborne crossings |
 | `pickup` | Blocks and slimeballs on the ground |
 | `tnt` | Fuses, power, fire and the blast |
-| `flowers` | Golden dandelions on a baby cube and calf, their saved age, lock and the player’s remaining stack |
+| `flowers` | Golden dandelions on a baby cube and calf, their saved age, lock, the player’s remaining stack and the particles during courtship |
 | `commands` | Body slot acceptance, stack counts, events and equipment sent to both viewers by `/item` and `/loot` |
+| `charge` | A fire charge dispensed inside a cube or cow passes through it |
 | `early` | What a block does before the cube's first turn with it |
 | `bucket`, `dispense` | Buckets by hand and what a dispenser can do |
 | `place` | Where one can spawn |
@@ -2066,7 +2067,7 @@ the full list of differences.
 | `rhythm` | How long springs wait and erupt, by depth and position, and what pauses them |
 | `helmets` | Turtle helmet refresh packets and effects_changed criteria on individual ticks above water, submerged and back in air in three game modes |
 | `lift` | Fall distance and upward speed for eyes of ender, thrown items, orbs, TNT, displays, markers and pigs at zero or full health |
-| `falling` | Saved falls during descent, on landing and in water, including a snowball crossing the surface |
+| `falling` | Saved falls during descent, on landing and in water, including snowballs crossing the surface and starting under water |
 | `plume` | How far an eruption reaches, what stops it and what it lifts |
 | `gas` | Where the gas gets to, through what, and to whom |
 
@@ -2080,7 +2081,9 @@ Known differences:
   aren't pushed. Vanilla gives them a speed too.
 
 In the health controls the live pig rises and the dying pig stays still.
-The fall distance of the dying pig stays at nine blocks.
+The fall distance of the dying pig stays at nine blocks. Only the live pig
+gets nausea from the gas. A snowball starting under water uses air drag
+on its first tick and water drag from the second.
 
 ## Displays, interactions and markers
 

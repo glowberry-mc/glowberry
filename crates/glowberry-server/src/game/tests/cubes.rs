@@ -183,11 +183,12 @@ impl Replay {
 
     fn game_tick(&mut self) {
         self.tick += 1;
-        for x in -1..=1 {
-            for z in -1..=1 {
-                for player in &mut self.game.players {
+        for player in &mut self.game.players {
+            player.keep_alive_pending = None;
+            player.awaiting_teleport = None;
+            for x in -1..=1 {
+                for z in -1..=1 {
                     player.chunks.sent.insert(ChunkPos { x, z });
-                    player.awaiting_teleport = None;
                 }
             }
         }
@@ -247,6 +248,11 @@ impl Replay {
                             } else {
                                 seen.data(rest);
                             }
+                        }
+                    }
+                    clientbound::LEVEL_PARTICLES => {
+                        if let Some(kind) = growth_particle(body) {
+                            self.said.push(format!("{who} particles {kind}"));
                         }
                     }
                     clientbound::SOUND => {
@@ -688,6 +694,11 @@ impl Replay {
                         }
                     }
                 }
+                "particles" => {
+                    if let Some(kind) = growth_particle(&storage::bytes(words[3])) {
+                        wanted.push(format!("{who} particles {kind}"));
+                    }
+                }
                 "sound" => {
                     if let Some(sound) = sound(&storage::bytes(words[3])) {
                         wanted.push(format!("{who} sound {sound}"));
@@ -766,6 +777,15 @@ fn doubles(tag: &Compound, key: &str) -> Vec<f64> {
         Some(Tag::List(list)) => list.iter().filter_map(Tag::as_double).collect(),
         Some(value) => value.as_double().into_iter().collect(),
         None => Vec::new(),
+    }
+}
+
+fn growth_particle(bytes: &[u8]) -> Option<&'static str> {
+    let id = Reader::new(bytes).varint().unwrap();
+    let kind = StaticRegistry::get("minecraft:particle_type")?.entries[id as usize];
+    match kind {
+        "minecraft:pause_mob_growth" | "minecraft:reset_mob_growth" => Some(kind),
+        _ => None,
     }
 }
 
@@ -911,6 +931,29 @@ fn a_flower_locks_growth_for_at_least_forty_ticks() {
 }
 
 #[test]
+fn courtship_does_not_cut_short_the_flower_particles() {
+    let mut replay = Replay::new();
+    for line in include_str!("../../../../../tools/mob-probe/cubes/flowers.txt")
+        .lines()
+        .skip_while(|line| *line != "plot courtship")
+    {
+        replay.step(line);
+    }
+    let entities = &replay.game.entities;
+    assert!(
+        entities
+            .mob_slots()
+            .any(|slot| entities.mob(slot).goals.courtship_ticks() > 0)
+    );
+    for client in &replay.clients {
+        let particles = replay.said.iter().filter(|line| {
+            line.starts_with(client.name) && line.ends_with("particles minecraft:pause_mob_growth")
+        });
+        assert_eq!(particles.count(), 20);
+    }
+}
+
+#[test]
 fn commands_change_the_block_seen_by_both_viewers() {
     let mut replay = Replay::new();
     let mut expected = ["", "stone 3", "stone 3", "stone 3", "dirt", ""].into_iter();
@@ -980,6 +1023,24 @@ fn a_spear_launches_a_rolling_cube_along_the_thrust() {
     assert_eq!(cube.health, 12.);
     for (actual, expected) in cube.vel.into_iter().zip([0.218056, 0.262171, 0.952781]) {
         assert!((actual - expected).abs() < DRIFT, "{:?}", cube.vel);
+    }
+}
+
+#[test]
+fn a_small_fireball_has_to_cross_into_the_target() {
+    let mut replay = Replay::new();
+    // The front of the cow is at Z 8.05. Start just inside and just outside.
+    for (z, health) in [(8.051, 10.), (8.04, 5.)] {
+        replay.step("plot charge");
+        replay.step("cmd summon cow 8.5 80 8.5 {NoAI:1b}");
+        replay.step("tick 2");
+        replay.step(&format!(
+            "cmd summon small_fireball 8.5 80.5 {z} {{Motion:[0d,0d,1d]}}"
+        ));
+        replay.step("tick 2");
+        let entities = &replay.game.entities;
+        let cow = entities.mob_slots().next().unwrap();
+        assert_eq!(entities.mob(cow).health, health);
     }
 }
 

@@ -340,6 +340,7 @@ struct Active {
     effects: SmallVec<[Effect; 2]>,
     absorption: f32,
     location_groups: u8,
+    flower_ticks: u8,
     location_speed: f32,
     location_efficiency: f32,
     body_scale: f32,
@@ -371,6 +372,21 @@ impl Effects {
             self.0.get_or_insert_with(Default::default).body_scale = scale;
         } else if let Some(active) = self.0.as_mut() {
             active.body_scale = 0.;
+            self.trim();
+        }
+    }
+
+    // Growth, the flower and courtship can all run at once after an age edit.
+    // The flower only needs this storage during its forty ticks of particles.
+    pub fn flower_ticks(&self) -> u8 {
+        self.0.as_ref().map_or(0, |active| active.flower_ticks)
+    }
+
+    pub fn set_flower_ticks(&mut self, ticks: u8) {
+        if ticks != 0 {
+            self.0.get_or_insert_with(Default::default).flower_ticks = ticks;
+        } else if let Some(active) = self.0.as_mut() {
+            active.flower_ticks = 0;
             self.trim();
         }
     }
@@ -438,6 +454,7 @@ impl Effects {
             return;
         };
         active.body_scale = 0.;
+        active.flower_ticks = 0;
         active.removed = None;
         for effect in &mut active.effects {
             effect.flags &= !REMOVED;
@@ -603,6 +620,7 @@ impl Effects {
         if self.0.as_ref().is_some_and(|active| {
             active.effects.is_empty()
                 && active.absorption == 0.
+                && active.flower_ticks == 0
                 && active.location_groups == 0
                 && active.body_scale == 0.
                 && active.removed.is_none()
