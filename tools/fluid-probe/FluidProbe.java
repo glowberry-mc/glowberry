@@ -154,7 +154,7 @@ public final class FluidProbe {
                         }
                     }
                 }
-                if (!prefix.isEmpty() || layout.name().startsWith("sponge_") || layout.name().startsWith("bucket_")) {
+                if (!prefix.isEmpty() || layout.name().startsWith("sponge_") || layout.name().startsWith("bucket_") || layout.name().equals("bubble_kelp")) {
                     var pending = (LevelChunkTicks<?>) world.getChunk(0, 0).getFluidTicks();
                     for (var entry : pending.getAll().sorted(Comparator.comparingLong(ScheduledTick::subTickOrder)).toList()) {
                         var pos = entry.pos();

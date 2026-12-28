@@ -36,6 +36,12 @@ They also cover the scheduled creation, extension, reversal and collapse
 of bubble columns, how waterlogged blocks stop them, and how a column
 supplies flowing water when a side opens.
 
+In `bubble_kelp`, magma and soul sand start columns beside kelp tips and
+stalks. On tick 27 the bubbles queue the water in neighbouring kelp in
+shape update order. Even the unsupported tip above the middle bubble
+gets a water tick before it breaks on tick 28. The column reaches the
+surface on tick 33. Each frame includes pending fluid ticks in order.
+
 The natural waterlogging layout removes the supports of amethyst buds,
 pointed dripstone, sea pickles, fans and both heights of seagrass.
 It checks the water left behind and subsequent flow into the gaps.

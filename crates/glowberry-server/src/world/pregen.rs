@@ -794,21 +794,34 @@ mod tests {
 
     #[test]
     fn generated_tick_queues_match_vanilla() {
-        let Some(dir) = std::env::var_os("GLOWBERRY_GENERATED_TICKS") else {
+        check_tick_queues(
+            "GLOWBERRY_GENERATED_TICKS",
+            -7201781277196754223,
+            false,
+            ChunkPos { x: 0, z: 0 },
+        );
+    }
+
+    #[test]
+    fn ruin_tick_queues_match_vanilla() {
+        check_tick_queues("GLOWBERRY_RUIN_TICKS", 42, true, ChunkPos { x: 31, z: -79 });
+    }
+
+    fn check_tick_queues(variable: &str, seed: i64, generate_structures: bool, centre: ChunkPos) {
+        let Some(dir) = std::env::var_os(variable) else {
             return;
         };
         let dir = Path::new(&dir);
         let root = tempfile::tempdir().unwrap();
         let mut world = World::open(&Config {
             world: root.path().to_owned(),
-            seed: Some(-7201781277196754223),
-            generate_structures: false,
+            seed: Some(seed),
+            generate_structures,
             inline_io: true,
             ..Config::default()
         })
         .unwrap();
-        let centre = ChunkPos { x: 0, z: 0 };
-        let positions = (-6..=6).flat_map(|z| (-6..=6).map(move |x| ChunkPos { x, z }));
+        let positions = around(centre, 6);
         let order = read_order(&dir.join("decoration-order.txt"), positions.clone()).unwrap();
         generate_in_order(&mut world, positions, order).unwrap();
 

@@ -193,6 +193,11 @@ impl Column {
 }
 
 impl<W: Host> Behaviour<W> {
+    pub const KELP_COLUMN: Self = Behaviour {
+        wakes_beside_bubble: true,
+        ..Behaviour::GROWING_COLUMN
+    };
+
     pub const GROWING_COLUMN: Self = Behaviour {
         placement: |context, block| {
             let column = Column::of(block.default_state());

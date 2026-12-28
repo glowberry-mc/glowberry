@@ -355,6 +355,9 @@ impl Host for World {
     fn schedule_fluid(&mut self, pos: BlockPos, state: BlockState) {
         self.schedule_fluid(pos, state)
     }
+    fn block_rules(&self) -> &Self::Rules {
+        &self.block_rules
+    }
     #[cfg(test)]
     fn trace_effect(&mut self, index: usize) {
         if let Some(trace) = &mut self.trace {

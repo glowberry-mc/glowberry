@@ -169,7 +169,7 @@ pub(in crate::block::vanilla) static KELP_BODY: Behaviour = Behaviour {
         (state.block() == block::KELP.block() && extend_kelp(level, tip, state))
             .then(|| meal_used(level, pos))
     },
-    ..Behaviour::GROWING_COLUMN
+    ..Behaviour::KELP_COLUMN
 };
 
 pub(in crate::block::vanilla) static NETHER_STEM: Behaviour = Behaviour {

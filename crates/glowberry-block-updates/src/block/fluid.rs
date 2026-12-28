@@ -125,7 +125,7 @@ pub fn changed<W: Host>(world: &mut W, pos: BlockPos, old: BlockState, new: Bloc
         if state.data().fluid.is_water()
             && (new == block::SPONGE
                 || (state.block() != block::WATER.block()
-                    && !(column && state.block() == block::BUBBLE_COLUMN.block())
+                    && !(column && world.block_rules().behaviour(state).wakes_beside_bubble)
                     && state.get(WATERLOGGED).is_none()))
         {
             continue;
