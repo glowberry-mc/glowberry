@@ -197,23 +197,36 @@ impl Nether {
         self.biome_id(cells[(qy * 4 + (qz & 3) as usize) * 4 + (qx & 3) as usize])
     }
 
-    /// A chunk's entries, looked up in vanilla's order (sections from the
-    /// bottom, then x, y and z) so that a tie goes to the answer before it.
     fn cells(&self, chunk_x: i32, chunk_z: i32) -> Box<Cells> {
-        let climates: [ClimatePoint; 16] = std::array::from_fn(|i| {
+        let climates = std::array::from_fn(|i| {
             self.climate(chunk_x * 4 + (i & 3) as i32, chunk_z * 4 + (i >> 2) as i32)
         });
+        Self::resolve_cells(self.biomes, &climates)
+    }
+
+    /// Look up entries in vanilla's order (sections from the bottom, then
+    /// x, y and z) so that a tie goes to the answer before it.
+    fn resolve_cells(biomes: &BiomeSearch, climates: &[ClimatePoint; 16]) -> Box<Cells> {
         let mut cells = Box::new([0; CELLS]);
         let mut last = None;
-        for section in 0..SECTIONS {
+        let mut sections = cells.as_chunks_mut::<64>().0;
+        while let Some((section, remaining)) = sections.split_first_mut() {
+            let start = last;
             for x in 0..4 {
                 for y in 0..4 {
                     for z in 0..4 {
-                        let entry = self.biomes.nearest_entry(&climates[z * 4 + x], &mut last);
-                        cells[((section * 4 + y) * 4 + z) * 4 + x] = entry as u8;
+                        let entry = biomes.nearest_entry(&climates[z * 4 + x], &mut last);
+                        section[(y * 4 + z) * 4 + x] = entry as u8;
                     }
                 }
             }
+            // Every section asks the same questions. Only the previous
+            // entry can change the answers at a tie.
+            if last == start {
+                remaining.fill(*section);
+                break;
+            }
+            sections = remaining;
         }
         cells
     }
@@ -614,6 +627,29 @@ mod tests {
             wrong.len(),
             wrong[..wrong.len().min(20)].join("\n")
         );
+    }
+
+    #[test]
+    fn first_cell_tie_changes_after_the_first_section() {
+        let biomes = BiomeSearch::pack(&[
+            [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0],
+            [2, 3, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1],
+        ]);
+        let mut climates = [[0; 6]; 16];
+        climates[0][0] = 1; // Equidistant, so the first lookup picks entry 0.
+        climates[6][0] = 2;
+        climates[15][0] = 2; // Each section ends on entry 1.
+
+        let cells = Nether::resolve_cells(&biomes, &climates);
+        for (i, section) in cells.as_chunks::<64>().0.iter().enumerate() {
+            let mut expected = [0; 64];
+            expected[0] = u8::from(i != 0);
+            for layer in expected.chunks_exact_mut(16) {
+                layer[6] = 1;
+                layer[15] = 1;
+            }
+            assert_eq!(section, &expected, "section {i}");
+        }
     }
 
     #[test]
