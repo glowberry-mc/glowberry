@@ -2,6 +2,7 @@
 //! forgets a chunk or stops tracking an entity.
 use std::collections::HashMap;
 
+use glowberry_data::property::HONEY_LEVEL;
 use glowberry_protocol::packets::{
     block::BlockPos,
     play::{
@@ -104,10 +105,8 @@ impl Values {
             if !player.chunks.sent.contains(&ChunkPos::of_block(pos)) {
                 return false;
             }
-            if !matches!(
-                world.block_entity(pos).map(|be| &be.data),
-                Some(BlockEntityData::Hive(_))
-            ) && budget > 0
+            if world.block(pos).get(HONEY_LEVEL).is_none()
+                && budget > 0
                 && player.out.can_send_bulk()
             {
                 player.send(&DebugHive(pos, None));
@@ -120,30 +119,37 @@ impl Values {
             let Some(loaded) = world.loaded(chunk) else {
                 continue;
             };
-            for entry in loaded.block_entities() {
-                let BlockEntityData::Hive(hive) = &entry.data else {
-                    continue;
-                };
-                let pos = entry.pos.world_pos(chunk);
-                let state = world.block(pos);
-                let Some(honey) = state.get(glowberry_data::property::HONEY_LEVEL) else {
-                    continue;
-                };
-                let value = HiveValue {
-                    block: state.block().0,
-                    occupants: hive.occupants().len(),
-                    honey,
-                    smoked: crate::block::hive::smoke_from(pos, |at| world.block(at)),
-                };
-                if self.hives.get(&pos) != Some(&value) {
+            if budget == 0 || !player.out.can_send_bulk() {
+                return;
+            }
+            // Empty hives can consist solely of a block state. Check the
+            // palette before visiting individual blocks in a section.
+            loaded.find_blocks(
+                world.min_y()..=world.max_y(),
+                |state| state.get(HONEY_LEVEL).is_some(),
+                |x, y, z| {
                     if budget == 0 || !player.out.can_send_bulk() {
                         return;
                     }
-                    player.send(&DebugHive(pos, Some(value)));
-                    self.hives.insert(pos, value);
-                    budget -= 1;
-                }
-            }
+                    let pos = BlockPos::new(chunk.x * 16 + x as i32, y, chunk.z * 16 + z as i32);
+                    let state = loaded.block(x, y, z);
+                    let occupants = match world.block_entity(pos).map(|be| &be.data) {
+                        Some(BlockEntityData::Hive(hive)) => hive.occupants().len(),
+                        _ => 0,
+                    };
+                    let value = HiveValue {
+                        block: state.block().0,
+                        occupants,
+                        honey: state.get(HONEY_LEVEL).expect("selected hive"),
+                        smoked: crate::block::hive::smoke_from(pos, |at| world.block(at)),
+                    };
+                    if self.hives.get(&pos) != Some(&value) {
+                        player.send(&DebugHive(pos, Some(value)));
+                        self.hives.insert(pos, value);
+                        budget -= 1;
+                    }
+                },
+            );
         }
     }
 }
