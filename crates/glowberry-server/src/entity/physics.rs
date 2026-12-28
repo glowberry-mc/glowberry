@@ -521,12 +521,12 @@ impl<'a> Floor<'a> {
         let [x, z] = [0, 2].map(|i| (bounds.min[i] + bounds.max[i]) / 2.);
         let y = bounds.min[1];
         let centre = BlockPos::new(cell(x), cell(y - 0.000_001), cell(z));
-        collisions_with(self.terrain, &area, |pos, state, origin| {
-            let boxes = state.data().collision.boxes();
-            if pos == centre && (is_full_block(state) || supports_centre(bounds, pos, origin, boxes)) {
+        collisions_with(self.terrain, &area, |pos, state, origin, boxes| {
+            if pos == centre
+                && (is_full_block(state) || supports_centre(bounds, pos, origin, boxes))
+            {
                 self.last = Some((pos, state));
             }
-            boxes
         })
         .next()
         .is_some()
@@ -1040,19 +1040,13 @@ pub(crate) fn block_collisions<'a>(
     terrain: &'a dyn Terrain,
     area: &'a Aabb,
 ) -> impl Iterator<Item = Aabb> + 'a {
-    collisions_with(terrain, area, |pos, state, _| {
-        if state.data().collision_depends_on_context() {
-            terrain.collision_boxes(pos, state)
-        } else {
-            state.data().collision.boxes()
-        }
-    })
+    collisions_with(terrain, area, |_, _, _, _| {})
 }
 
 fn collisions_with<'a>(
     terrain: &'a dyn Terrain,
     area: &'a Aabb,
-    mut shapes: impl FnMut(BlockPos, BlockState, [f64; 3]) -> &'static [Aabb] + 'a,
+    mut observe: impl FnMut(BlockPos, BlockState, [f64; 3], &'static [Aabb]) + 'a,
 ) -> impl Iterator<Item = Aabb> + 'a {
     let lo = area.min.map(|v| cell(v - EPSILON));
     let hi = area.max.map(|v| cell(v + EPSILON));
@@ -1063,8 +1057,10 @@ fn collisions_with<'a>(
         .flat_map(move |[x, y, z]| {
             let pos = BlockPos::new(x, y, z);
             let state = terrain.block(pos);
-            let origin = state.data().shape_origin([x, y, z]);
-            let boxes = shapes(pos, state, origin);
+            let (origin, boxes) = state
+                .data()
+                .collision_at([x, y, z], || terrain.collision_boxes(pos, state));
+            observe(pos, state, origin, boxes);
             boxes.iter().map(move |b| Aabb {
                 min: std::array::from_fn(|i| b.min[i] + origin[i]),
                 max: std::array::from_fn(|i| b.max[i] + origin[i]),
@@ -1170,7 +1166,16 @@ fn on_full_cube(terrain: &dyn Terrain, bbox: &Aabb, dy: f64) -> bool {
         f64::from(origin) + 1.0 - EPSILON > bbox.min[i] && f64::from(origin) + EPSILON < bbox.max[i]
     };
     let below = BlockPos::new(x, y - 1, z);
-    overlaps(0, x) && overlaps(2, z) && fills_cube(terrain.collision_boxes(below, terrain.block(below)))
+    if !overlaps(0, x) || !overlaps(2, z) {
+        return false;
+    }
+    let state = terrain.block(below);
+    let boxes = if state.data().collision_depends_on_context() {
+        terrain.collision_boxes(below, state)
+    } else {
+        state.data().collision.boxes()
+    };
+    fills_cube(boxes)
 }
 
 pub fn collide_with_support<const LAVA: bool, const POWDER: bool>(

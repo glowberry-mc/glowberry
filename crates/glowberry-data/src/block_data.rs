@@ -420,6 +420,22 @@ impl BlockStateData {
         origin
     }
 
+    /// Resolve both the origin and the boxes with one dynamic shape check.
+    #[inline]
+    pub fn collision_at(
+        &self,
+        cell: [i32; 3],
+        contextual: impl FnOnce() -> &'static [Aabb],
+    ) -> ([f64; 3], &'static [Aabb]) {
+        let mut origin = cell.map(f64::from);
+        if self.collision_depends_on_context() {
+            self.shift_shape(cell, &mut origin);
+            (origin, contextual())
+        } else {
+            (origin, self.collision.boxes())
+        }
+    }
+
     fn shift_shape(&self, [x, _, z]: [i32; 3], origin: &mut [f64; 3]) {
         use crate::block;
         let limit =
@@ -434,7 +450,7 @@ impl BlockStateData {
             };
         let seed = block_seed(x, 0, z);
         let shift = |bits: i64| {
-            let offset = f64::from((bits & 15) as f32 / 15. - 0.5) * 0.5;
+            let offset = (f64::from((bits & 15) as f32 / 15.) - 0.5) * 0.5;
             offset.clamp(-limit, limit) + limit
         };
         origin[0] += shift(seed);
