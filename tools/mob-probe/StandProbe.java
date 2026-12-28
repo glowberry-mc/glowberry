@@ -622,6 +622,13 @@ final class StandProbe {
             client.player.getInventory().clearContent();
             client.player.removeAllEffects();
             client.player.setHealth(20);
+            // Event plots replay independently. A previous meal must not move the starvation clock.
+            if (affected) {
+                client.player.setInvulnerableTime(0);
+                var food = unreal("{foodLevel:10,foodSaturationLevel:5f,foodExhaustionLevel:0f,foodTickTimer:0}");
+                client.player.getFoodData().readAdditionalSaveData(net.minecraft.world.level.storage.TagValueInput.create(
+                    ProblemReporter.DISCARDING, world.registryAccess(), food));
+            }
             client.player.clearFire();
             client.player.setPos(8.5, 80, 5.5);
             client.player.setYRot(0);

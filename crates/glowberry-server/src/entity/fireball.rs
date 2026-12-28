@@ -265,6 +265,12 @@ impl Fireball {
         (length_squared(self.velocity).sqrt() as f32 * 1.3).ceil()
     }
 
+    /// Extra reach against entities after the first two ticks of flight.
+    pub fn hit_margin(&self) -> f64 {
+        let age = u16::from(self.flight_ticks) + u16::from(self.thrown() == Some(Thrown::Spit));
+        f64::from((f32::from(age.saturating_sub(2)) / 20.0).min(0.3))
+    }
+
     pub fn hitbox(&self) -> Aabb {
         let [x, y, z] = self.pos;
         let size = if matches!(self.blast(), Some(Blast::Fireball(_) | Blast::Breath)) {

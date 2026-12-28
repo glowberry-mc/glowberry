@@ -81,18 +81,6 @@ fn expected(outcome: &str) -> String {
     rows.join(" + ")
 }
 
-/// Events that still come out differently, and where. Everything else has to match.
-const UNCHECKED: [(&str, &str); 2] = [
-    (
-        "entity_damage",
-        "hunger and sunlight take health on different ticks",
-    ),
-    (
-        "entity_die",
-        "a bee can drown and an egg can hatch in lava on different runs",
-    ),
-];
-
 /// Events somebody has to ask for. Even where a mob does as it pleases, one of
 /// these has to have been heard in the same plot.
 const DELIBERATE: [&str; 11] = [
@@ -279,16 +267,6 @@ fn is_puppet(row: &str) -> bool {
     let words: Vec<_> = row.split(' ').collect();
     ["Alice", "Bob"].contains(&words[words.len() - 2])
         && ["step", "swim", "splash", "hit_ground"].contains(&words[0])
-}
-
-fn listed(outcome: &str) -> Vec<&str> {
-    outcome
-        .split(" + ")
-        .filter(|row| {
-            let event = row.split(' ').next().unwrap();
-            !event.is_empty() && !UNCHECKED.iter().any(|(skipped, _)| *skipped == event)
-        })
-        .collect()
 }
 
 impl Replay {
@@ -566,13 +544,6 @@ impl Replay {
     }
 }
 
-/// What came out differently, and what did only in events nobody asked about.
-#[derive(Default)]
-struct Faults {
-    wrong: Vec<String>,
-    asides: Vec<String>,
-}
-
 /// The probe records scheduled ticks as a sorted set, including both halves
 /// when an unsupported crop breaks. Silence is still an outcome to compare.
 fn scheduled_events<'a>(rows: impl Iterator<Item = &'a str>) -> String {
@@ -585,7 +556,7 @@ fn scheduled_events<'a>(rows: impl Iterator<Item = &'a str>) -> String {
 }
 
 /// Everything a matrix tried, against the lists of what came of it.
-fn matrix(text: &str, faults: &mut Faults) -> usize {
+fn matrix(text: &str, faults: &mut Vec<String>) -> usize {
     let mut replay = Replay::new();
     replay.attend();
     let mut lists = [Vec::new(), Vec::new()];
@@ -618,7 +589,7 @@ fn matrix(text: &str, faults: &mut Faults) -> usize {
             };
             wanted.extend(withs.map(|with| (with, outcomes.clone())));
         }
-        let mut wrong: std::collections::BTreeMap<(bool, String), Vec<&str>> = Default::default();
+        let mut wrong: std::collections::BTreeMap<String, Vec<&str>> = Default::default();
         let nothing = [String::new()];
         for with in &lists[usize::from(!full)] {
             // The short list has a few the probe left out of the long one.
@@ -650,20 +621,13 @@ fn matrix(text: &str, faults: &mut Faults) -> usize {
             });
             if !seen.is_empty() {
                 let ours: Vec<_> = seen.into_iter().collect();
-                let known = |said: &String| wanted.iter().any(|row| listed(row) == listed(said));
-                let aside = ours.iter().all(known);
                 let fault = format!("{}, not {}", ours.join(" | "), wanted.join(" | "));
-                wrong.entry((aside, fault)).or_default().push(with);
+                wrong.entry(fault).or_default().push(with);
             }
         }
-        for ((aside, fault), withs) in wrong {
+        for (fault, withs) in wrong {
             let fault = format!("{kind} {what} @ {} @ {fault}", withs.join(" "));
-            if aside {
-                &mut faults.asides
-            } else {
-                &mut faults.wrong
-            }
-            .push(fault);
+            faults.push(fault);
         }
     }
     tries
@@ -694,6 +658,7 @@ impl Replay {
             let player = &mut self.game.players[index];
             player.vitals = Default::default();
             player.vitals.food = 10;
+            player.projectile_fire = 0;
             (player.sneaking, player.sprinting) = (false, false);
             [player.yaw, player.pitch] = [0.; 2];
             player.position = HOME;
@@ -907,7 +872,6 @@ fn is_deliberate(row: &str) -> bool {
 /// The plots of a recording, with what was heard at each step.
 fn recorded(text: &str) -> Vec<Vec<Step<'_>>> {
     let mut steps: Vec<Vec<Step>> = Vec::new();
-    let mut now = 0;
     for line in text.lines() {
         if let Some(line) = line.strip_prefix("> ") {
             if line == "plot" || steps.is_empty() {
@@ -917,12 +881,10 @@ fn recorded(text: &str) -> Vec<Vec<Step<'_>>> {
                 line,
                 rows: Vec::new(),
             });
-        } else if let Some(tick) = line.strip_prefix("T ") {
-            now = tick.parse().unwrap();
         } else if let Some(said) = line.strip_prefix("V ") {
             let (tick, row) = said.split_once(' ').unwrap();
-            // Starting a plot starts the clock again.
-            let tick = tick.parse::<usize>().unwrap().saturating_sub(now);
+            // StandProbe starts the clock again for every command and tick batch.
+            let tick = tick.parse().unwrap();
             let step = steps.last_mut().unwrap().last_mut().unwrap();
             step.rows.push((tick, dampened(row)));
         }
@@ -941,7 +903,7 @@ fn plots(
     text: &str,
     known: &BTreeSet<String>,
     own: &HashMap<String, BTreeSet<String>>,
-    faults: &mut Faults,
+    faults: &mut Vec<String>,
 ) -> usize {
     use std::hash::{DefaultHasher, Hasher};
 
@@ -952,7 +914,7 @@ fn plots(
     seed.write(text.as_bytes());
     replay.game.rng = crate::rng::Rng::seeded(seed.finish());
     let heard = |rows: &[(usize, String)]| -> Vec<(usize, String)> {
-        let heard = |row: &&(usize, String)| in_earshot(&row.1) && !listed(&row.1).is_empty();
+        let heard = |row: &&(usize, String)| in_earshot(&row.1);
         rows.iter().filter(heard).cloned().collect()
     };
     let mut count = 0;
@@ -1021,7 +983,7 @@ fn plots(
             wrong.push(format!("  extra [{extra}] missing [{missing}]"));
         }
         if !wrong.is_empty() {
-            faults.wrong.push(format!("{said}\n{}", wrong.join("\n")));
+            faults.push(format!("{said}\n{}", wrong.join("\n")));
         }
     }
     count
@@ -1029,7 +991,7 @@ fn plots(
 
 #[test]
 fn scheduled_ticks_require_every_recorded_event() {
-    let mut faults = Faults::default();
+    let mut faults = Vec::new();
     matrix(
         "I stone
 B minecraft:stone
@@ -1038,7 +1000,7 @@ B minecraft:dispenser[facing=north,triggered=false]
 B minecraft:dispenser[facing=north,triggered=false] @ stone @ block_activate 8.5000,80.5000,8.5000 - dispenser | block_destroy 8.5000,80.5000,8.5000 - stone",
         &mut faults,
     );
-    assert_eq!(faults.wrong.len(), 2, "{:?}", faults.wrong);
+    assert_eq!(faults.len(), 2, "{:?}", faults);
 }
 
 #[test]
@@ -1274,6 +1236,31 @@ fn events_keep_their_order_and_their_cause() {
         }
         assert_eq!(heard.join(", "), expected, "{tried}");
     }
+}
+
+#[test]
+fn a_burn_and_a_harder_landing_can_both_hurt_on_the_same_tick() {
+    let mut replay = Replay::new();
+    for step in [
+        "Bob at 0.5 80 0.5",
+        "put pig{attributes:[{id:movement_speed,base:0}],Fire:192s} 8.5 85 8.5",
+        "tick 13",
+    ] {
+        replay.step(step);
+    }
+    let heard: Vec<_> = replay
+        .said
+        .iter()
+        .map(|(tick, row)| (*tick, row.as_str()))
+        .collect();
+    assert_eq!(
+        heard,
+        [
+            (13, "entity_damage 8.5000,80.1555,8.5000 pig -"),
+            (13, "entity_damage 8.5000,80.0000,8.5000 pig -"),
+            (13, "hit_ground 8.5000,80.0000,8.5000 pig -"),
+        ]
+    );
 }
 
 /// An enderman the fall sends away is gone before the thud. Now and then it
@@ -1519,7 +1506,7 @@ fn game_events_match_vanilla() {
     // Each recording has a world of its own.
     let next = std::sync::atomic::AtomicUsize::new(0);
     let work = || {
-        let mut faults = Faults::default();
+        let mut faults = Vec::new();
         let mut steps = 0;
         while let Some(text) = texts.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
             steps += if is_matrix(text) {
@@ -1530,24 +1517,20 @@ fn game_events_match_vanilla() {
         }
         (faults, steps)
     };
-    let mut faults = Faults::default();
+    let mut faults = Vec::new();
     let mut steps = 0;
     std::thread::scope(|scope| {
         let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(6));
         let workers: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
         for worker in workers {
             let (found, tried) = worker.join().unwrap();
-            faults.wrong.extend(found.wrong);
-            faults.asides.extend(found.asides);
+            faults.extend(found);
             steps += tried;
         }
     });
     assert!(steps > 0);
-    let Faults { wrong, asides } = faults;
     if let Some(out) = std::env::var_os("GLOWBERRY_EVENT_FAULTS") {
-        let asides = asides.iter().map(|fault| format!("aside: {fault}"));
-        let all: Vec<_> = wrong.iter().cloned().chain(asides).collect();
-        std::fs::write(out, all.join("\n")).unwrap();
+        std::fs::write(out, faults.join("\n")).unwrap();
     }
-    assert!(wrong.is_empty(), "{} faults in {steps}", wrong.len());
+    assert!(faults.is_empty(), "{} faults in {steps}", faults.len());
 }

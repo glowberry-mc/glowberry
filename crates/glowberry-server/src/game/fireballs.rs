@@ -436,8 +436,6 @@ impl Game {
         let thrown = fireball.thrown();
         let is_thrown = thrown.is_some();
         let hits_objects = matches!(fireball.payload, fireball::Payload::Ball { .. });
-        // The longer it has flown, the further past a box it still hits.
-        let age = u16::from(fireball.flight_ticks) + u16::from(spit);
         let owner_id = fireball.owner_id;
         let mount = if hits_objects && !left_owner && self.entities.links.any_riders() {
             let vehicle = match self.entities.by_id(owner_id) {
@@ -450,7 +448,7 @@ impl Game {
         } else {
             None
         };
-        let margin = f64::from((f32::from(age.saturating_sub(2)) / 20.0).min(0.3));
+        let margin = fireball.hit_margin();
         let turned_back = |victim| thrown.is_none_or(Thrown::bounces) && self.deflects(victim);
         let mut hit: Option<(Struck, f64, f64)> = None;
         let mut consider = |victim, uuid: u128, position: [f64; 3], bounds: Aabb| {

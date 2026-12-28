@@ -1,4 +1,7 @@
 affected
+# Keep random sunlight ignition out of timed movement.
+plot
+cmd time set 18000
 each item{Item:{id:stone},Motion:[0.4,0.0,0.0]} experience_orb{Value:3,Motion:[0.4,0.0,0.0]} tnt{fuse:200,Motion:[0.4,0.0,0.0]} oak_boat{Motion:[0.4,0.0,0.0]} minecart{Motion:[0.4,0.0,0.0]} arrow{Motion:[0.6,0.0,0.0]} armor_stand{Motion:[0.4,0.0,0.0]} mannequin{Motion:[0.6,0.0,0.0]} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; put $ 5.5 80 8.5 ; tick 30
 each pig{Motion:[0.6,0.0,0.0]} zombie{Motion:[0.6,0.0,0.0]} spider{Motion:[0.6,0.0,0.0]} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; put $ 5.5 80 8.5 ; cmd attribute @e[type=!player,limit=1] movement_speed base set 0 ; tick 30
 each item{Item:{id:stone},Motion:[0.4,0.0,0.0]} experience_orb{Value:3,Motion:[0.4,0.0,0.0]} tnt{fuse:200,Motion:[0.4,0.0,0.0]} oak_boat{Motion:[0.4,0.0,0.0]} minecart{Motion:[0.4,0.0,0.0]} arrow{Motion:[0.8,0.0,0.0]} armor_stand{Motion:[0.6,0.0,0.0]} mannequin{Motion:[0.6,0.0,0.0]} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 5 80 5 12 81 12 water ; cmd fill 4 80 4 4 82 13 stone ; cmd fill 13 80 4 13 82 13 stone ; cmd fill 5 80 4 12 82 4 stone ; cmd fill 5 80 13 12 82 13 stone ; put $ 6.5 80.2 8.5 ; tick 30
@@ -98,3 +101,6 @@ cmd summon minecart 5.5 80 8.5 {Motion:[0.4,0.0,0.0]}
 tick 40
 each item{Item:{id:stone},Motion:[0.6,0.0,0.0]} experience_orb{Value:3,Motion:[0.6,0.0,0.0]} tnt{fuse:200,Motion:[0.6,0.0,0.0]} oak_boat{Motion:[0.6,0.0,0.0]} armor_stand{Motion:[0.6,0.0,0.0]} minecart{Motion:[4.0,0.0,0.0]} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 3 80 7 14 80 9 blue_ice ; put $ 5.5 81 8.5 ; tick 30
 each oak_boat{Motion:[0.8,0.0,0.0]} item{Item:{id:stone},Motion:[0.9,0.0,0.0]} | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd fill 4 80 7 14 80 9 water ; cmd fill 3 80 6 15 80 10 stone outline ; cmd fill 4 80 7 14 80 9 water ; put $ 5.5 80.6 8.5 ; tick 40
+
+plot
+cmd time set 6000
