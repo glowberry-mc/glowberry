@@ -191,6 +191,34 @@ fn component(ty: ComponentType, tag: &Tag) -> Option<Component> {
             ))
         }
         "break_sound" => Component::Other(sound(tag)?),
+        "tool" => {
+            use ComponentValue as V;
+            let data = tag.as_compound()?;
+            let rules = data
+                .list("rules")?
+                .iter()
+                .map(|entry| {
+                    let rule = entry.as_compound()?;
+                    Some(V::Record(
+                        [
+                            registry_selection(rule.get("blocks")?, "minecraft:block")?,
+                            optional(rule, "speed", |v| Some(V::Float(v.as_float()?.to_bits())))?,
+                            optional(rule, "correct_for_drops", |v| Some(V::Bool(v.as_bool()?)))?,
+                        ]
+                        .into(),
+                    ))
+                })
+                .collect::<Option<_>>()?;
+            Component::Other(V::Record(
+                [
+                    V::List(rules),
+                    V::Float(data.float("default_mining_speed").unwrap_or(1.).to_bits()),
+                    V::VarInt(data.int("damage_per_block").unwrap_or(1)),
+                    V::Bool(data.bool("can_destroy_blocks_in_creative").unwrap_or(true)),
+                ]
+                .into(),
+            ))
+        }
         "attack_range" | "piercing_weapon" | "kinetic_weapon" => {
             Component::Other(weapon(name, tag.as_compound()?)?)
         }

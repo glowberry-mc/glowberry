@@ -3,8 +3,7 @@
 
 use glowberry_block_updates::scheduled::TickStorage;
 use glowberry_data::{
-    BlockState, DeathMessage, EntityTypeId, MiningModifiers, destroy_progress_with_attributes,
-    property::Direction, tags,
+    BlockState, DeathMessage, EntityTypeId, MiningModifiers, property::Direction, tags,
 };
 use glowberry_data::{enchantments::ValueKind, tags::damage_type as damage_tags};
 use glowberry_mod_api as native;
@@ -185,17 +184,76 @@ fn checked_state(state: native::BlockState) -> Option<BlockState> {
     BlockState::from_id(state.0)
 }
 
+struct MiningTool {
+    speed: f32,
+    correct: bool,
+    wear: u16,
+}
+
+fn mining_tool(stack: &ItemStack, state: BlockState) -> Option<MiningTool> {
+    use glowberry_protocol::item::ComponentValue as V;
+    let block = state.block();
+    let stock = stack.item().tool();
+    let wears = if stock.is_some_and(|tool| tool.wear_except_fire) {
+        !tags::block::FIRE.contains(block.0)
+    } else {
+        block.data().destroy_speed != 0.
+    };
+    let patch = enchanting::component(stack, "minecraft:tool");
+    let Some(patch) = patch else {
+        let tool = stock?;
+        return Some(MiningTool {
+            speed: tool.mining_speed(block),
+            correct: tool.can_harvest(block),
+            wear: if wears { tool.damage_per_block } else { 0 },
+        });
+    };
+    let Component::Other(V::Record(fields)) = patch? else {
+        return None;
+    };
+    let [V::List(rules), V::Float(default), V::VarInt(cost), _] = &**fields else {
+        return None;
+    };
+    // Each field takes its first matching rule, which may be different for speed and drops.
+    let mut speed = None;
+    let mut correct = None;
+    for rule in rules {
+        let V::Record(fields) = rule else { continue };
+        let [blocks, V::Optional(rate), V::Optional(harvest)] = &**fields else {
+            continue;
+        };
+        let applies = match blocks {
+            V::RegistryTag(name) => glowberry_data::TagKey::lookup("minecraft:block", name)
+                .is_some_and(|tag| tag.contains(block.0)),
+            V::RegistryList(ids) => ids.contains(&V::VarInt(i32::from(block.0))),
+            _ => false,
+        };
+        if !applies {
+            continue;
+        }
+        if let Some(V::Float(bits)) = rate.as_deref() {
+            speed.get_or_insert(f32::from_bits(*bits));
+        }
+        if let Some(V::Bool(value)) = harvest.as_deref() {
+            correct.get_or_insert(*value);
+        }
+        if speed.is_some() && correct.is_some() {
+            break;
+        }
+    }
+    Some(MiningTool {
+        speed: speed.unwrap_or(f32::from_bits(*default)),
+        correct: correct.unwrap_or(false),
+        wear: if wears {
+            (*cost).clamp(0, i32::from(u16::MAX)) as u16
+        } else {
+            0
+        },
+    })
+}
+
 fn mining_wear(tool: &ItemStack, state: BlockState) -> u16 {
-    tool.item()
-        .tool()
-        .filter(|data| {
-            if data.wear_except_fire {
-                !tags::block::FIRE.contains(state.block().0)
-            } else {
-                state.block().data().destroy_speed != 0.0
-            }
-        })
-        .map_or(0, |data| data.damage_per_block)
+    mining_tool(tool, state).map_or(0, |tool| tool.wear)
 }
 
 pub(crate) fn tool_damage(tool: &ItemStack) -> Option<(i32, i32)> {
@@ -562,9 +620,15 @@ impl Game {
             1.0
         };
         let speed = player.tuned("minecraft:block_break_speed", || 1.0) as f32;
-        let tool = (!tool.is_empty()).then(|| tool.item());
-        destroy_progress_with_attributes(state.block(), tool, modifiers, efficiency, submerged)
-            * speed
+        let tool = mining_tool(tool, state);
+        let rate = tool.as_ref().map_or(1., |t| t.speed);
+        modifiers.progress(
+            state.block(),
+            rate,
+            tool.is_some_and(|t| t.correct),
+            efficiency,
+            submerged,
+        ) * speed
     }
 
     /// Breaks the block at `pos` as if it had lost its support, with whatever
@@ -764,14 +828,14 @@ impl Game {
             }
             return broke;
         }
-        let tool_data = tool.item().tool();
-        let correct = !state.data().needs_harvest_tool()
-            || tool_data.is_some_and(|t| t.can_harvest(state.block()));
+        let tool_data = mining_tool(&tool, state);
+        let correct =
+            !state.data().needs_harvest_tool() || tool_data.as_ref().is_some_and(|t| t.correct);
         // Instant breaks count a use even when they cost no durability.
         if removed && tool_data.is_some() {
             self.players[index].statistics.used(tool.item());
         }
-        self.damage_held_item(index, false, mining_wear(&tool, state));
+        self.damage_held_item(index, false, tool_data.map_or(0, |t| t.wear));
         if removed && correct {
             if !enchanting::list(&tool, false)
                 .iter()
