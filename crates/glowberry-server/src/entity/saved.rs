@@ -1197,11 +1197,17 @@ fn read_tnt(nbt: &Compound, base: Base) -> PrimedTnt {
     entity.velocity = base.velocity;
     entity.on_ground = base.on_ground;
     entity.fall = fall_distance(nbt);
-    let saved = SavedFields::read(nbt, &["fuse", "fall_distance"], None);
+    let saved = SavedFields::read(nbt, &["fuse", "fall_distance", "explosion_power"], None);
     let floats = saved.no_gravity;
     entity.extra = saved.with_fire();
     if floats {
         Arc::make_mut(entity.extra.get_or_insert_default()).insert("NoGravity", true);
+    }
+    if let Some(power) = nbt.float("explosion_power").filter(|v| !v.is_nan()) {
+        let power = power.clamp(0., 128.);
+        if power != tnt::POWER {
+            Arc::make_mut(entity.extra.get_or_insert_default()).insert("explosion_power", power);
+        }
     }
     if nbt
         .get("block_state")

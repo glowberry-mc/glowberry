@@ -85,7 +85,11 @@ impl Game {
         let height = f64::from(0.98_f32);
         let blast = Explosion {
             centre: [x, y + height * 0.0625, z],
-            power: tnt::POWER,
+            power: entity
+                .extra
+                .as_ref()
+                .and_then(|nbt| nbt.float("explosion_power"))
+                .unwrap_or(tnt::POWER),
             fire: false,
             interaction: Interaction::Tnt,
             source: Some(Source {

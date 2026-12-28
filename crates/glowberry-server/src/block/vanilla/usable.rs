@@ -3,7 +3,7 @@
 //! behaviour isn't built yet still take the click, so the held block isn't
 //! placed against them, as in vanilla.
 
-use glowberry_data::{BlockId, BlockState, property::CHARGES};
+use glowberry_data::{BlockId, BlockState, property::{CHARGES, LEVEL}};
 use glowberry_protocol::packets::block::{BlockHit, BlockPos, Hand};
 
 use crate::block::{Effect, HeldItemChange};
@@ -106,8 +106,13 @@ pub use super::redstone::{press_button, pull_lever};
 pub fn register(rules: &mut Rules, block: BlockId, name: &str) {
     let ends = |suffix: &str| name.ends_with(suffix);
     let interact: super::super::Interact = match name {
-        // A normal click on an invisible light consumes the interaction.
-        "light" => |_, _, _, _| true,
+        "light" => |level, pos, state, actor| {
+            if actor.operator {
+                let next = (state.get(LEVEL).unwrap() + 1) % 16;
+                level.set_block(pos, set(state, LEVEL, next), flags::DEFAULT);
+            }
+            true
+        },
         "crafting_table" | "chest" | "trapped_chest" | "barrel" | "furnace" | "blast_furnace"
         | "smoker" | "enchanting_table" | "anvil" | "chipped_anvil" | "damaged_anvil"
         | "grindstone" | "stonecutter" | "loom" | "cartography_table" | "smithing_table"
