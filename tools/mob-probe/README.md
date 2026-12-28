@@ -2780,6 +2780,10 @@ plot checks which events that produces. In `bee`, a wither rose gives a bee
 40 ticks of Wither instead of feeding it, even as a baby or in love.
 The first point of damage comes on the next tick.
 
+An arrow touching an unlinked gateway outside the End sends
+`projectile_shoot` at the end of its first step. With an exact exit
+the same event comes from that exit on the same tick.
+
 With `spawn_mobs` off, an empty trial spawner in the active state returns
 to waiting on the first tick and stays there. An empty reward queue closes
 on the next multiple of 30 game ticks. The shot matrix uses the recorded

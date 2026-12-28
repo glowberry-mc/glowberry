@@ -380,6 +380,16 @@ impl Game {
     fn leave_gateway(&mut self, root: Slot, target: [f64; 3]) {
         let velocity = self.entities.velocity(root);
         self.entities.put(root, target);
+        // An arrow can touch the gateway on its very first flight.
+        // Its shot is heard at the exit, before it moves again.
+        if root.pool() == entity::ARROWS {
+            let arrow = self.entities.arrow_mut(root);
+            if !arrow.has_been_shot {
+                arrow.has_been_shot = true;
+                let owner = arrow.owner;
+                self.shot_event(owner, target);
+            }
+        }
         for (axis, speed) in velocity.into_iter().enumerate() {
             self.entities.set_velocity(root, axis, speed);
         }

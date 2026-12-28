@@ -99,14 +99,13 @@ const DELIBERATE: [&str; 11] = [
 
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 5] = [
+const GAPS: [(&str, &str, &str); 4] = [
     (
         "put dolphin 8.5 83 8.5",
         "",
         "a dolphin hardly ever touches the bottom, where vanilla's steps now and then",
     ),
     ("S minecraft:end_portal", "", "is closed unless asked for"),
-    ("S minecraft:end_gateway", "", "takes nobody anywhere yet"),
     (
         "put ravager 8.5 85 8.5",
         "",
@@ -1631,4 +1630,25 @@ fn ravager_speed_reaches_viewers_on_movement_updates() {
         )
     });
     assert_eq!(sent, expected);
+}
+
+#[test]
+fn first_arrow_tick_through_a_gateway() {
+    let mut replay = Replay::new();
+    for (data, at) in [
+        ("", "8.5000,80.5000,7.8000"),
+        (
+            "{exit_portal:[I;4,80,4],ExactTeleport:1b}",
+            "4.5000,80.0000,4.5000",
+        ),
+    ] {
+        replay.step("plot");
+        replay.step("Bob at 0.5 80 0.5");
+        replay.step("Alice at 0.5 80 0.5");
+        replay.step(&format!("cmd setblock 8 80 8 end_gateway{data}"));
+        replay.step("cmd summon arrow 8.5 80.5 6.8 {NoGravity:1b,Motion:[0d,0d,1d]}");
+        replay.said.clear();
+        replay.step("tick 4");
+        assert_eq!(replay.said, [(1, format!("projectile_shoot {at} - -"))]);
+    }
 }

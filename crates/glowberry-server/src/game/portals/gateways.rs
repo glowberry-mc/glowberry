@@ -101,7 +101,14 @@ impl Game {
         if touched == Some(true) {
             self.announce_gateway(gate);
         }
+        // Outside the End an unlinked gateway still rests, but there
+        // is no trip to interrupt the visitor's turn.
         touched.is_some()
+            && (self.dimension() == Dimension::End
+                || self
+                    .world
+                    .gateway(gate)
+                    .is_some_and(|gateway| gateway.exit.is_some()))
     }
 
     /// Shows the beam of a gateway that has started to rest.
