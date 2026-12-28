@@ -234,14 +234,15 @@ impl Values {
                 self.structures.insert(pos);
             }
         }
-        if request.intersections {
-            // These repeat every tick. Reserve room for pending hive changes.
-            let limit = if request.hives { budget / 2 } else { budget };
-            budget -= intersections(game, player, limit);
+        if request.hives {
+            budget = self.send_hives(player, world, budget);
         }
-        if !request.hives {
-            return;
+        if request.intersections && budget > 0 {
+            intersections(game, player, budget);
         }
+    }
+
+    fn send_hives(&mut self, player: &Player, world: &World, mut budget: usize) -> usize {
         // Forget unloaded chunks silently. Only advance the cache when the
         // packet fits, so the next tick retries any outstanding changes.
         self.hives.retain(|&pos, _| {
@@ -265,7 +266,7 @@ impl Values {
                 continue;
             };
             if budget == 0 || !player.out.can_send_bulk() {
-                return;
+                return budget;
             }
             // Empty hives can consist solely of a block state. Check the
             // palette before visiting individual blocks in a section.
@@ -296,6 +297,7 @@ impl Values {
                 },
             );
         }
+        budget
     }
 }
 
@@ -367,7 +369,9 @@ fn brain(mob: &Mob, world: &World) -> Option<BrainValue> {
 
 fn village_sections(game: &Game, player: &Player) -> FastSet<BlockPos> {
     let mut sites = Vec::new();
-    game.claimed_sites(&mut sites, |_| true);
+    // Check the claim, not its neighbours. A village can extend below the floor.
+    let height = game.world.min_y()..=game.world.max_y();
+    game.claimed_sites(&mut sites, |site| height.contains(&site.y));
     let mut sections = FastSet::default();
     for site in sites {
         for dx in -1..=1 {
@@ -393,7 +397,7 @@ fn village_sections(game: &Game, player: &Player) -> FastSet<BlockPos> {
 }
 
 // Vanilla refreshes these ephemeral markers even for stationary bodies.
-fn intersections(game: &Game, player: &Player, limit: usize) -> usize {
+fn intersections(game: &Game, player: &Player, limit: usize) {
     let mut sent = 0;
     let players = game
         .players
@@ -407,28 +411,61 @@ fn intersections(game: &Game, player: &Player, limit: usize) -> usize {
     for bounds in players.chain(entities) {
         let [x0, y0, z0] = bounds.min.map(|n| (n + 1e-7).floor() as i32);
         let [x1, y1, z1] = bounds.max.map(|n| (n - 1e-7).floor() as i32);
-        for x in x0..=x1 {
-            for y in y0..=y1 {
-                for z in z0..=z1 {
-                    if sent == limit || !player.out.can_send_bulk() {
-                        return sent;
+        let y0 = y0.max(game.world.min_y());
+        let y1 = y1.min(game.world.max_y());
+        if y0 > y1 {
+            continue;
+        }
+
+        // A saved interaction can span millions of chunks. Bound the search
+        // by the viewer's sent set, with a single lookup for small bodies.
+        let first = ChunkPos {
+            x: x0 >> 4,
+            z: z0 >> 4,
+        };
+        let last = ChunkPos {
+            x: x1 >> 4,
+            z: z1 >> 4,
+        };
+        let mut visit = |chunk: ChunkPos| {
+            let left = chunk.x * 16;
+            let back = chunk.z * 16;
+            for x in x0.max(left)..=x1.min(left + 15) {
+                for y in y0..=y1 {
+                    for z in z0.max(back)..=z1.min(back + 15) {
+                        if sent == limit || !player.out.can_send_bulk() {
+                            return false;
+                        }
+                        let pos = BlockPos::new(x, y, z);
+                        let data = game.world.block(pos).data();
+                        let kind = if data.is_air() {
+                            Intersection::Air
+                        } else if !data.fluid.is_empty() {
+                            Intersection::Fluid
+                        } else {
+                            Intersection::Block
+                        };
+                        player.send(&DebugIntersection(pos, kind));
+                        sent += 1;
                     }
-                    let pos = BlockPos::new(x, y, z);
-                    let data = game.world.block(pos).data();
-                    let kind = if data.is_air() {
-                        Intersection::Air
-                    } else if !data.fluid.is_empty() {
-                        Intersection::Fluid
-                    } else {
-                        Intersection::Block
-                    };
-                    player.send(&DebugIntersection(pos, kind));
-                    sent += 1;
                 }
             }
+            true
+        };
+        let chunks = &player.chunks.sent;
+        if first == last {
+            if chunks.contains(&first) && !visit(first) {
+                return;
+            }
+        } else if !chunks
+            .iter()
+            .copied()
+            .filter(|p| (first.x..=last.x).contains(&p.x) && (first.z..=last.z).contains(&p.z))
+            .all(visit)
+        {
+            return;
         }
     }
-    sent
 }
 
 // Starts belong to their origin chunk. Neighbouring references do not
