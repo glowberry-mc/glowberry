@@ -982,6 +982,18 @@ impl Navigation for Ground {
                 rng.between(-vertical, vertical) as i32,
                 rng.between(-horizontal, horizontal) as i32,
             );
+            if mob.ty.hooks.land_stroll && avoid_water && !wet {
+                // A guess inside the floor can lead up to its surface. A
+                // guess in mid-air cannot lead down to a platform below.
+                if let Some(at) = self.surfaces(view, at)
+                    && at != start
+                    && at.y.abs_diff(start.y) <= vertical as u32
+                {
+                    other.push(at);
+                    break;
+                }
+                continue;
+            }
             if let Some(at) = self.random_point(view, mob, at, avoid_water)
                 && at != start
                 && at.y.abs_diff(start.y) <= vertical as u32

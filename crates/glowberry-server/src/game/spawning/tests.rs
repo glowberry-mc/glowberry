@@ -355,6 +355,55 @@ fn monsters_age_their_despawn_timer_faster_in_bright_light() {
 }
 
 #[test]
+fn an_idle_enderman_still_chases_a_visible_endermite() {
+    use glowberry_nbt::Compound;
+
+    let (mut game, _dir) = flat_game();
+    game.rng = crate::rng::Rng::seeded(42);
+    join_probe(&mut game, [8.5, -14.0, 8.5]);
+    game.players[0].game_mode = GameMode::Creative;
+    game.world.set_difficulty(Difficulty::Normal);
+    game.world.set_day_time(6000);
+    for x in -1..=1 {
+        for z in -1..=1 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    let start = [8.5, -60.0, 8.5];
+    game.summon(
+        "minecraft:enderman",
+        start,
+        Compound::new().with("NoAI", true),
+    )
+    .unwrap();
+    let slot = game.entities.mob_slots().next().unwrap();
+    // Age the idle clock in daylight without letting it start a walk.
+    for _ in 0..50 {
+        game.tick_entities();
+    }
+    game.world.set_day_time(18_000);
+    game.entities.mob_mut(slot).no_ai = false;
+    for _ in 0..400 {
+        game.tick_entities();
+        assert_eq!(game.entities.mob(slot).pos, start);
+    }
+    game.summon(
+        "minecraft:endermite",
+        [0.5, -60.0, 8.5],
+        Compound::new().with("NoAI", true),
+    )
+    .unwrap();
+    for _ in 0..100 {
+        game.tick_entities();
+        if game.entities.mob(slot).pos[0] < 4.0 {
+            break;
+        }
+    }
+    assert!(game.entities.mob(slot).pos[0] < 4.0);
+    game.world.shutdown();
+}
+
+#[test]
 fn strays_need_direct_sky_to_spawn() {
     use glowberry_data::{EntityTypeId, block};
 
