@@ -35,7 +35,8 @@ means we haven't worked together yet, and it doesn't count against your change.
 Glowberry is MIT licensed. Keep copyright notices for any permissively licensed
 code you adapt. Do not consult or copy GPL or AGPL server sources. Do not copy
 or translate Mojang's code, or commit its jars, assets or generated data.
-[AGENTS.md](AGENTS.md) explains the licence rules and lists the probes. Use
+[AGENTS.md](AGENTS.md#licence-rules) explains the licence rules. Find the
+relevant probes in the [area guide](AGENTS.md#internal-docs-by-area). Use
 British English in comments and user-facing text.
 
 Install Java 25 and the Rust toolchain in `rust-toolchain.toml`, then run the

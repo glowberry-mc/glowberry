@@ -82,7 +82,8 @@ Set `ref` to a fresh absolute directory outside the checkout. From the repositor
 mkdir -p "$ref/places"
 GLOWBERRY_PROBE_WORK="$ref" PROBE_NEXT_RANDOM=1 tools/feature-probe/run.sh places "$PWD/tools/feature-probe/places/end.txt" > "$ref/places/end.out"
 GLOWBERRY_PROBE_WORK="$ref" tools/feature-probe/run.sh order minecraft:end > "$ref/end-order.txt"
-GLOWBERRY_FEATURE_PROBE="$ref" GLOWBERRY_FEATURE_PROBE_CASE=end GLOWBERRY_END_ORDER="$ref/end-order.txt" cargo test -p glowberry-features
+GLOWBERRY_FEATURE_PROBE="$ref" GLOWBERRY_FEATURE_PROBE_CASE=end cargo test -p glowberry-features places_match_vanilla
+GLOWBERRY_END_ORDER="$ref/end-order.txt" cargo test -p glowberry-features end_order_matches_vanilla
 ```
 
 Use the `worldgen` and `end-fight` cases in [the replay script](../replays.sh)
