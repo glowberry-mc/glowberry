@@ -206,6 +206,18 @@ GLOWBERRY_ENTITY_COMMAND_TRACE="$ref" \
 | `compute_command`, `compute_invalid` | Each context, and what it refuses |
 | `same_block` | A comparator beside a block that is set again with other data |
 
+Run `python3 tools/datapack-probe/entity_commands.py "$ref/attribute_wear" attribute_wear`
+to see each player's own attribute packets alongside the other player's view.
+In 26.4 both see sword attack speed, boots' armour and toughness, Soul Speed's
+two modifiers on soul sand, the speed effect and creative reach. A player who
+comes back into view sends even the bases of attributes affected by old gear.
+
+In `ride`, Bob switches to spectator while mounted. Alice sees his seat empty
+while frozen and stops tracking him on the next world step. In `attribute_lives`,
+wait for Bob to finish changing dimension before asking for attributes. In
+`deaths`, compare the weapon change separately from the killing blow. Each
+`same_block` case clears old drops and removes the random drops from `destroy` before a hopper can pick them up.
+
 Vanilla lets any number ride one another, keeps a stack of 254 block displays through a
 restart and loses all of one with 255, as saves nest at most 512 levels deep. Glowberry
 refuses to join more than 200, which leaves room for the riders' own data. Only `stacks0`

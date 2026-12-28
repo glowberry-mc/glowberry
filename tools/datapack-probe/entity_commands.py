@@ -380,6 +380,35 @@ def absorption(p):
 
 
 @watched()
+def attribute_wear(p):
+    """Follow both clients, including each player's own attribute packets."""
+    p.do("forceload add 300 300")
+    p.layout("equipment")
+    ids = {name: entity for viewer in p.viewers for entity, name in viewer.ids.items()}
+    for viewer in p.viewers:
+        viewer.ids[ids[viewer.name]] = viewer.name
+    for line in (
+        "item replace entity Bob weapon.mainhand with iron_sword",
+        "item replace entity Bob weapon.mainhand with diamond_sword",
+        "item replace entity Bob weapon.mainhand with air",
+        "item replace entity Bob armor.feet with diamond_boots[enchantments={soul_speed:2}]",
+        "fill 1 -61 8 4 -61 10 soul_sand",
+        "tp Bob 3.5 -60 9.5",
+        "tp Bob 2.5 -60 9.5",
+        "attribute Bob movement_speed get 1000",
+        "item replace entity Bob weapon.mainhand with iron_sword",
+        "effect give Bob speed 100 1 true",
+        "tp Bob 300 -60 300", "tp Bob 2.5 -60 9.5",
+        "effect clear Bob speed",
+        "item replace entity Bob armor.feet with air",
+        "item replace entity Bob weapon.mainhand with air",
+        "gamemode creative Bob", "gamemode survival Bob",
+        "tp Bob 300 -60 300", "tp Bob 2.5 -60 9.5",
+    ):
+        p.tp(line, ticks=2)
+
+
+@watched()
 def attribute_clients(p):
     """What both players are sent when an attribute changes."""
     keys = ("Health", "attributes", "AbsorptionAmount")
@@ -455,8 +484,11 @@ def attribute_lives(p):
     p.bob.send("player_loaded")
     p.bob.barrier()
     look("in the Nether")
-    p.do("execute in minecraft:overworld run tp Bob 2.5 -60 9.5")
+    p.tp("execute in minecraft:overworld run tp Bob 2.5 -60 9.5")
     p.server.idle(1)
+    p.bob.send("player_loaded")
+    p.bob.barrier()
+    p.see()
     look("back")
     for name in names:
         p.do(f"attribute Bob {name} base reset")
@@ -645,7 +677,7 @@ def deaths(p):
                        ("lava at 1 2 3", None), ("bad_respawn_point at 1 2 3", None), ("mob_attack at 1 2 3", None)):
         p.layout(f"death {tail} {held}")
         p.add("killer", "zombie", "4.5 -60 9.5", STILL + ',CustomName:"Zed"' + (',equipment:{mainhand:{id:"minecraft:iron_sword",components:{"minecraft:custom_name":"Sting"}}}' if held else ""))
-        p.do(f"item replace entity Alice weapon.mainhand with {held or 'air'}")
+        p.tp(f"item replace entity Alice weapon.mainhand with {held or 'air'}")
         p.server.idle(0.15)
         p.tp(f"damage Bob 1000 {tail}", "Bob", keys=("Health",))
         p.tp("scoreboard players get Alice kills")
@@ -1158,12 +1190,17 @@ def same_block(p):
         for first, second in ((empty, full), (full, empty), (full, full), (full, ""), (empty, "")):
             for how in ("", " replace", " strict", " keep", " destroy"):
                 p.do("fill 1 -60 1 9 -58 9 air")
+                # A hopper can otherwise pick up the previous case's drops.
+                p.do("kill @e[type=item]")
                 p.do(f"setblock 4 -60 4 {kind}{first if first != '{}' else ''}")
                 p.do("setblock 5 -60 4 comparator[facing=west]")
                 p.do("setblock 4 -60 5 comparator[facing=north]")
                 step(4)
                 p.value("data get block 5 -60 4 OutputSignal")
                 p.value(f"setblock 4 -60 4 {kind}{second}{how}")
+                if how == " destroy":
+                    # Which of its own drops a new hopper catches is random.
+                    p.do("kill @e[type=item]")
                 for ticks in (1, 1, 2):
                     step(ticks)
                     p.value("data get block 5 -60 4 OutputSignal")
@@ -1362,7 +1399,7 @@ def lowered(*kinds):
     return record
 
 
-MODES = {"fireball_entry": fireball_entry, "ride_hits": ride_hits, "gear_edit": gear_edit, "spawn_traits": spawn_traits, "environment": environment, "absorption": absorption, **{f"attribute_bases{n}": attribute_bases(n) for n in range(3)}, "attributes": attributes, "attribute_ranges": attribute_ranges, "attribute_sent": attribute_sent, "attribute_clients": attribute_clients, "attribute_lives": attribute_lives,
+MODES = {"attribute_wear": attribute_wear, "fireball_entry": fireball_entry, "ride_hits": ride_hits, "gear_edit": gear_edit, "spawn_traits": spawn_traits, "environment": environment, "absorption": absorption, **{f"attribute_bases{n}": attribute_bases(n) for n in range(3)}, "attributes": attributes, "attribute_ranges": attribute_ranges, "attribute_sent": attribute_sent, "attribute_clients": attribute_clients, "attribute_lives": attribute_lives,
          "damage": damage, **{f"damage_kinds{n}": damage_kinds(n) for n in range(3)}, **{f"damage_types{n}": damage_types(n) for n in range(3)}, "damage_players": damage_players, "deaths": deaths, "damage_rules": damage_rules, "deadly": deadly, "ride": ride, **{f"ride_kinds{n}": ride_kinds(n) for n in range(2)}, "ride_turns": ride_turns, "ride_facing": ride_facing, "rotate": rotate, "enchant": enchant, "compute_invalid": compute_invalid, "swing_turns": swing_turns, "swing": swing,
          "compute_command": compute, "same_block": same_block, "completions": completions, "saves": saves, **{f"lowered{n}": lowered(*kinds) for n, kinds in enumerate(((None, "pig"), ("zombie", "camel"), ("armor_stand",)))}, **{f"stacks{n}": partial(stacks, n) for n in range(3)}}
 
