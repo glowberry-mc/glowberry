@@ -972,7 +972,9 @@ impl Game {
         #[cfg(not(target_arch = "wasm32"))]
         let icon = {
             use base64::prelude::*;
-            shared.icon.as_deref()
+            shared
+                .icon
+                .as_deref()
                 .and_then(|url| url.split_once(','))
                 .and_then(|(_, png)| BASE64_STANDARD.decode(png).ok())
         };
