@@ -803,6 +803,43 @@ fn kept(watch: &mut Watch) -> (u16, String) {
 }
 
 #[test]
+fn a_sniff_can_outlast_happiness_but_not_start_on_a_dig_cooldown() {
+    let (_dir, mut watch) = Watch::open();
+    let script = "case mood 140
+0 cmd fill 0 159 0 16 159 16 grass_block
+0 cmd summon sniffer 8.5 160 8.5
+";
+    let mut tick = 0_u32;
+    let mut sniffing = false;
+    let mut interrupted = 0;
+    watch.replay.game.rng = crate::rng::Rng::seeded(7);
+    watch.play(&plot(script), 129, |watch| {
+        let slot = watch.find("E0");
+        let mob = watch.replay.game.entities.mob_mut(slot);
+        if tick.is_multiple_of(2) {
+            if sniffing {
+                assert_eq!(act(mob), Act::HiddenSniff);
+                assert_eq!(act(mob).shown(), Act::Idle.shown());
+                assert!(sniffer::timer(mob) > 0);
+            }
+            mob.reset_navigation();
+            begin(mob, Act::Happy, 2);
+            set_wait(mob, 1);
+            set_rest(mob, if tick < 64 { sniffer::REST } else { 0 });
+        } else {
+            sniffing = act(mob) == Act::Sniff;
+            assert!(act(mob) == Act::Happy || sniffing);
+            if sniffing {
+                assert_eq!(rest(mob), 0);
+                interrupted += 1;
+            }
+        }
+        tick += 1;
+    });
+    assert!(interrupted > 0);
+}
+
+#[test]
 fn a_sniffer_digs_up_a_seed_and_remembers_the_place() {
     let (_dir, mut watch) = Watch::open();
     let script = "case dig 260
