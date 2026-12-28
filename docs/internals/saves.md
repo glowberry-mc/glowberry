@@ -32,9 +32,11 @@ block changes and chunk loads so imported portals become searchable.
 * Recheck failed chunks at copy time. Keep chunks read from pending writes
   dirty in case those writes fail. Preserve unrecognised NBT, including item
   components with no wire encoding and entire unsupported passenger trees.
-* For a recoverable level file read error, make a numbered backup immediately
+* For a recoverable level or dimension file read error, make a numbered backup immediately
   before the first replacement. If the backup fails, block the write.
   Release `session.lock` explicitly on close. A child may hold the descriptor.
+* A corrupt `random_sequences.dat` is the exception. Use temporary
+  sequences for the session and leave the file untouched.
 * A chunk midway through generation needs its noise biomes for neighbouring
   edges. During 26.4 biome retrogen the border comes from neighbouring noise
   cells, converted cell corners or the chunk itself if absent. Load order

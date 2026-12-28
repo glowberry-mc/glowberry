@@ -73,7 +73,7 @@ can only find an owner in the active dimension.
 Only cross-chunk villager claims need a second record during unload.
 A passenger returns with the root chunk. Claims never time out. Replacing
 a site releases it and the previous owner must respect a new claimant.
-Village cats can miss unloaded claims. Raids can miss an unloaded owner's
+Village cats and patrols can miss unloaded claims. Raids can miss an unloaded owner's
 local claim. After reload we allow up to 300 ticks for raider chunks before
 deciding a wave or result. Vanilla can start the next wave immediately.
 
