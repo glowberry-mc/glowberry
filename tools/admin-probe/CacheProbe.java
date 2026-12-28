@@ -69,6 +69,16 @@ public class CacheProbe implements GameProfileRepository {
                 show("after save");
             }
         }
+        // Online removal can only use what this resolver still knows.
+        Files.writeString(file, """
+            [{"uuid":"00000000-0000-0000-0000-000000000002","name":"Mint","expiresOn":"2001-01-01 00:00:00 +0000"},
+             {"uuid":"00000000-0000-0000-0000-000000000003","name":"Pear","expiresOn":"2001-01-01 00:00:00 +0000"}]
+            """);
+        var online = open(false);
+        System.out.println("expired online id " + online.get(new UUID(0, 3)));
+        System.out.println("missing online id " + online.get(new UUID(0, 4)));
+        System.out.println("expired online miss " + online.get("Pear"));
+        System.out.println("expired online reassigned " + online.get("Mint"));
         Files.deleteIfExists(file);
         var cache = open(false);
         for (int i = 1; i <= 1002; i++)
