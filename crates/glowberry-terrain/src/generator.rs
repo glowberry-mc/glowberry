@@ -770,6 +770,9 @@ impl Generator {
     /// Pre-evaluates the 6 by 6 biome ring's 2D climate noises in 8-wide AVX2
     /// batches into `memo`, skipping quart columns already warm from adjacent chunks.
     pub(crate) fn prefill_biome_ring(&self, origin_qx: i32, origin_qz: i32, memo: &Memo) {
+        if matches!(self.selection, Selection::Tiles(_)) {
+            return;
+        }
         let mut coords = [(0i32, 0i32); 36];
         let mut i = 0;
         for dz in 0..6 {
@@ -978,6 +981,9 @@ impl Generator {
         max: [i32; 3],
         allowed: impl Fn(u16) -> bool,
     ) -> bool {
+        if (0..3).any(|i| min[i] > max[i]) {
+            return true;
+        }
         if let Some(biome) = self.single_biome() {
             return allowed(biome);
         }
@@ -987,9 +993,7 @@ impl Generator {
                 .all(|z| (min[0]..=max[0]).all(|x| allowed(self.biome_at_quart(x, 0, z))));
         }
         let width = (max[0] - min[0] + 1).max(0) as usize;
-        if width == 0 || min[1] > max[1] || min[2] > max[2] {
-            return true;
-        }
+
         let roots = [
             self.router.climate[0],
             self.router.climate[1],

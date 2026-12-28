@@ -126,6 +126,24 @@ public final class WorldDiffProbe {
             var level = server.getLevel(ResourceKey.create(Registries.DIMENSION,
                Identifier.parse(dimension)));
             var chunks = level.getChunkSource();
+            if (System.getenv("PROBE_PACK_BIOMES") != null) {
+               var source = chunks.getGenerator().getBiomeSource();
+               var rows = new ArrayList<String>();
+               if (source instanceof net.minecraft.world.level.biome.MultiNoiseBiomeSource) {
+                  var method = source.getClass().getDeclaredMethod("parameters");
+                  method.setAccessible(true);
+                  var list = (net.minecraft.world.level.biome.Climate.ParameterList<?>) method.invoke(source);
+                  for (int depth : new int[]{-2500, 5000, 2500, 0, -2500}) {
+                     var point = new net.minecraft.world.level.biome.Climate.TargetPoint(0, 0, 0, 0, depth, 0);
+                     rows.add(depth + " " + list.findValue(point));
+                  }
+               } else {
+                  var resolver = source.createUncachedResolver(chunks.randomState());
+                  for (int x : new int[]{-262145, -262144, -5, -4, -1, 0, 4, 262144})
+                     rows.add(x + " " + resolver.getNoiseBiome(x, 0, 0).unwrapKey().orElseThrow().identifier());
+               }
+               Files.write(Path.of("pack-biomes.txt"), rows);
+            }
             if (System.getenv("PROBE_ORDER") != null) {
                for (var key : java.util.List.of(Registries.STRUCTURE, Registries.STRUCTURE_SET, Registries.PLACED_FEATURE, Registries.CARVER)) {
                   var names = level.registryAccess().lookupOrThrow(key).listElements()

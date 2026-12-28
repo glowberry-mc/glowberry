@@ -44,7 +44,7 @@ impl List {
             .as_array()
             .filter(|l| (1..=64).contains(&l.len()))
             .ok_or("biomes: expected 1 to 64 entries")?;
-        let mut rows = Vec::new();
+        let mut rows: Vec<[i16; 14]> = Vec::new();
         let mut names = Vec::new();
         let base = crate::content::generation_source()?;
         let mut carvers = None;
@@ -77,6 +77,17 @@ impl List {
             };
             if carvers.get_or_insert_with(|| value["carvers"].clone()) != &value["carvers"] {
                 return Err(format!("biomes[{i}]: {name} has a different carver list"));
+            }
+            if !tile
+                && let Some(j) = rows.iter().position(|other| {
+                    (0..6).all(|axis| {
+                        let k = axis * 2;
+                        (row[k] == other[k] && row[k + 1] == other[k + 1])
+                            || (row[k] < other[k + 1] && other[k] < row[k + 1])
+                    })
+                })
+            {
+                return Err(format!("biomes[{i}].parameters: overlap with biomes[{j}]"));
             }
             row[13] = i as i16;
             rows.push(row);
@@ -153,6 +164,47 @@ fn parameters(v: &Value) -> Result<[i16; 14], String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    // WorldDiffProbe with PROBE_PACK_BIOMES, seed 42.
+    #[test]
+    fn negative_tiles_and_climate_ties() {
+        let files = MemorySource::new([]);
+        let names = ["minecraft:plains", "minecraft:desert", "minecraft:forest"];
+        let mut g = glowberry_terrain::Generator::new(42);
+        for (scale, expected) in [
+            (0, [1, 2, 1, 2, 2, 0, 1, 1]),
+            (16, [1, 2, 2, 2, 2, 0, 0, 1]),
+        ] {
+            let spec = json!({"biome_source":{"type":"minecraft:checkerboard","biomes":names,"scale":scale}});
+            let list = Box::leak(Box::new(List::parse(&spec, &files).unwrap().unwrap()));
+            list.apply(&mut g);
+            let ids = g.possible_biomes();
+            for (x, index) in [-262145, -262144, -5, -4, -1, 0, 4, 262144]
+                .into_iter()
+                .zip(expected)
+            {
+                assert_eq!(g.biome_at_quart(x, 0, 0), ids[index]);
+            }
+        }
+        let entries=names.into_iter().zip([-0.5,0.,0.5]).map(|(biome,depth)| json!({"biome":biome,"parameters":{"temperature":0,"humidity":0,"continentalness":0,"erosion":0,"depth":depth,"weirdness":0,"offset":0}})).collect::<Vec<_>>();
+        let mut spec = json!({"biome_source":{"type":"minecraft:multi_noise","biomes":entries}});
+        let list = Box::leak(Box::new(List::parse(&spec, &files).unwrap().unwrap()));
+        let search = BiomeSearch::pack(&list.rows);
+        let mut last = None;
+        for (depth, expected) in [(-2500, 1), (5000, 2), (2500, 2), (0, 1), (-2500, 1)] {
+            assert_eq!(
+                search.biome_index(&[0, 0, 0, 0, depth, 0], &mut last),
+                expected
+            )
+        }
+        spec["biome_source"]["biomes"][0]["parameters"]["depth"] = json!(0);
+        assert!(
+            List::parse(&spec, &files)
+                .err()
+                .unwrap()
+                .contains("overlap")
+        );
+    }
 
     #[test]
     fn climate_intervals_and_source_limits() {
