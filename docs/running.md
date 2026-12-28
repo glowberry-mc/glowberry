@@ -189,6 +189,8 @@ Protect this file like the admin lists. Online commands trust an unexpired name 
 
 Offline joins keep the spelling used at login. For an unknown name, vanilla tries Mojang first. Glowberry skips the network and uses vanilla's fallback, deriving the UUID from the lowercased name. For a mixed case name, let the player join before granting permissions so the cache has their case-sensitive login UUID. A UUID alone needs a known profile in offline mode.
 
+Tab completion lists names even when the server can no longer resolve them to the listed UUID. If `deop`, `whitelist remove` or `pardon` cannot remove an entry, stop the server and remove that UUID's object from `ops.json`, `whitelist.json` or `banned-players.json` respectively before restarting. For the whitelist alone you can edit the file and run `whitelist reload` instead.
+
 ## What players see when they join
 
 - **Resource pack.** Set `resource-pack` to an address players can download from. Glowberry never fetches it. Restart to change or remove the offer. As in vanilla, `/reload` leaves it alone for connected and new players alike. Set `resource-pack-sha1` to the file's SHA-1 so clients notice a new version, and `resource-pack-id` to a UUID of your own so a new address still replaces the old pack. `resource-pack-prompt` takes a JSON text component. With `require-resource-pack=true`, anyone who declines is disconnected. A player whose download fails still gets in, as in vanilla. The log says which settings it couldn't use.

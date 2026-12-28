@@ -63,8 +63,9 @@ class Server:
         digest[6] = digest[6] & 15 | 48
         digest[8] = digest[8] & 63 | 128
         self.alice = str(uuid.UUID(bytes=bytes(digest)))
-        (work / "ops.json").write_text(json.dumps(
-            [{"uuid": self.alice, "name": "Alice", "level": 4, "bypassesPlayerLimit": False}]))
+        if not (work / "ops.json").exists():
+            (work / "ops.json").write_text(json.dumps(
+                [{"uuid": self.alice, "name": "Alice", "level": 4, "bypassesPlayerLimit": False}]))
         env = dict(os.environ, GLOWBERRY_DATA_DIR=str(modes.data))
         env.setdefault("GLOWBERRY_CACHE", str(work.parent / "cache"))
         jar = os.getenv("GLOWBERRY_SERVER_JAR",
