@@ -1293,3 +1293,43 @@ fn a_reward_that_was_stopped_still_comes() {
     }
     replay.game.shutdown();
 }
+
+#[test]
+fn cancelled_map_commands_leave_the_sequence_and_destination_alone() {
+    if !alone() {
+        return;
+    }
+    let map = r##"{"random_sequence":"t:maps","pools":[{"rolls":1,"entries":[
+        {"type":"item","name":"map"},{"type":"item","name":"map"}],
+        "modifier":{"type":"exploration_map","destination":"#minecraft:village","skip_existing_chunks":false}}]}"##;
+    let files = files(&[("data/t/loot_table/box.json", map)]);
+    let mut replay = with_config(
+        &files,
+        r#"{"level-type":"minecraft:flat","level-seed":"42"}"#,
+    );
+    let pos = BlockPos::new(2, -60, 0);
+    let command = "loot insert 2 -60 0 loot t:box";
+    let before = replay.game.world.sequence("t:maps").state();
+    run(&mut replay, "setblock 2 -60 0 barrel");
+    replay.say(0, command, 4);
+    assert_eq!(replay.game.later.len(), 1);
+    replay.say(0, "setblock 2 -60 0 air", 4);
+    replay.say(0, "setblock 2 -60 0 barrel", 4);
+    replay.tick();
+    assert!(replay.game.later.is_empty());
+    assert_eq!(chest(&replay, pos), (vec![], None));
+    ready(&mut replay, &emerald());
+    replay.say(0, command, 4);
+    assert_eq!(replay.game.later.len(), 2);
+    replay.tick();
+    assert_eq!(chest(&replay, pos), (vec![], None));
+    swap(&mut replay, &files);
+    replay.say(0, command, 4);
+    assert_eq!(replay.game.later.len(), 1);
+    replay.leave("Alice");
+    replay.game.run_later();
+    assert!(replay.game.later.is_empty());
+    assert_eq!(chest(&replay, pos), (vec![], None));
+    assert_eq!(replay.game.world.sequence("t:maps").state(), before);
+    replay.game.shutdown();
+}

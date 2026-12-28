@@ -202,6 +202,14 @@ impl Game {
         let villager = mob.data_mut::<Villager>().unwrap();
         draw.finish(villager);
         if stopped {
+            if let Some(id) = waiting.or(villager.customer)
+                && let Some(player) = self.players.iter().find(|p| p.entity_id == id)
+            {
+                player.send(&play::SystemChat {
+                    text: &Text::plain("These trades exceeded the server's limits."),
+                    overlay: false,
+                });
+            }
             // Opening the menu here would start the same draw over, again
             // and again. The next click tries it once.
             return;

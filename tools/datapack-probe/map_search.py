@@ -33,6 +33,8 @@ def record(folder, out):
             f"run loot insert 2 -60 0 loot t:{name}\n"
             "data modify storage t:out after set from block 2 -60 0 Items\n"
             "data modify storage t:out result set from storage t:out n")
+    for table in ("blocks/dirt", "entities/pig"):
+        files[f"data/minecraft/loot_table/{table}.json"] = files["data/t/loot_table/hit.json"]
     server = Trades(folder / "server", out, None, {"maps": {"p": files}}, "maps")
     try:
         server.join()
@@ -47,6 +49,22 @@ def record(folder, out):
         for name in ("farmer", "wandering"):
             server.offers(name)
             server.command("random value 1..1000000 t:sequence")
+        server.do("setblock 4 -60 4 dirt")
+        server.do("summon pig 3 -60 3 {NoAI:1b}")
+        for line, source in (
+            ("give @s fish t:hit 1 -60 0", "entity @s Inventory[0]"),
+            ("replace block 2 -60 0 container.0 mine 4 -60 4", "block 2 -60 0 Items[0]"),
+            ("replace entity @s weapon.offhand kill @e[type=pig,limit=1]", "entity @s equipment.offhand"),
+            ("spawn 6 -60 6 loot t:hit", "entity @e[type=item,sort=nearest,limit=1] Item"),
+        ):
+            server.do("data remove storage t:out map")
+            server.do("execute store result storage t:out n int 1 run loot " + line)
+            server.do(f"data modify storage t:out map set from {source}.components")
+            server.command("data get storage t:out")
+        for target in ("give @s", "insert 2 -60 0", "spawn 6 -60 6",
+                       "replace entity @s weapon", "replace block 2 -60 0 container.0"):
+            server.do(f"execute store result storage t:out n int 1 run loot {target} loot t:miss")
+            server.command("data get storage t:out")
     finally:
         server.stop()
 

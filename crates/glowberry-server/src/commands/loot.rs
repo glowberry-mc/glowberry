@@ -499,7 +499,9 @@ impl Search {
                         } else {
                             let player = &mut game.players[index];
                             for stack in &stacks {
-                                if !stack.is_empty() && player.inventory.add(stack.clone()).is_empty() {
+                                if !stack.is_empty()
+                                    && player.inventory.add(stack.clone()).is_empty()
+                                {
                                     accepted.push(stack.clone());
                                 }
                             }

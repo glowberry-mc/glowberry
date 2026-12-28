@@ -271,6 +271,22 @@ Run `python3 tools/datapack-probe/registries.py <fresh folder> <mode>` once per 
 
 Use `tools/replays.sh record <folder> pack-registries pack-broken pack-references` then `tools/replays.sh run <folder> pack-registries pack-broken pack-references`. Keep recordings outside the checkout.
 
+## Exploration maps
+
+`python3 tools/datapack-probe/map_search.py "$ref"` records a seed 42 flat
+world with structures enabled. Replay with
+`GLOWBERRY_MAP_SEARCH="$ref" cargo test -p glowberry-server --lib map_searches_match_vanilla`.
+
+The functions copy the barrel and command result immediately after the loot
+line. A village gives a map at (144, 176). A monument gives no stacks, with
+success 1 and result 0. A farmer and a wandering trader use the same named
+sequence. The recording checks its next number after each command and menu,
+and the complete merchant packets including prices, map ids and markers.
+A discarded trade skips its price roll. The final commands exercise fishing,
+mining, killing and every destination. An empty stack still counts for spawn
+and replace, while give and insert return zero.
+Glowberry lets other work run while the worker searches. Vanilla blocks its tick.
+
 ## Merchant trades
 
 `python3 tools/datapack-probe/trades.py "$ref"` records the merchant offers
