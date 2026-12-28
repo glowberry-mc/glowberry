@@ -1,29 +1,32 @@
 //! Both hands use the same component lookup. Resolve it only on a lethal hit.
 
-use glowberry_data::{DamageKind, tags};
-use glowberry_nbt::{Compound, Tag};
-use glowberry_protocol::{encode, item::ItemStack, packets::play};
+use std::borrow::Cow;
 
-use super::{Game, effects::Living};
-use crate::{
-    effects::{Effect, EffectId},
-    enchantments,
+use glowberry_data::{DamageKind, tags};
+use glowberry_protocol::{
+    encode,
+    item::{Component, ComponentType, ComponentValue as V, ItemStack},
+    packets::play,
 };
 
-fn protection(stack: &ItemStack) -> Option<Tag> {
+use super::{Game, effects::Living};
+
+fn protection(stack: &ItemStack) -> Option<Cow<'_, [V]>> {
     const KEY: &str = "minecraft:death_protection";
     if stack.is_empty() {
         return None;
     }
-    match enchantments::component(stack, KEY) {
-        Some(None) => None,
-        Some(Some(_)) => stack
-            .to_nbt(|_| {})?
-            .compound_mut("components")?
-            .remove(KEY),
-        None => Some(super::commands::json_to_nbt(
-            &stack.item().default_component(KEY)?,
-        )),
+    let kind = ComponentType::from_name(KEY)?;
+    match stack.patch().and_then(|patch| patch.get(kind)) {
+        Some(Some(Component::Other(V::List(actions)))) => Some(Cow::Borrowed(actions)),
+        Some(_) => None,
+        None => {
+            let default = super::commands::json_to_nbt(&stack.item().default_component(KEY)?);
+            let Component::Other(V::List(actions)) = kind.decode_nbt(&default)? else {
+                return None;
+            };
+            Some(Cow::Owned(actions.into_vec()))
+        }
     }
 }
 
@@ -43,7 +46,7 @@ impl Game {
                 // Nothing that finishes a stand can be survived.
                 Living::Stand(_) => return false,
             };
-            let Some(component) = protection(&stack) else {
+            let Some(actions) = protection(&stack) else {
                 continue;
             };
             let entity_id = target.id(self);
@@ -80,54 +83,17 @@ impl Game {
                     );
                 }
             }
-            if let Some(data) = component.as_compound() {
-                self.death_effects(target, data);
-            }
+            self.consume_actions(target, &actions);
             let body = encode(&play::EntityEvent {
                 entity_id,
                 event: 35,
             });
             match target {
-                Living::Player(_) => self.players.iter().for_each(|p| p.send_bytes(body.clone())),
+                Living::Player(_) => self.broadcast_player(entity_id, body),
                 Living::Mob(_) | Living::Stand(_) => self.broadcast_entity(entity_id, body),
             }
             return true;
         }
         false
-    }
-
-    fn death_effects(&mut self, target: Living, data: &Compound) {
-        for action in data
-            .list("death_effects")
-            .unwrap_or_default()
-            .iter()
-            .filter_map(Tag::as_compound)
-        {
-            match action.str("type") {
-                Some("minecraft:clear_all_effects") => {
-                    self.clear_effects(target, None);
-                }
-                Some("minecraft:apply_effects")
-                    if self.rng.next_f32() < action.float("probability").unwrap_or(1.) =>
-                {
-                    for effect in action
-                        .list("effects")
-                        .unwrap_or_default()
-                        .iter()
-                        .filter_map(Tag::as_compound)
-                    {
-                        if let Some(id) = effect.str("id").and_then(EffectId::named) {
-                            self.apply_potion(
-                                target,
-                                Effect::from_nbt(id, effect),
-                                1.,
-                                Default::default(),
-                            );
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
     }
 }
