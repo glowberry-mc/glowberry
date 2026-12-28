@@ -289,6 +289,18 @@ fn replay(mode: &str) {
                 let theirs = joining.take().unwrap();
                 player.same_tags("joining", &read_tags(&body), &theirs);
             }
+            "mine" => {
+                use glowberry_protocol::packets::block::{
+                    BlockPos, PlayerAction, PlayerActionKind,
+                };
+                replay.act(play::Serverbound::PlayerAction(PlayerAction {
+                    action: PlayerActionKind::StartDestroyBlock,
+                    pos: BlockPos::new(4, -60, 0),
+                    direction: glowberry_data::property::Direction::Up,
+                    sequence: 1,
+                }));
+                replay.wait(1.6);
+            }
             "leave" => replay.leave(row[1]),
             "do" => {
                 replay.run(row[1]);
@@ -637,6 +649,7 @@ macro_rules! modes {
 }
 
 modes! {
+    block_and_fluid_tags_match_vanilla: "blocks",
     pack_tags_match_vanilla: "tags",
     reloads_match_vanilla: "reload",
     broken_packs_match_vanilla: "broken",

@@ -378,7 +378,7 @@ add literal 'python3 tools/datapack-probe/data_commands.py $D/literal literal' '
 add absorption 'python3 tools/datapack-probe/entity_commands.py $D/absorption absorption' 'GLOWBERRY_ABSORPTION_TRACE=$D' entity_replay::absorption
 add entity-commands "$(modes 'python3 tools/datapack-probe/entity_commands.py' 'attributes attribute_ranges attribute_bases0 attribute_bases1 attribute_bases2 attribute_sent attribute_clients attribute_lives damage damage_kinds0 damage_kinds1 damage_kinds2 damage_types0 damage_types1 damage_types2 damage_players damage_rules deaths deadly ride ride_kinds0 ride_kinds1 ride_turns ride_facing rotate enchant swing swing_turns compute_command compute_invalid same_block completions saves stacks0 stacks1 stacks2 lowered0 lowered1 lowered2'); $scoreboard \$D/trees entities" \
     'GLOWBERRY_ENTITY_COMMAND_TRACE=$D' 'data::recorded entity_replay'
-add reloads "$(modes 'python3 tools/datapack-probe/reload.py' 'tags reload broken packs menus joins found scan')" 'GLOWBERRY_RELOAD_TRACE=$D' datapacks::tests
+add reloads "$(modes 'python3 tools/datapack-probe/reload.py' 'blocks tags reload broken packs menus joins found scan')" 'GLOWBERRY_RELOAD_TRACE=$D' datapacks::tests
 
 # Chunks
 add chunk-packets 'tools/chunk-probe/run.sh $D 42 -3 -3 3 3' 'GLOWBERRY_CHUNK_PACKETS=$D' biome_containers_match_vanilla_chunk_packets

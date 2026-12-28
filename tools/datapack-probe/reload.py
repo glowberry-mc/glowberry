@@ -1,6 +1,6 @@
 """Record tags from data packs, /reload and /datapack on offline dedicated servers.
 
-Usage: reload.py <fresh directory> <tags|reload|broken|packs|menus|joins|found|scan> [server binary]
+Usage: reload.py <fresh directory> <blocks|tags|reload|broken|packs|menus|joins|found|scan> [server binary]
 Set GLOWBERRY_SERVER_JAR to use another jar. Give a server binary to drive it
 instead of vanilla, for reading the two side by side.
 
@@ -734,7 +734,75 @@ def scan(work, binary, out):
         server.stop()
 
 
-MODES = {"tags": tags, "reload": reload, "broken": broken, "packs": packs, "menus": menus, "joins": joins, "found": found, "scan": scan}
+def blocks(work, binary, out):
+    def files(edited):
+        member = "dirt" if edited else "stone"
+        changes = {
+            "block/mineable/pickaxe": tag([member], True),
+            "block/needs_diamond_tool": tag([member]),
+            "block/climbable": tag([member]),
+            "block/fall_damage_resetting": tag([member], True),
+            "block/pathfinding/damaging": tag([member]),
+            "block/occludes_vibration_signals": tag([member]),
+            "block/enables_bubble_column_push_up": tag([member]),
+            "fluid/bubble_column_can_occupy": tag(["water"] if edited else [], True),
+            "fluid/supports_lily_pad": tag([] if edited else ["water"], True),
+            "fluid/supports_frogspawn": tag([] if edited else ["water"], True),
+            "fluid/supports_sugar_cane_adjacently": tag([] if edited else ["water"], True),
+            "fluid/swimmable": tag(["lava"] if edited else ["water"], edited),
+        }
+        return {f"data/minecraft/tags/{name}.json": body for name, body in changes.items()}
+
+    server = Reload(work / "server", out, binary, {"first": {"test": files(False)},
+                    "edited": {"test": files(True)}}, "first")
+    try:
+        client = server.join()
+        server.do("tp Alice 0.5 -60 0.5")
+        server.do("gamemode survival Alice")
+        server.do("fill 2 -60 3 5 -60 5 glass")
+        server.do("setblock 6 -60 6 stone")
+        # Keep drops out of pickup range even if they bounce towards Alice.
+        server.do("fill 3 -60 -1 5 -60 1 glass")
+        server.do("item replace entity Alice weapon.mainhand with iron_pickaxe")
+        server.do("attribute Alice minecraft:block_break_speed base set 1000")
+        for seq, change in enumerate([None, "reload", 'datapack disable "file/test"', 'datapack enable "file/test"']):
+            if change == "reload":
+                server.files("edited")
+            if change:
+                server.watch(change)
+            for name in ["mineable/pickaxe", "incorrect_for_iron_tool", "climbable", "fall_damage_resetting",
+                         "pathfinding/damaging", "occludes_vibration_signals"]:
+                server.command(f"execute if block 6 -60 6 #minecraft:{name}")
+            server.do("setblock 3 -60 4 air")
+            server.do("setblock 3 -61 4 soul_sand")
+            server.do("setblock 3 -60 4 water")
+            server.do("setblock 4 -60 4 air")
+            server.do("setblock 4 -61 4 dirt")
+            server.do("setblock 4 -60 4 water")
+            server.do("fill 7 -61 4 9 -61 4 water")
+            for x, plant in enumerate(["lily_pad", "frogspawn", "sugar_cane"], 8):
+                server.do(f"setblock {x} -60 4 air")
+                server.do(f"setblock {x} -60 4 {plant}")
+            server.do("fill 7 -60 5 10 -60 5 glass")
+            server.do("fill 7 -60 5 10 -60 5 air")
+            server.do("setblock 4 -60 0 stone")
+            server.do("kill @e[type=item]")
+            server.row("mine")
+            server.flush()
+            client.send("player_action", b"\0" + struct.pack(">Q", (4 << 38) | (-60 & 4095)) + b"\1" + var(seq + 1))
+            server.idle(1.6)
+            server.command("execute if block 4 -60 0 air")
+            server.command("execute if entity @e[type=item,x=4,y=-60,z=0,distance=..2]")
+            for x, plant in enumerate(["lily_pad", "frogspawn", "sugar_cane"], 8):
+                server.command(f"execute if block {x} -60 4 {plant}")
+            server.command("execute if block 3 -60 4 bubble_column")
+            server.command("execute if block 4 -60 4 bubble_column")
+            server.command('execute positioned 4 -60 4 if predicate {type:"minecraft:location_check",predicate:{fluid:{fluids:"#minecraft:swimmable"}}}')
+    finally:
+        server.stop()
+
+
+MODES = {"blocks": blocks, "tags": tags, "reload": reload, "broken": broken, "packs": packs, "menus": menus, "joins": joins, "found": found, "scan": scan}
 
 if __name__ == "__main__":
     work = Path(sys.argv[1]).resolve()

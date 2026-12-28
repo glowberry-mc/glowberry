@@ -118,7 +118,7 @@ empty slot of a chiselled bookshelf changes what its comparator reads.
 reload could touch, the replies, the completions and the lists in `level.dat`.
 
 ```sh
-for mode in tags reload broken packs menus joins found scan; do
+for mode in blocks tags reload broken packs menus joins found scan; do
   python3 tools/datapack-probe/reload.py "$ref/$mode" "$mode"
 done
 GLOWBERRY_RELOAD_TRACE="$ref" cargo test -p glowberry-server --lib datapacks::tests
@@ -126,6 +126,7 @@ GLOWBERRY_RELOAD_TRACE="$ref" cargo test -p glowberry-server --lib datapacks::te
 
 | Mode | What it records |
 | --- | --- |
+| `blocks` | Mining stone with an iron pickaxe, two bubble columns, block and fluid predicates and the tag packets at login, after an edit and reload, on disable and on re-enable |
 | `tags` | Nested, optional, missing, circular, replaced, filtered and broken tags, in the packet and in commands |
 | `reload` | Edits, `#minecraft:load`, functions that reload, schedules, `/tick` and packs that disappear |
 | `broken` | One mistake of each kind, and what is left afterwards |
@@ -133,6 +134,13 @@ GLOWBERRY_RELOAD_TRACE="$ref" cargo test -p glowberry-server --lib datapacks::te
 | `menus` | Crafting, stonecutting, smithing and smelting that began before a reload |
 | `joins` | A login and a change of dimension around a reload |
 | `found`, `scan` | When a new pack is noticed and turned on |
+
+In `blocks`, the iron pickaxe first fails the tier check, then loses stone
+from its mining tag. Only disabling the pack lets it collect cobblestone.
+An empty fluid tag prevents columns even above soul sand. After the edit,
+water bubbles above both soul sand and dirt. Empty fluid support tags break
+lily pads, frogspawn and sugar cane on a neighbour update. The new placements, mining
+attempts, predicates and client packets all see the new members immediately.
 
 Each takes one to two minutes and they can run side by side. The replay names
 the steps it leaves out and why.
