@@ -25,7 +25,7 @@ enum Step {
     },
 }
 
-const BLOCKS: [BlockState; 13] = [
+const BLOCKS: [BlockState; 16] = [
     block::BUBBLE_COLUMN,
     block::HONEY_BLOCK,
     block::SLIME_BLOCK,
@@ -39,6 +39,9 @@ const BLOCKS: [BlockState; 13] = [
     block::AIR,
     block::FARMLAND,
     block::HOPPER,
+    block::BAMBOO,
+    block::POINTED_DRIPSTONE,
+    block::SULFUR_SPIKE,
 ];
 
 /// Around a corner where four chunks and two sections meet.
@@ -250,4 +253,21 @@ fn contact_at_coordinate_limits() {
         BlockContact::apply(&grid, bounds, [[0.; 3]; 2], false, &mut velocity),
         BlockContact::default()
     );
+}
+
+#[test]
+fn a_resting_item_beside_shifted_bamboo_stands_on_the_neighbour() {
+    let mut grid = tests::Grid::default();
+    grid.0.insert((-8, 100, 3), block::BAMBOO);
+    grid.0.insert((-9, 100, 3), block::STONE);
+    // The baked stalk would overlap the item. Here it is east of the sole.
+    let bounds = Aabb {
+        min: [-8.05, 101., 3.125],
+        max: [-7.8, 101.25, 3.375],
+    };
+    let mut floor = Floor::new(&grid, &bounds, [0.; 3], true);
+    assert!(!floor.item_stuck());
+    let expected = plain_footing(&grid, &bounds, Some([0.; 3]), CONTACT);
+    assert_eq!(expected, block::STONE);
+    assert_eq!(floor.at(CONTACT), expected);
 }

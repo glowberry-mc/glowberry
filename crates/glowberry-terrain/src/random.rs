@@ -131,18 +131,7 @@ pub mod hash {
         i64::from_le_bytes(digest[..8].try_into().unwrap())
     }
 
-    /// The per-block seed positional legacy randoms and some features use.
-    pub fn block_seed(x: i32, y: i32, z: i32) -> i64 {
-        // The x term multiplies in 32 bits before widening.
-        let mixed = i64::from(x.wrapping_mul(3_129_871))
-            ^ i64::from(z).wrapping_mul(116_129_781)
-            ^ i64::from(y);
-        mixed
-            .wrapping_mul(mixed)
-            .wrapping_mul(42_317_861)
-            .wrapping_add(mixed.wrapping_mul(11))
-            >> 16
-    }
+    pub use glowberry_data::block_seed;
 
     /// Java's `String.hashCode`, over UTF-16 code units.
     pub fn java_string_hash(text: &str) -> i32 {

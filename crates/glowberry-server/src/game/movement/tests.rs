@@ -563,7 +563,7 @@ fn player_packets_and_flight_match_vanilla() {
                 if f[1] == "boots" {
                     p.inventory.set_slot(8, stack("minecraft:leather_boots"));
                 }
-                let boxes = Nearby::new(&game.world, p).collision_boxes(FEET);
+                let boxes = Nearby::new(&game.world, p).collision_boxes(FEET, state);
                 close(boxes.iter().map(|b| b.max[1]).fold(0., f64::max), f[5]);
                 p.inventory.set_slot(8, ItemStack::EMPTY);
             }

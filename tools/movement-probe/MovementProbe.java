@@ -51,7 +51,7 @@ public final class MovementProbe {
 
     public static void main(String[] args) {
         try {
-            run();
+            run(args);
         } catch (Exception failure) {
             failure.printStackTrace();
             System.exit(1);
@@ -59,7 +59,7 @@ public final class MovementProbe {
         System.exit(0);
     }
 
-    private static void run() throws Exception {
+    private static void run(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("movement");
@@ -83,6 +83,11 @@ public final class MovementProbe {
             player.setPos(X, y, Z + 20);
             player.setGameMode(GameType.SURVIVAL);
             world.addNewPlayer(player);
+            if (args.length > 0 && args[0].equals("offset")) {
+                OffsetProbe.record(world, player, trace);
+                if (trace.checkError()) throw new IllegalStateException("Could not write trace");
+                return;
+            }
 
             sample(world, player, "adult", EntityTypes.ZOMBIE, false, y, 20, 210);
             sample(world, player, "baby", EntityTypes.ZOMBIE, true, y, 20, 120);

@@ -143,8 +143,7 @@ impl Terrain for Nearby<'_> {
         self.world.block(pos)
     }
 
-    fn collision_boxes(&self, pos: BlockPos) -> &'static [Aabb] {
-        let state = self.block(pos);
+    fn collision_boxes(&self, pos: BlockPos, state: BlockState) -> &'static [Aabb] {
         let data = state.data();
         let above = |height| self.feet > f64::from(pos.y) + height - 1e-5;
         if data.block == blocks::SCAFFOLDING.block() && (self.sneaking || !above(1.)) {

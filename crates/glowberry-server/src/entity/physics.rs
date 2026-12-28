@@ -249,9 +249,9 @@ pub trait Terrain {
     }
     fn block(&self, pos: BlockPos) -> BlockState;
 
-    /// Local collision boxes for the moving entity.
-    fn collision_boxes(&self, pos: BlockPos) -> &'static [Aabb] {
-        self.block(pos).data().collision.boxes()
+    /// Entity-specific local boxes for a context-dependent shape.
+    fn collision_boxes(&self, _pos: BlockPos, state: BlockState) -> &'static [Aabb] {
+        state.data().collision.boxes()
     }
 
     fn piston_world(&self) -> Option<&crate::world::World> {
@@ -521,10 +521,9 @@ impl<'a> Floor<'a> {
         let [x, z] = [0, 2].map(|i| (bounds.min[i] + bounds.max[i]) / 2.);
         let y = bounds.min[1];
         let centre = BlockPos::new(cell(x), cell(y - 0.000_001), cell(z));
-        collisions_with(self.terrain, &area, |pos| {
-            let state = self.terrain.block(pos);
+        collisions_with(self.terrain, &area, |pos, state, origin| {
             let boxes = state.data().collision.boxes();
-            if pos == centre && (is_full_block(state) || supports_centre(bounds, pos, boxes)) {
+            if pos == centre && (is_full_block(state) || supports_centre(bounds, pos, origin, boxes)) {
                 self.last = Some((pos, state));
             }
             boxes
@@ -565,7 +564,7 @@ impl<'a> Floor<'a> {
 
 /// A shape touching the sole in the nearest column wins outright unless
 /// the centre is on a boundary. Keep a margin for rounding in the distance.
-fn supports_centre(bounds: &Aabb, pos: BlockPos, boxes: &[Aabb]) -> bool {
+fn supports_centre(bounds: &Aabb, pos: BlockPos, origin: [f64; 3], boxes: &[Aabb]) -> bool {
     let y = bounds.min[1];
     boxes.iter().any(|b| {
         let top = f64::from(pos.y) + b.max[1];
@@ -573,8 +572,8 @@ fn supports_centre(bounds: &Aabb, pos: BlockPos, boxes: &[Aabb]) -> bool {
             && top <= y
             && [(0, pos.x), (2, pos.z)].into_iter().all(|(i, at)| {
                 let centre = (bounds.min[i] + bounds.max[i]) / 2. - f64::from(at);
-                let lo = f64::from(at) + b.min[i];
-                let hi = f64::from(at) + b.max[i];
+                let lo = origin[i] + b.min[i];
+                let hi = origin[i] + b.max[i];
                 (0.000_001..0.999_999).contains(&centre)
                     && lo < bounds.max[i]
                     && hi > bounds.min[i]
@@ -1041,13 +1040,19 @@ pub(crate) fn block_collisions<'a>(
     terrain: &'a dyn Terrain,
     area: &'a Aabb,
 ) -> impl Iterator<Item = Aabb> + 'a {
-    collisions_with(terrain, area, |pos| terrain.collision_boxes(pos))
+    collisions_with(terrain, area, |pos, state, _| {
+        if state.data().collision_depends_on_context() {
+            terrain.collision_boxes(pos, state)
+        } else {
+            state.data().collision.boxes()
+        }
+    })
 }
 
 fn collisions_with<'a>(
     terrain: &'a dyn Terrain,
     area: &'a Aabb,
-    mut shapes: impl FnMut(BlockPos) -> &'static [Aabb] + 'a,
+    mut shapes: impl FnMut(BlockPos, BlockState, [f64; 3]) -> &'static [Aabb] + 'a,
 ) -> impl Iterator<Item = Aabb> + 'a {
     let lo = area.min.map(|v| cell(v - EPSILON));
     let hi = area.max.map(|v| cell(v + EPSILON));
@@ -1056,8 +1061,10 @@ fn collisions_with<'a>(
         // Fences and walls stick up past their block.
         .flat_map(move |(x, z)| (lo[1] - 1..=hi[1]).map(move |y| [x, y, z]))
         .flat_map(move |[x, y, z]| {
-            let boxes = shapes(BlockPos::new(x, y, z));
-            let origin = [x, y, z].map(f64::from);
+            let pos = BlockPos::new(x, y, z);
+            let state = terrain.block(pos);
+            let origin = state.data().shape_origin([x, y, z]);
+            let boxes = shapes(pos, state, origin);
             boxes.iter().map(move |b| Aabb {
                 min: std::array::from_fn(|i| b.min[i] + origin[i]),
                 max: std::array::from_fn(|i| b.max[i] + origin[i]),
@@ -1162,9 +1169,8 @@ fn on_full_cube(terrain: &dyn Terrain, bbox: &Aabb, dy: f64) -> bool {
     let overlaps = |i: usize, origin: i32| {
         f64::from(origin) + 1.0 - EPSILON > bbox.min[i] && f64::from(origin) + EPSILON < bbox.max[i]
     };
-    overlaps(0, x)
-        && overlaps(2, z)
-        && fills_cube(terrain.collision_boxes(BlockPos::new(x, y - 1, z)))
+    let below = BlockPos::new(x, y - 1, z);
+    overlaps(0, x) && overlaps(2, z) && fills_cube(terrain.collision_boxes(below, terrain.block(below)))
 }
 
 pub fn collide_with_support<const LAVA: bool, const POWDER: bool>(

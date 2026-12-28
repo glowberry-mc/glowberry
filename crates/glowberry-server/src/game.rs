@@ -3930,6 +3930,7 @@ pub(crate) mod tests {
     mod footsteps;
     mod gamerules;
     mod mannequins;
+    mod offsets;
     mod paintings;
     mod peers;
     mod rivers;
