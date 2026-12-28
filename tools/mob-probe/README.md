@@ -2738,6 +2738,26 @@ tools/run-java.sh tools/mob-probe/StepProbe.java "$ref" impacts
 GLOWBERRY_IMPACTS="$ref/impacts" cargo test -p glowberry-server --lib simultaneous_impacts_match_vanilla
 ```
 
+The `departures` plot drops each mob 128 times per surface. An enderman
+can teleport on contact and again on the fall. It loses seven health over
+fire or shallow lava and six on cactus. Dust and trampling use the original
+floor. Dust moves towards the new position as far as the block edge, at the
+new height. The landing sounds follow the first teleport and the vibration
+follows the last one. The replay compares the set of outcomes for the first
+hit since a distant second hit can be outside the listener's range.
+
+A shulker ignores downward velocity. The probe also forces it down directly
+in the second half of the trials. It can teleport and cactus hurts it, but
+there is no fall. A pig with one health still tramples farmland and makes
+both fall sounds and a vibration after fire or lava kills it. A horizontal
+stride sounds before contact. Drowning kills it before the stride and the
+water cancels the landing.
+
+```sh
+tools/run-java.sh tools/mob-probe/StepProbe.java "$ref" departures
+GLOWBERRY_DEPARTURES="$ref/departures" cargo test -p glowberry-server --lib departures_match_vanilla
+```
+
 Name scripts after `steps` to record only those, and set `GLOWBERRY_STEP_CASE`
 to replay only the cases with that text in their name. A stride grows by 0.6
 of the distance walked and a step falls each time it passes a whole number.

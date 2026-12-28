@@ -801,9 +801,9 @@ impl Game {
         if let Some(tread) = tread {
             self.mob_tread(slot, tread, before);
         }
-        let thud = result
-            .landing
-            .and_then(|landing| self.mob_lands(slot, landing, before, &mut result.damage));
+        let thud = result.landing.and_then(|landing| {
+            self.mob_lands(slot, landing, before, report.position, &mut result.damage)
+        });
         if let Some((kind, amount)) = result.damage {
             let source = if matches!(kind, Hazard::Stalagmite) {
                 "minecraft:stalagmite"
@@ -825,21 +825,37 @@ impl Game {
         slot: Slot,
         landing: Landing,
         before: [f64; 3],
+        impact: [f64; 3],
         damage: &mut Option<(Hazard, f32)>,
     ) -> Option<[f64; 3]> {
-        self.mob_landing(slot, landing, before, damage);
-        (landing.distance > 0.).then(|| self.entities.mob(slot).pos)
+        self.mob_landing(slot, landing, before, impact, damage);
+        (landing.distance > 0.).then_some(impact)
     }
 
-    /// Lets whoever listens know that a mob came down at `at`. There is no thud
-    /// if the hurt made it teleport away.
+    /// The vibration follows the mob even after a second teleport, but
+    /// identifies the block where it landed, including any trampling.
     pub(super) fn mob_thuds(&mut self, slot: Slot, at: Option<[f64; 3]>, before: [f64; 3]) {
+        let Some(at) = at else { return };
         let mob = self.entities.mob(slot);
-        if at == Some(mob.pos) {
-            let reach = mob.dimensions()[0] * 0.5;
-            let event = game_event::HIT_GROUND;
-            self.world
-                .foot_event(&self.rules, event, mob.pos, before, reach, false);
+        let reach = mob.dimensions()[0] * 0.5;
+        if at == mob.pos {
+            self.world.foot_event(
+                &self.rules,
+                game_event::HIT_GROUND,
+                at,
+                before,
+                reach,
+                false,
+            );
+        } else {
+            let floor = self.world.step_floor(at, before, reach);
+            self.world.game_event(
+                &self.rules,
+                game_event::HIT_GROUND,
+                mob.pos,
+                false,
+                Some(floor),
+            );
         }
     }
 
@@ -848,10 +864,11 @@ impl Game {
         slot: Slot,
         landing: Landing,
         before: [f64; 3],
+        impact: [f64; 3],
         damage: &mut Option<(Hazard, f32)>,
     ) {
         let mob = self.entities.mob(slot);
-        if landing.distance <= 0.5 || mob.health <= 0. {
+        if landing.distance <= 0.5 {
             return;
         }
         let (id, pos) = (mob.id, mob.pos);
@@ -861,9 +878,20 @@ impl Game {
             if excess > 0. && self.block_particle_viewers(pos).next().is_some() {
                 let floor = self
                     .world
-                    .tread_floor(pos, before, mob.dimensions()[0] * 0.5);
+                    .tread_floor(impact, before, mob.dimensions()[0] * 0.5);
                 if !floor.data().is_air() {
-                    self.landing_dust(pos, floor, excess as f32);
+                    // A teleport projects the dust back onto the edge of
+                    // the landing block, at the mob's new height.
+                    let mut dust = pos;
+                    if pos != impact {
+                        let x = impact[0].floor() + 0.5;
+                        let z = impact[2].floor() + 0.5;
+                        let scale = 2. * (pos[0] - x).abs().max((pos[2] - z).abs());
+                        if scale > 1. {
+                            dust = [x + (pos[0] - x) / scale, pos[1], z + (pos[2] - z) / scale];
+                        }
+                    }
+                    self.landing_dust(dust, floor, excess as f32);
                 }
             }
         }
@@ -887,8 +915,13 @@ impl Game {
             );
         }
         let mob = self.entities.mob(slot);
-        self.land_on_block(mob.bbox(), landing.distance, false);
-        let [x, y, z] = pos;
+        let mut bounds = mob.bbox();
+        for axis in 0..3 {
+            bounds.min[axis] += impact[axis] - pos[axis];
+            bounds.max[axis] += impact[axis] - pos[axis];
+        }
+        self.land_on_block(bounds, landing.distance, false);
+        let [x, y, z] = impact;
         let feet = crate::entity::mob::block_at([x, y - 0.000_001, z]);
         self.tread_on_eggs(feet, super::effects::Living::Mob(slot), true);
         if self.entities.mob(slot).ty.hooks.mount.is_some()
