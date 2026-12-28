@@ -99,7 +99,7 @@ const DELIBERATE: [&str; 11] = [
 
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 11] = [
+const GAPS: [(&str, &str, &str); 10] = [
     (
         "put spider 8.5 85 8.5 ; tick 60",
         "",
@@ -112,11 +112,6 @@ const GAPS: [(&str, &str, &str); 11] = [
     ),
     ("S minecraft:end_portal", "", "is closed unless asked for"),
     ("S minecraft:end_gateway", "", "takes nobody anywhere yet"),
-    (
-        "vertical_direction=up",
-        "side:wind_charge side:wind_charge!",
-        "a burst starts a touch nearer to the spike",
-    ),
     (
         "put ravager 8.5 85 8.5",
         "",

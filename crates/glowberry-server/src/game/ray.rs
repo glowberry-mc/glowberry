@@ -1,4 +1,5 @@
 //! Traverses a ray one block at a time and clips local shapes.
+use glowberry_block_updates::block::vanilla::Family;
 
 use glowberry_data::{Aabb, block as blocks, property::Direction};
 
@@ -241,6 +242,25 @@ impl Ray {
                 state.data().collision.boxes()
             };
             let origin = cell.map(f64::from);
+            let mut solid = origin;
+            if !boxes.is_empty()
+                && shape != Shape::Vibration
+                && let Some(world) = world.world()
+                && matches!(
+                    world.block_rules.behaviour(state).family,
+                    Family::PointedDripstone | Family::Spike
+                )
+            {
+                // The baked shape is from (0, 0), where both offsets are -1/8.
+                // A column shares one horizontal offset at every height.
+                let seed = glowberry_terrain::random::hash::block_seed(x, 0, z);
+                let shift = |bits: i64| {
+                    let offset = (bits & 15) as f64 / 30. - 0.25;
+                    offset.clamp(-0.125, 0.125) + 0.125
+                };
+                solid[0] += shift(seed);
+                solid[2] += shift(seed >> 8);
+            }
             let mut best = boxes
                 .iter()
                 .filter_map(|bounds| {
@@ -250,7 +270,7 @@ impl Ray {
                     {
                         bounds.max[1] = 1.;
                     }
-                    self.clip(origin, &bounds)
+                    self.clip(solid, &bounds)
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             if match fluids {
