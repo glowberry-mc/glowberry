@@ -183,3 +183,72 @@ fn decoration_reaches_existing_bakers() {
     );
     world.shutdown();
 }
+
+#[test]
+fn graph_agrees_with_explicit_expansion() {
+    // A row is a definition, with its repeat count and two optional
+    // dependencies. A removed row can leave a dangling reference.
+    crate::checks::compare(
+        0..256,
+        |rng| {
+            let len = 2 + rng.below(20);
+            (0..len)
+                .map(|_| {
+                    let repeats = [1, 2, 16, 256][rng.below(4) as usize];
+                    let links = (0..rng.below(3))
+                        .map(|_| rng.below(len + 1) as usize)
+                        .collect::<Vec<_>>();
+                    (repeats, links)
+                })
+                .collect()
+        },
+        |(_, edges)| vec![(1, edges.clone()), (1, vec![])],
+        |rows| {
+            let graph = rows
+                .iter()
+                .enumerate()
+                .map(|(i, (repeats, edges))| {
+                    (
+                        i.to_string(),
+                        Node {
+                            repeats: *repeats,
+                            edges: edges
+                                .iter()
+                                .map(|to| ("feature".into(), to.to_string()))
+                                .collect(),
+                        },
+                    )
+                })
+                .collect::<Graph>();
+            let mut done = BTreeMap::new();
+            for root in 0..rows.len() {
+                let key = graph.get_key_value(&root.to_string()).unwrap().0;
+                let actual = measure(key, &graph, &mut Vec::new(), &mut done)
+                    .ok()
+                    .map(|s| (s.depth, s.work));
+                let expected = (|| {
+                    let mut pending = vec![(root, 1, 1usize)];
+                    let (mut depth, mut work) = (0, 0usize);
+                    while let Some((at, d, copies)) = pending.pop() {
+                        let (repeats, edges) = rows.get(at)?;
+                        work += copies;
+                        if work > MAX_WORK || d > MAX_DEPTH {
+                            return None;
+                        }
+                        depth = depth.max(d);
+                        for &to in edges {
+                            pending.push((to, d + 1, copies * repeats))
+                        }
+                    }
+                    Some((depth, work))
+                })();
+                if expected != actual {
+                    return Err(format!(
+                        "root {root}: expected {expected:?}, got {actual:?}"
+                    ));
+                }
+            }
+            Ok(())
+        },
+    );
+}
