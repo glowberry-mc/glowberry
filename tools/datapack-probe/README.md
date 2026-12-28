@@ -282,9 +282,12 @@ line. A village gives a map at (144, 176). A monument gives no stacks, with
 success 1 and result 0. A farmer and a wandering trader use the same named
 sequence. The recording checks its next number after each command and menu,
 and the complete merchant packets including prices, map ids and markers.
-A discarded trade skips its price roll. The final commands exercise fishing,
+The wandering trader also draws a stock cartographer monument map from its
+uncommon set. A discarded trade skips its price roll. The commands exercise fishing,
 mining, killing and every destination. An empty stack still counts for spawn
-and replace, while give and insert return zero.
+and replace, while give and insert return zero. The last two replacements
+draw from one reset sequence. Check the map ids, the two stick counts
+(25 then 19) and the next random value (857822).
 Glowberry lets other work run while the worker searches. Vanilla blocks its tick.
 
 ## Merchant trades

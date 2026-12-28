@@ -221,18 +221,6 @@ pub(super) fn prepare(
         if selected.len() > MAX_MEMBERS {
             return Err(fail("too many trades"));
         }
-        // Wandering traders build all three sets synchronously. They
-        // have no pending level on which to resume a map search.
-        if WANDERING_SETS.contains(&suffix)
-            && selected.iter().any(|index| {
-                matches!(index, Index::Stock(id) if matches!(
-                    crate::bake::gameplay::villagers::trade_data().1[usize::from(*id)].modifier,
-                    crate::villagers::Modifier::ExplorationMap(_)
-                ))
-            })
-        {
-            return Err(fail("wandering traders cannot search for maps"));
-        }
         changed.push(Changed {
             profession: profession.into(),
             level,

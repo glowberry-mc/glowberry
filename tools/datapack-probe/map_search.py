@@ -19,6 +19,8 @@ def record(folder, out):
     files = {FARM: group(["t:hit"], 1)}
     for part, name in zip(("buying", "uncommon", "common"), ("hit", "miss", "hit")):
         files[SET + f"wandering_trader/{part}.json"] = group(["t:" + name], 1)
+    files[SET + "wandering_trader/uncommon.json"] = group(
+        ["cartographer/3/emerald_and_compass_ocean_monument_map", "t:miss"], 2)
     for name, target in (("hit", "#minecraft:village"), ("miss", "minecraft:monument")):
         changes = modifiers(target)
         files[f"data/t/villager_trade/{name}.json"] = trade(
@@ -35,6 +37,13 @@ def record(folder, out):
             "data modify storage t:out result set from storage t:out n")
     for table in ("blocks/dirt", "entities/pig"):
         files[f"data/minecraft/loot_table/{table}.json"] = files["data/t/loot_table/hit.json"]
+    files["data/t/loot_table/pair.json"] = json.dumps({
+        "random_sequence": "t:sequence", "pools": [
+            {"rolls": 1, "entries": [{"type": "item", "name": "plains_village_map",
+                                      "modifier": modifiers("#minecraft:village")}]},
+            {"rolls": 1, "entries": [{"type": "item", "name": "stick",
+                                      "modifier": {"type": "set_count", "count": {
+                                          "type": "uniform", "min": 1, "max": 60}}}]}]})
     server = Trades(folder / "server", out, None, {"maps": {"p": files}}, "maps")
     try:
         server.join()
@@ -65,6 +74,14 @@ def record(folder, out):
                        "replace entity @s weapon", "replace block 2 -60 0 container.0"):
             server.do(f"execute store result storage t:out n int 1 run loot {target} loot t:miss")
             server.command("data get storage t:out")
+        server.do("random reset t:sequence 42 false false")
+        server.do("setblock 2 -60 0 air")
+        server.do("setblock 2 -60 0 barrel")
+        for slot in (0, 2):
+            server.do(f"loot replace block 2 -60 0 container.{slot} loot t:pair")
+        server.do("data modify storage t:out pair set from block 2 -60 0 Items")
+        server.command("data get storage t:out")
+        server.command("random value 1..1000000 t:sequence")
     finally:
         server.stop()
 
