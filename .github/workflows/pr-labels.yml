@@ -1,0 +1,62 @@
+name: PR labels
+
+# Labels each pull request with its size and whether its author is in
+# .github/VOUCHED.td. After editing that file, re-run this workflow on an open
+# pull request to refresh its label.
+#
+# pull_request_target can write to the repository, even for forks. Never check
+# out, build or run anything from the pull request here.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Label the size and author
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+
+          vouch=$(gh api "$repo/contents/.github/VOUCHED.td" -H 'Accept: application/vnd.github.raw' |
+            awk -v who="github:${AUTHOR,,}" '
+              tolower($1) == who { trusted = 1 }
+              tolower($1) == "-" who { denounced = 1 }
+              END { print denounced ? "denounced" : trusted ? "trusted" : "unvouched" }')
+
+          # Lock files and tests don't make a change harder to review.
+          lines=$(gh api --paginate "$repo/pulls/$PR/files" --jq '.[]
+              | select(.filename | test("(^|/)(Cargo\\.lock|pnpm-lock\\.yaml|tests/.*|tests\\.rs)$") | not)
+              | .changes' |
+            awk '{ sum += $1 } END { print sum + 0 }')
+          if ((lines < 10)); then size=XS
+          elif ((lines < 30)); then size=S
+          elif ((lines < 100)); then size=M
+          elif ((lines < 500)); then size=L
+          elif ((lines < 1000)); then size=XL
+          else size=XXL
+          fi
+
+          echo "$AUTHOR is $vouch, $lines lines is $size"
+          current=$(gh api --paginate "$repo/issues/$PR/labels" --jq '.[].name')
+          for label in $current; do
+            case $label in
+              "vouch:$vouch" | "size:$size") ;;
+              vouch:* | size:*) gh api --silent -X DELETE "$repo/issues/$PR/labels/$label" ;;
+            esac
+          done
+          gh api --silent "$repo/issues/$PR/labels" -f "labels[]=vouch:$vouch" -f "labels[]=size:$size"

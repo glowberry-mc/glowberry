@@ -23,7 +23,12 @@ spawning or redstone can't be accepted at all. Those parts are written clean
 room against black-box probes, and we have no way to confirm an outside change
 was written without reading the decompiled server.
 
-Workflows on pull requests from forks wait for approval before they run.
+Say how you checked the change and what you saw. "Tests pass" on its own isn't
+enough.
+
+Tests on pull requests from forks wait for approval before they run. Each
+pull request also gets a size label and a `vouch` label. `vouch:unvouched` only
+means we haven't worked together yet, and it doesn't count against your change.
 
 ## If you do send one
 
