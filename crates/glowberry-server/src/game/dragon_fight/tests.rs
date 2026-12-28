@@ -648,6 +648,22 @@ fn the_bar_follows_whoever_is_near() {
     game.shutdown();
 }
 
+/// Ticks from the overworld until the empty End has closed.
+fn wait_for_close(game: &mut Game) {
+    for _ in 0..2000 {
+        // Nobody answers these, and a busy machine outlasts the time allowed.
+        for player in game.all_players_mut() {
+            player.keep_alive_pending = None;
+        }
+        game.tick();
+        game.enter(Dimension::Overworld);
+        if !game.is_open(Dimension::End) {
+            return;
+        }
+    }
+    panic!("the End never closed");
+}
+
 /// An End nobody is in shuts, taking the fight with it, and opens on the same
 /// dragon.
 #[test]
@@ -658,13 +674,7 @@ fn an_empty_end_keeps_its_dragon() {
     game.entities.mob_mut(dragon).health = 77.;
     let uuid = game.battle().record.dragon;
     game.change_dimension(0, Dimension::Overworld, [0.5, 90., 0.5], [0.; 2], false);
-    let mut waited = 0;
-    while game.is_open(Dimension::End) {
-        game.tick();
-        game.enter(Dimension::Overworld);
-        waited += 1;
-        assert!(waited < 2000);
-    }
+    wait_for_close(&mut game);
     assert!(game.world.fight.is_none());
     game.change_dimension(0, Dimension::End, [100.5, 49., 0.5], [0.; 2], false);
     let dragon = arrive(&mut game);
@@ -853,13 +863,7 @@ fn an_aftermath_keeps_an_empty_end_open() {
     assert_eq!(game.battle().record.exit, None);
     game.battle_mut().record.aftermath = Some(Aftermath::Exit);
     game.change_dimension(0, Dimension::Overworld, [0.5, 90., 0.5], [0.; 2], false);
-    let mut waited = 0;
-    while game.is_open(Dimension::End) {
-        game.tick();
-        game.enter(Dimension::Overworld);
-        waited += 1;
-        assert!(waited < 2000);
-    }
+    wait_for_close(&mut game);
     game.change_dimension(0, Dimension::End, [100.5, 49., 0.5], [0.; 2], false);
     // Its frame still stands at 61, and a lone pillar is all it goes by.
     check_aftermath(&mut game, 63);
