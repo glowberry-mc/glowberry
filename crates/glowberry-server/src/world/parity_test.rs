@@ -137,6 +137,8 @@ fn carved_floors_keep_the_original_water_level_and_aquifer_walls() {
         ([-15, 52, -104], GRAVEL),
         ([-37, 63, -64], GRASS_BLOCK),
         ([-34, 62, -34], DIRT),
+        ([-280, 61, 170], GRASS_BLOCK),
+        ([-285, 61, 170], DIRT),
     ] {
         let chunk = world.terrain(
             &mut scratch,
@@ -153,6 +155,29 @@ fn carved_floors_keep_the_original_water_level_and_aquifer_walls() {
     let coast = Overworld::new(-7698004251479945323, false);
     let chunk = coast.terrain(&mut scratch, ChunkPos { x: 7, z: 0 });
     assert_eq!(chunk.block(0, 59, 0), GRASS_BLOCK);
+}
+
+/// The huts probe has a pool below a ledge. The column's highest surface is at y 72.
+#[test]
+fn carved_swamp_floor_keeps_grass_under_surface_water() {
+    use glowberry_data::block::{DIRT, GRASS_BLOCK, WATER};
+    let swamp = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome")
+        .unwrap()
+        .id_of("minecraft:swamp")
+        .unwrap();
+    let preset = glowberry_terrain::Preset {
+        biome: Some(swamp as u16),
+        ..Default::default()
+    };
+    let world = Overworld::with_preset(42, false, preset);
+    let chunk = world.terrain(&mut Scratch::default(), ChunkPos { x: -1, z: -1 });
+    assert_eq!(chunk.block(0, 61, 6), WATER);
+    assert_eq!(chunk.block(0, 60, 6), GRASS_BLOCK);
+
+    // Only the first of these neighbouring cuts reaches the original surface.
+    let chunk = world.terrain(&mut Scratch::default(), ChunkPos { x: 0, z: 1 });
+    assert_eq!(chunk.block(4, 58, 10), GRASS_BLOCK);
+    assert_eq!(chunk.block(5, 58, 10), DIRT);
 }
 
 /// A vanilla world's seed, whether it has structures, and its finished

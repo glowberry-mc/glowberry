@@ -15,10 +15,12 @@ let state = chunk.block(x, y, z);
 ```
 
 Carvers work through `generate_carved`, which hands the finished chunk to a
-closure with a `Carving` handle: `opened` says what a carved-out block holds
-(what the aquifer puts where the density is zero, or `None` where it stays
-solid) and `top_material` what the material rules put on top of ground a
-carver exposed. The slope comes from the original noise heights, even
+closure with a `Carving` handle. Read through `Carving::block` to see the
+original solid cover where surface rules made pools. A cut through the
+cover exposes a new floor. A cut starting below it stays underground.
+`opened` gives the aquifer's choice at zero density, or `None` where the
+block stays solid. `floor_material` picks the surface of exposed ground.
+The slope comes from the original noise heights, even
 after a carver changes the column. `biome_cell` gives the quart cell a
 block takes its biome from.
 

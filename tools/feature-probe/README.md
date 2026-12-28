@@ -124,8 +124,10 @@ GLOWBERRY_CARVED_WORLD=/tmp/v42/world cargo test --release -p glowberry-server p
   canyon's widths are read one layer down. They only mark cells. Each
   column is then carved top down: a marked cell becomes what the aquifer
   holds there at density zero, bedrock and the two lowest layers stay, and
-  dirt under a run of marked cells that began at grass or mycelium takes
-  the surface rule's top block.
+  exposed dirt takes the surface rule's top block using the original
+  water level. In the [swamp recording](../datapack-probe/README.md#pack-terrain),
+  surface rules put water on dry ground before carving. The exposed
+  floor still gets grass even when the opening fills with water.
 - **Trees.** The trunk height is drawn first, then the foliage's height and
   radius. Each trunk and foliage placer's shape, draws and order came from
   `place` traces, as did the decorators. The fancy oak's crown is measured
