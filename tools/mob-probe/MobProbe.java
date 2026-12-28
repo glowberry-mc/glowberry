@@ -2296,7 +2296,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
+            boolean live = args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
                 "bee-routes", "wolf-hunts", "noai-motion", "chase", "shulkers", "horse-turns", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -9103,11 +9103,15 @@ public final class MobProbe {
     }
 
     static void idleWalks(ServerLevel world, String[] args) throws Exception {
+        // Keep the plot bare. In particular a silverfish can otherwise enter the floor.
+        for (var rule : List.of(GameRules.SPAWN_MOBS, GameRules.ADVANCE_TIME, GameRules.MOB_GRIEFING))
+            world.getGameRules().set(rule, false, world.getServer());
         forceArea(world, 1);
         world.getServer().setDifficulty(Difficulty.NORMAL, true);
         cmd(world, "time set midnight");
         world.updateSkyBrightness();
         var player = anchor(world, 57, 8.5, 80, 28.5, true);
+        var time = world.getServer().getWorldData().overworldData();
         String kinds = """
             pig cow mooshroom sheep chicken horse donkey mule skeleton_horse zombie_horse llama trader_llama
             camel camel_husk frostbite zombified_piglin wither_skeleton drowned witch vindicator pillager
@@ -9121,17 +9125,40 @@ public final class MobProbe {
             cmd(world, "fill -8 " + (80 - depth) + " -8 24 79 24 stone");
             for (String name : selected) {
                 var type = BuiltInRegistries.ENTITY_TYPE.getOptional(Identifier.parse(name)).orElseThrow();
+                if (depth == 1) {
+                    var clock = placeMob(world, (Mob) type.create(world, EntitySpawnReason.COMMAND), 8.5, 80, 8.5);
+                    player.setGameMode(GameType.SPECTATOR);
+                    for (int t = 0; t < 4; t++) {
+                        clock.checkDespawn();
+                        world.tickNonPassenger(clock);
+                    }
+                    dump.printf("clock %s %d", name, clock.getNoActionTime());
+                    clock.setNoActionTime(0);
+                    clock.setNoAi(true);
+                    for (int t = 0; t < 4; t++) world.tickNonPassenger(clock);
+                    dump.printf(" %d%n", clock.getNoActionTime());
+                    clock.discard();
+                }
                 for (String mode : List.of("alone", "near", "idle")) {
                     player.setGameMode(mode.equals("near") ? GameType.CREATIVE : GameType.SPECTATOR);
                     int early = 0, late = 0;
                     for (int seed = 0; seed < 192; seed++) {
                         var mob = (Mob) type.create(world, EntitySpawnReason.COMMAND);
+                        // Keep the turtle at home and the warden above ground.
+                        if (type == EntityTypes.TURTLE || type == EntityTypes.WARDEN) {
+                            var data = saveMob(world, mob);
+                            if (type == EntityTypes.TURTLE) data.putIntArray("home_pos", new int[]{8, 80, 8});
+                            else data.merge(net.minecraft.nbt.TagParser.parseCompoundFully(
+                                "{Brain:{memories:{'minecraft:dig_cooldown':{value:{},ttl:1200L}}}}"));
+                            mob.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), data));
+                        }
                         mob.setPos(8.5, 80, 8.5);
                         mob.setOnGround(true);
                         mob.getRandom().setSeed(seed * 100003L);
                         if (!world.addFreshEntity(mob)) throw new IllegalStateException(name);
                         if (mode.equals("idle")) mob.setNoActionTime(100);
                         for (int t = 1; t <= 400 && !mob.isRemoved(); t++) {
+                            time.setGameTime(world.getGameTime() + 1);
                             mob.checkDespawn();
                             world.tickNonPassenger(mob);
                             if (Math.hypot(mob.getX() - 8.5, mob.getZ() - 8.5) > 0.01) {
@@ -9141,11 +9168,22 @@ public final class MobProbe {
                             }
                         }
                         mob.discard();
+                        // A conversion or a summoned companion must not push the next animal.
+                        for (var other : com.google.common.collect.ImmutableList.copyOf(world.getAllEntities()))
+                            if (other != player) other.discard();
                     }
                     dump.printf("walk %s %d %s 192 %d %d%n", name, depth, mode, early, late);
                     dump.flush();
                 }
             }
+        }
+        cmd(world, "time set noon");
+        world.updateSkyBrightness();
+        for (var type : List.of(EntityTypes.ZOMBIE, EntityTypes.WITCH, EntityTypes.PILLAGER, EntityTypes.BLAZE)) {
+            var mob = placeMob(world, type.create(world, EntitySpawnReason.COMMAND), 8.5, 80, 8.5);
+            for (int t = 0; t < 4; t++) world.tickNonPassenger(mob);
+            dump.printf("noon %s %d%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), mob.getNoActionTime());
+            mob.discard();
         }
         player.setGameMode(GameType.CREATIVE);
         for (var type : List.of(EntityTypes.PIG, EntityTypes.ZOMBIE)) {
@@ -9168,8 +9206,12 @@ public final class MobProbe {
             mob.setNoActionTime(150);
             dump.printf("saved %s %b%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), saveMob(world, mob).contains("NoActionTime"));
             mob.setPersistenceRequired();
-            mob.checkDespawn();
-            dump.printf("persistent %s %d%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), mob.getNoActionTime());
+            for (int distance : new int[]{33, 31}) {
+                player.setPos(8.5, 80, 8.5 + distance);
+                mob.setNoActionTime(150);
+                mob.checkDespawn();
+                dump.printf("persistent %s %d %d%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), distance, mob.getNoActionTime());
+            }
             mob.discard();
         }
     }

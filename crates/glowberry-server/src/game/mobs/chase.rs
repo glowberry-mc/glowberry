@@ -196,3 +196,222 @@ fn chases_match_vanilla() {
     game.world.shutdown();
     assert!(wrong.is_empty(), "{wrong:?}");
 }
+
+#[test]
+fn a_pig_needs_company_to_resume_walking() {
+    let (_dir, mut game) = arena();
+    let start = [8.5, 100., 8.5];
+    game.players[0].game_mode = GameMode::Spectator;
+    game.rng = crate::rng::Rng::seeded(527);
+    let slot = game
+        .summon("minecraft:pig", start, Compound::new())
+        .unwrap();
+    game.entities.mob_mut(slot).on_ground = true;
+    // No neighbouring block to choose until the first 100 turns have passed.
+    for x in 0..16 {
+        for z in 0..16 {
+            if (x, z) != (8, 8) {
+                game.world.set_block(BlockPos::new(x, 99, z), block::AIR);
+            }
+        }
+    }
+    for _ in 0..100 {
+        game.tick_mob(slot, 11);
+    }
+    for x in 0..16 {
+        for z in 0..16 {
+            game.world.set_block(BlockPos::new(x, 99, z), block::STONE);
+        }
+    }
+    for _ in 0..400 {
+        game.tick_mob(slot, 11);
+        assert_eq!(game.entities.mob(slot).pos, start);
+    }
+    game.players[0].game_mode = GameMode::Creative;
+    game.players[0].position[0] = start[0] + 32.;
+    game.tick_mob(slot, 11);
+    assert!(game.entities.mob(slot).idle_ticks() >= 100);
+    game.players[0].position[0] -= 1.;
+    assert!((0..1600).any(|_| {
+        game.tick_mob(slot, 11);
+        game.entities.mob(slot).pos != start
+    }));
+    game.shutdown();
+}
+
+fn idle_control(game: &mut Game, fields: &[&str]) {
+    use glowberry_data::ItemId;
+    let start = [8.5, 100., 8.5];
+    game.players[0].game_mode = GameMode::Spectator;
+    game.entities.remove_where(|_, _| true);
+    if let ["clock", kind, running, stopped] = *fields {
+        let name = format!("minecraft:{kind}");
+        let slot = game.summon(&name, start, Compound::new()).unwrap();
+        if !game.entities.mob(slot).has_idle_clock() {
+            return;
+        }
+        for (no_ai, expected) in [(false, running), (true, stopped)] {
+            let mob = game.entities.mob_mut(slot);
+            mob.set_idle_ticks(0);
+            mob.no_ai = no_ai;
+            for _ in 0..4 {
+                game.tick_mob(slot, 11);
+            }
+            assert_eq!(
+                game.entities.mob(slot).idle_ticks(),
+                expected.parse::<u16>().unwrap(),
+                "{fields:?}"
+            );
+        }
+        return;
+    }
+    let kind = if fields[0] == "feed" {
+        "minecraft:pig"
+    } else {
+        fields[1]
+    };
+    let nbt = Compound::new().with("PersistenceRequired", fields[0] == "persistent");
+    let slot = game.summon(kind, start, nbt).unwrap();
+    game.players[0].game_mode = GameMode::Creative;
+    game.players[0].position[2] = start[2] + 33.;
+    game.entities.mob_mut(slot).set_idle_ticks(150);
+    match *fields {
+        ["distance" | "persistent", _, distance, expected] => {
+            game.players[0].position[2] = start[2] + distance.parse::<f64>().unwrap();
+            game.tick_mob(slot, 11);
+            // The probe reads just before the AI turn adds its count.
+            assert_eq!(
+                game.entities.mob(slot).idle_ticks(),
+                expected.parse::<u16>().unwrap() + 1,
+                "{fields:?}"
+            );
+        }
+        ["feed", expected] => {
+            assert!(game.feed_mob(
+                0,
+                slot,
+                false,
+                ItemId::from_name("minecraft:carrot").unwrap()
+            ));
+            assert_eq!(
+                game.entities.mob(slot).idle_ticks(),
+                expected.parse::<u16>().unwrap()
+            );
+        }
+        ["hurt", _, expected] => {
+            game.entities.mob_mut(slot).hurt(1., false).unwrap();
+            assert_eq!(
+                game.entities.mob(slot).idle_ticks(),
+                expected.parse::<u16>().unwrap()
+            );
+        }
+        ["saved", _, present] => {
+            let tag = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+            assert_eq!(tag.contains("NoActionTime"), present == "true");
+        }
+        ["noon", _, expected] => {
+            game.entities.mob_mut(slot).set_idle_ticks(0);
+            for _ in 0..4 {
+                game.tick_mob(slot, 0);
+            }
+            assert_eq!(
+                game.entities.mob(slot).idle_ticks(),
+                expected.parse::<u16>().unwrap(),
+                "{fields:?}"
+            );
+        }
+        _ => panic!("{fields:?}"),
+    }
+    game.players[0].position = [8.5, 100., 28.5];
+}
+
+#[test]
+fn idle_walks_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_IDLE_WALKS") else {
+        return;
+    };
+    let (_dir, mut game) = arena();
+    game.world
+        .set_game_rule(find_rule("mob_griefing").unwrap(), RuleValue::Bool(false));
+    game.world.tick_at(10_000);
+    game.players[0].position = [8.5, 100., 28.5];
+    for x in -1..=1 {
+        for z in -1..=1 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    let mut floor = 0;
+    let mut differences = Vec::new();
+    for row in std::fs::read_to_string(path).unwrap().lines() {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let ["walk", kind, depth, mode, count, early, late] = fields[..] else {
+            idle_control(&mut game, &fields);
+            continue;
+        };
+        let depth = depth.parse::<i32>().unwrap();
+        if floor != depth {
+            for x in -8..=24 {
+                for z in -8..=24 {
+                    for y in 100 - depth..100 - floor {
+                        game.world.set_block(BlockPos::new(x, y, z), block::STONE);
+                    }
+                }
+            }
+            floor = depth;
+        }
+        game.players[0].game_mode = if mode == "near" {
+            GameMode::Creative
+        } else {
+            GameMode::Spectator
+        };
+        let name = format!("minecraft:{kind}");
+        let count = count.parse::<usize>().unwrap();
+        let expected = early.parse::<usize>().unwrap() + late.parse::<usize>().unwrap();
+        // A stopped clock is deterministic. Sample more when comparing two rates.
+        let repeats = if expected == 0 { 8 } else { count / 2 };
+        let mut moved = 0;
+        game.rng = crate::rng::Rng::seeded(527);
+        for _ in 0..repeats {
+            game.entities.remove_where(|_, _| true);
+            let slot = game
+                .summon_command(
+                    &name,
+                    [8.5, 100., 8.5],
+                    // The probe creates a standing mob without spawn finalisation.
+                    Some(if matches!(kind, "camel" | "camel_husk") {
+                        Compound::new().with("LastPoseTick", 0i64)
+                    } else {
+                        Compound::new()
+                    }),
+                )
+                .unwrap();
+            let mob = game.entities.mob_mut(slot);
+            mob.on_ground = true;
+            if mode == "idle" && mob.has_idle_clock() {
+                mob.set_idle_ticks(100);
+            }
+            for _ in 0..400 {
+                game.world.tick_at(game.world.game_time() + 1);
+                game.tick_mob(slot, 11);
+                let mob = game.entities.mob(slot);
+                if (mob.pos[0] - 8.5).hypot(mob.pos[2] - 8.5) > 0.01 {
+                    moved += 1usize;
+                    break;
+                }
+                if mob.death_ticks >= 20 {
+                    break;
+                }
+            }
+        }
+        // Four standard errors of the difference between independent runs.
+        let p = (expected + moved) as f64 / (count + repeats) as f64;
+        let error = (p * (1. - p) * (1. / repeats as f64 + 1. / count as f64)).sqrt();
+        let difference = (moved as f64 / repeats as f64 - expected as f64 / count as f64).abs();
+        eprintln!("{row} got {moved}/{repeats}");
+        if difference > 4. * error || (expected == 0 && moved != 0) {
+            differences.push(format!("{row} got {moved}/{repeats}"));
+        }
+    }
+    game.shutdown();
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}

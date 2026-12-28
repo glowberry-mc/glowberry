@@ -133,7 +133,7 @@ impl Game {
             }
             self.bear_turns_to(slot, Act::Idle);
         }
-        if let Some(to) = self.whim_to_stroll(slot, false) {
+        if let Some(to) = self.whim_to_stroll(slot) {
             self.bear_turns_to(slot, Act::Stroll);
             self.sets_off(slot, to, Errand::Amble);
         }
