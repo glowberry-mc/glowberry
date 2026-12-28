@@ -556,6 +556,24 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
         INPUT_PROCESSED.notify_one();
     }
 
+    // Azalea only emits Spawn when InLoadedChunk is added. If the chunk
+    // loaded before the event sender was attached, Init is all we get.
+    // Run each scenario once, even if a later respawn emits Spawn.
+    match event {
+        Event::Spawn => Ok(()),
+        Event::Init => {
+            dispatch(bot.clone(), Event::Init, state.clone()).await?;
+            if let Err(error) = buckets::wait_for_spawn(&bot).await {
+                eprintln!("[{}] {error}", bot.username());
+                std::process::exit(1);
+            }
+            dispatch(bot, Event::Spawn, state).await
+        }
+        _ => dispatch(bot, event, state).await,
+    }
+}
+
+async fn dispatch(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     if let Some((x, y, z)) = state.ram_position {
         match event {
             Event::Init | Event::Spawn => {
@@ -600,23 +618,6 @@ async fn handle(bot: Client, event: Event, state: State) -> eyre::Result<()> {
         }
         return Ok(());
     }
-    // Azalea can miss Spawn if the chunk is already loaded. Keep early Init
-    // handlers and deliver one Spawn from readiness, even across respawns.
-    match event {
-        Event::Spawn => Ok(()),
-        Event::Init => {
-            dispatch(bot.clone(), Event::Init, state.clone()).await?;
-            if let Err(error) = buckets::wait_for_spawn(&bot).await {
-                eprintln!("[{}] {error}", bot.username());
-                std::process::exit(1);
-            }
-            dispatch(bot, Event::Spawn, state).await
-        }
-        _ => dispatch(bot, event, state).await,
-    }
-}
-
-async fn dispatch(bot: Client, event: Event, state: State) -> eyre::Result<()> {
     if state.survival {
         return survival(bot, event).await;
     }
@@ -1502,25 +1503,46 @@ async fn path(bot: Client, event: Event) -> eyre::Result<()> {
 #[tokio::test]
 async fn commands_start_from_init_even_if_spawn_is_missing_or_late() {
     use azalea::{
-        client_chat::handler::SendChatKindEvent, ecs::message::Messages, entity::InLoadedChunk,
+        client_chat::handler::SendChatKindEvent,
+        ecs::{message::Messages, schedule::Schedule, world::World},
+        entity::InLoadedChunk,
+        events::{LocalPlayerEvents, init_listener, spawn_listener},
     };
 
-    let mut world = azalea::ecs::world::World::new();
-    world.init_resource::<Messages<SendChatKindEvent>>();
-    let entity = world.spawn((Account::offline("alice"), InLoadedChunk)).id();
-    let bot = Client::new(entity, Arc::new(world.into()));
-    let state = State {
-        commands: vec!["list".into()],
-        ..Default::default()
-    };
-    for event in [Event::Init, Event::Spawn] {
-        handle(bot.clone(), event, state.clone()).await.unwrap();
-        assert_eq!(
-            bot.ecs
-                .read()
-                .resource::<Messages<SendChatKindEvent>>()
-                .len(),
-            1
-        );
+    for (ram_position, expected) in [(None, "list"), (Some((12.0, 320.0, 0.0)), "tp 12 320 0")] {
+        let mut world = World::new();
+        world.init_resource::<Messages<SendChatKindEvent>>();
+        let entity = world
+            .spawn((
+                Account::offline("alice"),
+                ClientInformation::default(),
+                InLoadedChunk,
+            ))
+            .id();
+        // The game tick can load the chunk before start_client attaches the event sender.
+        let mut listeners = Schedule::default();
+        listeners.add_systems((init_listener, spawn_listener));
+        listeners.run(&mut world);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        world.entity_mut(entity).insert(LocalPlayerEvents(tx));
+        listeners.run(&mut world);
+
+        let bot = Client::new(entity, Arc::new(world.into()));
+        let state = State {
+            commands: vec!["list".into()],
+            ram_position,
+            ..Default::default()
+        };
+        let init = rx.try_recv().unwrap();
+        assert!(matches!(init, Event::Init));
+        assert!(rx.try_recv().is_err());
+        for event in [init, Event::Spawn] {
+            handle(bot.clone(), event, state.clone()).await.unwrap();
+            let ecs = bot.ecs.read();
+            let commands = ecs.resource::<Messages<SendChatKindEvent>>();
+            let mut sent = commands.iter_current_update_messages();
+            assert_eq!(sent.next().map(|cmd| cmd.content.as_str()), Some(expected));
+            assert!(sent.next().is_none());
+        }
     }
 }
