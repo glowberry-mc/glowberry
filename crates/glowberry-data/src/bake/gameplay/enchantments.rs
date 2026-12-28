@@ -1041,7 +1041,10 @@ impl Baker<'_> {
                 return self.flag("active", &json["active"]);
             }
             "minecraft:weather_check" if living || block_hit => {
-                return self.flag("thundering", &json["thundering"]);
+                if let Some(storm) = json.get("thundering") {
+                    return self.flag("thundering", storm);
+                }
+                Predicate::ALWAYS
             }
             "minecraft:location_check" if living || block_hit => {
                 return self.location(&json["predicate"], block_hit);
@@ -1218,6 +1221,9 @@ impl Baker<'_> {
                 raw.amount = if chance["type"] == "minecraft:enchantment_level" {
                     self.only("a chance", chance, &["type", "amount"])?;
                     self.amount(&chance["amount"])?
+                } else if chance["type"] == "minecraft:constant" {
+                    self.only("a constant chance", chance, &["type", "value"])?;
+                    self.scalar(&chance["value"], "value")?
                 } else if chance.is_number() {
                     self.amount(chance)?
                 } else {
@@ -1239,7 +1245,7 @@ impl Baker<'_> {
         let mut raw = EffectRecord::zeroed();
         match component {
             "minecraft:crossbow_charge_time" | "minecraft:trident_spin_attack_strength" => {
-                out.push(self.effect(component, value)?)
+                self.value_effects(out, component, value, &Value::Null, None)?
             }
             "minecraft:prevent_armor_change" | "minecraft:prevent_equipment_drop" => {
                 self.spend()?;
@@ -1279,7 +1285,21 @@ impl Baker<'_> {
                 let entries = self.file.array(value, component)?;
                 for entry in entries {
                     let action = &entry["effect"];
-                    if component == "minecraft:location_changed"
+                    if known && action["type"] == "minecraft:all_of" {
+                        let fields: &[&str] = if component == "minecraft:equipment_drops" {
+                            &["effect", "requirements", "enchanted"]
+                        } else {
+                            &["effect", "requirements"]
+                        };
+                        self.only(component, entry, fields)?;
+                        self.value_effects(
+                            out,
+                            component,
+                            action,
+                            &entry["requirements"],
+                            entry.get("enchanted"),
+                        )?;
+                    } else if component == "minecraft:location_changed"
                         && matches!(
                             action["type"].as_str(),
                             Some("minecraft:all_of" | "minecraft:attribute")
@@ -1340,6 +1360,49 @@ impl Baker<'_> {
                     }
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Flatten ordered arithmetic at bake time. A random requirement must
+    /// be drawn once for the whole group, so it cannot be copied to its leaves.
+    fn value_effects(
+        &mut self,
+        out: &mut Vec<EffectRecord>,
+        component: &str,
+        action: &Value,
+        requirements: &Value,
+        enchanted: Option<&Value>,
+    ) -> Result<(), Error> {
+        if action["type"] == "minecraft:all_of" {
+            self.spend()?;
+            self.only(component, action, &["type", "effects"])?;
+            let children = self.file.array(&action["effects"], "value effects")?;
+            if children.is_empty() && !requirements.is_null() {
+                return Err(self
+                    .file
+                    .invalid("requirements on an empty value group aren't supported"));
+            }
+            for child in children {
+                self.value_effects(out, component, child, requirements, enchanted)?;
+            }
+        } else {
+            let mut effect = if matches!(
+                component,
+                "minecraft:crossbow_charge_time" | "minecraft:trident_spin_attack_strength"
+            ) {
+                self.effect(component, action)?
+            } else {
+                let mut entry = json!({"effect": action});
+                if let Some(target) = enchanted {
+                    entry["enchanted"] = target.clone();
+                }
+                self.effect(component, &entry)?
+            };
+            let mut inputs = Inputs::for_effect(&effect);
+            inputs.random = false;
+            effect.predicate = self.predicate(requirements, inputs)?;
+            out.push(effect);
         }
         Ok(())
     }
