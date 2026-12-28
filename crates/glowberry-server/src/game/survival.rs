@@ -199,7 +199,10 @@ fn mining_tool(stack: &ItemStack, state: BlockState) -> Option<MiningTool> {
     } else {
         block.data().destroy_speed != 0.
     };
-    let patch = enchanting::component(stack, "minecraft:tool");
+    use glowberry_protocol::item::ComponentType;
+    static ID: std::sync::LazyLock<ComponentType> =
+        std::sync::LazyLock::new(|| ComponentType::from_name("minecraft:tool").unwrap());
+    let patch = stack.patch().and_then(|patch| patch.get(*ID));
     let Some(patch) = patch else {
         let tool = stock?;
         return Some(MiningTool {
