@@ -7,7 +7,7 @@ use crate::{
     entity::{CUSHIONS, FRAMES, PAINTINGS, Slot, painting},
     world::vibrations::Cause,
 };
-use glowberry_data::{Aabb, ItemId, game_event, property::Direction};
+use glowberry_data::{Aabb, EntityTypeId, ItemId, game_event, property::Direction};
 use glowberry_nbt::Compound;
 use glowberry_protocol::{
     item::{Component, ComponentType},
@@ -66,10 +66,13 @@ pub(super) fn item_data(item: &ItemStack, kind: &str) -> Compound {
     {
         data.insert("data", custom.as_compound().clone());
     }
-    if let Some((id, entity)) = utility::egg_data(item)
-        && id.name() == kind
+    // Spawn eggs fold mob variants into the data. Paintings use a different
+    // numbering and their explicit entity data takes precedence.
+    if let Some(Some(Component::EntityData(entity))) =
+        enchantments::component(item, "minecraft:entity_data")
+        && EntityTypeId::from_name(kind).is_some_and(|id| i32::from(id.0) == entity.kind)
     {
-        for (key, value) in entity.iter() {
+        for (key, value) in entity.data.as_compound().iter() {
             if !["id", "UUID", "Pos", "Rotation", "Passengers"].contains(&key) {
                 data.insert(key, value.clone());
             }
