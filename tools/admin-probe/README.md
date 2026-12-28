@@ -257,7 +257,7 @@ Run `python3 tools/admin-probe/tick.py "$ref/<mode>" <mode>` in the repository r
 | `pace` | Ticks, time packets and keep-alives at different rates and in a sprint. Run it alone |
 | `autosave_<rate>`, `autosave_sprint`, `autosave_frozen` | When the world saves itself. These take ten minutes |
 
-Record the command trees with `tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/trees" ticks`. Run `python3 tools/admin-probe/diagnostics.py "$ref/perms"` to check the commands on a dedicated server with five clients, one per permission level. Level 3 gets `/debug` and level 4 gets `/perf`. The diagnostics replay checks feedback and stored results, allowing for elapsed times and generated filenames.
+Record the command trees with `tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/trees" ticks`. Run `python3 tools/admin-probe/diagnostics.py "$ref/perms"` to check the commands on a dedicated server with five clients, one per permission level. Level 3 gets `/debug` and level 4 gets `/perf`. The diagnostics replay checks feedback and stored results, allowing for elapsed times and generated filenames. A performance report arrives on a tick boundary and is recorded as separate chat even when it lands among the replies to a command.
 
 ```sh
 GLOWBERRY_TICK_TRACE="$ref" cargo test -p glowberry-server --lib -- commands::tick commands::diagnostics
@@ -267,7 +267,7 @@ Subscription 0 sends a `debug_sample` each tick at operator levels 1 to 4. The l
 
 Vanilla reports a missing macro argument and a trace of zero commands in zero functions, leaving an empty file. Hitting the command limit leaves a partial trace with no completion message. Both stops in one tick succeed and only one report arrives. The starter still receives the timing and report filename after losing operator status.
 
-The `far` samples in `living` check the pig and chunk at the site of a killed pearl after the player teleports away, including 20 seconds of frozen time and five subsequent steps. Every sample in `frozen` and `living` says how many ticks the player has had since the scene began, so the replay asks at the same moment without a clock. Measured times are left out of the comparison. Give `pace`, `floating` or an autosave mode a server binary after its name to drive that instead of vanilla.
+The `far` samples in `living` check the pig and chunk at the site of a killed pearl after the player teleports away, including 20 seconds of frozen time and five subsequent steps. Every sample in `frozen` and `living` says how many ticks the player has had since the scene began, so the replay asks at the same moment without a clock. The riding scenes mount Alice in the same function that resets her clock. Measured times are left out of the comparison. Give `pace`, `floating` or an autosave mode a server binary after its name to drive that instead of vanilla.
 
 Run `tools/azbot/run-e2e.sh tick <server> <bot>` as an operator in survival. The bot hangs a diamond in a frozen world, steps until it lands, sprints through ten minutes and draws twice from the same seed.
 
