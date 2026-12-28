@@ -30,7 +30,7 @@ pub use block_data::{
     Aabb, BlockData, BlockEntityTypeId, BlockId, BlockStateData, Blocking, DamageReduction,
     EntityTypeId, EquipmentSlot, FireProperties, FluidId, FluidState, Instrument, ItemData, ItemId,
     MeleeData, PistonResponse, ShapeId, SoundEventId, SoundGroup, SoundGroupId, Spear, ToolBlocks,
-    ToolData, ToolRule,
+    ToolData, ToolRule, block_seed,
 };
 use generation::{RegistryTags, Tag};
 pub use generation::{TagKey, swaps};

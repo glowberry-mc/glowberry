@@ -1,5 +1,4 @@
 //! Traverses a ray one block at a time and clips local shapes.
-use glowberry_block_updates::block::vanilla::Family;
 
 use glowberry_data::{Aabb, block as blocks, property::Direction};
 
@@ -242,30 +241,17 @@ impl Ray {
                 state.data().collision.boxes()
             };
             let origin = cell.map(f64::from);
-            let mut solid = origin;
-            if shape != Shape::Vibration
-                && (!boxes.is_empty() || shape == Shape::Selection && !state.data().is_air())
-                && let Some(world) = world.world()
-                && let Some(limit) = match world.block_rules.behaviour(state).family {
-                    Family::PointedDripstone | Family::Spike => Some(0.125),
-                    Family::Bamboo | Family::BambooSapling => {
-                        if shape == Shape::Selection {
-                            boxes = state.outline().boxes();
-                        }
-                        Some(0.25)
-                    }
-                    _ => None,
-                }
+            if shape == Shape::Selection
+                && (state.block() == blocks::BAMBOO.block()
+                    || state.block() == blocks::BAMBOO_SAPLING.block())
             {
-                // Shapes are baked at (0, 0), the most negative offset on both axes.
-                let seed = glowberry_terrain::random::hash::block_seed(x, 0, z);
-                let shift = |bits: i64| {
-                    let offset = f64::from((bits & 15) as f32 / 15. - 0.5) * 0.5;
-                    offset.clamp(-limit, limit) + limit
-                };
-                solid[0] += shift(seed);
-                solid[2] += shift(seed >> 8);
+                boxes = state.outline().boxes();
             }
+            let solid = if shape == Shape::Vibration {
+                origin
+            } else {
+                state.data().shape_origin(cell)
+            };
             let mut best = boxes
                 .iter()
                 .filter_map(|bounds| {

@@ -360,7 +360,9 @@ impl Game {
         let arrow = self.entities.arrow_mut(slot);
         if !arrow.in_ground {
             let state = self.world.block(ground_pos);
-            let block = [ground_pos.x, ground_pos.y, ground_pos.z].map(f64::from);
+            let block = state
+                .data()
+                .shape_origin([ground_pos.x, ground_pos.y, ground_pos.z]);
             if state.data().collision.boxes().iter().any(|shape| {
                 (0..3).all(|axis| {
                     let local = before[axis] - block[axis];

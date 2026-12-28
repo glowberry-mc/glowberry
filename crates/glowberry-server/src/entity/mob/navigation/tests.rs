@@ -2061,3 +2061,30 @@ fn strolls_in_the_air_end_where_vanillas_do() {
         assert!((share - recorded).abs() < 0.03, "{kind}: {share}");
     }
 }
+
+/// The pig takes the same path through each column in OffsetProbe.
+#[test]
+fn column_offsets_do_not_move_path_nodes() {
+    for (x, z) in [(0, 0), (7, 9), (-8, 3), (15, -2), (-1, -1)] {
+        for state in [
+            block::BAMBOO,
+            block::BAMBOO_SAPLING,
+            block::POINTED_DRIPSTONE,
+            block::SULFUR_SPIKE,
+            block::ICICLE,
+        ] {
+            let mut map = Layout::default();
+            for dx in -2..=2 {
+                map.set(x + dx, Y - 1, z, block::STONE);
+            }
+            map.set(x, Y, z, state);
+            let mut walker = pig();
+            walker.pos = [f64::from(x) - 1.5, f64::from(Y), f64::from(z) + 0.5];
+            let expected = [-2, -1, 0, 1, 2].map(|dx| {
+                BlockPos::new(x + dx, Y + i32::from(dx == 0 && state == block::BAMBOO), z)
+            });
+            let path = route_for(&walker, &mut SearchScratch::default(), &map, expected[4], 0);
+            assert_eq!(path, expected, "{state:?} at {x} {z}");
+        }
+    }
+}

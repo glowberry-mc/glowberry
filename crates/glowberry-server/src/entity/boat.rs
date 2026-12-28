@@ -253,7 +253,7 @@ fn grip(world: &dyn Terrain, hull: Aabb) -> Option<f32> {
     for x in hull.min[0].floor() as i32..hull.max[0].ceil() as i32 {
         for z in hull.min[2].floor() as i32..hull.max[2].ceil() as i32 {
             let state = world.block(BlockPos::new(x, y, z));
-            let origin = [x, y, z].map(f64::from);
+            let origin = state.data().shape_origin([x, y, z]);
             if state.data().collision.boxes().iter().any(|b| {
                 b.max[1] + origin[1] > hull.min[1] - 0.001
                     && b.min[1] + origin[1] < hull.min[1]

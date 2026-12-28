@@ -396,7 +396,51 @@ state_flags! {
     REDSTONE_CONDUCTOR = 15 => conducts_redstone;
 }
 
+/// The per-block seed positional legacy randoms and some features use.
+pub fn block_seed(x: i32, y: i32, z: i32) -> i64 {
+    // The x term multiplies in 32 bits before widening.
+    let mixed = i64::from(x.wrapping_mul(3_129_871))
+        ^ i64::from(z).wrapping_mul(116_129_781)
+        ^ i64::from(y);
+    mixed
+        .wrapping_mul(mixed)
+        .wrapping_mul(42_317_861)
+        .wrapping_add(mixed.wrapping_mul(11))
+        >> 16
+}
+
 impl BlockStateData {
+    /// World origin for boxes baked at (0, 0), where both shifts are minimal.
+    #[inline]
+    pub fn shape_origin(&self, cell: [i32; 3]) -> [f64; 3] {
+        let mut origin = cell.map(f64::from);
+        if self.collision_depends_on_context() {
+            self.shift_shape(cell, &mut origin);
+        }
+        origin
+    }
+
+    fn shift_shape(&self, [x, _, z]: [i32; 3], origin: &mut [f64; 3]) {
+        use crate::block;
+        let limit =
+            if self.block == block::BAMBOO.block() || self.block == block::BAMBOO_SAPLING.block() {
+                0.25
+            } else if self.block == block::POINTED_DRIPSTONE.block()
+                || self.block == block::SULFUR_SPIKE.block()
+            {
+                0.125
+            } else {
+                return;
+            };
+        let seed = block_seed(x, 0, z);
+        let shift = |bits: i64| {
+            let offset = f64::from((bits & 15) as f32 / 15. - 0.5) * 0.5;
+            offset.clamp(-limit, limit) + limit
+        };
+        origin[0] += shift(seed);
+        origin[2] += shift(seed >> 8);
+    }
+
     pub fn is_world_surface(&self) -> bool {
         !self.is_air()
     }
