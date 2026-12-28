@@ -4,9 +4,9 @@
 
 A Minecraft Java Edition 26.4 server written in Rust, built for low RAM and vanilla parity. It reads and writes vanilla 26.4 worlds directly, so you can move a world between Glowberry and vanilla.
 
-- **Low RAM.** About 6 MiB idle and 12 MiB with one player on a flat world, compared to vanilla's 651 MiB and 880 MiB. It accepts players in under a tenth of a second, where vanilla takes about 10 seconds.
+- **Low RAM.** About 23 MiB idle and 30 MiB with one player on a flat world, compared to vanilla's 732 MiB and 900 MiB ([how it was measured](docs/fabric-host.md#paired-comparison-on-264)). It accepts players in under a tenth of a second, where vanilla takes about 10 seconds.
 - **Vanilla parity.** Lighting, terrain, structures, mobs, fluids, redstone and world saves are checked against black-box probes running Mojang's own server, comparing wire bytes, block states, light values and generated chunks.
-- **Fabric mods, unmodified.** Three server-side Fabric mods already run together on Glowberry, adding about 12 MiB. See the [Fabric host](docs/fabric-host.md) for what works and its limits.
+- **Fabric mods, unmodified.** Three server-side Fabric mods already run together on Glowberry, adding about 15 MiB. See the [Fabric host](docs/fabric-host.md) for what works and its limits.
 - **Rust mods and plugins.** Trusted Rust crates in `mods/` compile straight into the server binary, and sandboxed WebAssembly plugins reload while the server runs.
 
 Glowberry is early. [Try it in your browser](https://glowberry.dev/demo) or read the [docs](https://docs.glowberry.dev). If you want a complete server to play on today, see [other servers](docs/comparison.md#other-servers).
