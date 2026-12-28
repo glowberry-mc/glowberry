@@ -3257,6 +3257,22 @@ mod tests {
     }
 
     #[test]
+    fn missing_biome_stops_generation_without_replacing_the_saved_chunk() {
+        let world = TestWorld::new();
+        let (mut worker, requests, inbox) = world.worker();
+        let mut original = storage::save(ORIGIN, &Chunk::empty(), 0);
+        original.status = "minecraft:terrain".into();
+        let section = original.sections.iter_mut().find(|s| s.y == 0).unwrap();
+        section.biomes.as_mut().unwrap().palette[0] = "test:missing".into();
+        let bytes = original.to_bytes().unwrap();
+        worker.storage.write(0, 0, &bytes).unwrap();
+        generate(&mut worker, &requests, ORIGIN);
+        assert!(matches!(inbox.try_recv().unwrap(), Loaded::Failed(ORIGIN)));
+        flush(&mut worker);
+        assert_eq!(worker.storage.read(0, 0).unwrap().unwrap(), bytes);
+    }
+
+    #[test]
     fn unsupported_chunk_status_leaves_the_file_untouched() {
         let world = TestWorld::new();
         let (mut worker, requests, inbox) = world.worker();

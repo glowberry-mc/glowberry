@@ -1596,6 +1596,22 @@ fn check_indices(
     }
 }
 
+/// Edit a validated disk palette without mapping missing biomes to global ids.
+/// Compact the result so repeated edits cannot grow the palette indefinitely.
+pub(super) fn edit_biome_names<'a>(
+    names: &[&'a str],
+    data: &[u64],
+    replace: impl Fn(usize) -> Option<&'a str>,
+) -> DiskContainer<&'a str> {
+    let bits = disk_bits(names.len(), u16::MIN_BITS);
+    let (palette, indices) = compact((0..ENTRIES).map(|i| {
+        replace(i).unwrap_or_else(|| names[if bits == 0 { 0 } else { unpack(data, bits, i) }])
+    }));
+    let bits = disk_bits(palette.len(), u16::MIN_BITS);
+    let data = (bits > 0).then(|| pack(indices.into_iter(), bits));
+    DiskContainer { palette, data }
+}
+
 /// The 64 biome cells of a section, compacted and packed as vanilla saves
 /// its `noise_biomes`.
 pub fn cells_to_disk(cells: &[u16; 64]) -> DiskContainer<u16> {
