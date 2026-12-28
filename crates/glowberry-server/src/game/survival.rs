@@ -2163,7 +2163,7 @@ impl Game {
         player.tracking.clear();
         player.remove_untracked_bars();
         player.send(&player.abilities());
-        player.changed_attributes(|body| player.send_bytes(body));
+        player.send_respawn_attributes();
         player.sync_experience();
         player.orb_delay = 0;
         player.send(&SetHeldSlot(player.inventory.selected() as i32));

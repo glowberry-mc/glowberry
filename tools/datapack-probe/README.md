@@ -211,6 +211,11 @@ to see each player's own attribute packets alongside the other player's view.
 In 26.4 both see sword attack speed, boots' armour and toughness, Soul Speed's
 two modifiers on soul sand, the speed effect and creative reach. A player who
 comes back into view sends even the bases of attributes affected by old gear.
+The `attribute_respawns` mode also checks a sword replacement after removing
+its attack speed modifier and a clear and give in one tick. It kills Bob in
+the overworld and the Nether with both values of `keep_inventory`. On respawn
+the client sees the bases first, then any modifiers from retained equipment.
+Later viewers still see the bases even if Bob lost his equipment.
 
 In `ride`, Bob switches to spectator while mounted. Alice sees his seat empty
 while frozen and stops tracking him on the next world step. In `attribute_lives`,
