@@ -160,12 +160,16 @@ def cameras(client, sync):
     record("zero")
     aim()
     record("reattach")
+    # The camera can only attach once Bob's new chunk and spawn arrive.
+    ids.pop(bob_id, None)
     record("cross", "execute in the_nether run tp Bob 10 80 0")
     bob.send("player_loaded")
     bob.barrier()
     client.send("teleport_to_entity", bob_uuid)
     record("jump")
     client.send("player_loaded")
+    while bob_id not in ids:
+        client.until("add_entity")
     record("other side", "spectate Bob Alice")
     bob.close()
     record("logout")
