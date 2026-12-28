@@ -216,12 +216,6 @@ impl Mob {
 }
 
 impl Mob {
-    pub(crate) fn gear_changed(&mut self, slot: usize) {
-        for removed in self.effects.gear_changed(slot) {
-            self.change_attribute(removed.attribute, attributes::Change::Remove(&removed.id));
-        }
-    }
-
     /// Saves a new base for an attribute, keeping its modifiers.
     pub fn set_attribute(&mut self, name: &str, base: f64) {
         self.change_attribute(name, attributes::Change::Base(base));
@@ -286,7 +280,7 @@ impl Mob {
             && !stack.is_empty()
             && !crate::inventory::same_stack(&self.equipment(name), stack)
         {
-            self.gear_changed(slot);
+            self.effects.edit_gear(slot);
         }
         // A pack's equipment table can roll an empty stack.
         let Some(stack) = stack.to_nbt(|_| {}) else {
@@ -309,27 +303,31 @@ impl Mob {
 
     /// Puts `stack` in its hand, or empties it. A drop chance stays as it is.
     pub(crate) fn hold(&mut self, stack: &glowberry_protocol::item::ItemStack) {
-        if self.effects.has_removed_gear()
-            && !crate::inventory::same_stack(&self.equipment("mainhand"), stack)
-        {
-            self.gear_changed(0);
-        }
-        const KEY: &str = "equipment";
-        let extra = std::sync::Arc::make_mut(self.extra.get_or_insert_with(Default::default));
-        let mut worn = match extra.remove(KEY) {
-            Some(glowberry_nbt::Tag::Compound(worn)) => *worn,
-            _ => glowberry_nbt::Compound::new(),
-        };
-        if let Some(stack) = stack.to_nbt(|_| {}) {
-            worn.insert("mainhand", stack);
+        if stack.is_empty() {
+            self.strip([0]);
         } else {
-            worn.remove("mainhand");
+            self.set_equipment("mainhand", stack, None);
         }
-        if !worn.is_empty() {
-            extra.insert(KEY, worn);
-        }
-        if extra.is_empty() {
-            self.extra = None;
+    }
+
+    /// Remove a slot and its drop chance together, as when a player takes the gear.
+    pub(crate) fn unequip(&mut self, name: &str) {
+        let slot = EQUIPMENT
+            .iter()
+            .position(|&key| key == name)
+            .expect("equipment slot");
+        self.strip([slot as u8]);
+        if let Some(extra) = self.extra.as_mut() {
+            let extra = std::sync::Arc::make_mut(extra);
+            if let Some(chances) = extra.compound_mut("drop_chances") {
+                chances.remove(name);
+                if chances.is_empty() {
+                    extra.remove("drop_chances");
+                }
+            }
+            if extra.is_empty() {
+                self.extra = None;
+            }
         }
     }
 
@@ -340,12 +338,12 @@ impl Mob {
             return;
         };
         let extra = std::sync::Arc::make_mut(extra);
-        let mut changed = SmallVec::<[usize; 8]>::new();
         if let Some(worn) = extra.compound_mut(KEY) {
             for slot in slots {
-                if self.effects.has_removed_gear() {
-                    changed.push(usize::from(slot));
+                if EQUIPMENT[usize::from(slot)] == "feet" {
+                    self.sync.flags |= super::MobSync::BOOTS_CHANGED;
                 }
+                self.effects.edit_gear(usize::from(slot));
                 worn.remove(EQUIPMENT[usize::from(slot)]);
             }
             if worn.is_empty() {
@@ -354,9 +352,6 @@ impl Mob {
         }
         if extra.is_empty() {
             self.extra = None;
-        }
-        for slot in changed {
-            self.gear_changed(slot);
         }
         self.dressed();
     }
@@ -421,16 +416,20 @@ impl Mob {
             .integer_component("minecraft:damage", Some(0))
             .unwrap_or(0)
             .saturating_add(wear);
-        let equipment = std::sync::Arc::make_mut(self.extra.as_mut().unwrap())
-            .compound_mut("equipment")
-            .unwrap();
+        if damage >= max {
+            let index = EQUIPMENT
+                .iter()
+                .position(|&key| key == slot)
+                .expect("equipment slot");
+            self.strip([index as u8]);
+            return true;
+        }
         if slot == "feet" {
             self.sync.flags |= super::MobSync::BOOTS_CHANGED;
         }
-        if damage >= max {
-            equipment.remove(slot);
-            return true;
-        }
+        let equipment = std::sync::Arc::make_mut(self.extra.as_mut().unwrap())
+            .compound_mut("equipment")
+            .unwrap();
         let saved = equipment.compound_mut(slot).unwrap();
         if let Some(components) = saved.compound_mut("components") {
             components.insert("minecraft:damage", damage);

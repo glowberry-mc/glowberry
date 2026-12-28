@@ -66,15 +66,10 @@ impl Game {
                     let mob = self.entities.mob_mut(slot);
                     mob.health = 1.;
                     let remaining = stack.with_count(stack.count() - 1);
-                    let extra = std::sync::Arc::make_mut(mob.extra.as_mut().unwrap());
-                    let equipment = extra.compound_mut("equipment").unwrap();
-                    if let Some(nbt) = remaining.to_nbt(|_| {}) {
-                        equipment.insert(hand, nbt);
+                    if remaining.is_empty() {
+                        mob.strip([u8::from(off)]);
                     } else {
-                        equipment.remove(hand);
-                        if equipment.is_empty() {
-                            extra.remove("equipment");
-                        }
+                        mob.set_equipment(hand, &remaining, None);
                     }
                     self.broadcast_entity(
                         entity_id,

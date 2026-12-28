@@ -10,7 +10,7 @@ use crate::{
     world::{World, chunk::ChunkPos},
 };
 use glowberry_data::{Aabb, block, villagers::MapTarget};
-use std::{sync::Arc, task::Poll};
+use std::task::Poll;
 use vanilla::dolphin::{self, COMPANY, FED, GRUDGE, LOYAL, PLAYING, RESTLESS, has, set};
 
 /// Notices a swimmer this close, and gives one up beyond `RANGE`.
@@ -385,16 +385,7 @@ impl Game {
             rise * 0.3 + lift,
             cos * level * 0.3 + turn.sin() * stray,
         ];
-        let extra = self.entities.mob_mut(slot).extra.as_mut();
-        if let Some(extra) = extra.map(Arc::make_mut)
-            && let Some(held) = extra.compound_mut("equipment")
-        {
-            held.remove("mainhand");
-            // Vanilla's save keeps the drop chance, but no empty equipment.
-            if held.is_empty() {
-                extra.remove("equipment");
-            }
-        }
+        self.entities.mob_mut(slot).strip([0]);
         self.gear_event(slot, &stack, &ItemStack::EMPTY);
         self.show_toy(id, ItemStack::EMPTY);
         self.spawn_item(pos, vel, stack, crate::entity::item::THROWN_DELAY, None);

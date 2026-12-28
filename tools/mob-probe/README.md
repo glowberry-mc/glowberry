@@ -2523,6 +2523,10 @@ GLOWBERRY_CREEPER_DROPS_TRACE="$ref/creeper/mobs.txt" \
   equip sounds, `TakeItemEntity` and `SetEquipment` packets, NBT
   (`CanPickUpLoot`, `PersistenceRequired`, `drop_chances`) and despawn
   survival beyond 128 blocks.
+* `tools/mob-probe/run.sh "$ref/attributes" script tools/mob-probe/pickup-attributes.txt`
+  replaces a helmet modifier by command. When the zombie picks up a better
+  helmet, the equip event comes on tick one. Bob sees equipment then attributes
+  on tick two, with maximum health back at 20 and the replacement gone.
 * `creeper-drops` tests live skeleton, stray, bogged and parched arrows,
   melee kills, pillager and dead-skeleton negative controls, `mob_drops`,
   and charged creeper blasts across 15 victim species, multi-victim groups

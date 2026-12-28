@@ -27,13 +27,7 @@ pub(in crate::game) fn enchant_weapon(
         return;
     }
     let enchanted = crate::game::lightning::enchant_gear(rng, factor, &hand);
-    if let Some(gear) = mob
-        .extra
-        .as_mut()
-        .and_then(|n| std::sync::Arc::make_mut(n).compound_mut("equipment"))
-    {
-        gear.insert("mainhand", enchanted.to_nbt(|_| {}).unwrap());
-    }
+    mob.hold(&enchanted);
 }
 
 impl Game {

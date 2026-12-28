@@ -29,7 +29,6 @@ use glowberry_protocol::{
     },
 };
 use glowberry_terrain::random::Rng as _;
-use std::sync::Arc;
 
 fn centre(pos: BlockPos) -> [f64; 3] {
     [pos.x, pos.y, pos.z].map(|n| f64::from(n) + 0.5)
@@ -343,27 +342,10 @@ impl Game {
         self.gear_event(slot, &old, &stack);
         let mob = self.entities.mob_mut(slot);
         let id = mob.id;
-        let extra = Arc::make_mut(mob.extra.get_or_insert_with(Default::default));
-        for (key, value) in [
-            ("equipment", stack.to_nbt(|_| {}).map(Tag::compound)),
-            (
-                "drop_chances",
-                (!stack.is_empty()).then_some(Tag::Float(2.0)),
-            ),
-        ] {
-            if extra.compound(key).is_none() && value.is_some() {
-                extra.insert(key, Compound::new());
-            }
-            if let Some(data) = extra.compound_mut(key) {
-                if let Some(value) = value {
-                    data.insert("mainhand", value);
-                } else {
-                    data.remove("mainhand");
-                }
-                if data.is_empty() {
-                    extra.remove(key);
-                }
-            }
+        if stack.is_empty() {
+            mob.unequip("mainhand");
+        } else {
+            mob.set_equipment("mainhand", &stack, Some(2.));
         }
         mob.golem_mut().visited.clear();
         self.broadcast_entity(

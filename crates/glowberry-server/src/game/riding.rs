@@ -25,7 +25,6 @@ use glowberry_protocol::{
     packets::block::PlayerInput,
 };
 use smallvec::SmallVec;
-use std::sync::Arc;
 
 #[derive(Default)]
 pub(super) struct Controls {
@@ -282,12 +281,7 @@ impl Game {
             };
             let cause = player.cause();
             let mob = self.entities.mob_mut(slot);
-            let data = Arc::make_mut(mob.extra.as_mut().unwrap());
-            for field in ["equipment", "drop_chances"] {
-                if let Some(slots) = data.compound_mut(field) {
-                    slots.remove(slot_name);
-                }
-            }
+            mob.unequip(slot_name);
             self.damage_held_item(index, hand == Hand::Off, 1);
             self.mob_drop(pos, stack.clone());
             self.gear_event(slot, &stack, &ItemStack::EMPTY);
@@ -300,7 +294,7 @@ impl Game {
                     slots: &[(wire, ItemStack::EMPTY)],
                 }),
             );
-            self.gear_replaced(super::effects::Living::Mob(slot), usize::from(wire));
+            self.finish_gear_edit(super::effects::Living::Mob(slot));
             if !silent {
                 self.entity_sound(sound.name(), pos, 1., 1.);
             }
