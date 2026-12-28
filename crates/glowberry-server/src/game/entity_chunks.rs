@@ -366,7 +366,7 @@ impl Game {
                     let write = writes.entry(pos).or_insert_with(|| EntityWrite {
                         entries: Vec::new(),
                         extra: None,
-                        mode: WriteMode::Spare,
+                        mode: WriteMode::Mounts,
                     });
                     write.entries.push((id, StoredEntity::Tree(Box::new(tree))));
                 }
@@ -421,9 +421,14 @@ impl Game {
         if !left(self) {
             return;
         }
-        for (world, _) in self.entity_worlds() {
-            world.save_entities(Vec::new(), self.live_uuids());
+        let here = self.dimension();
+        for dimension in Dimension::ALL {
+            if self.is_open(dimension) {
+                self.enter(dimension);
+                self.world.save_entities(Vec::new(), self.live_uuids());
+            }
         }
+        self.enter(here);
         self.flush_dimensions();
     }
 

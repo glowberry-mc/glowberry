@@ -1158,7 +1158,7 @@ impl Worker {
                 return true;
             }
             if let Err(e) = write.data.write(&self.world, uuid) {
-                if !self.failed {
+                if write.pending.take().is_some() {
                     error!(uuid = %uuid::Uuid::from_u128(uuid), "saving pending player data: {e}");
                 }
                 self.failed = true;
@@ -1465,9 +1465,9 @@ impl Worker {
                     }
                     Err(e) => {
                         self.failed = true;
-                        if self.pending_players.insert(uuid, data).is_none() {
-                            error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player data: {e}");
-                        }
+                        data.pending = None;
+                        self.pending_players.insert(uuid, data);
+                        error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player data: {e}");
                     }
                 }
             }

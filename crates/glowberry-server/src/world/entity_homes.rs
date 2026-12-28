@@ -26,6 +26,8 @@ pub struct Homes {
 
 #[derive(Default)]
 pub(super) struct Shared {
+    #[cfg(not(target_arch = "wasm32"))]
+    pending_players: usize,
     /// Entities the game has let go of, each with the pass that takes it to
     /// its new home, until its bytes are on disk there.
     released: HashMap<u128, u64>,
@@ -74,7 +76,28 @@ pub(super) struct Counts {
     pub unwritten: usize,
 }
 
+/// Keeps the game awake until a player write runs or is superseded.
+/// A disk error waits for the next save without keeping the server ticking.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct PendingPlayer(Arc<Mutex<Shared>>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for PendingPlayer {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pending_players -= 1;
+    }
+}
+
 impl Homes {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn writing_player(&self) -> PendingPlayer {
+        self.lock().pending_players += 1;
+        PendingPlayer(self.shared.clone())
+    }
+
     pub fn new(dimension: Dimension) -> Self {
         Self {
             dimension: dimension as usize,
@@ -145,8 +168,9 @@ impl Homes {
     /// Whether entity writes are on their way to the IO thread.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn is_writing(&self) -> bool {
-        let counts = &self.lock().dimensions[self.dimension];
-        counts.sent != counts.attempted
+        let shared = self.lock();
+        let counts = &shared.dimensions[self.dimension];
+        shared.pending_players != 0 || counts.sent != counts.attempted
     }
 
     pub fn player_entities(&self, owner: u128) -> Vec<u128> {
