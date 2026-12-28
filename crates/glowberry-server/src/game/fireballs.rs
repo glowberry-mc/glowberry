@@ -376,7 +376,14 @@ impl Game {
         {
             self.entities.fireball_mut(slot).owner_id = id;
         }
-        let guided = self.entities.fireball(slot).guided();
+        let fireball = self.entities.fireball_mut(slot);
+        let first = fireball.flight_ticks == 0;
+        let guided = fireball.guided();
+        let rocket = matches!(fireball.thrown(), Some(Thrown::Rocket { .. }));
+        // Bullets turn towards their target after the current nudges them.
+        if guided || rocket {
+            Immersion::of(&self.world, fireball.hitbox()).carry(&mut fireball.velocity);
+        }
         if guided {
             self.steer_guided(slot);
             if self.entities.fireball(slot).removed {
@@ -385,7 +392,6 @@ impl Game {
         }
         let fireball = self.entities.fireball_mut(slot);
         // Shots that check water after moving still use air drag on launch.
-        let first = fireball.flight_ticks == 0;
         let wet = (!first || fireball.looks_ahead())
             && projectile::touches_water(&self.world, fireball.hitbox());
         // Spit travels one full step before gravity and drag affect the next.
@@ -393,11 +399,6 @@ impl Game {
         // Nothing splashes on its first turn. Spit and bullets only look before
         // they move, everything else once it has.
         let splashed = fireball.looks_ahead() && fireball.soaked.enters(wet) && !first;
-        // Rockets feel the current before they climb, everything else once it has moved.
-        let rocket = matches!(fireball.thrown(), Some(Thrown::Rocket { .. }));
-        if rocket {
-            Immersion::of(&self.world, fireball.hitbox()).carry(&mut fireball.velocity);
-        }
         if !spit && !guided {
             fireball.accelerate(wet);
         }

@@ -311,6 +311,42 @@ fn a_player_carried_by_a_stream_is_not_corrected() {
     game.shutdown();
 }
 
+#[test]
+fn a_current_pushes_a_bullet_before_it_steers_even_on_launch() {
+    let (_dir, mut game, _packets) = stream_game(Dimension::Overworld);
+    commands::console(&mut game, "difficulty normal");
+    for x in 9..=23 {
+        for z in 7..=9 {
+            for y in 100..=104 {
+                game.world
+                    .set_block(BlockPos::new(x, y, z), water(((x + 1) % 8) as u8));
+            }
+        }
+    }
+    let start = [11.5, 100.5, 8.5];
+    let pig = summon(&mut game, "pig", [21.5, 100.5, 8.5], "{NoAI:1b}", 0).unwrap();
+    let target = game.entities.mob(pig).uuid.as_u128();
+    let data = glowberry_nbt::Compound::new()
+        .with("Target", entity::saved::uuid_words(target))
+        .with("Steps", 20)
+        .with("Dir", 5i8)
+        .with("TXD", 0.15);
+    let guided = game
+        .summon(entity::fireball::BULLET_NAME, start, data)
+        .unwrap();
+    game.tick_entities();
+    let ball = game.entities.fireball(guided);
+    assert!(close(ball.velocity, [0.04195, 0., 0.], 1e-12));
+    assert!(close(ball.pos, [11.54195, 100.5, 8.5], 1e-12));
+    game.tick_entities();
+    assert!(close(
+        game.entities.fireball(guided).velocity,
+        [0.07627875, 0., 0.],
+        1e-12
+    ));
+    game.shutdown();
+}
+
 fn water(level: u8) -> BlockState {
     blocks::WATER
         .with(glowberry_data::property::LEVEL, level)
@@ -669,6 +705,7 @@ fn replay(trace: &str) -> (usize, Mismatches) {
                     }
                     // Vanilla spawns a cart or a shot dry, wherever it is.
                     if i == 0
+                        && !game.entities.is_guided(slot)
                         && (entity::ARROWS..entity::FIRST_MOB).contains(&slot.pool())
                         && ![
                             entity::FALLING_BLOCKS,

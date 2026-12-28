@@ -173,7 +173,11 @@ block of vanilla's.
 
 The shulker needs its support check after movement. With the probe's seed,
 odd entity ids attach under the floor on turn four and even ids stay put.
-This holds in both still and flowing water and lava.
+This holds in both still and flowing water and lava. A shulker bullet
+feels the current before it steers, starting on the first turn. In the
+water stream a bullet without a target gains 0.014 along X each turn.
+With a target and an initial course of 0.15 along X, the first two X
+velocities are 0.04195 and 0.07627875.
 
 ## Rivers
 
