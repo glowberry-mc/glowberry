@@ -383,13 +383,15 @@ impl Game {
                 return;
             }
         }
-        let wet = projectile::touches_water(&self.world, self.entities.fireball(slot).hitbox());
         let fireball = self.entities.fireball_mut(slot);
+        // Shots that check water after moving still use air drag on launch.
+        let first = fireball.flight_ticks == 0;
+        let wet = (!first || fireball.looks_ahead())
+            && projectile::touches_water(&self.world, fireball.hitbox());
         // Spit travels one full step before gravity and drag affect the next.
         let spit = fireball.thrown() == Some(Thrown::Spit);
         // Nothing splashes on its first turn. Spit and bullets only look before
         // they move, everything else once it has.
-        let first = fireball.flight_ticks == 0;
         let splashed = fireball.looks_ahead() && fireball.soaked.enters(wet) && !first;
         // Rockets feel the current before they climb, everything else once it has moved.
         let rocket = matches!(fireball.thrown(), Some(Thrown::Rocket { .. }));
@@ -473,13 +475,11 @@ impl Game {
                 min: bounds.min.map(|v| v - margin),
                 max: bounds.max.map(|v| v + margin),
             };
-            let inside = (0..3)
-                .all(|axis| before[axis] > inflated.min[axis] && before[axis] < inflated.max[axis]);
-            // A large fireball has to enter the box, even if it starts
-            // inside the margin of somebody who just mounted it.
-            if let Some(time) = (!is_thrown
-                && !large
-                && inside
+            // A fireball must enter the box, even when dispensed inside a mob.
+            if let Some(time) = (guided
+                && (0..3).all(|axis| {
+                    before[axis] > inflated.min[axis] && before[axis] < inflated.max[axis]
+                })
                 && !matches!(victim, Struck::Living(it, _) if self.deflects(it)))
             .then_some(0.0)
             .or_else(|| path.entry(&inflated))

@@ -10,3 +10,8 @@ watch 8 77 8 8 90 8
 cmd fill 7 80 7 9 81 9 water
 cmd summon snowball 8.5 82.5 8.5 {Motion:[0d,-0.3d,0d],fall_distance:5d}
 trace 4
+plot starts_under_water
+watch 8 77 8 8 90 8
+cmd fill 7 80 7 9 84 9 water
+cmd summon snowball 8.5 82.5 8.5 {Motion:[0d,-0.3d,0d],fall_distance:5d}
+trace 3

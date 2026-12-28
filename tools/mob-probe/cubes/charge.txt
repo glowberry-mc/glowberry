@@ -1,0 +1,2 @@
+# The dispenser fires inside the target.
+each sulfur_cube cow | plot charge_$ ; cmd setblock 8 80 9 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:fire_charge",count:3}]} ; cmd summon $ 8.5 80 10.5 {Size:1,NoAI:1b} ; tick 2 ; cmd setblock 8 81 9 redstone_block ; trace 8

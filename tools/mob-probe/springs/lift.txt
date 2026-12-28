@@ -13,3 +13,5 @@ cmd fill 7 81 7 9 90 9 air
 cmd summon experience_orb 8.5 82.5 8.5 {fall_distance:9d,Motion:[0d,-0.3d,0d]}
 trace 3
 each 0 10 | plot up_$ ; watch 8 77 8 8 90 8 ; cmd fill 7 78 7 9 90 9 stone ; cmd fill 8 80 8 8 90 8 air ; cmd setblock 8 79 8 potent_sulfur ; cmd setblock 8 78 8 lava ; cmd setblock 8 80 8 water ; cmd fill 7 81 7 9 90 9 air ; cmd summon pig 8.5 82.5 8.5 {Health:$f,NoGravity:1b,NoAI:1b,fall_distance:9d} ; trace 3
+# Compare the gas on a dying pig and a live one.
+each 0 10 | plot gas_$ ; watch 8 79 8 8 79 8 ; cmd fill 0 78 0 15 80 15 stone ; cmd setblock 8 79 8 potent_sulfur ; cmd fill 1 80 1 14 80 14 water ; cmd setblock 8 78 8 magma_block ; dizzy 8.5 8.5 1 81 81 1 8.5 8.5 1 pig {Health:$f,NoGravity:1b,NoAI:1b}
