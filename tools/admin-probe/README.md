@@ -253,7 +253,7 @@ python3 tools/admin-probe/test_environments.py "$ref/hooks" hooks
 python3 tools/admin-probe/test_environments.py "$ref/replay" "$ref/hooks" "$CARGO_TARGET_DIR/debug/glowberry"
 ```
 
-Setup and teardown run every round. With two overrides of the same rule, setup sees the last value and normal completion restores the original. A stop during setup still runs teardown. In the recording, replacing a test during teardown left the rule at 23. The replay checks the same sequence of calls and requires Glowberry to restore 7 in this case. Glowberry limits nesting to 16 levels below the root and each environment to 256 changes. A reset only needs the structure.
+Setup and teardown run every round. With two overrides of the same rule, setup sees the last value and normal completion restores the original. A stop during setup still runs teardown, which sees the restored 7. A replacement during setup runs teardown with 23. In the recording, replacing a test during teardown restored 7 while the new test was running and left the rule at 23 afterwards. The replay checks the same sequence of calls and requires Glowberry to restore 7 in this case. Glowberry limits nesting to 16 levels below the root and each environment to 256 changes. A reset only needs the structure.
 
 ## Tick control, stopwatches and random numbers
 

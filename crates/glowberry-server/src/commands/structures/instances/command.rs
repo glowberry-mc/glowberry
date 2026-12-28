@@ -177,7 +177,7 @@ fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
     let player =
         authorised(game, source).ok_or_else(|| CommandError::new("commands.generic.permission"))?;
     if has("stop") {
-        runner::stop(game);
+        runner::cancel(game);
         return Ok(());
     }
     if has("create") {
