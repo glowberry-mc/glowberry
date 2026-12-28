@@ -2704,6 +2704,21 @@ mod tests {
     use crate::world::wait::HANG;
 
     #[test]
+    fn flat_trial_chambers_fit_below_zero() {
+        let flat = FlatGenerator::classic();
+        let sets = [Box::from("minecraft:trial_chambers")];
+        let structures = Structures::flat(42, flat.biome, Some(&sets));
+        let chunk = (17, 7);
+        let starts = structures.starts_in(&flat, chunk);
+        let [start] = starts.as_slice() else {
+            panic!("expected the trial chambers at 272, 112");
+        };
+        assert_eq!(start.pieces.len(), 313);
+        let plan = Plan::structure("minecraft:trial_chambers", chunk).unwrap();
+        assert_eq!(plan.lay_out(&flat, 42).unwrap(), start.pieces);
+    }
+
+    #[test]
     fn placed_portal_sinks_to_the_surface_of_a_tall_flat_world() {
         let flat = FlatGenerator::from_json(
             r#"{"layers":[{"block":"minecraft:stone","height":84}],"biome":"minecraft:plains"}"#,

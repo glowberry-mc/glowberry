@@ -211,6 +211,13 @@ In 26.4, `structures-2` includes `place structure nether_fossil 24 -60 24`.
 Both attempts replace the grass at y = -61. The replay compares every bone
 block the client sees, including its axis.
 
+The same recording places trial chambers twice at 24 -60 24. The layout
+fits below y 0 because the ten blocks of padding start at the dimension
+floor, y -64. Compare every block. Loot and item drops vary. Classic Flat
+does not enable this set. With the same layers and biome and
+`"structure_overrides":["minecraft:trial_chambers"]`, seed 42 has a
+313-piece start at chunk 17,7.
+
 Record the command trees with `tools/run-java.sh tools/scoreboard-probe/ScoreboardProbe.java "$ref/tree" edits`. Then replay the lot:
 
 ```sh
