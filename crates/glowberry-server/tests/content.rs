@@ -261,3 +261,67 @@ fn dedicated_console_matches_admin_probe() {
         }
     }
 }
+
+#[test]
+fn generation_edits_get_distinct_images_and_leave_stock_keys_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let data = std::env::var_os("GLOWBERRY_DATA_DIR").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/generated"),
+        PathBuf::from,
+    );
+    let run = |world: &str| {
+        let result = server(root)
+            .env("GLOWBERRY_WORLD", world)
+            .env("GLOWBERRY_DATA_DIR", data.canonicalize().unwrap())
+            .env("GLOWBERRY_EULA", "true")
+            .env("GLOWBERRY_LEVEL_TYPE", "flat")
+            .args(["pregen", "0", "0", "0", "0"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{}", output(&result));
+        images(root)
+    };
+    let stock = run("stock");
+    let pack = root.join("mods/marker");
+    let features = pack.join("data/test/worldgen/feature");
+    fs::create_dir_all(&features).unwrap();
+    let major = glowberry_data::DATA_PACK_VERSION.0;
+    fs::write(
+        pack.join("pack.mcmeta"),
+        format!(
+            r#"{{"pack":{{"description":"marker","min_format":{major},"max_format":{major}}}}}"#
+        ),
+    )
+    .unwrap();
+    for (i, block) in ["gold_block", "stone"].into_iter().enumerate() {
+        fs::write(
+            features.join("marker.json"),
+            format!(
+                r#"{{"type":"minecraft:simple_block","to_place":{{"id":"minecraft:{block}"}}}}"#
+            ),
+        )
+        .unwrap();
+        let cached = run(block);
+        assert_eq!(
+            cached.iter().filter(|(kind, _)| kind == "features").count(),
+            i + 2
+        );
+        assert!(stock.iter().all(|key| cached.contains(key)));
+        assert_eq!(
+            cached
+                .iter()
+                .filter(|(kind, _)| kind == "structures")
+                .count(),
+            1
+        );
+    }
+    fs::rename(pack, root.join("disabled")).unwrap();
+    // Remove the overlays so reusing one by mistake needs a fresh bake.
+    for image in images(root) {
+        if !stock.contains(&image) {
+            fs::remove_file(image.1).unwrap();
+        }
+    }
+    assert_eq!(run("restored"), stock);
+}
