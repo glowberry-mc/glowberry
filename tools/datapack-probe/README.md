@@ -280,7 +280,7 @@ Use `original` with the preset probe and `overrides` with the worldgen
 harness. Keep the output outside the checkout.
 
 Append a server binary to the dimensions command for the same sequence
-on Glowberry. The driver enables the experimental End for the tick check.
+on Glowberry.
 Glowberry preserves the missing player's original file in a separate
 backup and keeps the stock order followed by sorted extra levels.
 
