@@ -1216,7 +1216,10 @@ impl Mob {
         let step = self.follow_path(terrain, speed);
         match target {
             Some(target)
-                if step.is_none() && goal == Intent::Melee && self.ty.hooks.climbs_walls =>
+                if step.is_none() && goal == Intent::Melee && self.ty.hooks.climbs_walls
+                    // A failed first search in mid-air starts the melee delay.
+                    // It cannot steer as though a climb had already begun.
+                    && (self.on_ground || self.flags.climbing()) =>
             {
                 self.climb_towards(target, speed)
             }
