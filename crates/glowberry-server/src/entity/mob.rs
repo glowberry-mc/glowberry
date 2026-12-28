@@ -165,6 +165,12 @@ impl MobRegistry {
     }
 
     pub fn register(&mut self, name: &str, definition: &'static MobType) {
+        // Stride distance occupies the first four bytes of goal memory.
+        debug_assert!(
+            !matches!(definition.hooks.wingbeat, Some(Wingbeat::Strides(_)))
+                || (definition.hostile.is_none() && definition.hooks.swimmer.is_none()),
+            "{name} shares its wingbeat with hostile or swimming goals"
+        );
         let id = EntityTypeId::from_name(name).expect("registered mob needs a baked entity type");
         assert!(!matches!(id.name(), saved::ITEM | saved::ORB));
         let index = &mut self.by_id[usize::from(id.0)];
@@ -760,6 +766,8 @@ pub enum LandStroll {
     Level,
     /// Like Climb, but keeps walking without a nearby player.
     Roam,
+    /// Keeps roaming but needs a guess already on the surface.
+    RoamLevel,
     Never,
 }
 
@@ -1575,11 +1583,12 @@ impl GoalMemory {
     }
 
     pub fn courtship_ticks(self) -> u8 {
-        self.1[2]
+        self.1[2] & 63
     }
 
     pub fn set_courtship_ticks(&mut self, ticks: u8) {
-        self.1[2] = ticks;
+        debug_assert!(ticks < 64);
+        self.1[2] = (self.1[2] & !63) | ticks;
     }
 }
 
@@ -2500,32 +2509,40 @@ impl Mob {
         self.frighten(self.ty.hooks.panic_ticks);
     }
 
-    /// Despawning needs the full two-byte clock, even for a chicken or
-    /// ocelot that only becomes eligible later. Other walkers have one
-    /// spare byte after their own goals, including a tame hunt's prey id.
-    fn despawn_clock(&self) -> bool {
+    /// Despawning normally uses the first two goal bytes. Birds that
+    /// measure wingbeats in strides already use those for distance.
+    fn hostile_clock(&self) -> bool {
         self.ty.hostile.is_some()
+            || self.ty.hooks.swimmer.is_some()
+            || (self.ty.riding.despawn_when_far.is_some()
+                && !matches!(self.ty.hooks.wingbeat, Some(Wingbeat::Strides(_))))
+    }
+
+    pub(crate) fn has_idle_clock(&self) -> bool {
+        self.ty.hooks.land_stroll.checks_idle()
+            || self.ty.hostile.is_some()
             || self.ty.hooks.swimmer.is_some()
             || self.ty.riding.despawn_when_far.is_some()
     }
 
-    pub(crate) fn has_idle_clock(&self) -> bool {
-        self.ty.hooks.land_stroll.checks_idle() || self.despawn_clock()
-    }
-
+    /// Passive walkers keep the first four bytes for goals such as wingbeats.
+    /// Courtship lasts at most 60 updates, leaving two high bits to extend
+    /// their last byte past the 600 ticks needed by jockey mounts.
     pub(crate) fn idle_ticks(&self) -> u16 {
-        if self.despawn_clock() {
+        if self.hostile_clock() {
             self.goals.hostile().idle_ticks
         } else {
-            u16::from(self.goals.0[4])
+            u16::from(self.goals.0[4]) | (u16::from(self.goals.1[2] >> 6) << 8)
         }
     }
 
     pub(crate) fn set_idle_ticks(&mut self, ticks: u16) {
-        if self.despawn_clock() {
+        if self.hostile_clock() {
             self.goals.0[..2].copy_from_slice(&ticks.to_ne_bytes());
         } else {
-            self.goals.0[4] = ticks.min(255) as u8;
+            let [low, high] = ticks.min(1023).to_le_bytes();
+            self.goals.0[4] = low;
+            self.goals.1[2] = self.goals.courtship_ticks() | (high << 6);
         }
     }
 

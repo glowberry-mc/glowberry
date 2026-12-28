@@ -69,7 +69,7 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         let peaceful = rules.in_peaceful && self.world.difficulty() == Difficulty::Peaceful;
         let mut discard = peaceful;
-        let mut state = mob.goals.hostile();
+        let mut ticks = mob.idle_ticks();
         if !peaceful {
             let nearest = self
                 .players
@@ -80,14 +80,14 @@ impl Game {
             if let Some(distance) = nearest {
                 // An idle mob rolls even at the near boundary or beyond the hard limit.
                 let idle = !persistent
-                    && state.idle_ticks > 600
+                    && ticks > 600
                     && self.rng.below(800) == 0
                     && !mob
                         .extra
                         .as_ref()
                         .is_some_and(|n| n.bool("Patrolling") == Some(true));
                 if distance < rules.near * rules.near {
-                    state.idle_ticks = 0;
+                    ticks = 0;
                 }
                 discard = !persistent
                     && (distance > rules.far * rules.far
@@ -106,8 +106,7 @@ impl Game {
                     self.world.local_brightness(eye, shade) >= 12
                 };
             let elapsed = u16::from(!mob.no_ai) + 2 * u16::from(bright);
-            state.idle_ticks = state.idle_ticks.saturating_add(elapsed);
-            mob.goals.set_hostile(state);
+            mob.set_idle_ticks(ticks.saturating_add(elapsed));
         }
         discard
     }
