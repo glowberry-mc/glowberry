@@ -750,16 +750,7 @@ impl Game {
                 if viewer.credits_pending || viewer.body_gone() {
                     continue;
                 }
-                if !super::items::in_range(
-                    viewer,
-                    player.position,
-                    super::items::PLAYER_RANGE,
-                    percentage,
-                ) || !viewer.chunks.sent.contains(&chunk)
-                    || (player.game_mode == play::GameMode::Spectator
-                        && (viewer.game_mode != play::GameMode::Spectator
-                            || player.camera.is_some()))
-                {
+                if !viewer.can_track_peer(player, chunk, percentage) {
                     viewer.forget_peer(&self.entities, id, &mut gone);
                     continue;
                 }
@@ -803,6 +794,17 @@ impl Game {
 impl Player {
     pub(super) fn body_gone(&self) -> bool {
         self.death_ticks == 20
+    }
+
+    pub(super) fn can_track_peer(&self, player: &Player, chunk: ChunkPos, percentage: u16) -> bool {
+        super::items::in_range(
+            self,
+            player.position,
+            super::items::PLAYER_RANGE,
+            percentage,
+        ) && self.chunks.sent.contains(&chunk)
+            && (player.game_mode != play::GameMode::Spectator
+                || self.game_mode == play::GameMode::Spectator && player.camera.is_none())
     }
 
     fn forget_peer(&mut self, entities: &Entities, id: i32, gone: &mut Option<bytes::Bytes>) {

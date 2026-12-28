@@ -138,11 +138,31 @@ impl Game {
         self.send_player_attributes(index, changed);
     }
 
+    // A command teleport resets movement history before the next equipment
+    // tick. Remember the supporting block without treating boots as replaced.
+    pub(crate) fn teleport_boots(&mut self, index: usize, from: [f64; 3]) {
+        use crate::entity::physics;
+        let player = &mut self.players[index];
+        if block_at(from) != block_at(player.position)
+            && !player.gliding()
+            && !enchantments::list(player.inventory.slot(8), false).is_empty()
+        {
+            let moved = std::array::from_fn(|i| player.position[i] - from[i]);
+            player.teleport_support = Some(physics::footing(
+                &self.world,
+                &player.hitbox(),
+                Some(moved),
+                physics::REACH,
+            ));
+        }
+    }
+
     pub(super) fn tick_boots(&mut self, index: usize, changed: bool) {
         let player = &mut self.players[index];
         let replaced = std::mem::take(&mut player.boots_changed);
         let boots = player.inventory.slot(8);
         if enchantments::list(boots, false).is_empty() {
+            player.teleport_support = None;
             self.set_location_groups(index, 0, replaced);
             return;
         }
@@ -182,6 +202,14 @@ impl Game {
     ) {
         let [x, y, z] = wearer.position(self);
         let mut context = wearer.enchantment_context(self);
+        let mut changed = changed;
+        if let Living::Player(index) = wearer
+            && let Some(surface) = self.players[index].teleport_support.take()
+        {
+            context.event.ground = true;
+            context.event.surface = Some(surface);
+            changed = true;
+        }
         context.event.speed = dx.hypot(dz) * 20.;
         let previous = if replaced {
             0

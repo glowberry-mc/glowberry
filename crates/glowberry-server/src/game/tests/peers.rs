@@ -616,3 +616,33 @@ fn respawn_restores_the_wearers_attributes_and_the_next_pairing() {
         game.shutdown();
     }
 }
+
+#[test]
+fn a_teleport_changes_soul_speed_once_on_reaching_new_footing() {
+    let (_dir, mut game, _alice) = joined_game();
+    let mut bob = join_reader(&mut game, 2, "bob");
+    game.world.add_test_chunk(ChunkPos { x: 0, z: 0 }, 0);
+    let id = game.players[1].entity_id;
+    for command in [
+        "fill 2 63 9 3 63 9 soul_sand",
+        "setblock 5 63 9 stone",
+        "tp bob 5.5 64 9.5",
+        "item replace entity bob armor.feet with diamond_boots[enchantments={soul_speed:2}]",
+    ] {
+        commands::console(&mut game, command);
+    }
+    game.tick_player_use(1);
+    updates(&mut bob, id);
+    // At integer Y the sand is an eighth of a block below the soles.
+    // The first hop still finds support in the previous stone column.
+    for (x, count) in [(2, None), (3, Some(1)), (2, None), (5, Some(0))] {
+        commands::console(&mut game, &format!("tp bob {x}.5 64 9.5"));
+        game.tick_player_use(1);
+        game.tick_player_use(1);
+        let mut actual = updates(&mut bob, id);
+        actual.sort_unstable();
+        let expected = count.map_or_else(Vec::new, |n| vec![(25, n), (26, n)]);
+        assert_eq!(actual, expected, "at x={x}");
+    }
+    game.shutdown();
+}
