@@ -387,11 +387,17 @@ Trade and set files together have a limit of 4,096 entries and 8 MiB. Trade tags
 
 A pack can add up to five dimensions and 64 types outside the Minecraft namespace. For example, `data/test/dimension/deep/one.json` defines `test:deep/one`. Travel with `/execute in test:deep/one run teleport @s 0 10 0`. The server opens the dimension on demand. Its generator comes from the current pack on each start. Restart after editing the pack. The three preset generators stay in `world_gen_settings.dat`.
 
-Use a built-in type or a copy of the overworld, Nether or End type with changes to `min_y`, `height`, `logical_height`, `coordinate_scale`, `has_ceiling` and `has_skylight`. The world must fit between y -64 and 319 in whole sections of 16. A flat generator accepts existing biomes and an empty layer list gives a void. Noise needs the height and skylight of its built-in generator. Overworld, amplified and large biomes accept the overworld preset or a fixed biome. Nether and End noise use their usual biome sources. Other combinations stop startup. Files have a 1 MiB limit and 32 levels of nesting. Ids have a 255 byte limit.
+Use a built-in type or a copy of the overworld, Nether or End type with changes to `min_y`, `height`, `logical_height`, `coordinate_scale`, `has_ceiling` and `has_skylight`. The world must fit between y -64 and 319 in whole sections of 16. A flat generator accepts registered biomes and an empty layer list gives a void. Noise needs the height and skylight of its built-in generator. Overworld, amplified and large biomes accept the overworld preset or a fixed biome. Nether and End noise use their usual biome sources. Other combinations stop startup. Files have a 1 MiB limit and 32 levels of nesting. Ids have a 255 byte limit.
 
 The folder is `dimensions/test/deep/one`. Keep the bottom, height and skylight fixed. Glowberry checks existing sections on first import and records the extent in `glowberry-height` after validation. It recalculates lighting when imported sky light layers disagree with the type. Once recorded, a change to the extent or skylight stops startup. Keep each dimension in its own folder, including when a pack is removed. Changing the generator affects new chunks and can leave seams. Removing a pack leaves the folder intact. On the next login a player saved there keeps their coordinates in the overworld. The original file stays beside the player file as `<uuid>.missing-dimension-<id>.bak`, where the last id is random. Keep your own backup before changing packs.
 
 Pack dimensions never run a dragon fight. Explorer maps only search the overworld. At zero logical height, chorus fruit cannot find a landing and leaves the player in place.
+
+#### Pack biomes
+
+A pack can add or replace up to 48 `worldgen/biome` files. Start with a vanilla biome, keep its attributes and effects together and use a shipped combination of features and carvers. A replacement keeps the original biome's carver list. Change `temperature` between -2 and 2, `downfall` between 0 and 1 and `has_precipitation` as needed. Use the full biome id in a flat generator or a fixed overworld noise source. The built-in multi-noise presets keep their existing biome lists. Checkerboard sources and inline climate lists are unsupported.
+
+Restart to change biomes. New chunks can have seams where they meet existing terrain. If a biome disappears from a finished chunk, it behaves like plains until the pack returns. Glowberry saves the original palette even after block edits. Unfinished chunks that need a missing biome cannot finish until it returns.
 
 #### What a pack may change
 
@@ -400,7 +406,8 @@ A pack cannot add blocks, items or entity types. Glowberry reports pack content 
 | Content | Action |
 | --- | --- |
 | Extra `dimension/**` and `dimension_type/**` outside `minecraft:` | [Loaded at startup](#pack-dimensions) |
-| `worldgen/**`, vanilla dimensions or types, a `minecraft:` structure template | Error. Vanilla terrain generated into such a world leaves permanent seams |
+| `worldgen/biome/**` | [Validated at startup](#pack-biomes) |
+| Other `worldgen/**`, vanilla dimensions or types, a `minecraft:` structure template | Error. Vanilla terrain generated into such a world leaves permanent seams |
 | Worldgen or dimension tags, and edits to vanilla block or fluid tags | Error, since generation reads some of them |
 | Any other tag, including new block and fluid tags | Applied, with `replace`, nested and optional entries |
 | A world whose `enabled_features` is more than `minecraft:vanilla` | Error |

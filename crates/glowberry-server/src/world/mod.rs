@@ -787,7 +787,7 @@ impl World {
             let base =
                 glowberry_bake::DirSource::new(Path::new(&dir)).map_err(|e| e.to_string())?;
             glowberry_bake::open_memory(
-                &[glowberry_data::IMAGE],
+                crate::content::pack_images(),
                 &glowberry_bake::LayeredSource { base, overlay },
             )
             .map_err(|e| e.to_string())

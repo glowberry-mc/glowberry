@@ -800,6 +800,14 @@ pub(super) fn load_section(
     blocks: Option<Paletted<BlockStateEntry>>,
     biome_names: Option<Paletted<Box<str>>>,
 ) -> Result<Section, String> {
+    section_with_fallback(blocks, biome_names, None)
+}
+
+fn section_with_fallback(
+    blocks: Option<Paletted<BlockStateEntry>>,
+    biome_names: Option<Paletted<Box<str>>>,
+    preserve: Option<&mut Compound>,
+) -> Result<Section, String> {
     let blocks = load_blocks(blocks)?;
     let registry = biomes();
     let biomes = match biome_names {
@@ -807,7 +815,35 @@ pub(super) fn load_section(
         None => Biomes::Uniform(registry.id_of("minecraft:plains").expect("plains") as u16),
         Some(container) => {
             let disk = DiskContainer {
-                palette: biome_ids(&container.palette)?,
+                palette: match biome_ids(&container.palette) {
+                    Ok(ids) => ids,
+                    Err(e) => {
+                        // Full chunks never rewrite biome cells. Keep the original
+                        // palette and indices together, including any real plains.
+                        let Some(extra) = preserve else { return Err(e) };
+                        let mut original = Compound::new().with(
+                            "palette",
+                            container
+                                .palette
+                                .iter()
+                                .cloned()
+                                .map(Tag::String)
+                                .collect::<Vec<_>>(),
+                        );
+                        if let Some(data) = &container.data {
+                            original.insert("data", Tag::long_array(data.clone()));
+                        }
+                        extra.insert("biomes", original);
+                        let plains = registry.id_of("minecraft:plains").expect("plains");
+                        container
+                            .palette
+                            .iter()
+                            .map(|name| {
+                                registry.id_of(&with_namespace(name)).unwrap_or(plains) as u16
+                            })
+                            .collect()
+                    }
+                },
                 data: words(container.data),
             };
             Biomes::from_disk(disk).map_err(|e| e.to_string())?
@@ -1828,10 +1864,11 @@ fn load_inner(
         let light_index = light_index as usize;
         sky_light[light_index] = section.sky_light;
         block_light[light_index] = section.block_light;
-        if !section.extra.is_empty() {
-            retained.section_extra.push((section.y, section.extra));
-        }
+        let mut extra = section.extra;
         if !in_world {
+            if !extra.is_empty() {
+                retained.section_extra.push((section.y, extra));
+            }
             continue;
         }
         if let Some(cells) = section
@@ -1853,8 +1890,15 @@ fn load_inner(
             }
         }
         let section_biomes = (!is_retrogen).then_some(section.biomes).flatten();
-        chunk.sections[index as usize] = load_section(section.block_states, section_biomes)
-            .map_err(|e| format!("section {}: {e}", section.y))?;
+        chunk.sections[index as usize] = section_with_fallback(
+            section.block_states,
+            section_biomes,
+            (full && !is_retrogen).then_some(&mut extra),
+        )
+        .map_err(|e| format!("section {}: {e}", section.y))?;
+        if !extra.is_empty() {
+            retained.section_extra.push((section.y, extra));
+        }
     }
 
     if let Some(self_cells) = retrogen_cells {
@@ -2007,7 +2051,7 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
                 data: longs(disk.data),
             }
         });
-        let biomes = section.map(|s| {
+        let biomes = section.filter(|_| extra.get("biomes").is_none()).map(|s| {
             let disk = s.biomes.to_disk();
             Paletted {
                 palette: biome_names(disk.palette),
@@ -2148,6 +2192,7 @@ pub fn save_bytes(
         if section.is_none() && sky_light.is_none() && block_light.is_none() {
             continue;
         }
+        let extra = retained.and_then(|r| r.section_extra.iter().find(|(sy, _)| *sy == y));
         if let Some(s) = section {
             // block_states
             nbt_header(out, 10, "block_states");
@@ -2203,9 +2248,11 @@ pub fn save_bytes(
             }
 
             // biomes
-            s.biomes.for_disk(|palette, data| {
-                write_biome_container(out, "biomes", palette, data, biome_names);
-            });
+            if !extra.is_some_and(|(_, fields)| fields.get("biomes").is_some()) {
+                s.biomes.for_disk(|palette, data| {
+                    write_biome_container(out, "biomes", palette, data, biome_names);
+                });
+            }
         }
         if let Some(light) = block_light {
             light.write_nibbles(&mut light_buf);
@@ -2216,9 +2263,7 @@ pub fn save_bytes(
             nbt_byte_array(out, "SkyLight", &light_buf);
         }
         nbt_byte(out, "Y", y);
-        if let Some((_, extra)) =
-            retained.and_then(|r| r.section_extra.iter().find(|(sy, _)| *sy == y))
-        {
+        if let Some((_, extra)) = extra {
             for (k, v) in extra.entries() {
                 glowberry_nbt::write_disk_buf(out, k, v)?;
             }
@@ -2685,6 +2730,49 @@ mod tests {
                 vec![Tag::IntArray(Box::default()); SECTIONS],
             );
         });
+    }
+
+    #[test]
+    fn missing_biome_preserves_mixed_palette_through_block_edits() {
+        let pos = ChunkPos { x: 0, z: 0 };
+        let mut data = save(pos, &Chunk::empty(), 0);
+        let original = Paletted {
+            palette: vec![
+                "test:gone".into(),
+                "minecraft:plains".into(),
+                "minecraft:desert".into(),
+            ],
+            data: Some(vec![0x2424242424242424; 128].into_boxed_slice()),
+        };
+        data.sections
+            .iter_mut()
+            .find(|section| section.y == 0)
+            .unwrap()
+            .biomes = Some(original.clone());
+        let mut chunk = load(data, Height::OVERWORLD).unwrap();
+        let plains = biomes().id_of("minecraft:plains").unwrap() as u16;
+        assert_eq!(chunk.biome(0, 0, 0), plains);
+        assert_eq!(chunk.biome(1, 0, 0), plains);
+        assert_eq!(
+            chunk.biome(2, 0, 0),
+            biomes().id_of("minecraft:desert").unwrap() as u16
+        );
+        chunk.set_block(1, 0, 0, block::GOLD_BLOCK);
+        let mut direct = vec![];
+        save_bytes(pos, &chunk, None, 2, &mut direct).unwrap();
+        for bytes in [direct, save(pos, &chunk, 2).to_bytes().unwrap()] {
+            let saved = read_data(&bytes).unwrap();
+            assert_eq!(
+                saved
+                    .sections
+                    .iter()
+                    .find(|s| s.y == 0)
+                    .unwrap()
+                    .biomes
+                    .as_ref(),
+                Some(&original)
+            );
+        }
     }
 
     #[test]

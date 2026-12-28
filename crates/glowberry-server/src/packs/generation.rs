@@ -30,6 +30,33 @@ fn kind(path: &str) -> Option<&str> {
         .map(|p| p.0)
 }
 
+/// A pack below vanilla can add an id but cannot replace a shipped one.
+pub(super) fn apply_vanilla(
+    entries: &mut BTreeMap<String, Vec<u8>>,
+    packs: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    let mut base = None;
+    for registry in KINDS {
+        let Some(path) = entries.keys().find(|p| kind(p) == Some(registry)) else {
+            continue;
+        };
+        let blame = |e: String| format!("data pack {}, {path}: {e}", packs[path]);
+        if base.is_none() {
+            base = Some(crate::content::generation_source().map_err(&blame)?)
+        }
+        for file in base
+            .as_ref()
+            .unwrap()
+            .resources(&format!("worldgen/{registry}"))
+            .map_err(|e| blame(e.to_string()))?
+        {
+            entries.remove(&file.path);
+            packs.remove(&file.path);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn validate(
     entries: &BTreeMap<String, Vec<u8>>,
     packs: &BTreeMap<String, String>,
@@ -70,12 +97,15 @@ pub(super) fn validate(
     let blame = |path: &str, error: String| format!("data pack {}, {path}: {error}", packs[path]);
     let source = crate::content::generation_source().map_err(|e| blame(first, e))?;
     check(&*source, &files).map_err(|(path, error)| blame(path, error))?;
-    // Only lift this gate for registries whose consumers and disk formats
-    // handle pack ids. In particular a missing biome must survive a save.
-    Err(blame(
-        first,
-        "generation overlays are not supported yet".into(),
-    ))
+    for (index, &path) in files.keys().enumerate() {
+        if kind(path) != Some("biome") {
+            return Err(blame(path, "unsupported generation overlay".into()));
+        }
+        if index >= 48 {
+            return Err(blame(path, "over 48 pack biomes".into()));
+        }
+    }
+    Ok(())
 }
 
 fn bounded(value: &Value, depth: usize) -> Result<(), String> {
@@ -452,6 +482,7 @@ fn check<'a>(base: &dyn Source, files: &BTreeMap<&'a str, Value>) -> Result<(), 
     const EMPTY: &str = "data/minecraft/worldgen/template_pool/empty.json";
     for &registry in KINDS {
         let mut stock = BTreeSet::new();
+        let mut decoration = BTreeSet::new();
         let changed = files.keys().any(|path| kind(path) == Some(registry));
         for file in base
             .resources(&format!("worldgen/{registry}"))
@@ -460,6 +491,18 @@ fn check<'a>(base: &dyn Source, files: &BTreeMap<&'a str, Value>) -> Result<(), 
             let v = base.json(&file.path).map_err(|e| (first, e.to_string()))?;
             if changed {
                 stock.insert(fixed_fields(registry, &v));
+                if registry == "biome" {
+                    decoration.insert((v["features"].to_string(), v["carvers"].to_string()));
+                    if let Some((&path, new)) = files.get_key_value(file.path.as_str())
+                        && new["carvers"] != v["carvers"]
+                    {
+                        // Built-in multi-noise sources share one list of carvers.
+                        return Err((
+                            path,
+                            "carvers: cannot change a built-in biome's carver list".into(),
+                        ));
+                    }
+                }
             }
             if registry == "biome" && changed && !files.contains_key(file.path.as_str()) {
                 order.add(&v).map_err(|e| (first, e))?;
@@ -473,6 +516,14 @@ fn check<'a>(base: &dyn Source, files: &BTreeMap<&'a str, Value>) -> Result<(), 
         for (&path, value) in files.iter().filter(|(p, _)| kind(p) == Some(registry)) {
             let mut node = decode(registry, value, &stock).map_err(|e| (path, e))?;
             if registry == "biome" {
+                if !decoration
+                    .contains(&(value["features"].to_string(), value["carvers"].to_string()))
+                {
+                    return Err((
+                        path,
+                        "features and carvers must match a shipped biome".into(),
+                    ));
+                }
                 order
                     .add(value)
                     .and_then(|()| order.check())

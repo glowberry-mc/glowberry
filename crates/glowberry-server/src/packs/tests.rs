@@ -904,3 +904,15 @@ fn invalid_transformer_names_the_pack_and_field() {
         assert!(error.contains(detail), "{error}");
     }
 }
+
+#[test]
+fn lower_pack_cannot_override_a_stock_biome() {
+    let server = Server::new("biome-order");
+    server.pack(
+        "world/datapacks/lower",
+        &[("data/minecraft/worldgen/biome/plains.json", "{}")],
+    );
+    let saved = level(&["file/lower", "vanilla"], &[]);
+    let opened = open(&server.folders(), Some(&saved), &Config::default()).unwrap();
+    assert!(opened.loaded.registries.files.is_none());
+}

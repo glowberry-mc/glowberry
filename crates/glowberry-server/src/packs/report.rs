@@ -175,6 +175,11 @@ impl Report {
                     report.function_tags.insert(id, bytes);
                     continue;
                 }
+                Kind::Other if rest.starts_with("worldgen/") && rest.ends_with(".json") => {
+                    return Err(io::Error::other(format!(
+                        "data/{path}: unsupported generation registry"
+                    )));
+                }
                 Kind::Element(kind) if kind.starts_with("worldgen/") => {
                     let bytes = read(&path, MAX_RESOURCE, true)
                         .map_err(|e| io::Error::other(format!("data/{path}: {e}")))?;

@@ -430,7 +430,10 @@ fn pack_level_uses_its_own_type_and_folder() {
     kind["min_y"] = 0.into();
     kind["height"] = 16.into();
     kind["logical_height"] = 0.into();
+    let meadow =
+        fs::read_to_string(source.join("data/minecraft/worldgen/biome/meadow.json")).unwrap();
     let decorated = level
+        .replace("minecraft:plains", "test:meadow")
         .replace("test:short", "test:tiny")
         .replace(r#""structure_overrides":[]"#, r#""features":true"#);
     Server::write(
@@ -438,6 +441,7 @@ fn pack_level_uses_its_own_type_and_folder() {
         &[
             ("data/test/dimension_type/tiny.json", &kind.to_string()),
             ("data/test/dimension/tiny.json", &decorated),
+            ("data/test/worldgen/biome/meadow.json", &meadow),
         ],
     );
     let mut world = open_world(dir.path());
@@ -468,6 +472,14 @@ fn pack_level_uses_its_own_type_and_folder() {
     tiny.chunk(pos);
     tiny.wait_for_chunks();
     assert_eq!(tiny.loaded(pos).unwrap().max_y(), 16);
+    let registry = SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+    let id = registry.id_of("test:meadow").unwrap() as usize;
+    assert!(!registry.is_vanilla(id));
+    assert_eq!(
+        registry.entry_nbt(id),
+        registry.entry_nbt(registry.id_of("minecraft:meadow").unwrap() as usize)
+    );
+    assert_eq!(tiny.loaded(pos).unwrap().biome(0, 0, 0), id as u16);
     tiny.hand_over(&mut world);
     tiny.shutdown();
     world.shutdown();

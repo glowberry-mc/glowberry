@@ -267,7 +267,11 @@ fn a_broken_pack_changes_nothing_and_says_why() {
             r#"{"parent": "t:gone", "criteria": {"a": {"trigger": "minecraft:impossible"}}}"#,
             "t:kept",
         ),
-        ("data/t/worldgen/biome/alps.json", "{}", "1 worldgen/biome"),
+        (
+            "data/t/worldgen/biome/alps.json",
+            "{}",
+            "worldgen/biome/alps.json: temperature",
+        ),
         (
             "data/minecraft/tags/block/logs.json",
             r#"{"values": ["stone"]}"#,

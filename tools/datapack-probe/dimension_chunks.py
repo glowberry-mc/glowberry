@@ -24,6 +24,15 @@ PRESETS = {
 
 
 def noise(name):
+    if name in ("meadow", "frozen"):
+        biome = json.loads((data / "data/minecraft/worldgen/biome/meadow.json").read_text())
+        if name == "frozen":
+            biome.update(temperature=-0.75)
+        level = json.loads(noise("fixed")["data/test/dimension/fixed.json"])
+        level["generator"]["biome_source"]["biome"] = "test:meadow"
+        return {f"data/test/dimension/{name}.json": json.dumps(level),
+                "data/test/worldgen/biome/meadow.json": json.dumps(biome)}
+
     preset, level_id = PRESETS[name]
     path = data / f"data/minecraft/worldgen/world_preset/{preset}.json"
     level = json.loads(path.read_text())["dimensions"][f"minecraft:{level_id}"]
