@@ -266,6 +266,8 @@ pub(super) fn load(replay: &mut Replay, dimension: Dimension, corners: [i32; 4])
 enum Chance {
     /// Nothing: every block has to match.
     None,
+    /// The whole layout is in view. Loot and item drops vary.
+    Blocks,
     /// Blocks, data and entities come from the level's own random.
     Draws,
     /// So does whether it works at all.
@@ -381,6 +383,15 @@ fn replay(mode: &str, chance: impl Fn(&str) -> Chance) {
                     let [replies, expected] = [&replies, &expected]
                         .map(|tags| tags.iter().map(|t| json(t).to_string()).collect::<String>());
                     wrong.push(format!("{}: said {replies}, not {expected}", row[1]));
+                }
+                if chance(row[1]) == Chance::Blocks {
+                    for seen in [&mut ours, &mut theirs] {
+                        seen.retain(|(_, kind), _| kind == "blocks");
+                    }
+                    if ours != theirs {
+                        wrong.push(format!("{}: different trial chamber blocks", row[1]));
+                    }
+                    continue;
                 }
                 if chance(row[1]) == Chance::Draws {
                     let blocks = |seen: &Seen| seen.keys().any(|(_, kind)| kind == "blocks");
@@ -521,6 +532,9 @@ fn worn(command: &str) -> Chance {
         "ruined_portal_desert",
     ];
     let name = command.split(' ').nth(2).unwrap_or_default();
+    if name == "trial_chambers" {
+        return Chance::Blocks;
+    }
     match command.starts_with("place structure") && !PLAIN.contains(&name) {
         true => Chance::Draws,
         false => Chance::None,
