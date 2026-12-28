@@ -35,13 +35,35 @@ impl Template {
 pub struct TemplateFeature {
     choices: Box<[(Template, i32)]>,
     weight: i32,
+    loot: Option<Box<str>>,
 }
 
 impl TemplateFeature {
     pub fn parse(json: &Value) -> Option<Self> {
-        if json.get("processors").is_some() {
-            return None;
-        }
+        let loot = match json.get("processors") {
+            None => None,
+            Some(list) => {
+                let [processor] = list["processors"].as_array()?.as_slice() else {
+                    return None;
+                };
+                let [rule] = processor["rules"].as_array()?.as_slice() else {
+                    return None;
+                };
+                let input = &rule["input_predicate"];
+                let modifier = &rule["block_entity_modifier"];
+                if processor["processor_type"] != "minecraft:rule"
+                    || input["predicate_type"] != "minecraft:block_match"
+                    || input["block"] != "minecraft:suspicious_sand"
+                    || rule["output_state"] != input["block"]
+                    || rule["location_predicate"]["predicate_type"] != "minecraft:always_true"
+                    || rule.get("position_predicate").is_some()
+                    || modifier["type"] != "minecraft:append_loot"
+                {
+                    return None;
+                }
+                Some(modifier["loot_table"].as_str()?.into())
+            }
+        };
         let mut weight = 0;
         let choices = json["templates"]
             .as_array()
@@ -53,7 +75,11 @@ impl TemplateFeature {
                 Some((Template::find(id)?, weight))
             })
             .collect::<Option<_>>()?;
-        Some(Self { choices, weight })
+        Some(Self {
+            choices,
+            weight,
+            loot,
+        })
     }
 
     pub fn place(
@@ -91,6 +117,16 @@ impl TemplateFeature {
                     }
                 }
                 level.set_block(x, y, z, state);
+                if let Some(loot) = &self.loot
+                    && state.block() == glowberry_data::block::SUSPICIOUS_SAND.block()
+                {
+                    use glowberry_terrain::random::{Legacy, Rng, hash};
+                    let seed = Legacy::new(hash::block_seed(x, y, z)).next_long();
+                    let data = glowberry_nbt::Compound::new()
+                        .with("LootTable", loot.as_ref())
+                        .with("LootTableSeed", seed);
+                    level.set_block_entity([x, y, z], "minecraft:brushable_block", data);
+                }
             }
         }
         for &TemplateBlock {

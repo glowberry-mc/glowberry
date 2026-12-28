@@ -84,7 +84,10 @@ pub(crate) fn template_blocks(index: usize) -> &'static [TemplateBlock] {
 
 fn bake_templates(source: &dyn Source, out: &mut Writer) -> Result<Span<TemplateRecord>, Error> {
     let mut records = Vec::new();
-    for (resource, ()) in templates::resources(source, [("fossil", ()), ("spring", ())])? {
+    for (resource, ()) in templates::resources(
+        source,
+        [("fossil", ()), ("spring", ()), ("desert_well", ())],
+    )? {
         let root = templates::read(source, &resource)?;
         let palette: Vec<_> = root
             .compound_list("palette")
@@ -95,7 +98,13 @@ fn bake_templates(source: &dyn Source, out: &mut Writer) -> Result<Span<Template
             .compound_list("blocks")
             .expect("a block list")
             .map(|block| {
-                assert!(!block.contains("nbt"), "{} has block entities", resource.id);
+                if let Some(nbt) = block.compound("nbt") {
+                    // The brushable block starts empty. Its processor supplies the loot.
+                    assert_eq!(nbt.str("id"), Some("minecraft:brushable_block"));
+                    assert!(nbt.iter().all(|(key, _)| key == "id"
+                        || key == "components"
+                            && nbt.compound("components").is_some_and(|c| c.is_empty())));
+                }
                 TemplateBlock {
                     position: templates::position(block, "pos"),
                     padding: 0,

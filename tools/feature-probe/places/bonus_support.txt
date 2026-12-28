@@ -1,0 +1,4 @@
+bedrock,stone*124,oak_fence | 1 | 5 64 7 | minecraft:plains | {"feature":"minecraft:bonus_chest","placement":[]}
+bedrock,stone*124,cobblestone_wall | 1 | 5 64 7 | minecraft:plains | {"feature":"minecraft:bonus_chest","placement":[]}
+bedrock,stone*124,glass | 1 | 5 64 7 | minecraft:plains | {"feature":"minecraft:bonus_chest","placement":[]}
+bedrock,stone*124,oak_leaves | 1 | 5 64 7 | minecraft:plains | {"feature":"minecraft:bonus_chest","placement":[]}

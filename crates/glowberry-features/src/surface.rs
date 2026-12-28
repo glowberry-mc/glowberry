@@ -448,3 +448,42 @@ fn bamboo(
     }
     true
 }
+
+/// The supplied position picks a chunk. Shuffle its two axes separately,
+/// then try a whole column of z positions for each x.
+pub(crate) fn bonus_chest(
+    level: &mut impl FeatureWorld,
+    random: &mut FeatureRandom,
+    [x, _, z]: [i32; 3],
+) -> bool {
+    use glowberry_data::block::{CHEST, TORCH};
+    let mut axis = |at: i32| {
+        let mut values: [i32; 16] = std::array::from_fn(|i| (at & !15) + i as i32);
+        for i in (1..16).rev() {
+            values.swap(i, random.below(i as i32 + 1) as usize);
+        }
+        values
+    };
+    let xs = axis(x);
+    let zs = axis(z);
+    for x in xs {
+        for z in zs {
+            let y = level.height(Heightmap::MotionBlockingNoLeaves, x, z);
+            if !level.block(x, y, z).data().collision.boxes().is_empty() {
+                continue;
+            }
+            level.set_block(x, y, z, CHEST);
+            let data = glowberry_nbt::Compound::new()
+                .with("LootTable", "minecraft:chests/spawn_bonus_chest")
+                .with("LootTableSeed", random.next_i64());
+            level.set_block_entity([x, y, z], "minecraft:chest", data);
+            for [dx, dz] in [[0, -1], [1, 0], [0, 1], [-1, 0]] {
+                if block::supports_torch(level.block(x + dx, y - 1, z + dz)) {
+                    level.set_block(x + dx, y, z + dz, TORCH);
+                }
+            }
+            return true;
+        }
+    }
+    false
+}

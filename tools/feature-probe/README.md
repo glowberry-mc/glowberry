@@ -58,6 +58,8 @@ next value after each placement. The fake level creates vanilla block entities
 for new blocks and dumps their save NBT. Replay compares the binary tags,
 while the adjacent SNBT lines show their contents in the trace.
 
+The `command_features` and `bonus_support` cases place desert wells and bonus chests by name without biome or placement filters. Set `PROBE_NEXT_RANDOM=1` to check the draws for template turns, sand offsets and the two shuffled axes of the chest search.
+
 The `sculk` files hold patches that spread on open ground, over old veins and
 from spots with nowhere to go. Sculk catalysts share the same walk, so replay
 these after changing `glowberry-features/src/sculk.rs`.
