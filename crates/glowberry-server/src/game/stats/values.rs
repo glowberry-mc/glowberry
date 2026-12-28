@@ -4,7 +4,10 @@ use std::collections::HashMap;
 
 use glowberry_protocol::packets::{
     block::BlockPos,
-    play::{BreezeValue, DebugBreeze, DebugHive, DebugSubscriptions, HiveValue},
+    play::{
+        BreezeValue, DebugBreeze, DebugHive, DebugStructure, DebugStructures, DebugSubscriptions,
+        HiveValue,
+    },
 };
 
 use crate::{
@@ -14,17 +17,21 @@ use crate::{
         mob::{AttackGoal, vanilla::breeze::Phase},
     },
     game::Player,
-    world::{World, chunk::ChunkPos},
+    world::{FastSet, World, chunk::ChunkPos},
 };
 
 #[derive(Default)]
 pub(super) struct Values {
+    structures: FastSet<ChunkPos>,
     hives: HashMap<BlockPos, HiveValue>,
     breezes: HashMap<i32, BreezeValue>,
 }
 
 impl Values {
     pub(super) fn keep(&mut self, request: DebugSubscriptions) {
+        if !request.structures {
+            self.structures = FastSet::default();
+        }
         if !request.hives {
             self.hives = HashMap::new();
         }
@@ -64,6 +71,28 @@ impl Values {
                     self.breezes.insert(id, value);
                     budget -= 1;
                 }
+            }
+        }
+        if request.structures {
+            self.structures
+                .retain(|pos| player.chunks.sent.contains(pos));
+            for &pos in &player.chunks.sent {
+                if self.structures.contains(&pos) {
+                    continue;
+                }
+                if budget == 0 || !player.out.can_send_bulk() {
+                    return;
+                }
+                let Some(chunk) = world.loaded(pos) else {
+                    continue;
+                };
+                if let Some(starts) = chunk.structure_starts()
+                    && let Some(packet) = structures(pos, starts)
+                {
+                    player.send(&packet);
+                    budget -= 1;
+                }
+                self.structures.insert(pos);
             }
         }
         if !request.hives {
@@ -117,4 +146,68 @@ impl Values {
             }
         }
     }
+}
+
+// Starts belong to their origin chunk. Neighbouring references do not
+// produce more boxes, and an empty chunk has no structure packet.
+fn structures(pos: ChunkPos, starts: &glowberry_nbt::Compound) -> Option<DebugStructures> {
+    let corners = |bounds: glowberry_structures::Bounds| {
+        [bounds.min, bounds.max].map(|[x, y, z]| BlockPos::new(x, y, z))
+    };
+    let starts: Vec<_> = starts
+        .iter()
+        .filter_map(|(id, tag)| {
+            let start = glowberry_structures::Start::from_nbt(id, tag.as_compound()?)?;
+            Some(DebugStructure {
+                bounds: corners(start.bounds()),
+                pieces: start
+                    .pieces
+                    .iter()
+                    .map(|piece| corners(piece.bounds))
+                    .collect(),
+            })
+        })
+        .collect();
+    (!starts.is_empty()).then_some(DebugStructures {
+        x: pos.x,
+        z: pos.z,
+        starts,
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn nether_structure_matches_vanilla() {
+    use glowberry_anvil::{ChunkData, RegionFile};
+    use glowberry_protocol::Clientbound;
+    let Some(root) = std::env::var_os("GLOWBERRY_OVERLAY_TRACE") else {
+        return;
+    };
+    let root = std::path::Path::new(&root);
+    let region = RegionFile::open(
+        &root.join("world/dimensions/minecraft/the_nether/region/r.0.0.mca"),
+        false,
+    )
+    .unwrap()
+    .unwrap();
+    let data = ChunkData::from_bytes(&region.read(0, 0).unwrap().unwrap()).unwrap();
+    let starts = data
+        .extra
+        .compound("structures")
+        .unwrap()
+        .compound("starts")
+        .unwrap();
+    let packet = structures(ChunkPos { x: 0, z: 0 }, starts).unwrap();
+    let mut body = bytes::BytesMut::new();
+    packet.write(&mut body);
+    let rows = std::fs::read_to_string(root.join("values.tsv")).unwrap();
+    use std::fmt::Write;
+    let mut hex = String::new();
+    for byte in body {
+        write!(hex, "{byte:02x}").unwrap();
+    }
+    assert!(
+        rows.lines()
+            .any(|row| row.strip_prefix("dimension\tdebug/chunk_value\t") == Some(hex.as_str()))
+    );
 }

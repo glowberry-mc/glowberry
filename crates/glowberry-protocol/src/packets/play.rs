@@ -238,6 +238,7 @@ impl Serverbound {
                 for _ in 0..count {
                     match r.varint()? {
                         debug::DEDICATED_SERVER_TICK_TIME => subscriptions.tick_chart = true,
+                        debug::STRUCTURES => subscriptions.structures = true,
                         debug::BREEZES => subscriptions.breezes = true,
                         debug::BEE_HIVES => subscriptions.hives = true,
                         debug::NEIGHBOR_UPDATES => subscriptions.neighbours = true,
@@ -880,6 +881,7 @@ pub struct DebugSubscriptions {
     pub tick_chart: bool,
     pub hives: bool,
     pub breezes: bool,
+    pub structures: bool,
     pub neighbours: bool,
     pub events: bool,
 }
@@ -914,6 +916,41 @@ impl Clientbound for DebugBreeze {
         out.put_bool(self.1.jump.is_some());
         if let Some(pos) = self.1.jump {
             out.put_i64(pos.packed());
+        }
+    }
+}
+
+pub struct DebugStructure {
+    pub bounds: [BlockPos; 2],
+    pub pieces: Vec<[BlockPos; 2]>,
+}
+
+pub struct DebugStructures {
+    pub x: i32,
+    pub z: i32,
+    pub starts: Vec<DebugStructure>,
+}
+
+impl Clientbound for DebugStructures {
+    const ID: i32 = clientbound::DEBUG_CHUNK_VALUE;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i32(self.z);
+        out.put_i32(self.x);
+        out.put_varint(debug::STRUCTURES);
+        out.put_bool(true);
+        out.put_varint(self.starts.len() as i32);
+        for start in &self.starts {
+            for pos in start.bounds {
+                out.put_i64(pos.packed());
+            }
+            out.put_varint(start.pieces.len() as i32);
+            for (index, piece) in start.pieces.iter().enumerate() {
+                for pos in piece {
+                    out.put_i64(pos.packed());
+                }
+                out.put_bool(index == 0);
+            }
         }
     }
 }

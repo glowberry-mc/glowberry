@@ -127,7 +127,7 @@ impl Game {
             return;
         };
         for viewer in &mut chart.viewers {
-            if (viewer.request.hives || viewer.request.breezes)
+            if (viewer.request.hives || viewer.request.breezes || viewer.request.structures)
                 && let Some(player) = self.players.iter().find(|p| p.conn == viewer.conn)
                 && self.shared.admin.read().unwrap().is_operator(player.uuid)
             {

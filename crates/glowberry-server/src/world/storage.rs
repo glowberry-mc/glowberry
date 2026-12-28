@@ -184,15 +184,19 @@ fn structures_mut<'a>(chunk: &'a mut Chunk, part: &str) -> &'a mut Compound {
     structures.compound_mut(part).expect("made above")
 }
 
+impl Chunk {
+    pub(crate) fn structure_starts(&self) -> Option<&Compound> {
+        self.retained
+            .as_ref()?
+            .extra
+            .compound("structures")?
+            .compound("starts")
+    }
+}
+
 /// The saved start of the structure `id` that begins in this chunk.
 pub fn structure_start<'a>(chunk: &'a Chunk, id: &str) -> Option<&'a Compound> {
-    chunk
-        .retained
-        .as_ref()?
-        .extra
-        .compound("structures")?
-        .compound("starts")?
-        .compound(id)
+    chunk.structure_starts()?.compound(id)
 }
 
 /// Exploration maps spend the single reference on a saved start.
