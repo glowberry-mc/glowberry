@@ -229,6 +229,7 @@ final class EventProbe {
     }
 
     static void shots() throws Exception {
+        StandProbe.out.println("clock " + world.getGameTime());
         StandProbe.out.println("I " + String.join(" ", aimed(SHOTS)));
         StandProbe.out.println("F " + String.join(" ", aimed(FEW_SHOTS)));
         var source = world.getServer().createCommandSourceStack().withSuppressedOutput();

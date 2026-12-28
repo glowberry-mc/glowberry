@@ -99,7 +99,7 @@ const DELIBERATE: [&str; 11] = [
 
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 8] = [
+const GAPS: [(&str, &str, &str); 6] = [
     (
         "put dolphin 8.5 83 8.5",
         "",
@@ -112,18 +112,8 @@ const GAPS: [(&str, &str, &str); 8] = [
         "",
         "keeps to the speed it was given",
     ),
-    (
-        "S minecraft:daylight_detector",
-        "",
-        "reads the sky meanwhile",
-    ),
     ("S minecraft:trial_spawner", "", "wakes up meanwhile"),
-    ("S minecraft:potent_sulfur", "", "erupts by its own clock"),
-    (
-        "S ",
-        "top:egg",
-        "may hatch, and the chick has feet",
-    ),
+    ("S ", "top:egg", "may hatch, and the chick has feet"),
 ];
 
 /// Whether a difference in `tried`, made with `item`, is one of the gaps.
@@ -430,6 +420,7 @@ fn scheduled_events<'a>(rows: impl Iterator<Item = &'a str>) -> String {
 fn matrix(text: &str, faults: &mut Vec<String>) -> usize {
     let mut replay = Replay::new();
     replay.attend();
+    let mut shot_time: Option<i64> = None;
     let mut lists = [Vec::new(), Vec::new()];
     let mut block = "";
     let mut tries = 0;
@@ -437,6 +428,10 @@ fn matrix(text: &str, faults: &mut Vec<String>) -> usize {
     for rows in lines.chunk_by(|_, next| next.contains(" @ ")) {
         let (kind, what) = rows[0].split_once(' ').unwrap();
         match kind {
+            "clock" => {
+                shot_time = Some(what.parse().unwrap());
+                continue;
+            }
             "I" | "F" => {
                 lists[usize::from(kind == "F")] = what.split(' ').collect();
                 continue;
@@ -463,6 +458,21 @@ fn matrix(text: &str, faults: &mut Vec<String>) -> usize {
         let mut wrong: std::collections::BTreeMap<String, Vec<&str>> = Default::default();
         let nothing = [String::new()];
         for with in &lists[usize::from(!full)] {
+            // Each shot takes four ticks, including those still in GAPS.
+            // Older recordings lack the phase of the once-a-second updates.
+            if let Some(time) = &mut shot_time {
+                if replay.game.world.game_time() != *time {
+                    replay.game.world.tick_at(*time);
+                }
+                *time += 4;
+            } else if kind == "S"
+                && matches!(
+                    name,
+                    "minecraft:daylight_detector" | "minecraft:potent_sulfur"
+                )
+            {
+                continue;
+            }
             // The short list has a few the probe left out of the long one.
             if !lists[0].contains(with) || is_gap(rows[0], with) {
                 continue;
