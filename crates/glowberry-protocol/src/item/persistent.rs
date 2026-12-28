@@ -509,7 +509,7 @@ fn text_value(tag: &Tag) -> Option<Persistent> {
                     "font" | "storage" => identifier(value.as_str()?),
                     "shadow_color" => int(value.as_int()?),
                     "bold" | "italic" | "underlined" | "strikethrough" | "obfuscated"
-                    | "interpret" => boolean(value.as_bool()?),
+                    | "interpret" | "plain" => boolean(value.as_bool()?),
                     "extra" => list(
                         value
                             .as_list()?

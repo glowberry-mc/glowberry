@@ -794,6 +794,28 @@ impl<'a> Resolver<'a> {
     }
 }
 
+/// A loot roll has its own entity snapshot and allowance. Keep the same
+/// token colours and quoting as text resolved by a command.
+pub(in crate::game) fn nbt_words(
+    root: &Tag,
+    path: &Path,
+    plain: bool,
+    interpret: bool,
+) -> Option<Vec<Tag>> {
+    let mut budget = Budget::new();
+    path.find(root)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|value| {
+            if interpret {
+                budget.copy(&value).ok()
+            } else {
+                nbt::styled(&value, plain, &mut budget).ok()
+            }
+        })
+        .collect()
+}
+
 fn append(first: Tag, tail: Vec<Tag>) -> Tag {
     if tail.is_empty() {
         first
