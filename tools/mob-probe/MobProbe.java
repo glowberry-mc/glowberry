@@ -3115,12 +3115,12 @@ public final class MobProbe {
     static void attributes(ServerLevel world) {
         var attributes = BuiltInRegistries.ATTRIBUTE.listElements().toList();
         for (var type : BuiltInRegistries.ENTITY_TYPE) {
-            if (!type.canSummon() || !(type.create(world, EntitySpawnReason.COMMAND) instanceof Mob mob)) continue;
-            mob.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), new net.minecraft.nbt.CompoundTag()));
+            if (!type.canSummon() || !(type.create(world, EntitySpawnReason.COMMAND) instanceof LivingEntity entity)) continue;
+            entity.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), new net.minecraft.nbt.CompoundTag()));
             dump.print(BuiltInRegistries.ENTITY_TYPE.getKey(type));
             for (var attribute : attributes) {
-                if (mob.getAttribute(attribute) != null)
-                    dump.print(" " + attribute.getRegisteredName() + "=" + mob.getAttributeBaseValue(attribute));
+                if (entity.getAttribute(attribute) != null)
+                    dump.print(" " + attribute.getRegisteredName() + "=" + entity.getAttributeBaseValue(attribute));
             }
             dump.println();
         }
