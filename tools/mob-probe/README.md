@@ -1260,6 +1260,25 @@ The gift replay checks the table separately from the wake-up chance. Exact
 sleep positioning, path choices and random timings are outside these plots.
 Phantom deterrence needs a live phantom type. Track these limits in #24.
 
+## Idle walks
+
+Run `tools/mob-probe/run.sh "$D" idle-walks` in a fresh directory. To
+repeat just a few species, append their names, for example `pig zombie`.
+The plot measures the first horizontal movement of more than 0.01 blocks
+over 400 ticks at midnight. Each mob starts alone on a 33 by 33 stone
+floor, first one block thick and then eight. The depth distinguishes a
+guess that can climb out of solid ground from one that must land exactly
+at the surface.
+
+Each `walk` line gives the species, depth, condition, sample size and
+counts first moving by tick 100 and after tick 100. In `alone` a spectator
+watches from 20 blocks away. In `near` the same player is creative. In
+`idle` the spectator watches a mob starting with 100 idle counts. The
+probe checks despawning before every turn. Movement includes other goals
+such as leaping and flight, so the plot alone cannot identify the goal
+that moved a mob. The last rows check player distance, feeding, damage,
+saving and persistence separately.
+
 ## Farm animals
 
 Run the probe in a fresh directory outside the checkout. Set `ref` to its absolute path.

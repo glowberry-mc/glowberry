@@ -2366,6 +2366,7 @@ public final class MobProbe {
                     case "wither" -> wither(server.overworld());
                     case "copper" -> copper(server.overworld());
                     case "copper-reach" -> copperReach(server.overworld());
+                    case "idle-walks" -> idleWalks(server.overworld(), args);
                     case "farm-animals" -> farmAnimals(server.overworld());
                     case "farm-spawns" -> farmSpawns(server.overworld());
                     case "bees" -> bees(server.overworld());
@@ -9099,6 +9100,78 @@ public final class MobProbe {
             plots.add(new Plot("patchF" + seed, x, z, seed * 37 % 360, 2400, seed, field.toArray(BlockPos[]::new)));
         }
         return plots;
+    }
+
+    static void idleWalks(ServerLevel world, String[] args) throws Exception {
+        forceArea(world, 1);
+        world.getServer().setDifficulty(Difficulty.NORMAL, true);
+        cmd(world, "time set midnight");
+        world.updateSkyBrightness();
+        var player = anchor(world, 57, 8.5, 80, 28.5, true);
+        String kinds = """
+            pig cow mooshroom sheep chicken horse donkey mule skeleton_horse zombie_horse llama trader_llama
+            camel camel_husk frostbite zombified_piglin wither_skeleton drowned witch vindicator pillager
+            evoker illusioner ravager silverfish endermite villager wandering_trader iron_golem snow_golem
+            wolf cat ocelot parrot strider goat fox sniffer panda polar_bear armadillo copper_golem rabbit
+            turtle axolotl bee allay frog piglin piglin_brute hoglin zoglin breeze blaze creaking warden giant
+            zombie husk zombie_villager skeleton stray bogged parched spider cave_spider enderman creeper
+            """;
+        var selected = args.length == 1 ? kinds.strip().split("\\s+") : java.util.Arrays.copyOfRange(args, 1, args.length);
+        for (int depth : new int[]{1, 8}) {
+            cmd(world, "fill -8 " + (80 - depth) + " -8 24 79 24 stone");
+            for (String name : selected) {
+                var type = BuiltInRegistries.ENTITY_TYPE.getOptional(Identifier.parse(name)).orElseThrow();
+                for (String mode : List.of("alone", "near", "idle")) {
+                    player.setGameMode(mode.equals("near") ? GameType.CREATIVE : GameType.SPECTATOR);
+                    int early = 0, late = 0;
+                    for (int seed = 0; seed < 192; seed++) {
+                        var mob = (Mob) type.create(world, EntitySpawnReason.COMMAND);
+                        mob.setPos(8.5, 80, 8.5);
+                        mob.setOnGround(true);
+                        mob.getRandom().setSeed(seed * 100003L);
+                        if (!world.addFreshEntity(mob)) throw new IllegalStateException(name);
+                        if (mode.equals("idle")) mob.setNoActionTime(100);
+                        for (int t = 1; t <= 400 && !mob.isRemoved(); t++) {
+                            mob.checkDespawn();
+                            world.tickNonPassenger(mob);
+                            if (Math.hypot(mob.getX() - 8.5, mob.getZ() - 8.5) > 0.01) {
+                                if (t <= 100) early++;
+                                else late++;
+                                break;
+                            }
+                        }
+                        mob.discard();
+                    }
+                    dump.printf("walk %s %d %s 192 %d %d%n", name, depth, mode, early, late);
+                    dump.flush();
+                }
+            }
+        }
+        player.setGameMode(GameType.CREATIVE);
+        for (var type : List.of(EntityTypes.PIG, EntityTypes.ZOMBIE)) {
+            var mob = placeMob(world, type.create(world, EntitySpawnReason.COMMAND), 8.5, 80, 8.5);
+            for (int distance : new int[]{31, 32, 33}) {
+                player.setPos(8.5, 80, 8.5 + distance);
+                mob.setNoActionTime(150);
+                mob.checkDespawn();
+                dump.printf("distance %s %d %d%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), distance, mob.getNoActionTime());
+            }
+            mob.setNoActionTime(150);
+            if (type == EntityTypes.PIG) {
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.CARROT));
+                mob.interact(player, InteractionHand.MAIN_HAND, Vec3.ZERO);
+                dump.println("feed " + mob.getNoActionTime());
+            }
+            mob.setNoActionTime(150);
+            mob.hurtServer(world, world.damageSources().generic(), 1);
+            dump.printf("hurt %s %d%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), mob.getNoActionTime());
+            mob.setNoActionTime(150);
+            dump.printf("saved %s %b%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), saveMob(world, mob).contains("NoActionTime"));
+            mob.setPersistenceRequired();
+            mob.checkDespawn();
+            dump.printf("persistent %s %d%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), mob.getNoActionTime());
+            mob.discard();
+        }
     }
 
     static void gardens(ServerLevel world, String[] options) throws Exception {
