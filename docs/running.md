@@ -234,7 +234,7 @@ If a player file fails to write, Glowberry keeps the latest copy in memory and t
 
 If Glowberry cannot read game rules, clocks, weather, portals, claims or lodestones, the first save that would replace the file keeps a copy beside it with a numbered suffix such as `.unreadable-1`. If the copy fails, the original stays in place.
 
-Worlds from older versions cannot be opened yet. Vanilla's own upgrade leaves every finished chunk waiting for its biomes to be worked out again, which Glowberry does not do yet. It shows those chunks empty and never saves over them.
+Upgrade a world from an older version by starting vanilla 26.4 once with `--forceUpgrade`. Vanilla leaves finished chunks waiting for their biomes to be worked out again, and Glowberry does that as it loads them. A chunk still in an older format appears empty and is never saved over.
 
 Chunks are saved finished, as vanilla saves its own, so chunks generated now will not gain features added later. Vanilla opening the world generates the same terrain wherever Glowberry has not been.
 
