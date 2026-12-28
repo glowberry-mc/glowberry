@@ -68,6 +68,16 @@ pub(super) fn keys(value: &Value, allowed: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// Writes every number as a float, since a pack's `0` means vanilla's `0.0`.
+fn same_numbers(value: &mut Value) {
+    match value {
+        Value::Number(number) => *value = number.as_f64().into(),
+        Value::Array(list) => list.iter_mut().for_each(same_numbers),
+        Value::Object(map) => map.values_mut().for_each(same_numbers),
+        _ => {}
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Kind {
     base: Dimension,
@@ -124,6 +134,7 @@ impl Kind {
                     map.remove(key);
                 }
             }
+            same_numbers(&mut value);
             value
         };
         let given = properties(file.value.clone());
