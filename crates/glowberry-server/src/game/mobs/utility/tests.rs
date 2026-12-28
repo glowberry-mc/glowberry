@@ -718,22 +718,26 @@ fn egg_colour_survives_a_tick_and_respects_explicit_data() {
     let (_dir, mut game) = fixture();
     let pos = BlockPos::new(8, 80, 8);
     game.world.set_block(pos, blocks::STONE);
-    for (item, expected) in [
-        ("sheep_spawn_egg[sheep/color=red]", 14),
+    for (item, colour, sheared) in [
+        ("sheep_spawn_egg[sheep/color=red]", 14, false),
         (
             "pig_spawn_egg[sheep/color=red,entity_data={id:'minecraft:sheep',Sheared:1b}]",
-            30,
+            14,
+            true,
         ),
         (
             "sheep_spawn_egg[sheep/color=red,entity_data={id:'minecraft:sheep',Color:3b}]",
             3,
+            false,
         ),
     ] {
         game.entities.remove_where(|_, _| true);
         assert!(game.apply_egg(&probe_item(item), pos, Some(Direction::Up), blocks::STONE));
         let slot = game.entities.at(0);
         game.tick();
-        assert_eq!(game.entities.mob(slot).state[0], expected, "{item}");
+        let saved = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+        assert_eq!(saved.byte("Color"), Some(colour), "{item}");
+        assert_eq!(saved.bool("Sheared"), Some(sheared), "{item}");
     }
 }
 
@@ -743,7 +747,17 @@ fn egg_components_match_vanilla() {
         return;
     };
     let trace = std::fs::read_to_string(path).unwrap();
-    assert!(!trace.is_empty());
+    for name in glowberry_data::StaticRegistry::get("minecraft:data_component_type")
+        .unwrap()
+        .entries
+    {
+        if let Some(path) = name.strip_prefix("minecraft:").filter(|s| s.contains('/')) {
+            assert!(
+                trace.contains(&format!("creeper_spawn_egg[{path}=")),
+                "missing {name}"
+            );
+        }
+    }
     let (_dir, mut game) = fixture();
     game.set_game_mode(0, GameMode::Survival);
     let pos = BlockPos::new(8, 80, 8);
