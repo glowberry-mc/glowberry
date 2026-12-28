@@ -511,14 +511,21 @@ fn gen_static_registries(out: &mut String, registries: &Value) -> IdMaps {
         }
         let mut by_name: Vec<_> = entries.clone();
         by_name.sort();
+        // Typed IDs resolve their registry at compile time. Named arrays keep
+        // each codegen unit from emitting its own copy of the relocated slices.
         writeln!(
             out,
-            "crate::StaticRegistry {{ name: {name:?}, entries: &{:?}, by_name: &{:?} }},",
+            "{{
+                static ENTRIES: [&str; {len}] = {:?};
+                static BY_NAME: [(&str, u32); {len}] = {:?};
+                crate::StaticRegistry {{ name: {name:?}, entries: &ENTRIES, by_name: &BY_NAME }}
+            }},",
             entries.iter().map(|(e, _)| e.as_str()).collect::<Vec<_>>(),
             by_name
                 .iter()
                 .map(|(e, id)| (e.as_str(), *id))
                 .collect::<Vec<_>>(),
+            len = entries.len(),
         )
         .unwrap();
         maps.insert(
