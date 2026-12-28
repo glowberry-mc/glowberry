@@ -2978,8 +2978,8 @@ impl Mob {
                     !snow_walker && terrain.block(block_at(mob.pos)) == block::POWDER_SNOW
                 }
         };
-        let [x, y, z] = self.vel;
-        let resting = on_ground && x == 0. && z == 0. && y <= 0.;
+        let [vx, vy, vz] = self.vel;
+        let resting = on_ground && vx == 0. && vz == 0. && vy <= 0.;
         let sunk = !web && !caught && !resting && sinks(self);
         if sunk {
             let [across, down] = [f64::from(0.9_f32), 1.5];
