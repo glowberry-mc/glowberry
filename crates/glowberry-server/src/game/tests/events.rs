@@ -1493,3 +1493,36 @@ fn powder_snow_cushions_a_vertical_fall_even_on_the_landing_tick() {
         pig.pos
     );
 }
+
+#[test]
+fn bamboo_rays_shift_by_column_and_icicles_stay_centred() {
+    let mut replay = Replay::new();
+    for (block, x, collision, outline) in [
+        ("bamboo", 5, 0b001, 0b011),
+        ("bamboo", 6, 0b100, 0b100),
+        ("bamboo", 8, 0b100, 0b110),
+        ("bamboo_sapling", 5, 0, 0b011),
+        ("bamboo_sapling", 6, 0, 0b110),
+        ("icicle", 5, 0b010, 0b010),
+        ("icicle", 6, 0b010, 0b010),
+        ("icicle", 8, 0b010, 0b010),
+    ] {
+        let pos = BlockPos { x, ..AT };
+        replay.put(pos, probe_block(block));
+        for (bit, dx) in [(1, 0.3), (2, 0.5), (4, 0.7)] {
+            let x = f64::from(x) + dx;
+            let ray = crate::game::ray::Ray::between([x, 80.5, 6.5], [x, 80.5, 10.5]);
+            let world = &replay.game.world;
+            assert_eq!(
+                ray.collision(world).is_some(),
+                collision & bit != 0,
+                "{block} at {x}"
+            );
+            assert_eq!(
+                ray.target(world, false).is_some(),
+                outline & bit != 0,
+                "{block} at {x}"
+            );
+        }
+    }
+}
