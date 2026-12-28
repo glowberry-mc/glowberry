@@ -442,6 +442,15 @@ public final class DragonProbe {
         random.setSeed(seed ^ 0x5bd1e995);
     }
 
+    // A dragon already at the last waypoint can go from circling through
+    // approach to landing in one tick. Landing has no target of its own yet.
+    static String flightState(EnderDragon dragon) {
+        var text = state(dragon);
+        if (phase(dragon) == 3 && text.endsWith(" -"))
+            return text + " " + at(dragon.getPhaseManager().getPhase(EnderDragonPhase.getById(2)).getFlyTargetLocation());
+        return text;
+    }
+
     /** flight <ticks> <seed>: the dragon on its own, with a spectator far below to keep the island loaded. */
     static void flight(String[] args) throws Exception {
         boot("flight", 42);
@@ -449,7 +458,7 @@ public final class DragonProbe {
         var dragon = arrive();
         reseed(dragon, Long.parseLong(args[1]));
         for (int tick = 0; tick < Integer.parseInt(args[0]); tick++) {
-            say(tick + " " + state(dragon));
+            say(tick + " " + flightState(dragon));
             step();
         }
     }
@@ -563,7 +572,7 @@ public final class DragonProbe {
         say("body " + dragon.getBbWidth() + " " + dragon.getBbHeight() + " " + dragon.getEyeHeight() + " pickable " + dragon.isPickable());
         reseed(dragon, Long.parseLong(args[0]));
         for (int tick = 0; tick < Integer.parseInt(args[1]); tick++) {
-            say(tick + " dragon " + state(dragon));
+            say(tick + " dragon " + flightState(dragon));
             say(tick + " parts " + boxes(dragon));
             step();
         }
@@ -1062,8 +1071,9 @@ public final class DragonProbe {
             var text = new StringBuilder("turn " + phase + " " + node + " " + i);
             dragon.getRandom().setSeed(i * 7919L + node);
             for (int leg = 0; leg < 8; leg++) {
-                dragon.getPhaseManager().getCurrentPhase().doServerTick(end);
-                var target = dragon.getPhaseManager().getCurrentPhase().getFlyTargetLocation();
+                var steering = dragon.getPhaseManager().getCurrentPhase();
+                steering.doServerTick(end);
+                var target = phase == 2 ? steering.getFlyTargetLocation() : dragon.getPhaseManager().getCurrentPhase().getFlyTargetLocation();
                 text.append(" ").append(phase(dragon)).append(":").append(target == null ? "-" : target.x + "," + target.y + "," + target.z);
                 if (phase(dragon) != phase) break;
                 if (target != null) dragon.setPos(target);

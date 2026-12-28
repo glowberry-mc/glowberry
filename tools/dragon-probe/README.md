@@ -31,8 +31,13 @@ build limit against `GLOWBERRY_CEILING_TRACE` from `ceiling.txt`. The
 
 - **Flight.** Every waypoint, the way between each two and the nearest one to a
   spread of places match exactly. So do the flight between random choices, the
-  turn of the neck and tail and the eight parts' boxes. The choices themselves are
-  compared by how often each comes up.
+  turn of the neck and tail and the eight parts' boxes. The first seeded leg tells us
+  which way the dragon was circling. We check every leg and the next random
+  draw. The 30,000 solo ticks cover repeated take-offs. If circling leads
+  straight to landing, `flight` and `parts` record the last approach target
+  after the missing landing target. The `turns` probe checks that waypoint
+  against the seeded height draw. Record the flight set again if your traces
+  predate these fields.
 - **Fight.** The bar, a kill, the respawn and two more kills match event for
   event, block for block and tick for tick, with the experience, the gateway and
   the egg. Fires lit by the four blasts are left out, as they are down to chance.
