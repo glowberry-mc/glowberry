@@ -311,6 +311,8 @@ fn charge_release_and_spread_match_vanilla() {
                         wear(game.players[0].inventory.main_hand()),
                         f[4].parse::<i32>().unwrap()
                     );
+                    // Each row starts with a fresh hand, even after a full charge.
+                    game.release_bow(0);
                 } else {
                     release(&mut game, ticks);
                     assert_eq!(
@@ -661,6 +663,7 @@ fn loaded_stack_bytes_and_charging_sounds_match_vanilla() {
                 .collect();
             assert_eq!(bytes, expected);
         }
+        game.release_bow(0);
     }
     assert_eq!(
         sounds,

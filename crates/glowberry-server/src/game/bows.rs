@@ -45,6 +45,8 @@ pub(super) struct Draw {
     pub(super) stack: ItemStack,
     /// Only allocated while a charging spear has recent contacts.
     pub(super) contacts: Option<Box<Contacts>>,
+    /// Replacing the stack with air leaves the original item in use until the next tick.
+    pub(super) replaced: bool,
     pub(super) action: UseAction,
 }
 
@@ -364,12 +366,12 @@ impl Game {
         }
         let held = bow.item();
         let item = held.name();
-        let can_start = player.draw.is_none()
-            && player.game_mode != GameMode::Spectator
+        let can_use = player.game_mode != GameMode::Spectator
             && !player.vitals.is_dead()
             && player.awaiting_teleport.is_none()
             && packet.yaw.is_finite()
             && packet.pitch.is_finite();
+        let can_start = can_use && player.draw.is_none();
         let utility = self.rules.item_action(held);
         if utility == Some(ItemAction::KnowledgeBook) {
             if can_start {
@@ -469,7 +471,12 @@ impl Game {
         let trident = item == TRIDENT;
         let usable = !trident || self.can_use_trident(index, bow);
         let player = &mut self.players[index];
-        if !can_start
+        let firing = can_use
+            && loaded
+            && player.draw.as_ref().is_some_and(|draw| {
+                draw.slot == slot && draw.action == UseAction::Shoot && draw.still_held(player)
+            });
+        if !(can_start || firing)
             || action == UseAction::Spear && packet.hand != Hand::Main
             || !usable
             || action == UseAction::Shoot
@@ -481,6 +488,10 @@ impl Game {
             return;
         }
         if loaded {
+            if firing {
+                self.players[index].take_draw();
+                self.sync_player_use(index);
+            }
             self.fire_crossbow(index, packet.hand, slot);
             return;
         }
@@ -489,6 +500,7 @@ impl Game {
             slot,
             start: self.ticks,
             contacts: None,
+            replaced: false,
             stack: player.inventory.slot(slot).clone(),
             action,
         };
@@ -554,7 +566,7 @@ impl Game {
         let player = &mut self.players[index];
         let draw = player.take_draw()?;
         // Nobody hears of an item that is used up, thrown away or cleared.
-        if !player.inventory.slot(draw.slot).is_empty() {
+        if draw.replaced || !player.inventory.slot(draw.slot).is_empty() {
             self.use_event(
                 index,
                 &draw.stack,
@@ -590,7 +602,9 @@ impl Game {
             return;
         }
         match draw.stack.item().name() {
-            CROSSBOW if ticks >= charge_ticks(&draw.stack) => self.load_crossbow(index, draw),
+            CROSSBOW if charged(&draw.stack).is_empty() && ticks >= charge_ticks(&draw.stack) => {
+                self.load_crossbow(index, draw.slot, draw.stack)
+            }
             TRIDENT if ticks >= 10 => self.release_trident(index, draw),
             "minecraft:bow" => {
                 let power = bow_power(ticks);
@@ -616,14 +630,14 @@ impl Game {
         }
     }
 
-    fn load_crossbow(&mut self, index: usize, draw: Draw) {
+    fn load_crossbow(&mut self, index: usize, slot: usize, stack: ItemStack) {
         let player = &mut self.players[index];
         let context = player.enchantment_context(&self.world);
-        let Some((ammo, free)) = take_ammo(player, &draw.stack, context) else {
+        let Some((ammo, free)) = take_ammo(player, &stack, context) else {
             return;
         };
         let count = enchanting::modify(
-            &draw.stack,
+            &stack,
             enchanting::ANY,
             ValueKind::ProjectileCount,
             1.0,
@@ -631,12 +645,15 @@ impl Game {
             None,
         )
         .clamp(1.0, 1024.0) as usize;
-        let loaded = load_shots(&draw.stack, ammo, count, free);
-        player.inventory.set_slot(draw.slot, loaded);
+        let loaded = load_shots(&stack, ammo, count, free);
+        if let Some(active) = &mut player.draw {
+            active.stack = loaded.clone();
+        }
+        player.inventory.set_slot(slot, loaded);
         let pos = player.position;
         let pitch = 1.0 / (self.rng.next_f32() * 0.5 + 1.0) + 0.2;
         if let Some(sound) = enchanting::sound(
-            &draw.stack,
+            &stack,
             EnchantSound::ChargeEnd,
             "minecraft:item.crossbow.loading_end",
         ) {
@@ -726,14 +743,17 @@ impl Game {
         let Some(draw) = player
             .draw
             .as_ref()
-            .filter(|draw| draw.stack.item().name() == CROSSBOW)
+            .filter(|draw| draw.stack.item().name() == CROSSBOW && charged(&draw.stack).is_empty())
         else {
             return;
         };
         let elapsed = self.ticks.saturating_sub(draw.start);
         let duration = charge_ticks(&draw.stack);
         if elapsed > duration {
-            self.release_bow(index);
+            // Charging leaves the hand raised. Only an explicit release ends use audibly.
+            if player.awaiting_teleport.is_none() {
+                self.load_crossbow(index, draw.slot, draw.stack.clone());
+            }
             return;
         }
         let sound = if elapsed == duration.div_ceil(5) + 1 {
@@ -803,6 +823,14 @@ impl Game {
             (player.position[axis] - player.last_tick_position[axis]).clamp(-10.0, 10.0)
         });
         player.last_tick_position = player.position;
+        if let Some(draw) = &mut player.draw
+            && draw.action == UseAction::Bundle
+            && let held = player.inventory.slot(draw.slot)
+            && held.item() == draw.stack.item()
+            && !same_kind(held, &draw.stack)
+        {
+            draw.stack = held.clone();
+        }
         if player.draw.as_ref().is_some_and(|draw| {
             let limit = match draw.action {
                 UseAction::Brush | UseAction::Bundle => 200,
@@ -899,6 +927,7 @@ impl Game {
                 slot,
                 start: self.ticks,
                 contacts: None,
+                replaced: false,
                 stack: stack.clone(),
                 action: UseAction::Eat(meal.ticks),
             };

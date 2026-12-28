@@ -550,6 +550,25 @@ const SNOW_GOLEM: MobType = MobType {
         experience: Some(|_, _| 0),
         water_sensitive: true,
         after_move: Some(crate::game::Game::snow_trail),
+        shearing_table: Some("minecraft:shearing/snow_golem"),
+        interact: Some(|mob, item, rng| {
+            if item.name() != "minecraft:shears" || mob.state[0] == 0 {
+                return None;
+            }
+            mob.state[0] = 0;
+            mob.sync.dirty = true;
+            Some(MobInteraction {
+                shearing: Some(Shearing {
+                    drop_height: mob.ty.eye_height,
+                    convert_to: None,
+                }),
+                drops: rng.shear(mob),
+                sound: "minecraft:entity.snow_golem.shear",
+                pitch: 1.,
+                tool_damage: 1,
+                consume: false,
+            })
+        }),
         read_field: Some(|mob, key, value| {
             if key != "Pumpkin" {
                 return false;

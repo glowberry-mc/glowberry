@@ -102,31 +102,16 @@ const FISH: &str = "pufferfish_bucket salmon_bucket cod_bucket tropical_fish_buc
                     tropical_fish pufferfish cooked_cod cooked_salmon";
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 41] = [
+const GAPS: [(&str, &str, &str); 33] = [
+    (
+        "put spider 8.5 85 8.5 ; tick 60",
+        "",
+        "a spider swims before vanilla starts wandering in the pool",
+    ),
     (
         "put dolphin 8.5 83 8.5",
         "",
         "a dolphin hardly ever touches the bottom, where vanilla's steps now and then",
-    ),
-    (
-        "slot_1_occupied=true",
-        "",
-        "its state promises a book it doesn't hold",
-    ),
-    (
-        "cmd item replace entity Alice hotbar.0 with air",
-        "",
-        "an item taken out of use this way isn't heard",
-    ),
-    (
-        "with bundle ; tick 2 ; Alice hold 0 ; Alice air ; tick 3 ; Alice click",
-        "",
-        "an item in use whose contents change is let go of",
-    ),
-    (
-        "with crossbow 1 ; cmd item replace entity Alice hotbar.1 with arrow 4",
-        "",
-        "an item in use whose contents change is let go of",
     ),
     (
         "U minecraft:moving_piston",
@@ -151,23 +136,7 @@ const GAPS: [(&str, &str, &str); 41] = [
         "golden_apple enchanted_golden_apple golden_carrot",
         "refused at full health",
     ),
-    ("T skeleton_horse", "saddle", "only takes one when tame"),
     ("T sulfur_cube", "fire_charge", "doesn't light a fuse"),
-    (
-        "copper_golem_statue",
-        "",
-        "only takes a pose from an empty hand or an axe",
-    ),
-    (
-        "U minecraft:jukebox[has_record=true",
-        "",
-        "its state promises a disc it doesn't hold",
-    ),
-    (
-        "put snow_golem{NoAI:1b}",
-        "",
-        "keeps its pumpkin when a dispenser has shears",
-    ),
     (
         "put minecart{Motion:[0.4,0.0,0.0]} 6.5 80.2 8.5",
         "",
@@ -246,7 +215,6 @@ const GAPS: [(&str, &str, &str); 41] = [
         "side:egg top:egg",
         "may hatch, and the chick has feet",
     ),
-    ("T bee", "wither_rose", "takes no harm from one"),
     ("T zombie_nautilus", FISH, "eats nothing at full health"),
     (
         "summon dolphin 8.5 80 8.5 {CanPickUpLoot:1b",

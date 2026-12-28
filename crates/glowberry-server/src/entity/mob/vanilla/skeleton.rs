@@ -233,6 +233,7 @@ pub(super) static BOGGED: MobType = MobType {
         write_fields: Some(|mob, data| {
             data.insert("sheared", mob.state[4] != 0);
         }),
+        shearing_table: Some("minecraft:shearing/bogged"),
         interact: Some(|mob, item, rng| {
             if item.name() != "minecraft:shears" || mob.state[4] != 0 {
                 return None;

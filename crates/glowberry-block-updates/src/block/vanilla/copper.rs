@@ -4,7 +4,13 @@ use glowberry_data::property::{COPPER_GOLEM_POSE, CopperGolemPose};
 impl<W: Host> Behaviour<W> {
     pub const STATUE: Self = Behaviour {
         interact: |level, pos, state, actor| {
-            if !actor.main_hand.is_empty() || !actor.may_build {
+            // Leave scraping, revival and waxing to the tool.
+            let item = actor.main_hand.item();
+            if !actor.may_build
+                || glowberry_data::tags::item::AXES.contains(item.0)
+                || item.name() == "minecraft:honeycomb"
+                    && matches!(state.copper_finish(), Some(0..=3))
+            {
                 return false;
             }
             let pose = match state.get(COPPER_GOLEM_POSE).unwrap() {
