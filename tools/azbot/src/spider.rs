@@ -195,6 +195,11 @@ async fn climbing(bot: &Client) -> eyre::Result<()> {
         let gained = bot.experience()?.total - xp;
         let string = string_count(bot) - strings;
         if gained >= 5 || string > 0 {
+            // Chasing an orb can leave the next summon inside the pillar.
+            bot.write_command_packet(&format!(
+                "fill {x} {floor} {z} {x} {} {z} air",
+                floor + 2.0
+            ));
             println!(
                 "[{}] killed the spider: {gained} XP and {string} string",
                 bot.username()
