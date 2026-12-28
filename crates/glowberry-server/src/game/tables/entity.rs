@@ -1,6 +1,6 @@
 //! Tests of an entity.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, cell::RefCell, sync::Weak};
 
 use glowberry_data::{Aabb, StaticRegistry};
 use glowberry_nbt::{Compound, Tag};
@@ -23,7 +23,7 @@ use crate::{
     effects::Effects,
     entity::{
         BOBBERS, STANDS,
-        mob::{Mob, MobComponent, anger, vanilla},
+        mob::{Mob, MobComponent, MobRegistry, anger, vanilla},
         physics,
         saved::{EntityTree, StoredEntity},
         stand,
@@ -699,25 +699,28 @@ fn in_water(scene: &Scene<'_>, bounds: &Aabb) -> bool {
     })
 }
 
+// Definitions are decoded on the game thread and the pack worker. Neither
+// should keep a world alive just to check the registered component names.
+thread_local! {
+    static MOBS: RefCell<Weak<MobRegistry>> = const { RefCell::new(Weak::new()) };
+}
+
+pub(crate) fn bind_mobs(mobs: Weak<MobRegistry>) -> Weak<MobRegistry> {
+    MOBS.replace(mobs)
+}
+
 /// The components an entity has, or the one of a variant it could have.
 fn components(tag: &Tag) -> Decoded<Ask> {
     let mut test = ComponentTest::read(Map::of(tag)?)?;
     test.name_variants();
+    let mobs = MOBS.with_borrow(Weak::upgrade);
     let known = |name: &str| {
         matches!(
             name,
-            "minecraft:custom_name"
-                | "minecraft:custom_data"
-                | "minecraft:sheep/color"
-                | "minecraft:shulker/color"
-                | "minecraft:cat/collar"
-                | "minecraft:wolf/collar"
-                | "minecraft:salmon/size"
-                | "minecraft:tropical_fish/pattern"
-                | "minecraft:tropical_fish/base_color"
-                | "minecraft:tropical_fish/pattern_color"
-        ) || name.ends_with("/variant")
-            || name.ends_with("/sound_variant")
+            "minecraft:custom_name" | "minecraft:custom_data" | "minecraft:painting/variant"
+        ) || mobs
+            .as_ref()
+            .is_some_and(|types| types.supplies_component(name))
     };
     if let Some(name) = test.names().find(|name| !known(name)) {
         return Err(super::decode::unsupported(&format!(
