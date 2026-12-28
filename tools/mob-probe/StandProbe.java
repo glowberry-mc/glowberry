@@ -90,7 +90,12 @@ final class StandProbe {
                 line = line.strip();
                 if (line.isEmpty() || line.startsWith("#")) continue;
                 // each a b c | step $ ; step
-                if (line.startsWith("each ")) {
+                if (line.startsWith("repeat ")) {
+                    int bar = line.indexOf('|');
+                    int count = Integer.parseInt(line.substring(7, bar).strip());
+                    for (int i = 0; i < count; i++)
+                        for (var part : line.substring(bar + 1).split(" ; ")) record(part.strip());
+                } else if (line.startsWith("each ")) {
                     int bar = line.indexOf('|');
                     for (var value : line.substring(5, bar).strip().split(" "))
                         for (var part : line.substring(bar + 1).split(" ; ")) record(part.strip().replace("$", value));
@@ -108,6 +113,7 @@ final class StandProbe {
             return;
         }
         out.println("> " + line);
+        if (line.startsWith("rate ")) return;
         if (affected) out.println("T " + now);
         step(line);
         settle();
