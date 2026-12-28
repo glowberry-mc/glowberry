@@ -33,3 +33,9 @@ before trees grow and stands on the ground below, so the replay allows that.
 
 It needs Java 25 and the server jar from `cargo xtask datagen`. Use a fresh
 directory each time and keep it outside the repository.
+
+For the dimensions made by the data pack probe, run
+`PROBE_PACK=/tmp/dims/original tools/preset-probe/run.sh /tmp/dim-presets spawns flat`.
+The spawns pass copies the pack into its temporary world and records
+`generators.txt` from the running server alongside `levels.txt`. The short
+level starts at y -32 with two stone layers and a spawn height of -30.
