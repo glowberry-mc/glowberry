@@ -679,10 +679,10 @@ fn map_decorations(value: &Value) -> Option<Persistent> {
             Some((
                 string(id),
                 fields([
-                    ("type", Some(identifier(decoration.str("type")?))),
+                    ("rotation", Some(nbt_value(decoration.get("rotation")?))),
                     ("x", Some(nbt_value(decoration.get("x")?))),
                     ("z", Some(nbt_value(decoration.get("z")?))),
-                    ("rotation", Some(nbt_value(decoration.get("rotation")?))),
+                    ("type", Some(identifier(decoration.str("type")?))),
                 ]),
             ))
         })
