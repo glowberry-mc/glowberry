@@ -34,6 +34,8 @@ Each `plugins/<id>.wasm` file defines one plugin. Plugin ids and command names a
 | `glowberry_command` | `(player: i32, handler: i32) -> ()` | Required when a plugin registers a command. The handler number is the one supplied at registration. |
 | `glowberry_buffer` | `(len: i32) -> i32` | Required for `on_chat`. Returns the offset of a writable buffer in the exported `memory`. |
 | `on_chat` | `(player: i32, ptr: i32, len: i32) -> i32` | Optional. Fires after chat validation, before relay. Returns `0` to continue or `1` to cancel. |
+| `glowberry_client_buffer` | `() -> i32` | Required for `on_client`. Returns a writable buffer of 5,376 bytes. |
+| `on_client` | `(player: i32, kind: i32, key_len: i32, len: i32) -> ()` | Optional pack or cookie reply. |
 | `memory` | wasm32 linear memory | Required when passing strings in either direction. |
 
 String pointers and lengths are unsigned byte offsets and byte counts in linear memory, passed as `i32` values. The host checks bounds and UTF-8. The buffer handed to `on_chat` is valid during that call. Mutating imports return `0` when accepted or `1` when rejected.
@@ -43,9 +45,29 @@ String pointers and lengths are unsigned byte offsets and byte counts in linear 
 | `register_command` | `(ptr: i32, len: i32, level: i32, handler: i32) -> i32` | Registers a literal command during `glowberry_init`. The required op level is 0 to 4. |
 | `random_f64` | `() -> f64` | Samples uniformly in [0, 1) from a random source per plugin. |
 | `teleport` | `(player: i32, x: f64, y: f64, z: f64, feedback: i32) -> i32` | Queues an absolute teleport through the server's existing path, preserving rotation. Set `feedback` to `1` for vanilla's translated command feedback or `0` for silence. The same coordinate limits and feedback rule as `/teleport` apply. |
+| `client_update` | `(player: i32, kind: i32, key: i32, key_len: i32, value: i32, value_len: i32) -> i32` | Queues a client update. The two byte slices are described below. |
 | `send_message` | `(player: i32, ptr: i32, len: i32) -> i32` | Queues a plain system message. |
 
 The [Rust guest crate](../crates/glowberry-plugin) wraps these imports and exports. [The RTP example](../examples/rtp) shows how to register and run a command. [Running Glowberry](running.md#plugins) gives the build and install commands. The example is shipped as source, so admins choose whether to install it.
+
+### Client updates
+
+Only an extension starts a change. The [client configuration example](../crates/glowberry-plugin/examples/client_config.rs) registers a test command and uses the Rust guest's `client` handler. The optional imports and exports extend ABI v1. A successful import queues a validated action. At dispatch the server skips duplicate outstanding requests, actions beyond the connection limits and switches while a question is outstanding or the player's file is unreadable.
+
+| Kind | Key | Value |
+| --- | --- | --- |
+| 0 or 1 | 16 UUID bytes in network order | Optional (0) or required (1) pack. HTTP or HTTPS URL, NUL, SHA-1 or empty string, optionally NUL and a plain text prompt |
+| 2 | UUID bytes or empty for all packs | Empty |
+| 3 | Namespaced cookie key | Binary cookie |
+| 4 | Namespaced cookie key | Empty |
+| 5 | Empty | Report details as alternating keys and values, each terminated by NUL. Empty clears the details |
+| 6 | Empty | Empty. Return to configuration and run subsequent client updates there |
+
+Strings are UTF-8. URLs take up to 2,048 bytes, hashes 40 hexadecimal digits, prompts 1,024 bytes, cookie keys 256 bytes and cookies 5,120 bytes. A report has at most 32 distinct keys of up to 128 bytes and values of up to 1,024 bytes. The complete guest value slice is capped at 5,120 bytes. A player can have 16 packs and 16 cookies awaiting replies. A switch can queue 16 updates. Each callback has the usual action and fuel limits.
+
+The host writes the key followed by the value to `glowberry_client_buffer`. The last argument to `on_client` counts both together. Pack replies have a UUID key, empty value and kind 0 to 7 for loaded, declined, download failed, accepted, downloaded, invalid URL, reload failed and discarded respectively. Cookie replies have a UTF-8 key and kind 8 for missing or 9 for present, including an empty value. Only the requesting plugin instance gets the reply. Reloading a plugin drops its interest in old requests.
+
+Native mods use `Registrar::on_client` in `glowberry-mod-api` 0.1.1. Keep the returned handle to send actions from an existing break hook through `BlockBreak::client`. The callback gets the player's UUID, a `ClientEvent` and a function that submits a `ClientAction`. Start work on `Joined`, handle `Pack` and `Cookie` replies and distinguish a return with `Returned`. Configuration replies are delivered on return to play. On a failed configuration, callbacks can observe replies but their writes are discarded.
 
 ### Events and queued actions
 
@@ -536,6 +558,6 @@ ABI v1 implements the plugin portions of steps 2 to 4. Timber exercises the serv
 - **More fire sites.** Placement decides its state inside `block::use_item_on`, where the placement hook will live. Break and interact hooks need to preserve client correction. Damage hooks need a common point before health changes. Item grants will need to go through the existing inventory and drop paths.
 - **Vanilla registration.** Block and mob behaviours still use the server's private registrars. Moving those APIs out should follow a mod that needs them.
 - **Vanilla block and fluid tags.** Packs can't change these yet because world generation reads some of them. 194 of the 318 block tags aren't named by any world generation file or by the generator, and could be allowed once the pathfinding and bubble column tables are rebuilt with them.
-- **Missing packets.** No custom payload in either direction (`packets/config.rs:66` and `game.rs:781` drop unknown ids) and no resource pack push. Tiers B and C need them.
+- **Missing packets.** No custom payload in either direction (`packets/config.rs:66` and `game.rs:781` drop unknown ids) for plugins. Tier C needs custom channels.
 - **Wire ids equal server ids everywhere.** Chunk encoding (`world/palette.rs`), block updates, and the inventory's idea of what the client holds (`inventory.rs:35`) all assume it. Tier B needs the `wire()` boundary. Tier A and tier C mods do not.
 - **Derived tables assume the baked counts**, which stays correct with merged data: `GLOBAL_BITS` (`world/palette.rs:19`) and the occlusion table (`glowberry-light/src/occlusion.rs:38`). Only the biome bit width has to follow the overlay's count.

@@ -53,6 +53,10 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+if [[ $mode == client-config && -n ${GLOWBERRY_CLIENT_PLUGIN:-} ]]; then
+    mkdir "$work/plugins"
+    cp "$GLOWBERRY_CLIENT_PLUGIN" "$work/plugins/client_config.wasm"
+fi
 cd "$work"
 if [[ $mode == timber ]]; then
     mkdir mods

@@ -506,3 +506,72 @@ async fn transferred_players_log_in_when_the_server_takes_them() {
     client.flush().await;
     assert!(server.await.unwrap().unwrap().is_some());
 }
+
+#[tokio::test]
+async fn a_required_extension_pack_uses_the_question_pool_and_refusal_never_rejoins() {
+    use glowberry_data::packets::play::{clientbound as game, serverbound as input};
+    use glowberry_mod_api::{ClientAction, ClientEvent};
+    let mut world = Joinable::new();
+    let refusal = Arc::new(tokio::sync::Notify::new());
+    let observed = refusal.clone();
+    world.on_client(Box::new(move |_, event, send| {
+        if let ClientEvent::Pack { result, .. } = event {
+            assert_eq!(result, glowberry_mod_api::PackResult::Declined);
+            assert!(!send(ClientAction::Reconfigure));
+            observed.notify_one();
+        }
+        if matches!(event, ClientEvent::Joined) {
+            assert!(send(ClientAction::Reconfigure));
+            assert!(send(ClientAction::PushPack {
+                id: [0; 16],
+                url: "https://example.org/a".into(),
+                hash: String::new(),
+                required: true,
+                prompt: None
+            }));
+        }
+    }));
+    let logins = asking(false, false);
+    let (events, inbox) = std::sync::mpsc::channel();
+    let mut client = ask_to_join(100, 2, &world, &events, &logins).await;
+    assert_eq!(
+        answer_and_join(&mut client, &mut world, &inbox).await.0,
+        game::LOGIN
+    );
+    let start = async {
+        loop {
+            if client.recv().await.0 == game::START_CONFIGURATION {
+                break;
+            }
+        }
+    };
+    tokio::select! {
+        result = tokio::time::timeout(HANG,start) => result.expect("no switch"),
+        () = world.run(&inbox) => unreachable!(),
+    }
+    assert!(world.conns().is_empty());
+    client.send(input::ACCEPT_TELEPORTATION, |out| {
+        out.put_varint(1);
+        out.extend_from_slice(&[0; 32]);
+    });
+    client.send(input::CONFIGURATION_ACKNOWLEDGED, |_| {});
+    client.select_core_pack();
+    client.flush().await;
+    while client.next().await.0 != ids::RESOURCE_PACK_PUSH {}
+    let pool = logins.asked.as_ref().unwrap();
+    assert_eq!(pool.slots.available_permits(), MAX_ASKED - 1);
+    assert_eq!(
+        logins.pending.slots.available_permits(),
+        MAX_PENDING_CONNECTIONS
+    );
+    client.answer_pack(DECLINED);
+    client.flush().await;
+    assert_eq!(client.kicked().await, PACK_DECLINED);
+    tokio::select! {
+        result = tokio::time::timeout(HANG, refusal.notified()) => result.expect("missing refusal"),
+        () = world.run(&inbox) => unreachable!(),
+    }
+    assert_eq!(pool.slots.available_permits(), MAX_ASKED);
+    assert!(world.conns().is_empty());
+    world.shutdown();
+}

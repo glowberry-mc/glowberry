@@ -1,4 +1,8 @@
-use std::path::Path;
+use glowberry_mod_api::{ClientAction, ClientEvent};
+use std::{
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use glowberry_plugin::{ABI_VERSION, MAX_TEXT_BYTES};
 use tracing::{info, warn};
@@ -20,6 +24,7 @@ pub(in crate::game) const CHAT: u8 = 1;
 pub(super) enum Action {
     Teleport { position: [f64; 3], feedback: bool },
     SendMessage(String),
+    Client(u64, ClientAction),
 }
 
 pub(super) struct Registration {
@@ -29,6 +34,7 @@ pub(super) struct Registration {
 }
 
 struct State {
+    id: u64,
     limits: StoreLimits,
     registering: bool,
     commands: Vec<Registration>,
@@ -39,7 +45,9 @@ struct State {
 
 impl State {
     fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             limits: StoreLimitsBuilder::new()
                 .memory_size(MAX_MEMORY)
                 .memories(1)
@@ -67,7 +75,14 @@ struct Chat {
     memory: Memory,
 }
 
+struct Client {
+    buffer: TypedFunc<(), i32>,
+    call: TypedFunc<(i32, i32, i32, i32), ()>,
+    memory: Memory,
+}
+
 pub(super) struct Plugin {
+    client: Option<Client>,
     pub name: String,
     pub commands: Vec<Registration>,
     store: Store<State>,
@@ -110,7 +125,19 @@ impl Plugin {
         } else {
             None
         };
+        let client = if let Some(call) = optional_export(&instance, &mut store, "on_client")? {
+            Some(Client {
+                buffer: instance.get_typed_func(&mut store, "glowberry_client_buffer")?,
+                call,
+                memory: instance
+                    .get_memory(&mut store, "memory")
+                    .ok_or_else(|| wasmtime::format_err!("on_client requires exported memory"))?,
+            })
+        } else {
+            None
+        };
         Ok(Self {
+            client,
             name,
             store,
             commands,
@@ -137,6 +164,39 @@ impl Plugin {
         };
         store.data_mut().player = None;
         Ok((cancel, std::mem::take(&mut store.data_mut().actions)))
+    }
+
+    fn reply(&mut self, player: i32, event: ClientEvent<'_>) -> Result<Vec<Action>> {
+        let Some(client) = &self.client else {
+            return Ok(Vec::new());
+        };
+        let (kind, key, value): (i32, &[u8], &[u8]) = match &event {
+            ClientEvent::Pack { id, result } => (*result as i32, id, &[]),
+            ClientEvent::Cookie { key, value } => (
+                if value.is_some() { 9 } else { 8 },
+                key.as_bytes(),
+                value.unwrap_or_default(),
+            ),
+            _ => return Ok(Vec::new()),
+        };
+        self.store.set_fuel(FUEL)?;
+        let ptr = client.buffer.call(&mut self.store, ())? as u32 as usize;
+        client.memory.write(&mut self.store, ptr, key)?;
+        client
+            .memory
+            .write(&mut self.store, ptr + key.len(), value)?;
+        self.store.data_mut().player = Some(player);
+        client.call.call(
+            &mut self.store,
+            (
+                player,
+                kind,
+                key.len() as i32,
+                (key.len() + value.len()) as i32,
+            ),
+        )?;
+        self.store.data_mut().player = None;
+        Ok(std::mem::take(&mut self.store.data_mut().actions))
     }
 
     fn command(&mut self, player: i32, handler: i32) -> Result<Vec<Action>> {
@@ -177,6 +237,7 @@ fn linker(engine: &Engine) -> Result<Linker<State>> {
     )?;
     linker.func_wrap("glowberry", "teleport", teleport)?;
     linker.func_wrap("glowberry", "send_message", send_message)?;
+    linker.func_wrap("glowberry", "client_update", client_update)?;
     Ok(linker)
 }
 
@@ -351,9 +412,22 @@ impl Host {
         result
     }
 
+    pub(super) fn reply(&mut self, id: u64, player: i32, event: ClientEvent<'_>) -> Dispatch {
+        let Some(slot) = self.plugins.iter().position(|p| p.store.data().id == id) else {
+            return Dispatch::default();
+        };
+        let result = self.plugins[slot].reply(player, event);
+        self.finish(slot, result)
+    }
+
     pub(super) fn command(&mut self, slot: usize, player: i32, handler: i32) -> Dispatch {
+        let result = self.plugins[slot].command(player, handler);
+        self.finish(slot, result)
+    }
+
+    fn finish(&mut self, slot: usize, result: Result<Vec<Action>>) -> Dispatch {
         let plugin = &mut self.plugins[slot];
-        match plugin.command(player, handler) {
+        match result {
             Ok(actions) => Dispatch {
                 actions,
                 ..Dispatch::default()
@@ -361,7 +435,7 @@ impl Host {
             Err(error) => {
                 warn!(
                     plugin = plugin.name,
-                    "unloaded plugin after command trap: {error:#}"
+                    "unloaded plugin after callback trap: {error:#}"
                 );
                 self.plugins.remove(slot);
                 Dispatch {
@@ -371,4 +445,77 @@ impl Host {
             }
         }
     }
+}
+
+fn client_update(
+    mut caller: Caller<'_, State>,
+    player: i32,
+    kind: u32,
+    key: u32,
+    key_len: u32,
+    value: u32,
+    value_len: u32,
+) -> i32 {
+    if !caller.data().can_queue(player) || key_len > 256 || value_len > 5120 {
+        return 1;
+    }
+    let Some(memory) = caller.get_export("memory").and_then(|m| m.into_memory()) else {
+        return 1;
+    };
+    let data = memory.data(&caller);
+    let slice =
+        |ptr: u32, len: u32| data.get(ptr as usize..(ptr as usize).checked_add(len as usize)?);
+    let Some(action) = slice(key, key_len)
+        .zip(slice(value, value_len))
+        .and_then(|(k, v)| decode_action(kind, k, v))
+        .filter(super::super::client::valid)
+    else {
+        return 1;
+    };
+    let state = caller.data_mut();
+    state.actions.push(Action::Client(state.id, action));
+    0
+}
+
+fn decode_action(kind: u32, key: &[u8], value: &[u8]) -> Option<ClientAction> {
+    let text = || std::str::from_utf8(value).ok();
+    let name = || std::str::from_utf8(key).ok().map(str::to_owned);
+    Some(match kind {
+        0 | 1 => {
+            let mut parts = text()?.splitn(3, '\0');
+            ClientAction::PushPack {
+                id: key.try_into().ok()?,
+                url: parts.next()?.into(),
+                hash: parts.next()?.into(),
+                required: kind == 1,
+                prompt: parts.next().map(str::to_owned),
+            }
+        }
+        2 if value.is_empty() => ClientAction::RemovePack(if key.is_empty() {
+            None
+        } else {
+            Some(key.try_into().ok()?)
+        }),
+        3 => ClientAction::StoreCookie {
+            key: name()?,
+            value: value.to_vec(),
+        },
+        4 if value.is_empty() => ClientAction::RequestCookie(name()?),
+        5 if key.is_empty() => {
+            let mut entries = Vec::new();
+            let mut rest = text()?;
+            while !rest.is_empty() {
+                if entries.len() == 32 {
+                    return None;
+                }
+                let (key, next) = rest.split_once('\0')?;
+                let (val, next) = next.split_once('\0')?;
+                entries.push((key.into(), val.into()));
+                rest = next;
+            }
+            ClientAction::ReportDetails(entries)
+        }
+        6 if key.is_empty() && value.is_empty() => ClientAction::Reconfigure,
+        _ => return None,
+    })
 }

@@ -832,7 +832,7 @@ dependencies = [
 
 [[package]]
 name = "glowberry-mod-api"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "glowberry-nbt"

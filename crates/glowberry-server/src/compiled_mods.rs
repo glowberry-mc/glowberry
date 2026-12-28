@@ -34,6 +34,7 @@ pub struct LinkedBuild {
 
 #[derive(Default)]
 pub(crate) struct Registrations {
+    pub clients: Vec<glowberry_mod_api::ClientHandler>,
     pub after_break: Vec<Box<dyn BreakHandler>>,
     listeners: Vec<(
         glowberry_data::BlockId,
@@ -44,6 +45,14 @@ pub(crate) struct Registrations {
 }
 
 impl Registrar for Registrations {
+    fn on_client(
+        &mut self,
+        handler: glowberry_mod_api::ClientHandler,
+    ) -> glowberry_mod_api::ClientHandle {
+        let slot = self.clients.len();
+        self.clients.push(handler);
+        glowberry_mod_api::ClientHandle(slot)
+    }
     fn tag(&self, registry: &str, name: &str) -> Option<TagKey> {
         let (registry, index) = glowberry_data::TagKey::lookup(registry, name)?.indices();
         Some(TagKey(registry, index))

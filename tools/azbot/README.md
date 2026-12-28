@@ -12,6 +12,12 @@ the old one.
 
 ## What it tests
 
+The `client-config` mode checks the joining questions and a transfer. Set
+`GLOWBERRY_CLIENT_PLUGIN` to the [example plugin](../../crates/glowberry-plugin/examples/client_config.rs)
+built for WebAssembly to exercise a pack switch, cookie replies, report
+details and a second configuration on the same connection. The
+[remote probe](../remote-probe/README.md#extension-packets) has the commands.
+
 Run `tools/azbot/run-end.sh --end <server> <bot>` from the repository root
 to check both trips through an End portal. The [End test](src/end.rs)
 checks the obsidian platform, End stone, a crystal on its spike and the

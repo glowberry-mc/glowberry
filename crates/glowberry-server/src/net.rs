@@ -5,9 +5,11 @@
 
 mod offers;
 mod queue;
+mod revisit;
+use revisit::revisit;
 mod status;
 
-pub(crate) use offers::{CONDUCT_DIR, Offers};
+pub(crate) use offers::{CONDUCT_DIR, Offers, is_web_link};
 pub(crate) use queue::{InboundPermit, Outbound, is_valid_name, offline_uuid};
 #[cfg(any(test, feature = "embedded"))]
 pub(crate) use queue::{OutboundReceiver, play_channel};
@@ -36,7 +38,7 @@ use glowberry_protocol::{
         StreamKey,
     },
     packets::{
-        common::PackAnswer,
+        common::{PackAnswer, StartConfiguration},
         config::{self, ClientInformation, KnownPack},
         handshake::{Intent, Intention},
         login::{self, ProfileProperty},
@@ -58,11 +60,15 @@ use crate::{
         self,
         exchange::{Exchange, SERVER_ID, Transcript},
     },
-    game::{ConnId, Event, Joining},
+    game::{
+        ConnId, Event, Joining,
+        client::{Reply, Requests, Visit},
+    },
 };
 
 /// Vanilla's 600 tick login timer, from the handshake to the login acknowledgement.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(30);
+static NEXT_CONN: AtomicU64 = AtomicU64::new(0);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 /// All of configuration but the time spent on questions.
@@ -129,9 +135,9 @@ enum ConnError {
 
 const TIMED_OUT: &str = "disconnect.timeout";
 const PACKET_ERROR: &str = "disconnect.packetError";
-const PACK_DECLINED: &str = "multiplayer.requiredTexturePrompt.disconnect";
+pub(crate) const PACK_DECLINED: &str = "multiplayer.requiredTexturePrompt.disconnect";
 const EXCEEDED_RATE: &str = "disconnect.exceeded_packet_rate";
-const UNEXPECTED_COOKIE: &str = "multiplayer.disconnect.unexpected_query_response";
+pub(crate) const UNEXPECTED_COOKIE: &str = "multiplayer.disconnect.unexpected_query_response";
 
 impl ConnError {
     /// What to tell the client, unless it has already gone.
@@ -205,6 +211,7 @@ pub(super) struct PendingConnection {
 #[derive(Default)]
 struct Addresses<const EACH: usize, const ALL: usize>(HashMap<IpAddr, Arc<Semaphore>>);
 
+#[cfg(test)]
 type PendingAddresses = Addresses<MAX_PENDING_PER_IP, MAX_PENDING_CONNECTIONS>;
 
 impl<const EACH: usize, const ALL: usize> Addresses<EACH, ALL> {
@@ -229,21 +236,28 @@ impl<const EACH: usize, const ALL: usize> Addresses<EACH, ALL> {
 }
 
 /// Slots for clients with a question in front of them.
-struct Asked {
+type Asked = Pool<MAX_ASKED_PER_IP, MAX_ASKED>;
+type PendingPool = Pool<MAX_PENDING_PER_IP, MAX_PENDING_CONNECTIONS>;
+
+struct Pool<const EACH: usize, const ALL: usize> {
     slots: Arc<Semaphore>,
-    addresses: Mutex<Addresses<MAX_ASKED_PER_IP, MAX_ASKED>>,
+    addresses: Mutex<Addresses<EACH, ALL>>,
     connection_burst: u32,
 }
 
 impl Asked {
     /// `None` if there is nothing to ask.
     fn new(offers: Option<&Offers>, connection_burst: u32) -> Option<Arc<Self>> {
-        offers?.asks().then(|| {
-            Arc::new(Self {
-                slots: Arc::new(Semaphore::new(MAX_ASKED)),
-                addresses: Mutex::default(),
-                connection_burst,
-            })
+        offers?.asks().then(|| Self::shared(connection_burst))
+    }
+}
+
+impl<const EACH: usize, const ALL: usize> Pool<EACH, ALL> {
+    fn shared(connection_burst: u32) -> Arc<Self> {
+        Arc::new(Self {
+            slots: Arc::new(Semaphore::new(ALL)),
+            addresses: Mutex::default(),
+            connection_burst,
         })
     }
 
@@ -269,6 +283,9 @@ struct Logins {
     guest_payloads: bool,
     lookups: Arc<Semaphore>,
     keys: Option<Arc<RotatingKey>>,
+    pending: Arc<PendingPool>,
+    /// When no stock offer needs the question pool, create it on the first extension question.
+    extension_questions: Arc<std::sync::OnceLock<Arc<Asked>>>,
     asked: Option<Arc<Asked>>,
     offers: Option<Arc<Offers>>,
     timeout: Duration,
@@ -315,6 +332,8 @@ impl Default for Logins {
             guest_payloads: false,
             lookups: Arc::new(Semaphore::new(MAX_SESSION_LOOKUPS)),
             keys: None,
+            pending: PendingPool::shared(8),
+            extension_questions: Default::default(),
             asked: None,
             offers: None,
             timeout: LOGIN_TIMEOUT,
@@ -344,7 +363,7 @@ pub async fn serve(
             .notices
             .start();
     }
-    let next_conn = AtomicU64::new(0);
+
     let logins = Logins {
         failure,
         improved_carts,
@@ -356,6 +375,8 @@ pub async fn serve(
         } else {
             None
         },
+        pending: PendingPool::shared(shared.config.connection_burst),
+        extension_questions: Default::default(),
         asked: Asked::new(offers.as_deref(), shared.config.connection_burst),
         offers,
         timeout: LOGIN_TIMEOUT,
@@ -363,8 +384,7 @@ pub async fn serve(
         question: QUESTION_TIMEOUT,
         keep_alive: KEEP_ALIVE_INTERVAL,
     };
-    let pending = Arc::new(Semaphore::new(MAX_PENDING_CONNECTIONS));
-    let mut addresses = PendingAddresses::default();
+
     let mut throttle = Throttle {
         ips: HashMap::new(),
         next_cleanup: Instant::now(),
@@ -381,20 +401,13 @@ pub async fn serve(
             }
         };
         let ip = peer.ip().to_canonical();
-        let Ok(global) = pending.clone().try_acquire_owned() else {
-            continue;
-        };
-        let Ok(address) = addresses.acquire(ip, throttle.burst) else {
+        let Some(pending) = logins.pending.slot(ip) else {
             continue;
         };
         if !throttle.allow(ip, Instant::now()) {
             continue;
         }
-        let id = next_conn.fetch_add(1, Ordering::Relaxed);
-        let pending = PendingConnection {
-            _global: global,
-            _address: address,
-        };
+        let id = NEXT_CONN.fetch_add(1, Ordering::Relaxed);
         let (shared, logins, events) = (shared.clone(), logins.clone(), events.clone());
         tokio::spawn(async move {
             let conn = Conn::new(stream, Some(pending));
@@ -935,6 +948,7 @@ async fn within<T>(
 /// What the server is waiting for the client to acknowledge or answer.
 #[derive(Clone, Copy)]
 enum Step {
+    Extensions,
     KnownPacks,
     CodeOfConduct,
     ResourcePack,
@@ -944,6 +958,7 @@ enum Step {
 /// A client on its way from login to play, with what is left of its budget.
 struct Configuring<'a> {
     conn: &'a mut Conn,
+    requests: Option<&'a mut Requests>,
     ip: IpAddr,
     offers: Option<&'a Offers>,
     settings: ClientInformation,
@@ -966,6 +981,7 @@ impl<'a> Configuring<'a> {
         let offers = logins.offers.as_deref();
         Self {
             conn,
+            requests: None,
             ip,
             offers,
             settings: ClientInformation::default(),
@@ -1020,8 +1036,13 @@ impl<'a> Configuring<'a> {
         step: Step,
         logins: &Logins,
     ) -> Result<(), ConnError> {
+        let pool = logins.asked.as_ref().unwrap_or_else(|| {
+            logins
+                .extension_questions
+                .get_or_init(|| Asked::shared(logins.pending.connection_burst))
+        });
         if !self.asked
-            && let Some(slot) = logins.asked.as_ref().and_then(|asked| asked.slot(self.ip))
+            && let Some(slot) = pool.slot(self.ip)
         {
             self.conn.pending = Some(slot);
             self.asked = true;
@@ -1063,8 +1084,9 @@ impl<'a> Configuring<'a> {
                 (self.bytes_left.checked_sub(frame.body_len())).ok_or(ConnError::RateLimited)?;
             let body = frame.decode()?;
             match (step, Packet::decode(&body)?) {
-                (_, Packet::ResourcePack(PackAnswer::Declined))
-                    if self.offers.is_some_and(Offers::pack_required) =>
+                (_, Packet::ResourcePack(PackAnswer { status: 1, .. }))
+                    if self.requests.is_none()
+                        && self.offers.is_some_and(Offers::pack_required) =>
                 {
                     return Err(ConnError::Kicked(PACK_DECLINED));
                 }
@@ -1073,16 +1095,32 @@ impl<'a> Configuring<'a> {
                     return Ok(());
                 }
                 (Step::CodeOfConduct, Packet::AcceptCodeOfConduct)
-                | (
-                    Step::ResourcePack,
-                    Packet::ResourcePack(PackAnswer::Settled | PackAnswer::Declined),
-                )
                 | (Step::Finish, Packet::FinishConfiguration) => return Ok(()),
+                (Step::ResourcePack, Packet::ResourcePack(answer)) if answer.finished() => {
+                    return Ok(());
+                }
+                (
+                    Step::Extensions,
+                    packet @ (Packet::ResourcePack(_) | Packet::CookieResponse(_)),
+                ) => {
+                    let requests = self.requests.as_mut().expect("extension questions");
+                    let reply = match packet {
+                        Packet::ResourcePack(answer) => Reply::Pack(answer),
+                        Packet::CookieResponse(cookie) => Reply::Cookie(cookie),
+                        _ => unreachable!(),
+                    };
+                    requests.answer(reply).map_err(ConnError::Kicked)?;
+                    if !requests.waiting() {
+                        return Ok(());
+                    }
+                }
                 (
                     _,
-                    Packet::ResourcePack(PackAnswer::Working) | Packet::ModList | Packet::Other(_),
+                    Packet::ResourcePack(PackAnswer { status: 3 | 4, .. })
+                    | Packet::ModList
+                    | Packet::Other(_),
                 ) => {}
-                (_, Packet::CookieResponse) => return Err(ConnError::Kicked(UNEXPECTED_COOKIE)),
+                (_, Packet::CookieResponse(_)) => return Err(ConnError::Kicked(UNEXPECTED_COOKIE)),
                 (_, Packet::KeepAlive(id)) => {
                     if self.keep_alive.take_if(|sent| *sent == id).is_none() {
                         return Err(ConnError::Kicked(TIMED_OUT));
@@ -1102,82 +1140,113 @@ impl<'a> Configuring<'a> {
 /// Hands the player to the game thread and pumps packets both ways until
 /// either side hangs up.
 async fn play(
-    conn: Conn,
+    mut conn: Conn,
     peer_ip: IpAddr,
-    id: ConnId,
-    profile: Profile,
+    mut id: ConnId,
+    mut profile: Profile,
     events: Sender<Event>,
     mut logins: Logins,
     shared: &Shared,
 ) -> Result<(), ConnError> {
-    let Conn {
-        mut stream,
-        mut read_buf,
-        mut write_buf,
-        mut decoder,
-        mut encoder,
-        pending,
-        ..
-    } = conn;
-    let (mut reader, mut writer) = stream.split();
-    let (mut out, queue) = queue::play_channel();
-    out.pending = pending;
-    out.tables = profile.tables;
+    let mut returning = None;
+    loop {
+        let (mut reader, mut writer) = conn.stream.split();
+        let (mut out, queue) = queue::play_channel();
+        out.pending = conn.pending.take();
+        out.required_pack = logins
+            .offers
+            .as_ref()
+            .and_then(|o| o.pack.as_ref())
+            .filter(|pack| pack.required)
+            .map(|pack| pack.id);
+        out.returning = returning.take();
+        out.tables = profile.tables;
 
-    let ip = if shared.config.log_ips {
-        peer_ip.to_string()
-    } else {
-        "hidden".into()
-    };
-    info!(name = %profile.name, uuid = %profile.uuid, ip, "joined");
-    let joining = Joining {
-        conn: id,
-        ip: peer_ip,
-        uuid: profile.uuid,
-        name: profile.name,
-        properties: profile.properties,
-        client: profile.client,
-        out,
-    };
-    if events.send(Event::Join(joining)).is_err() {
-        return Ok(());
-    }
+        let ip = if shared.config.log_ips {
+            peer_ip.to_string()
+        } else {
+            "hidden".into()
+        };
+        info!(name = %profile.name, uuid = %profile.uuid, ip, "joined");
+        let joining = Joining {
+            conn: id,
+            ip: peer_ip,
+            uuid: profile.uuid,
+            name: profile.name,
+            properties: profile.properties,
+            client: profile.client,
+            out,
+        };
+        if events.send(Event::Join(joining)).is_err() {
+            return Ok(());
+        }
 
-    let handling = PlayHandling {
-        guest_payloads: logins.guest_payloads,
-        pack_required: logins.offers.as_ref().is_some_and(|o| o.pack_required()),
-        rate_limit: shared.config.rate_limit,
-    };
-    let compressed = shared.config.compression_threshold.is_some();
-    let result = tokio::select! {
-        Ok(()) = logins.failure.changed() => Ok(()),
-        result = read_play(&mut reader, &mut read_buf, &mut decoder, id, &events, &queue, handling) => result,
-        result = write_play(&mut writer, &mut write_buf, &mut encoder, &queue, compressed) => result,
-    };
-    drop(queue);
-    let _ = events.send(Event::Leave { conn: id });
-    let reason = if *logins.failure.borrow() {
-        Some(Text::plain("Internal server error"))
-    } else {
-        result.as_ref().err().and_then(ConnError::reason)
-    };
-    if let Some(reason) = reason {
-        // A cancelled write may have put a prefix on the wire. Finish it
-        // before sending the reason, or close if the socket stays blocked.
-        encoder.encode(&encode(&play::Disconnect(&reason)), &mut write_buf);
-        let _ =
-            tokio::time::timeout(DISCONNECT_TIMEOUT, writer.write_all_buf(&mut write_buf)).await;
+        let handling = PlayHandling {
+            guest_payloads: logins.guest_payloads,
+            pack_required: logins.offers.as_ref().is_some_and(|o| o.pack_required()),
+            rate_limit: shared.config.rate_limit,
+        };
+        let compressed = shared.config.compression_threshold.is_some();
+        let result = tokio::select! {
+            Ok(()) = logins.failure.changed() => Ok(()),
+            result = read_play(&mut reader, &mut conn.read_buf, &mut conn.decoder, id, &events, &queue, handling) => result,
+            result = write_play(&mut writer, &mut conn.write_buf, &mut conn.encoder, &queue, compressed) => result,
+        };
+        // Only a fully drained writer can yield a visit. Never switch phases
+        // after a partial write or a failed connection.
+        if result.is_ok()
+            && !*logins.failure.borrow()
+            && let Some(mut visit) = queue.visit()
+        {
+            drop(queue);
+            let mut failure = logins.failure.clone();
+            let settings = tokio::select! {
+                Ok(()) = failure.changed() => return Ok(()),
+                result = Box::pin(revisit(&mut conn, peer_ip, &logins, &mut visit)) => match result {
+                    Ok(settings) => settings,
+                    Err(error) => {
+                        let _ = events.send(Event::ConfigurationFailed {uuid: profile.uuid,visit});
+                        return Err(error);
+                    }
+                },
+            };
+            profile.client = settings.0;
+            profile.tables = settings.1;
+            profile.name = std::mem::take(&mut visit.name);
+            profile.properties = std::mem::take(&mut visit.properties);
+            returning = Some(visit);
+            id = NEXT_CONN.fetch_add(1, Ordering::Relaxed);
+            continue;
+        }
+        drop(queue);
+        let _ = events.send(Event::Leave { conn: id });
+        let reason = if *logins.failure.borrow() {
+            Some(Text::plain("Internal server error"))
+        } else {
+            result.as_ref().err().and_then(ConnError::reason)
+        };
+        if let Some(reason) = reason {
+            // A cancelled write may have put a prefix on the wire. Finish it
+            // before sending the reason, or close if the socket stays blocked.
+            conn.encoder
+                .encode(&encode(&play::Disconnect(&reason)), &mut conn.write_buf);
+            let _ = tokio::time::timeout(
+                DISCONNECT_TIMEOUT,
+                writer.write_all_buf(&mut conn.write_buf),
+            )
+            .await;
+        }
+        // Closing with unread movement packets resets TCP and can discard the
+        // disconnect reason. Send FIN first and briefly drain in-flight input.
+        if result.is_ok() && writer.shutdown().await.is_ok() {
+            let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, async {
+                let mut buf = [0; 1024];
+                while let Ok(1..) = reader.read(&mut buf).await {}
+            })
+            .await;
+        }
+        return result;
     }
-    // Closing with unread movement packets resets TCP and can discard the
-    // disconnect reason. Send FIN first and briefly drain in-flight input.
-    if result.is_ok() && writer.shutdown().await.is_ok() {
-        let _ = tokio::time::timeout(DISCONNECT_TIMEOUT, async {
-            let mut buf = [0; 1024];
-            while let Ok(1..) = reader.read(&mut buf).await {}
-        })
-        .await;
-    }
-    result
 }
 
 async fn write_play(
@@ -1325,12 +1394,12 @@ async fn read_play(
         let permit = queue.admit_packet(body_len).await;
         let packet = play::Serverbound::decode_play(&frame.decode()?, handling.guest_payloads)?;
         match packet {
-            // Only a guest offers packs during play, and it isn't told of the
-            // answers. A client that no longer wants the server's own must go.
-            play::Serverbound::ResourcePack(PackAnswer::Declined) if handling.pack_required => {
+            play::Serverbound::ResourcePack(PackAnswer { status: 1, .. })
+                if handling.pack_required && !queue.replies() =>
+            {
                 return Err(ConnError::Kicked(PACK_DECLINED));
             }
-            play::Serverbound::CookieResponse => {
+            play::Serverbound::CookieResponse(_) if !queue.replies() => {
                 return Err(ConnError::Kicked(UNEXPECTED_COOKIE));
             }
             play::Serverbound::Other(
@@ -1338,9 +1407,8 @@ async fn read_play(
             ) => {
                 return Err(ConnError::UnexpectedConfiguration);
             }
-            play::Serverbound::ResourcePack(_)
-            | play::Serverbound::Other(_)
-            | play::Serverbound::ModList => continue,
+            play::Serverbound::ResourcePack(_) if !queue.replies() => continue,
+            play::Serverbound::Other(_) | play::Serverbound::ModList => continue,
             _ => {}
         }
         let allowed = match &packet {

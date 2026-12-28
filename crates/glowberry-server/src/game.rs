@@ -80,6 +80,8 @@ mod carts;
 mod catalysts;
 mod cauldrons;
 mod chat;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod client;
 mod combat;
 pub(crate) use combat::can_block;
 mod command_blocks;
@@ -184,6 +186,15 @@ const WORLD_BORDER: f64 = crate::world::border::LIMIT as f64;
 pub type ConnId = u64;
 
 pub enum Event {
+    #[cfg(not(target_arch = "wasm32"))]
+    Reconfigure {
+        conn: ConnId,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    ConfigurationFailed {
+        uuid: Uuid,
+        visit: Box<client::Visit>,
+    },
     Join(Joining),
     Packet {
         conn: ConnId,
@@ -247,14 +258,15 @@ pub fn run(
     shared: Arc<Shared>,
     inbox: Inbox,
     world: World,
-    after_break: Vec<Box<dyn glowberry_mod_api::BreakHandler>>,
+    registrations: crate::compiled_mods::Registrations,
     launch_plan: crate::guest_launcher::LaunchPlan,
     started: std::sync::mpsc::SyncSender<()>,
     failure: tokio::sync::watch::Sender<bool>,
 ) {
     use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
     let mut game = Game::new(shared, world);
-    game.after_break = after_break;
+    game.after_break = registrations.after_break;
+    game.clients = registrations.clients;
     if let crate::guest_launcher::LaunchPlan::Tier1 {
         lib_path,
         config_dir,
@@ -428,6 +440,8 @@ pub(crate) struct Game {
     after_break: Vec<Box<dyn glowberry_mod_api::BreakHandler>>,
     /// Login and tick order, fixed when the level opens.
     levels: &'static [Dimension],
+    #[cfg(not(target_arch = "wasm32"))]
+    clients: Vec<glowberry_mod_api::ClientHandler>,
     /// The other open dimensions.
     parked: Vec<dimensions::Parked>,
     /// Dimensions closed for being empty, until their last writes land.
@@ -568,6 +582,8 @@ pub(crate) struct Player {
     command_spam: i32,
     chat_spam: i32,
     chat: chat::State,
+    #[cfg(not(target_arch = "wasm32"))]
+    requests: Option<Box<client::Requests>>,
     creative_drop_spam: u16,
     inventory: Inventory,
     /// Open container screen (crafting table, chest, barrel), if any.
@@ -1010,6 +1026,8 @@ impl Game {
             retire_view: false,
             after_break: Vec::new(),
             levels: Dimension::registered(),
+            #[cfg(not(target_arch = "wasm32"))]
+            clients: Vec::new(),
             parked: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             closing: Vec::new(),
@@ -1124,6 +1142,10 @@ impl Game {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Event::Wake => {}
+            #[cfg(not(target_arch = "wasm32"))]
+            Event::Reconfigure { .. } | Event::ConfigurationFailed { .. } => {
+                self.pending_input.push_back(event)
+            }
         }
         if self.pending_input.len() + self.pending_chat.len() == MAX_EVENTS_BEFORE_TICK {
             self.finish_input();
@@ -1165,6 +1187,10 @@ impl Game {
         match event {
             #[cfg(not(target_arch = "wasm32"))]
             Event::Wake => {}
+            #[cfg(not(target_arch = "wasm32"))]
+            Event::Reconfigure { conn } => self.reconfigure(conn),
+            #[cfg(not(target_arch = "wasm32"))]
+            Event::ConfigurationFailed { uuid, visit } => self.failed_visit(uuid, *visit),
             Event::Join(joining) => self.begin_join(joining),
             Event::Leave { conn } => {
                 self.joining.retain(|j| j.conn != conn);
@@ -1230,6 +1256,16 @@ impl Game {
     /// Starts a join by asking for the player's file.
     fn begin_join(&mut self, joining: Joining) {
         if !self.admits(&joining) {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if joining.out.returning.is_some()
+            && (self.all_players().any(|p| p.uuid == joining.uuid)
+                || self.joining.iter().any(|j| j.uuid == joining.uuid))
+        {
+            joining.out.send(encode(&play::Disconnect(&kick(
+                "multiplayer.disconnect.duplicate_login",
+            ))));
             return;
         }
         // Vanilla kicks the older session when someone logs in twice. Its
@@ -1392,6 +1428,8 @@ impl Game {
             out: joining.out,
             chat_index: 0,
             chat: chat::State::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            requests: None,
             position,
             yaw,
             pitch,
@@ -1487,6 +1525,12 @@ impl Game {
             owed: Vec::new(),
         };
 
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut visit = player.out.returning.take();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(visit) = &mut visit {
+            visit.restore(&mut player);
+        }
         player.vitals.health = player.vitals.health.min(player.max_health());
 
         let config = &self.shared.config;
@@ -1623,6 +1667,8 @@ impl Game {
         self.restore_vehicle(index);
         self.tick_advancements(index, true);
         self.publish_players();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.client_joined(index, visit);
         if let Some((conn, uuid, name)) = guest_join
             && !self.guest_player_join(conn, uuid, &name, first_join)
         {
@@ -1910,9 +1956,11 @@ impl Game {
 
     /// Removes a player. With a reason, they are kicked with that message.
     fn leave(&mut self, conn: ConnId, kick_reason: Option<Text>) {
-        let Some(index) = self.locate(conn) else {
-            return;
-        };
+        self.depart(conn, kick_reason);
+    }
+
+    fn depart(&mut self, conn: ConnId, kick_reason: Option<Text>) -> Option<Player> {
+        let index = self.locate(conn)?;
         let moved = self.leave_pearl_riders(Some(self.players[index].uuid.as_u128()));
         let was_sleeping = self.wake_without_progress(index);
         // The cursor, open container and crafting grid go back in, or on the
@@ -1953,6 +2001,7 @@ impl Game {
         if self.guest.is_none() || !self.guest_player_leave(player.conn) {
             self.announce(&message);
         }
+        Some(player)
     }
 
     /// Writes a player's live fields into `data`, shared between disk saves
@@ -2745,10 +2794,19 @@ impl Game {
                 let conn = player.conn;
                 self.guest_payload(conn, &channel, &data);
             }
-            // The connection task answers for these.
-            play::Serverbound::ModList
-            | play::Serverbound::ResourcePack(_)
-            | play::Serverbound::CookieResponse => {}
+            play::Serverbound::ResourcePack(answer) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.client_reply(index, client::Reply::Pack(answer));
+                #[cfg(target_arch = "wasm32")]
+                let _ = answer;
+            }
+            play::Serverbound::CookieResponse(cookie) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.client_reply(index, client::Reply::Cookie(cookie));
+                #[cfg(target_arch = "wasm32")]
+                let _ = cookie;
+            }
+            play::Serverbound::ModList => {}
             play::Serverbound::Other(id) => debug!(id, "unhandled play packet"),
         }
     }
@@ -4059,6 +4117,10 @@ pub(crate) mod tests {
             }
         }
 
+        pub(crate) fn on_client(&mut self, handler: glowberry_mod_api::ClientHandler) {
+            self.game.clients.push(handler);
+        }
+
         pub(crate) fn shared(&self) -> Arc<Shared> {
             self.game.shared.clone()
         }
@@ -4156,6 +4218,36 @@ pub(crate) mod tests {
         game.finish_input();
         finish_join(&mut game, 2);
         assert_eq!(game.online(), 1);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn reconfiguration_keeps_the_snapshot_and_chat_but_retires_old_input() {
+        use glowberry_mod_api::ClientAction;
+        let (_dir, mut game, old) = joined_game();
+        let uuid = game.players[0].uuid;
+        game.players[0].chat_index = 17;
+        commands::console(&mut game, "item replace entity alice hotbar.0 with stone 3");
+        assert!(game.client_action(0, client::Owner::Native(0), ClientAction::Reconfigure));
+        game.finish_input();
+        assert_eq!(game.online(), 0);
+
+        let (Event::Join(mut joining), _next) = queued_join(2, uuid, "alice") else {
+            unreachable!()
+        };
+        joining.out.returning = Some(old.visit().unwrap());
+        game.handle(Event::Join(joining));
+        finish_join(&mut game, 2);
+        game.handle(Event::Packet {
+            conn: 1,
+            packet: play::Serverbound::AcceptTeleportation(1),
+            permit: old.try_admit(32).unwrap(),
+        });
+        let player = &game.players[0];
+        assert_eq!(game.online(), 1);
+        assert_eq!(player.chat_index, 17);
+        assert_eq!(player.inventory.main_hand().count(), 3);
+        assert_eq!(player.awaiting_teleport, Some(1));
     }
 
     #[test]

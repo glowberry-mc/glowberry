@@ -40,16 +40,29 @@ again on the game thread when the player joins, since a question can stay
 open for minutes. A refused join leaves an older session of the same player
 connected.
 
-Declining a required resource pack disconnects at any time, even in play. Any
-other answer the server isn't waiting for does the same during configuration
-and is ignored in play. Glowberry asks for no cookies, so any cookie response
-disconnects, and one over 5,120 bytes is malformed. Clicks on custom buttons
-are checked against vanilla's limits (64 KiB, with 32 KiB of accounted NBT 16
-levels deep) and dropped. Inline dialog input is limited to 64 levels of
-nesting across buttons, lists, text and item components. An unsolicited
-acknowledgement of reconfiguration disconnects the player. The dedicated
-server sends no custom report details and does not start reconfiguration on
-`/reload`.
+Declining a required resource pack disconnects at any time, even in play.
+Any other answer the server isn't waiting for does the same during
+configuration and is ignored in play. A cookie response without a matching
+request disconnects the player. A value over 5,120 bytes is malformed.
+Clicks on custom buttons are checked against vanilla's limits (64 KiB, with
+32 KiB of accounted NBT 16 levels deep) and dropped. Inline dialog input is
+limited to 64 levels of nesting across buttons, lists, text and item
+components. An unsolicited acknowledgement of reconfiguration disconnects
+the player. Only [extensions](extensibility.md#client-updates) send custom
+report details, ask for cookies, change packs or start reconfiguration. A
+reload by itself does none of these.
+
+A switch uses the normal departure and save path. Other players see a leave
+and a join. The socket drains the old play queue and waits for the
+configuration acknowledgement, discarding up to 256 in-flight frames within
+the decompressed byte budget. The usual admission pools, registry
+negotiation and question timeouts apply. The original code of conduct and
+pack are not offered again. A refusal or timeout leaves the player saved and
+offline. A newer login wins if it arrived during the switch. On return the
+game checks admission again and loads the latest snapshot, including any
+saved vehicle. A fresh play queue, teleport, chunk stream and entity
+pairings replace the old ones. The chat session, acknowledgement window,
+message index and spam counters follow the socket.
 
 Vanilla sends a pack hash, address or code of conduct that is too long for its
 packet, and then nobody can join. Glowberry leaves out the hash or the pack
