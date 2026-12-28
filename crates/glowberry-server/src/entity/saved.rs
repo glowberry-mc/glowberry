@@ -2161,7 +2161,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
     );
     mob.flags.load(nbt);
     read_age(&mut mob, nbt.int("Age").unwrap_or(0));
-    if mob.ty.breeding.is_some() {
+    if mob.ty.can_love() {
         mob.goals.set_in_love(nbt.int("InLove").unwrap_or(0));
     }
     let defaults = mob_defaults();
@@ -2174,7 +2174,7 @@ fn read_mob(nbt: &Compound, base: Base, ty: RegisteredMob) -> Mob {
             | "DeathTime" | "Air" | "fall_distance" | "Fire" | "TicksFrozen" | "Invulnerable"
             | "NoGravity" | "AbsorptionAmount" | "active_effects" | "NoAI" | "Silent" | "Age"
             | "PortalCooldown" | "AgeLocked" | "Passengers" => true,
-            "InLove" if mob.ty.breeding.is_some() => true,
+            "InLove" if mob.ty.can_love() => true,
             "LeftHanded" if value.as_bool() == Some(true) => {
                 mob.flags.set_left_handed(true);
                 true
@@ -2304,6 +2304,8 @@ fn write_mob(mob: Mob) -> Compound {
         if mob.villager().is_none() && (!unloving || mob.ty.breeding.is_some()) {
             nbt.insert("InLove", mob.goals.in_love());
         }
+    } else if mob.ty.can_love() {
+        nbt.insert("InLove", mob.goals.in_love());
     }
     for (key, value) in [
         ("NoAI", mob.no_ai && !lifeless),

@@ -472,6 +472,7 @@ pub(super) static NAUTILUS: MobType = MobType {
         }),
         knockback_resistance: 0.3_f32 as f64,
         swimmer: Some(&nautilus::UNDEAD),
+        sterile_feeding: Some(nautilus::eating_sound),
         airborne_waypoint: Some(|mob, node| aquatic::nears(mob, node, 1.5)),
         holds_station: true,
         sunshade: Some("body"),

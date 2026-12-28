@@ -651,7 +651,10 @@ pub(super) fn register(registry: &mut MobRegistry) {
             noises: |_| &NOISES,
             ..sounds!("mule", OWN)
         },
-        hooks: hooks(Mule),
+        hooks: MobHooks {
+            sterile_feeding: Some(|_| "minecraft:entity.mule.eat"),
+            ..hooks(Mule)
+        },
         ..DONKEY
     };
     registry.register("minecraft:mule", &MULE);

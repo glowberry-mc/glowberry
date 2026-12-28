@@ -54,7 +54,7 @@ impl Game {
             return false;
         }
         let breeding = mob.ty.breeding.as_ref();
-        if breeding.is_none() && mob.ty.hooks.swimmer.is_some() {
+        if !mob.ty.can_love() && mob.ty.hooks.swimmer.is_some() {
             return self.feed_larva(player, slot, off_hand, item);
         }
         if !mob.ty.is_food(item)
@@ -67,7 +67,7 @@ impl Game {
         {
             return false;
         }
-        let in_love = breeding.is_some() && mob.age == 0 && mob.goals.in_love() <= 0;
+        let in_love = mob.ty.can_love() && mob.age == 0 && mob.goals.in_love() <= 0;
         if in_love
             && mob.ty.hooks.clutch.is_some_and(|clutch| match clutch.eggs {
                 Eggs::Carried { laden, .. } => laden(mob),
@@ -87,6 +87,7 @@ impl Game {
         let (id, pos, hooks) = (mob.id, mob.pos, &mob.ty.hooks);
         let sound = breeding
             .and_then(|breeding| breeding.eating_sound)
+            .or(hooks.sterile_feeding)
             .filter(|_| !mob.flags.silent())
             .map(|play| {
                 let own = || Noise::from(play(mob));
