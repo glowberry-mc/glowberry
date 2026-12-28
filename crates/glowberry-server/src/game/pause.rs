@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tracing::info;
 
-use super::{Dimension, Game, pace};
+use super::{Game, pace};
 use crate::host::Instant;
 
 /// How long a command given during a pause can go without being saved, the
@@ -90,7 +90,7 @@ impl Game {
         }
         // The last players' chunks go now rather than on the next pass.
         let here = self.dimension();
-        for dimension in Dimension::ALL {
+        for &dimension in self.levels {
             if self.is_open(dimension) {
                 self.enter(dimension);
                 self.unload_chunks();

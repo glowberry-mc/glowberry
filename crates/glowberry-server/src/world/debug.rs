@@ -113,9 +113,9 @@ impl DebugGenerator {
                 .id_of("minecraft:plains")
                 .expect("vanilla has plains") as u16,
             sea_level: match dimension {
-                Dimension::Overworld => 63,
                 Dimension::Nether => 32,
                 Dimension::End => 0,
+                _ => 63,
             },
         }
     }

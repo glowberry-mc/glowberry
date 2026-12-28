@@ -736,6 +736,7 @@ mod tests {
         super::super::pregen::run(
             &config,
             ["4", "-1", "4", "-1"].map(String::from).into_iter(),
+            |_| Ok(()),
         )
         .unwrap();
         let load = || {

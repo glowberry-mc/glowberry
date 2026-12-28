@@ -120,7 +120,7 @@ impl Game {
                     return None;
                 }
                 if let Some(spawn) = respawn_at(&self.world, travel.to, at, point) {
-                    if *death && !point.forced && travel.to == Dimension::Nether {
+                    if *death && !point.forced && travel.to.environment() == Dimension::Nether {
                         self.deplete_anchor(at);
                     }
                     return Some(spawn);

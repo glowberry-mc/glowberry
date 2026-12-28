@@ -125,7 +125,7 @@ impl Game {
     /// Forced chunks tick from the start, without a player to open their
     /// dimension.
     pub(super) fn open_forced_dimensions(&mut self) {
-        for dimension in [Dimension::Nether, Dimension::End] {
+        for &dimension in &self.levels[1..] {
             if dimension.is_available() && self.world.has_forced_chunks(dimension) {
                 self.enter(dimension);
                 self.enter(Dimension::Overworld);
@@ -382,7 +382,7 @@ impl Game {
             self.guest_server_stopping();
         }
         self.leave_pearl_riders(None);
-        for dimension in Dimension::ALL {
+        for &dimension in self.levels {
             if self.is_open(dimension) {
                 self.enter(dimension);
                 for index in 0..self.players.len() {
@@ -396,7 +396,7 @@ impl Game {
         }
         // A player's pearls may be in an earlier dimension. Snapshot all
         // players before any dimension releases its entity pools.
-        for dimension in Dimension::ALL {
+        for &dimension in self.levels {
             if self.is_open(dimension) {
                 self.enter(dimension);
                 self.shutdown_entities();

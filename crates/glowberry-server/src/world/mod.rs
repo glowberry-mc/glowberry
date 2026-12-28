@@ -31,7 +31,7 @@ pub use powers::{BeaconTick, ConduitTick};
 mod bonus_chest;
 mod claims;
 pub(crate) mod debug;
-mod dimension;
+pub(crate) mod dimension;
 mod dragon_fight;
 #[cfg(any(test, feature = "embedded"))]
 pub(crate) mod embedded;
@@ -327,8 +327,8 @@ struct LevelState {
     weather: WeatherData,
     board: scoreboard::Board,
     storage: command_storage::Storage,
-    borders: [border::Border; 3],
-    border_time: [i64; 3],
+    borders: smallvec::SmallVec<[border::Border; 3]>,
+    border_time: smallvec::SmallVec<[i64; 3]>,
     trader: trader::TraderClock,
     rain_level: f32,
     thunder_level: f32,
@@ -770,12 +770,12 @@ impl World {
 
     /// Opens the world folder `config.world`, creating a world of
     /// `config.level_type` if there is none there.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn open(config: &Config) -> Result<Self, String> {
         Self::open_with_mobs(config, MobRegistry::vanilla())
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub fn open_with_mobs(config: &Config, mobs: MobRegistry) -> Result<Self, String> {
         Self::open_with_packs(config, mobs, Path::new(crate::packs::MODS_DIR))
     }
@@ -834,7 +834,9 @@ impl World {
             carts,
         } = crate::packs::open(&folders, saved.as_ref(), config)?;
         let pack_entries = loaded.registries.id();
+        let dimensions = loaded.registries.dimensions()?;
         loaded.registries.open(open)?;
+        dimension::pack::register(dimensions, dir)?;
         let functions = loaded.functions;
         // The commands these can name tags in aren't there to check yet.
         let mut missing = None;
@@ -972,7 +974,7 @@ impl World {
                 glowberry_anvil::world_state::read_saved_data(&dir.join(path))
                     .map(|data| data.map(|(n, _)| n))
             }),
-            border_time: [level.time(); 3],
+            border_time: smallvec::smallvec![level.time(); Dimension::registered().len()],
             borders: border::Border::load(level.time(), config.max_world_size, |path| {
                 glowberry_anvil::world_state::read_saved_data(&dir.join(path))
                     .map(|d| d.map(|(n, _)| n))
@@ -1071,8 +1073,8 @@ impl World {
             weather,
             board: Default::default(),
             storage: Default::default(),
-            borders: Default::default(),
-            border_time: [0; 3],
+            borders: smallvec::smallvec![border::Border::default(); 3],
+            border_time: smallvec::smallvec![0; 3],
             trader: Default::default(),
             rain_level: 0.0,
             thunder_level: 0.0,
@@ -1114,9 +1116,10 @@ impl World {
         let state = self.state();
         let source = match (&state.others, dimension) {
             (_, Dimension::Overworld) => unreachable!("the overworld opens with the world"),
-            (None, _) => &Source::OWN,
+            (None, Dimension::Nether | Dimension::End) => &Source::OWN,
             (Some(others), Dimension::Nether) => &others[0],
             (Some(others), Dimension::End) => &others[1],
+            _ => dimension.source(),
         };
         let terrain = source.terrain(dimension, state.seed, state.generate_structures);
         info!(dimension = dimension.id(), "opening a dimension");
@@ -1270,7 +1273,7 @@ impl World {
     }
 
     pub fn piglins_zombify(&self) -> bool {
-        self.dimension != Dimension::Nether
+        self.dimension.environment() != Dimension::Nether
     }
 
     /// The lowest block y.
@@ -1430,7 +1433,7 @@ impl World {
     }
 
     pub fn has_weather(&self) -> bool {
-        self.dimension == Dimension::Overworld
+        self.dimension.environment() == Dimension::Overworld
     }
 
     /// The target weather. The visible levels take time to reach it.

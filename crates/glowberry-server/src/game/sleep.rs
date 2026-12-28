@@ -43,7 +43,7 @@ impl Sleep {
 
     fn saved_bed(data: &PlayerData) -> Option<BlockPos> {
         if data.data_version() != Some(glowberry_data::WORLD_VERSION)
-            || data.dimension() != Some(Dimension::Overworld.id())
+            || Dimension::from_id(data.dimension()?)?.environment() != Dimension::Overworld
         {
             return None;
         }
@@ -75,7 +75,7 @@ impl Player {
             .is_some_and(|old| old.dimension == dimension.id() && old.pos == pos);
         // Using the same anchor leaves a forced point and its angles intact.
         // A bed always records the direction the player approached from.
-        let [yaw, pitch] = if dimension == Dimension::Nether {
+        let [yaw, pitch] = if dimension.environment() == Dimension::Nether {
             if !changed {
                 return false;
             }
@@ -119,7 +119,7 @@ impl Game {
             if state.get(CHARGES) == Some(0) {
                 return;
             }
-            if dimension != Dimension::Nether {
+            if dimension.environment() != Dimension::Nether {
                 self.invalid_respawn(pos, state);
             } else if self.players[index].set_home(dimension, pos) {
                 let mut level = blocks!(self);
@@ -147,7 +147,7 @@ impl Game {
         if bed.block() != state.block() || bed.get(PART) != Some(Part::Head) {
             return;
         }
-        if dimension != Dimension::Overworld {
+        if dimension.environment() != Dimension::Overworld {
             self.invalid_respawn(head, bed);
             return;
         }
@@ -358,10 +358,10 @@ impl Game {
     /// The two-block exit search never reaches beyond neighbouring chunks.
     /// The deferred file owns this view until admission or disconnect.
     pub(super) fn sleeping_joins(&self) -> impl Iterator<Item = crate::world::View> {
-        let overworld = self.dimension() == Dimension::Overworld;
+        let here = self.dimension().id();
         self.world
             .deferred_players()
-            .filter(move |_| overworld)
+            .filter(move |data| data.dimension() == Some(here))
             .filter_map(Sleep::saved_bed)
             .map(|head| crate::world::View {
                 center: crate::world::chunk::ChunkPos::of_block(head),
@@ -375,7 +375,11 @@ impl Game {
         let Some(head) = Sleep::saved_bed(data) else {
             return true;
         };
-        self.enter(Dimension::Overworld);
+        self.enter(
+            data.dimension()
+                .and_then(Dimension::from_id)
+                .expect("checked sleeping dimension"),
+        );
         let mut area = [crate::world::chunk::ChunkPos::of_block(head); 2];
         if !super::portals::load_exit(&mut self.world, &mut area, head, 2) {
             return false;

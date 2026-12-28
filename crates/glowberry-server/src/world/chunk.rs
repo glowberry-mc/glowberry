@@ -191,11 +191,47 @@ fn heightmap_matches(state: BlockState) -> [bool; 4] {
 }
 
 /// For each column, one above the highest matching block, counted from
-/// the bottom of the dimension. Nine bits cover every vanilla dimension. Packed the way both the disk and the client expect it.
+/// the bottom of the dimension. Nine bits cover every built-in dimension.
+/// Only shorter pack dimensions need repacking for disk and network.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Heightmap(pub [u64; HEIGHTMAP_WORDS]);
 
 impl Heightmap {
+    /// The ordinary dimensions can send the resident words unchanged.
+    pub(super) fn packed<T>(&self, sections: usize, write: impl FnOnce(&[u64]) -> T) -> T {
+        if sections >= 16 {
+            return write(&self.0);
+        }
+        let bits = (sections * 16).ilog2() as usize + 1;
+        let per = 64 / bits;
+        let mut words = [0; 32];
+        for i in 0..256 {
+            words[i / per] |= u64::from(self.get(i % 16, i / 16)) << (bits * (i % per));
+        }
+        write(&words[..256_usize.div_ceil(per)])
+    }
+
+    pub(super) fn unpack(sections: usize, words: &[i64]) -> Option<Self> {
+        if sections >= 16 {
+            return (words.len() == HEIGHTMAP_WORDS)
+                .then(|| Self(std::array::from_fn(|i| words[i] as u64)));
+        }
+        let bits = (sections * 16).ilog2() as usize + 1;
+        let per = 64 / bits;
+        if words.len() != 256_usize.div_ceil(per) {
+            return None;
+        }
+        let mut map = Self([0; HEIGHTMAP_WORDS]);
+        for i in 0..256 {
+            let value = (words[i / per] as u64 >> (bits * (i % per))) & ((1 << bits) - 1);
+            if value > (sections * 16) as u64 {
+                return None;
+            }
+            map.set(i % 16, i / 16, value as u16);
+        }
+        Some(map)
+    }
+
     #[inline]
     fn set(&mut self, x: usize, z: usize, height: u16) {
         let i = z * 16 + x;
@@ -1216,11 +1252,10 @@ impl Clientbound for ChunkPacket<'_> {
         out.put_varint(CLIENT_HEIGHTMAPS.len() as i32);
         for index in CLIENT_HEIGHTMAPS {
             out.put_varint(HEIGHTMAPS[index].1);
-            out.put_varint(HEIGHTMAP_WORDS as i32);
-            chunk.heightmaps[index]
-                .0
-                .iter()
-                .for_each(|&w| out.put_u64(w));
+            chunk.heightmaps[index].packed(chunk.sections.len(), |words| {
+                out.put_varint(words.len() as i32);
+                words.iter().for_each(|&w| out.put_u64(w));
+            });
         }
 
         let mut sections = BytesMut::new();

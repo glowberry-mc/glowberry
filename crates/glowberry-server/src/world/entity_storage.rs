@@ -97,7 +97,7 @@ pub(crate) struct PlayerWrite {
     pub leaving: bool,
     /// Other dimensions must attempt these passes before this file replaces its predecessor.
     #[cfg(not(target_arch = "wasm32"))]
-    pub waits: [u64; 3],
+    pub waits: smallvec::SmallVec<[u64; 3]>,
     #[cfg(not(target_arch = "wasm32"))]
     pub pending: Option<super::entity_homes::PendingPlayer>,
 }

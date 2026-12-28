@@ -290,7 +290,7 @@ impl Game {
         }
         let here = self.dimension();
         let mut owners = HashSet::new();
-        for dimension in Dimension::ALL {
+        for &dimension in self.levels {
             if !self.is_open(dimension) {
                 continue;
             }
@@ -313,7 +313,7 @@ impl Game {
                 }
             }
         }
-        for dimension in Dimension::ALL {
+        for &dimension in self.levels {
             if owners.is_empty() || !self.is_open(dimension) {
                 continue;
             }
@@ -331,9 +331,9 @@ impl Game {
 
     /// Store each departing tree once before replacing the previous file.
     /// A player pearl itself never goes in a chunk. Start at its direct rider.
-    pub(super) fn spare_mounts(&mut self, outgoing: &[u128], waits: &mut [u64; 3]) {
+    pub(super) fn spare_mounts(&mut self, outgoing: &[u128], waits: &mut [u64]) {
         let here = self.dimension();
-        for dimension in Dimension::ALL {
+        for &dimension in self.levels {
             if !self.is_open(dimension) {
                 continue;
             }
@@ -422,7 +422,7 @@ impl Game {
             return;
         }
         let here = self.dimension();
-        for dimension in Dimension::ALL {
+        for &dimension in self.levels {
             if self.is_open(dimension) {
                 self.enter(dimension);
                 self.world.save_entities(Vec::new(), self.live_uuids());

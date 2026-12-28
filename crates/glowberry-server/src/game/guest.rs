@@ -138,6 +138,7 @@ fn dimension(game: &Game, id: c_int) -> Option<Dimension> {
         0 => Some(Dimension::Overworld),
         1 => Some(Dimension::Nether),
         2 if game.shared.config.experimental_end => Some(Dimension::End),
+        3.. => Dimension::registered().get(id as usize).copied(),
         _ => None,
     }
 }
@@ -152,11 +153,7 @@ fn valid_block(x: i32, y: i32, z: i32) -> bool {
 }
 
 fn dim_to_id(dim: Dimension) -> i64 {
-    match dim {
-        Dimension::Overworld => 0,
-        Dimension::Nether => 1,
-        Dimension::End => 2,
-    }
+    dim as i64
 }
 
 fn sound_source_from_ord(ord: c_int) -> SoundSource {

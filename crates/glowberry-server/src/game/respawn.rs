@@ -102,8 +102,8 @@ pub(super) fn respawn_at(
     let bed = |pos| tags::block::BEDS.contains(u32::from(terrain.block(pos).block().0));
     let bed_direction = state
         .get(FACING)
-        .filter(|_| dimension == Dimension::Overworld && bed(at));
-    let anchor = dimension == Dimension::Nether
+        .filter(|_| dimension.environment() == Dimension::Overworld && bed(at));
+    let anchor = dimension.environment() == Dimension::Nether
         && state.block() == block::RESPAWN_ANCHOR.block()
         && (point.forced || state.get(CHARGES) != Some(0));
     let [x, y, z] = [at.x, at.y, at.z].map(f64::from);

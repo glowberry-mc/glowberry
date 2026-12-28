@@ -326,18 +326,12 @@ pub struct Gossip {
 /// Gossip below this is forgotten.
 const GOSSIP_FLOOR: i32 = 2;
 
-/// A remembered block in a dimension: overworld, Nether or End.
+/// A remembered block. The slot is local to this run and saves by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place {
     pub dimension: u8,
     pub pos: BlockPos,
 }
-
-const DIMENSIONS: [&str; 3] = [
-    "minecraft:overworld",
-    "minecraft:the_nether",
-    "minecraft:the_end",
-];
 
 #[derive(Clone, Default)]
 pub struct Memories {
@@ -451,7 +445,9 @@ impl Memories {
 pub(super) fn read_place(tag: &Tag) -> Option<Place> {
     let place = tag.as_compound()?;
     let dimension = place.str("dimension")?;
-    let dimension = DIMENSIONS.iter().position(|name| *name == dimension)? as u8;
+    let dimension = crate::world::Dimension::names()
+        .iter()
+        .position(|name| *name == dimension)? as u8;
     let [x, y, z] = place.int_array("pos")?.try_into().ok()?;
     Some(Place {
         dimension,
@@ -461,7 +457,10 @@ pub(super) fn read_place(tag: &Tag) -> Option<Place> {
 
 pub(super) fn write_place(place: Place) -> Compound {
     Compound::new()
-        .with("dimension", DIMENSIONS[usize::from(place.dimension)])
+        .with(
+            "dimension",
+            crate::world::Dimension::names()[usize::from(place.dimension)],
+        )
         .with(
             "pos",
             Tag::int_array(vec![place.pos.x, place.pos.y, place.pos.z]),

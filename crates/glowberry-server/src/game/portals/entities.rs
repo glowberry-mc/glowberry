@@ -137,7 +137,7 @@ fn duration(entities: &entity::Entities, slot: Slot) -> u16 {
 
 fn piglin_chance(world: &crate::world::World) -> u32 {
     let rules = world.game_rules();
-    if world.dimension() == Dimension::Overworld
+    if world.dimension().environment() == Dimension::Overworld
         && rules.get_bool("minecraft:spawn_mobs", true)
         && rules.get_bool("minecraft:spawn_monsters", true)
     {

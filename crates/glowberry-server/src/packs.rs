@@ -301,6 +301,40 @@ impl Registries {
         !self.hidden.is_empty() || self.id() != current
     }
 
+    pub(crate) fn dimensions(&self) -> Result<Vec<crate::world::dimension::pack::File>, String> {
+        use glowberry_bake::Source;
+        let mut dimensions = Vec::new();
+        for (path, pack) in &self.packs {
+            let Some((namespace, rest)) =
+                path.strip_prefix("data/").and_then(|p| p.split_once('/'))
+            else {
+                continue;
+            };
+            let Some((kind @ ("dimension" | "dimension_type"), name)) =
+                rest.strip_suffix(".json").and_then(|p| p.split_once('/'))
+            else {
+                continue;
+            };
+            let file = format!("data pack {pack}, {path}");
+            if dimensions.len() >= 69 {
+                return Err(format!("{file}: too many dimensions or types"));
+            }
+            let value = self
+                .files
+                .as_ref()
+                .unwrap()
+                .json(path)
+                .map_err(|error| format!("{file}: {error}"))?;
+            dimensions.push(crate::world::dimension::pack::File {
+                file,
+                id: format!("{namespace}:{name}"),
+                is_type: kind == "dimension_type",
+                value,
+            });
+        }
+        Ok(dimensions)
+    }
+
     /// Adds the entries to the registries. This comes before anything reads
     /// the data image.
     fn extend(&self) -> Result<(), String> {
@@ -313,7 +347,7 @@ impl Registries {
             let (namespace, rest) = path.strip_prefix("data/")?.split_once('/')?;
             let (kind, name) = rest.strip_suffix(".json")?.split_once('/')?;
             // Game tests share the startup image but have no network ids.
-            if matches!(kind, "test_instance" | "test_environment") {
+            if matches!(kind, "test_instance" | "test_environment" | "dimension") {
                 return None;
             }
             Some((kind, format!("{namespace}:{name}")))

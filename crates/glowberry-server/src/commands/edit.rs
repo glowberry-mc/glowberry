@@ -318,7 +318,7 @@ impl Edit {
     /// Has every dimension it reads look again at what to keep loaded.
     pub fn views_changed(&self, game: &mut Game) {
         let home = game.dimension();
-        for dimension in Dimension::ALL {
+        for &dimension in Dimension::registered() {
             if self.chunks.iter().any(|&(there, _)| there == dimension) {
                 game.enter(dimension);
                 game.views_changed = true;

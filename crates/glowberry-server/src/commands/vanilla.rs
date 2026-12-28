@@ -286,7 +286,7 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
     }
     // Remove non-living entities in one pass per dimension, before a
     // falling block can land or primed TNT can explode.
-    for dimension in Dimension::ALL {
+    for &dimension in Dimension::registered() {
         if !discard.iter().any(|&(dim, _)| dim == dimension) {
             continue;
         }

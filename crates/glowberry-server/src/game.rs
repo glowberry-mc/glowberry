@@ -426,6 +426,8 @@ pub(crate) struct Game {
     /// A long teleport left the old view behind before the next simulation tick.
     retire_view: bool,
     after_break: Vec<Box<dyn glowberry_mod_api::BreakHandler>>,
+    /// Login and tick order, fixed when the level opens.
+    levels: &'static [Dimension],
     /// The other open dimensions.
     parked: Vec<dimensions::Parked>,
     /// Dimensions closed for being empty, until their last writes land.
@@ -1007,6 +1009,7 @@ impl Game {
             views_changed: false,
             retire_view: false,
             after_break: Vec::new(),
+            levels: Dimension::registered(),
             parked: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             closing: Vec::new(),
@@ -1491,7 +1494,7 @@ impl Game {
         player.send(&play::Login {
             entity_id,
             hardcore: self.world.hardcore(),
-            dimensions: &Dimension::ALL.map(Dimension::id),
+            dimensions: Dimension::names(),
             max_players: config.max_players.get() as i32,
             view_distance: i32::from(config.view_distance.get()),
             simulation_distance: i32::from(config.simulation_distance.get()),
@@ -2257,8 +2260,15 @@ impl Game {
 
     fn apply_time_weather(&self, step: crate::world::TimeWeatherStep) {
         use play::GameEventKind::{RainLevelChange, StartRaining, StopRaining, ThunderLevelChange};
-        let send =
-            |kind, param| self.broadcast_in(Dimension::Overworld, &play::GameEvent { kind, param });
+        let send = |kind, param| {
+            let event = play::GameEvent { kind, param };
+            self.broadcast_in(Dimension::Overworld, &event);
+            for &level in &self.levels[3..] {
+                if level.environment() == Dimension::Overworld {
+                    self.broadcast_in(level, &event);
+                }
+            }
+        };
         if let Some(level) = step.rain_level {
             send(RainLevelChange, level);
         }
@@ -3208,7 +3218,7 @@ impl Game {
         let distance = self.shared.config.view_distance.get();
         self.broadcast(&play::SetChunkCacheRadius(distance.into()));
         let here = self.dimension();
-        for dimension in Dimension::ALL {
+        for &dimension in self.levels {
             if self.is_open(dimension) {
                 self.enter(dimension);
                 for index in 0..self.players.len() {
@@ -3302,7 +3312,7 @@ impl Game {
             self.world.tick();
         }
         let time = self.world.game_time();
-        for dimension in Dimension::ALL {
+        for &dimension in self.levels {
             if dimension != Dimension::Overworld {
                 if !self.is_open(dimension) {
                     if !still {
@@ -3396,6 +3406,8 @@ impl Game {
             if !still {
                 commands::functions::run_scheduled(self);
             }
+        } else if self.world.has_weather() {
+            self.skip_night();
         }
         self.send_light_updates();
         // What players did to containers since the last tick.
@@ -3652,7 +3664,7 @@ impl Game {
         self.notices.send("server/saving");
         self.saving = true;
         let here = self.dimension();
-        for dimension in Dimension::ALL {
+        for &dimension in self.levels {
             if self.is_open(dimension) {
                 self.enter(dimension);
                 self.flush_scores();
@@ -3663,7 +3675,7 @@ impl Game {
             }
         }
         // A later player's spare can belong in an earlier dimension.
-        for dimension in Dimension::ALL {
+        for &dimension in self.levels {
             if self.is_open(dimension) {
                 self.enter(dimension);
                 // As after a reload, a fed dolphin looks for its landmark anew.
@@ -3700,7 +3712,7 @@ impl Game {
         // The overworld retries pending player files. A flush must let
         // the other dimensions finish their handovers before that retry.
         let files_last = !self.parked.is_empty();
-        for dimension in Dimension::ALL {
+        for &dimension in self.levels {
             if files_last && dimension == Dimension::Overworld {
                 continue;
             }

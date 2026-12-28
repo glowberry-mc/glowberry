@@ -786,7 +786,7 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
             }
             NodeKind::Argument(_, CommandArgument::Dimension) => {
                 suggestions.extend(
-                    Dimension::ALL
+                    Dimension::registered()
                         .iter()
                         .filter(|d| d.is_available())
                         .map(|d| d.id())
