@@ -955,10 +955,18 @@ enum Step {
     Finish,
 }
 
+/// Vanilla accepts an answer with any id on initial login. During a
+/// visit, a different id may belong to an extension's own question.
+enum StockPack {
+    Login,
+    Visit(Option<Uuid>),
+}
+
 /// A client on its way from login to play, with what is left of its budget.
 struct Configuring<'a> {
     conn: &'a mut Conn,
     requests: Option<&'a mut Requests>,
+    stock: StockPack,
     ip: IpAddr,
     offers: Option<&'a Offers>,
     settings: ClientInformation,
@@ -982,6 +990,7 @@ impl<'a> Configuring<'a> {
         Self {
             conn,
             requests: None,
+            stock: StockPack::Login,
             ip,
             offers,
             settings: ClientInformation::default(),
@@ -1084,12 +1093,23 @@ impl<'a> Configuring<'a> {
                 (self.bytes_left.checked_sub(frame.body_len())).ok_or(ConnError::RateLimited)?;
             let body = frame.decode()?;
             match (step, Packet::decode(&body)?) {
-                (_, Packet::ResourcePack(PackAnswer { status: 1, .. }))
-                    if self.requests.is_none()
-                        && self.offers.is_some_and(Offers::pack_required) =>
+                (_, Packet::ResourcePack(PackAnswer { id, status: 1 }))
+                    if match self.stock {
+                        StockPack::Login => self.offers.is_some_and(Offers::pack_required),
+                        StockPack::Visit(required) => required == Some(id),
+                    } =>
                 {
                     return Err(ConnError::Kicked(PACK_DECLINED));
                 }
+                // A late refusal of the removed stock pack is harmless.
+                // A new offer with the same id still needs its answer.
+                (_, Packet::ResourcePack(PackAnswer { id, status: 1 }))
+                    if matches!(self.stock, StockPack::Visit(None))
+                        && self
+                            .offers
+                            .and_then(|o| o.pack.as_ref())
+                            .is_some_and(|p| p.required && p.id == id)
+                        && !self.requests.as_ref().is_some_and(|r| r.expects_pack(id)) => {}
                 (Step::KnownPacks, Packet::SelectKnownPacks(packs)) => {
                     self.knows_core_pack = packs.contains(&KnownPack::vanilla_core());
                     return Ok(());
@@ -1105,7 +1125,12 @@ impl<'a> Configuring<'a> {
                 ) => {
                     let requests = self.requests.as_mut().expect("extension questions");
                     let reply = match packet {
-                        Packet::ResourcePack(answer) => Reply::Pack(answer),
+                        Packet::ResourcePack(answer) => {
+                            if answer.finished() && !requests.expects_pack(answer.id) {
+                                return Err(ConnError::Kicked(PACKET_ERROR));
+                            }
+                            Reply::Pack(answer)
+                        }
                         Packet::CookieResponse(cookie) => Reply::Cookie(cookie),
                         _ => unreachable!(),
                     };
@@ -1153,13 +1178,19 @@ async fn play(
         let (mut reader, mut writer) = conn.stream.split();
         let (mut out, queue) = queue::play_channel();
         out.pending = conn.pending.take();
-        out.required_pack = logins
-            .offers
-            .as_ref()
-            .and_then(|o| o.pack.as_ref())
-            .filter(|pack| pack.required)
-            .map(|pack| pack.id);
         out.returning = returning.take();
+        if let Some(visit) = &out.returning {
+            out.required_pack = visit.required_pack;
+            out.enable_replies();
+        } else {
+            out.required_pack = logins
+                .offers
+                .as_ref()
+                .and_then(|o| o.pack.as_ref())
+                .filter(|pack| pack.required)
+                .map(|pack| pack.id);
+        }
+        let pack_required = out.required_pack.is_some();
         out.tables = profile.tables;
 
         let ip = if shared.config.log_ips {
@@ -1183,18 +1214,19 @@ async fn play(
 
         let handling = PlayHandling {
             guest_payloads: logins.guest_payloads,
-            pack_required: logins.offers.as_ref().is_some_and(|o| o.pack_required()),
+            pack_required,
             rate_limit: shared.config.rate_limit,
         };
         let compressed = shared.config.compression_threshold.is_some();
-        let result = tokio::select! {
-            Ok(()) = logins.failure.changed() => Ok(()),
-            result = read_play(&mut reader, &mut conn.read_buf, &mut conn.decoder, id, &events, &queue, handling) => result,
-            result = write_play(&mut writer, &mut conn.write_buf, &mut conn.encoder, &queue, compressed) => result,
+        let (result, drained) = tokio::select! {
+            Ok(()) = logins.failure.changed() => (Ok(()), false),
+            result = read_play(&mut reader, &mut conn.read_buf, &mut conn.decoder, id, &events, &queue, handling) => (result, false),
+            result = write_play(&mut writer, &mut conn.write_buf, &mut conn.encoder, &queue, compressed) => (result, true),
         };
         // Only a fully drained writer can yield a visit. Never switch phases
         // after a partial write or a failed connection.
-        if result.is_ok()
+        if drained
+            && result.is_ok()
             && !*logins.failure.borrow()
             && let Some(mut visit) = queue.visit()
         {

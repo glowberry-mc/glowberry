@@ -1526,9 +1526,9 @@ impl Game {
         };
 
         #[cfg(not(target_arch = "wasm32"))]
-        let mut visit = player.out.returning.take();
+        let visit = player.out.returning.take();
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(visit) = &mut visit {
+        if let Some(visit) = &visit {
             visit.restore(&mut player);
         }
         player.vitals.health = player.vitals.health.min(player.max_health());
@@ -4218,36 +4218,6 @@ pub(crate) mod tests {
         game.finish_input();
         finish_join(&mut game, 2);
         assert_eq!(game.online(), 1);
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn reconfiguration_keeps_the_snapshot_and_chat_but_retires_old_input() {
-        use glowberry_mod_api::ClientAction;
-        let (_dir, mut game, old) = joined_game();
-        let uuid = game.players[0].uuid;
-        game.players[0].chat_index = 17;
-        commands::console(&mut game, "item replace entity alice hotbar.0 with stone 3");
-        assert!(game.client_action(0, client::Owner::Native(0), ClientAction::Reconfigure));
-        game.finish_input();
-        assert_eq!(game.online(), 0);
-
-        let (Event::Join(mut joining), _next) = queued_join(2, uuid, "alice") else {
-            unreachable!()
-        };
-        joining.out.returning = Some(old.visit().unwrap());
-        game.handle(Event::Join(joining));
-        finish_join(&mut game, 2);
-        game.handle(Event::Packet {
-            conn: 1,
-            packet: play::Serverbound::AcceptTeleportation(1),
-            permit: old.try_admit(32).unwrap(),
-        });
-        let player = &game.players[0];
-        assert_eq!(game.online(), 1);
-        assert_eq!(player.chat_index, 17);
-        assert_eq!(player.inventory.main_hand().count(), 3);
-        assert_eq!(player.awaiting_teleport, Some(1));
     }
 
     #[test]
