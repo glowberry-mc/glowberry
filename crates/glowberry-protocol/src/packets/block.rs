@@ -454,6 +454,17 @@ impl Clientbound for BlockUpdate {
     }
 }
 
+/// The temporary rendering of a falling block that has just landed.
+pub struct AddTransientBlock(pub BlockUpdate);
+
+impl Clientbound for AddTransientBlock {
+    const ID: i32 = clientbound::ADD_TRANSIENT_BLOCK;
+
+    fn write(&self, out: &mut BytesMut) {
+        self.0.write(out);
+    }
+}
+
 /// `section_blocks_update`: several blocks in one section changed in one tick.
 pub struct SectionBlocksUpdate<'a> {
     /// Section coordinates: block coordinates shifted right by 4.

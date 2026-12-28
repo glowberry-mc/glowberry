@@ -55,6 +55,7 @@ pub enum Serverbound {
         id: i32,
         command: String,
     },
+    PingRequest(i64),
     KeepAlive(i64),
     ChunkBatchReceived {
         chunks_per_tick: f32,
@@ -301,6 +302,7 @@ impl Serverbound {
                 id: r.varint()?,
                 command: r.string(32500)?.to_owned(),
             },
+            serverbound::PING_REQUEST => Self::PingRequest(r.i64()?),
             serverbound::KEEP_ALIVE => Self::KeepAlive(r.i64()?),
             serverbound::CHUNK_BATCH_RECEIVED => Self::ChunkBatchReceived {
                 chunks_per_tick: r.f32()?,
@@ -2411,6 +2413,74 @@ impl Clientbound for SetEntityData<'_> {
 fn write_variant(out: &mut BytesMut, serialiser: i32, id: u8) {
     out.put_varint(serialiser);
     out.put_varint(i32::from(id));
+}
+
+pub struct PongResponse(pub i64);
+
+impl Clientbound for PongResponse {
+    const ID: i32 = clientbound::PONG_RESPONSE;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i64(self.0);
+    }
+}
+
+pub struct ServerData<'a> {
+    pub motd: &'a Text,
+    pub icon: Option<&'a [u8]>,
+}
+
+impl Clientbound for ServerData<'_> {
+    const ID: i32 = clientbound::SERVER_DATA;
+
+    fn write(&self, out: &mut BytesMut) {
+        self.motd.to_nbt().write_network(out);
+        out.put_bool(self.icon.is_some());
+        if let Some(icon) = self.icon {
+            out.put_varint(icon.len() as i32);
+            out.put_slice(icon);
+        }
+    }
+}
+
+pub struct ProjectilePower {
+    pub entity_id: i32,
+    pub power: f64,
+}
+
+impl Clientbound for ProjectilePower {
+    const ID: i32 = clientbound::PROJECTILE_POWER;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.entity_id);
+        out.put_f64(self.power);
+    }
+}
+
+pub struct LowDiskSpaceWarning;
+
+impl Clientbound for LowDiskSpaceWarning {
+    const ID: i32 = clientbound::LOW_DISK_SPACE_WARNING;
+
+    fn write(&self, _: &mut BytesMut) {}
+}
+
+pub struct PlayerCombatEnter;
+
+impl Clientbound for PlayerCombatEnter {
+    const ID: i32 = clientbound::PLAYER_COMBAT_ENTER;
+
+    fn write(&self, _: &mut BytesMut) {}
+}
+
+pub struct PlayerCombatEnd(pub u32);
+
+impl Clientbound for PlayerCombatEnd {
+    const ID: i32 = clientbound::PLAYER_COMBAT_END;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0 as i32);
+    }
 }
 
 pub struct KeepAlive(pub i64);
