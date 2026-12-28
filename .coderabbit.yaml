@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-GB
+reviews:
+  high_level_summary: false
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+  suggested_labels: false
+  suggested_reviewers: false
+  in_progress_fortune: false
+  auto_review:
+    # The free plan allows about one review an hour for each author, and every
+    # push counts. Comment `@coderabbitai review` to ask for another.
+    auto_incremental_review: false
+    # Tommy's pull requests are reviewed elsewhere.
+    ignore_usernames:
+      - tommyothen
+  path_filters:
+    - "!**/Cargo.lock"
+    - "!site/pnpm-lock.yaml"
+  path_instructions:
+    - path: "**"
+      instructions: |
+        Glowberry is an MIT-licensed Minecraft server written clean room in Rust.
+        - Flag changes to the behaviour of lighting, world generation, fluids, features, structures, spawning or redstone. CONTRIBUTING.md says outside changes there can't be accepted.
+        - Flag code that looks copied or translated from Mojang's decompiled server, such as its class, method or local variable names, and code from GPL or AGPL projects.
+        - Flag committed Mojang jars, assets or generated data.
+        - Priorities, in order: low RAM, speed, then vanilla parity. Point out new per-player, per-entity or per-chunk memory and allocations on every tick.
+        - Comments and user-facing text use British English.
+    - path: "{.github/**,**/build.rs,**/Cargo.toml,xtask/**,tools/**,site/package.json}"
+      instructions: |
+        This can run on a maintainer's machine or in CI. Flag new dependencies, downloads, shell commands, network access, wider workflow permissions and anything obfuscated, and explain what each one does.
