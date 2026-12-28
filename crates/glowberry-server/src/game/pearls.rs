@@ -101,7 +101,7 @@ impl Game {
     pub(super) fn retire_pearl(&mut self, slot: crate::entity::Slot) {
         self.views_changed = true;
         let pearl = self.entities.fireball(slot);
-        if !self.pace.frozen() || !pearl.player_pearl || pearl.flight_ticks == 0 {
+        if !self.pace.frozen() || !pearl.player_pearl || pearl.pearl_renewal == 0 {
             return;
         }
         // A fresh ticket survives 41 more steps, two beyond renewal.
@@ -252,5 +252,26 @@ impl Game {
             data.data.insert("ender_pearls", inactive);
         }
         self.enter(here);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renewal_starts_on_first_step_and_restarts_on_chunk_crossing() {
+        let mut pearl = Fireball::new(1, [0.; 3], [0.; 3]);
+        let ticket = Ticket::new(&pearl);
+        for remaining in (1..=39).rev() {
+            assert!(!ticket.advance(&mut pearl));
+            assert_eq!(pearl.pearl_renewal, remaining);
+        }
+        assert!(!ticket.advance(&mut pearl));
+        assert_eq!(pearl.pearl_renewal, 39);
+        ticket.advance(&mut pearl);
+        pearl.pos[0] = 16.;
+        assert!(ticket.advance(&mut pearl));
+        assert_eq!(pearl.pearl_renewal, 39);
     }
 }

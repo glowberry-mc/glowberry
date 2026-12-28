@@ -445,7 +445,10 @@ impl Game {
                     return;
                 }
                 let mut value = if slot.pool() == entity::PEARLS {
-                    StoredEntity::Fireball(self.entities.fireball(slot).clone())
+                    let mut pearl = self.entities.fireball(slot).clone();
+                    // The destination has no pearl ticket until its first flight step.
+                    pearl.pearl_renewal = 0;
+                    StoredEntity::Fireball(pearl)
                 } else {
                     let Some(value) = self.entities.snapshot_single(slot) else {
                         return;
