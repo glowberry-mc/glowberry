@@ -114,7 +114,10 @@ pub(super) enum AttributeUpdate {
 impl Player {
     pub(super) fn send_effects_on_join(&self) {
         self.changed_attributes(|body| self.send_bytes(body));
-        if self.frozen_ticks > 0 || self.effects.iter().next().is_some() {
+        if self.game_mode == play::GameMode::Creative
+            || self.frozen_ticks > 0
+            || self.effects.iter().next().is_some()
+        {
             self.effect_attributes(AttributeUpdate::Join, |body| self.send_bytes(body));
             for effect in self.effects.iter() {
                 self.send(&effect.packet(self.entity_id, false));
@@ -128,7 +131,10 @@ impl Player {
         mut send: impl FnMut(bytes::Bytes),
     ) {
         let registry = StaticRegistry::get("minecraft:attribute").unwrap();
-        let mut updates = if matches!(changed, AttributeUpdate::Pair) {
+        let mut updates = if matches!(changed, AttributeUpdate::Pair)
+            || matches!(changed, AttributeUpdate::Join)
+                && self.game_mode == play::GameMode::Creative
+        {
             let mut attributes = self.paired_attributes;
             attributes.insert("minecraft:block_interaction_range");
             attributes.insert("minecraft:entity_interaction_range");

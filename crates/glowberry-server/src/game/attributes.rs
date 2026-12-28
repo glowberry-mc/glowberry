@@ -340,12 +340,40 @@ impl Player {
 
     /// Bases outlast a death. Modifiers don't, and nor does a speed.
     pub(super) fn respawn_attributes(&mut self) {
+        self.sent_equipment = [ItemStack::EMPTY; 6];
+        self.pending_attributes = AttributeSet::default();
+        self.location_groups = 0;
         let Some(mut list) = self.attributes.take() else {
             return;
         };
         attributes::drop_modifiers(&mut list);
         attributes::forget_base(&mut list, "minecraft:movement_speed");
         self.attributes = (!list.is_empty()).then_some(list);
+    }
+
+    /// The client forgets its modifiers, but vanilla remembers which bases
+    /// it has seen. Retained gear takes effect on the next equipment pass.
+    pub(super) fn send_respawn_attributes(&self) {
+        let mut bases = self.paired_attributes;
+        bases.insert("minecraft:movement_speed");
+        bases.insert("minecraft:block_interaction_range");
+        bases.insert("minecraft:entity_interaction_range");
+        for tag in self
+            .attributes
+            .iter()
+            .flat_map(|nbt| nbt.list("attributes").unwrap_or_default())
+        {
+            if let Some(name) = tag.as_compound().and_then(|entry| entry.str("id")) {
+                bases.insert(name);
+            }
+        }
+        for name in bases.names() {
+            if let Some(base) = self.attribute_base(name)
+                && let Some(body) = packet(self.entity_id, name, base, &self.worn_in(name).0)
+            {
+                self.send_bytes(body);
+            }
+        }
     }
 
     /// Every attribute that differs from the usual, for this player's client

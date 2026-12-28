@@ -379,14 +379,19 @@ def absorption(p):
         p.tp(f"effect clear {at} absorption", who, keys=("AbsorptionAmount",), ticks=1)
 
 
+def track_own_attributes(p):
+    """Name the recipient in packets that refer to their own entity id."""
+    ids = {name: entity for viewer in p.viewers for entity, name in viewer.ids.items()}
+    for viewer in p.viewers:
+        viewer.ids[ids[viewer.name]] = viewer.name
+
+
 @watched()
 def attribute_wear(p):
     """Follow both clients, including each player's own attribute packets."""
     p.do("forceload add 300 300")
     p.layout("equipment")
-    ids = {name: entity for viewer in p.viewers for entity, name in viewer.ids.items()}
-    for viewer in p.viewers:
-        viewer.ids[ids[viewer.name]] = viewer.name
+    track_own_attributes(p)
     for line in (
         "item replace entity Bob weapon.mainhand with iron_sword",
         "item replace entity Bob weapon.mainhand with diamond_sword",
@@ -406,6 +411,43 @@ def attribute_wear(p):
         "tp Bob 300 -60 300", "tp Bob 2.5 -60 9.5",
     ):
         p.tp(line, ticks=2)
+
+
+@watched()
+def attribute_respawns(p):
+    """Replacements within a tick, then both clients' view across death."""
+    p.layout("gear")
+    track_own_attributes(p)
+    remove = "attribute Bob minecraft:attack_speed modifier remove minecraft:base_attack_speed"
+    for line in ("item replace entity Bob weapon.mainhand with iron_sword", remove,
+                 "item replace entity Bob weapon.mainhand with diamond_sword",
+                 "attribute Bob attack_speed get 1000", remove):
+        p.tp(line, ticks=2)
+    p.batch("clear Bob", "give Bob diamond_sword")
+    p.step(2)
+    p.tp("attribute Bob attack_speed get 1000")
+    p.do("execute in the_nether run forceload add 2 9")
+    p.do("execute in the_nether run fill 1 79 8 4 79 10 stone")
+    p.do("execute in the_nether run fill 1 80 8 4 83 10 air")
+    for nether in (False, True):
+        for keep in ("true", "false"):
+            p.layout(f"nether={nether},keep={keep}")
+            p.do("gamerule keep_inventory " + keep)
+            if nether:
+                p.tp("execute in the_nether run tp Bob 2.5 80 9.5")
+                p.bob.send("player_loaded")
+                p.bob.barrier()
+            for line in ("item replace entity Bob weapon.mainhand with iron_sword",
+                         "item replace entity Bob armor.feet with diamond_boots[enchantments={depth_strider:2}]",
+                         "kill Bob"):
+                p.tp(line, ticks=2)
+            assert p.dead()
+            p.respawn()
+            p.step(3)
+            p.tp("attribute Bob attack_speed get 1000")
+            p.tp("attribute Bob armor get 1000")
+            p.tp("tp Bob 300 -60 300")
+            p.tp("tp Bob 2.5 -60 9.5")
 
 
 @watched()
@@ -1399,7 +1441,7 @@ def lowered(*kinds):
     return record
 
 
-MODES = {"attribute_wear": attribute_wear, "fireball_entry": fireball_entry, "ride_hits": ride_hits, "gear_edit": gear_edit, "spawn_traits": spawn_traits, "environment": environment, "absorption": absorption, **{f"attribute_bases{n}": attribute_bases(n) for n in range(3)}, "attributes": attributes, "attribute_ranges": attribute_ranges, "attribute_sent": attribute_sent, "attribute_clients": attribute_clients, "attribute_lives": attribute_lives,
+MODES = {"attribute_respawns": attribute_respawns, "attribute_wear": attribute_wear, "fireball_entry": fireball_entry, "ride_hits": ride_hits, "gear_edit": gear_edit, "spawn_traits": spawn_traits, "environment": environment, "absorption": absorption, **{f"attribute_bases{n}": attribute_bases(n) for n in range(3)}, "attributes": attributes, "attribute_ranges": attribute_ranges, "attribute_sent": attribute_sent, "attribute_clients": attribute_clients, "attribute_lives": attribute_lives,
          "damage": damage, **{f"damage_kinds{n}": damage_kinds(n) for n in range(3)}, **{f"damage_types{n}": damage_types(n) for n in range(3)}, "damage_players": damage_players, "deaths": deaths, "damage_rules": damage_rules, "deadly": deadly, "ride": ride, **{f"ride_kinds{n}": ride_kinds(n) for n in range(2)}, "ride_turns": ride_turns, "ride_facing": ride_facing, "rotate": rotate, "enchant": enchant, "compute_invalid": compute_invalid, "swing_turns": swing_turns, "swing": swing,
          "compute_command": compute, "same_block": same_block, "completions": completions, "saves": saves, **{f"lowered{n}": lowered(*kinds) for n, kinds in enumerate(((None, "pig"), ("zombie", "camel"), ("armor_stand",)))}, **{f"stacks{n}": partial(stacks, n) for n in range(3)}}
 

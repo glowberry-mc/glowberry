@@ -569,3 +569,50 @@ fn check_replacement(commands: &[&str]) {
     }
     game.shutdown();
 }
+
+#[test]
+fn respawn_restores_the_wearers_attributes_and_the_next_pairing() {
+    for (nether, keep) in [(false, true), (false, false), (true, true), (true, false)] {
+        let (_dir, mut game, mut alice) = joined_game();
+        let mut bob = join_reader(&mut game, 2, "bob");
+        let spawn = [0., 64., 0.];
+        let id = game.players[1].entity_id;
+        game.players[0].position = spawn;
+        commands::console(&mut game, &format!("gamerule keep_inventory {keep}"));
+        commands::console(
+            &mut game,
+            "item replace entity bob weapon.mainhand with iron_sword",
+        );
+        commands::console(
+            &mut game,
+            "item replace entity bob armor.feet with diamond_boots[enchantments={depth_strider:2}]",
+        );
+        game.tick_player_use(1);
+        if nether {
+            game.change_dimension(1, Dimension::Nether, spawn, [0.; 2], false);
+        }
+        commands::console(&mut game, "kill bob");
+        let i = game.locate(2).unwrap();
+        assert!(game.players[i].vitals.is_dead());
+        game.tick_player_use(i);
+        updates(&mut bob, id);
+        game.finish_respawn(i, Dimension::Overworld, spawn, [0.; 2]);
+        for player in &mut game.players {
+            player.chunks.sent.insert(ChunkPos { x: 0, z: 0 });
+        }
+        game.tick_player_use(1);
+        updates(&mut alice, id);
+        game.sync_peers();
+        for rx in [&mut bob, &mut alice] {
+            let packets = updates(rx, id);
+            for key in [1, 2, 5, 37] {
+                assert_eq!(
+                    packets.iter().rev().find(|p| p.0 == key),
+                    Some(&(key, i32::from(keep))),
+                    "nether {nether}, keep {keep}, {packets:?}"
+                );
+            }
+        }
+        game.shutdown();
+    }
+}
