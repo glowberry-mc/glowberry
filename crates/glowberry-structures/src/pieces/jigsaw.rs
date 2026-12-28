@@ -17,7 +17,6 @@ use glowberry_features::{
     decoration::{Heightmap, Stir},
     feature::Placed,
     random::{CarverRandom, FeatureRandom},
-    value::OVERWORLD,
 };
 use glowberry_nbt::{Compound, Tag};
 use glowberry_terrain::{
@@ -1208,8 +1207,8 @@ fn root(
     let reach = [settings.distance; 3];
     let mut limit = Bounds::spanning(minus(reference, reach), plus(reference, reach));
     if settings.padding != 0 {
-        let bottom = OVERWORLD.min_y + settings.padding;
-        let top = OVERWORLD.max_y - settings.padding;
+        let bottom = terrain.min_y() + settings.padding;
+        let top = terrain.top_y() - settings.padding;
         if unadjusted.min[1] < bottom || unadjusted.max[1] > top {
             return None;
         }

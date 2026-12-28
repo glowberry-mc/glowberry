@@ -343,13 +343,23 @@ impl HeightProvider {
             }
             Self::VeryBiased(min, max, inner) => {
                 let (min, max) = (min.resolve(bounds), max.resolve(bounds));
-                let first = random.below(max - min - inner + 1);
+                let span = max - min - inner;
+                if span < 0 {
+                    return min;
+                }
+                let first = if span == 0 { 0 } else { random.below(span + 1) };
                 let second = random.below(first + inner);
                 min + random.below(second + inner)
             }
             Self::Trapezoid(min, max, plateau) => {
                 let (min, max) = (min.resolve(bounds), max.resolve(bounds));
                 let range = max - min;
+                if range < 0 {
+                    return min;
+                }
+                if plateau >= range {
+                    return random.between(min, max);
+                }
                 let slope = (range - plateau) / 2;
                 let first = random.below(range - slope + 1);
                 min + first + random.below(slope + 1)
@@ -362,6 +372,26 @@ impl HeightProvider {
 mod tests {
     use super::*;
     use crate::random::FeatureRandom;
+
+    // The next long distinguishes a skipped draw from a draw with bound one.
+    #[test]
+    fn short_height_draws() {
+        use Anchor::Absolute as at;
+        use HeightProvider::{Trapezoid, VeryBiased};
+        for (provider, expected, after) in [
+            (VeryBiased(at(0), at(7), 8), 0, -5025562857975149833),
+            (VeryBiased(at(0), at(8), 8), 7, -5843495416241995736),
+            (VeryBiased(at(0), at(9), 8), 8, 884324181205335268),
+            (Trapezoid(at(0), at(-1), 7), 0, -5025562857975149833),
+            (Trapezoid(at(0), at(0), 7), 0, 1008396158678580193),
+            (Trapezoid(at(0), at(7), 7), 5, 1008396158678580193),
+            (Trapezoid(at(0), at(8), 7), 8, -5843495416241995736),
+        ] {
+            let mut rng = crate::random::CarverRandom::new(42);
+            let sample = provider.sample(&mut rng, OVERWORLD);
+            assert_eq!((sample, rng.next_i64()), (expected, after), "{provider:?}");
+        }
+    }
 
     /// Every sample of a `providers` dump: the value, and the next long
     /// after it, which shows the draws were spent the same way.

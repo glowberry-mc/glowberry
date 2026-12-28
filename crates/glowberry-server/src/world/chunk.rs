@@ -1395,6 +1395,34 @@ mod tests {
     }
 
     #[test]
+    fn short_heightmaps_on_the_wire() {
+        for (sections, bits, length) in [(1, 5, 22), (15, 8, 32)] {
+            let mut chunk = Chunk::empty_in(Height::new(0, sections));
+            let height = (sections * 16) as i32;
+            chunk.set_block(15, height - 1, 15, block::STONE);
+            let mut bytes = BytesMut::new();
+            ChunkPacket {
+                pos: ChunkPos { x: 0, z: 0 },
+                chunk: &chunk,
+            }
+            .write(&mut bytes);
+            let mut reader = glowberry_protocol::Reader::new(&bytes[8..]);
+            assert_eq!(reader.varint().unwrap(), CLIENT_HEIGHTMAPS.len() as i32);
+            for index in CLIENT_HEIGHTMAPS {
+                assert_eq!(reader.varint().unwrap(), HEIGHTMAPS[index].1);
+                assert_eq!(reader.varint().unwrap(), length);
+                for _ in 1..length {
+                    assert_eq!(reader.i64().unwrap(), 0);
+                }
+                assert_eq!(
+                    reader.i64().unwrap() as u64,
+                    (height as u64) << ((255 % (64 / bits)) * bits)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn heightmap_packing_matches_vanilla_width() {
         // 385 possible heights need 9 bits, 7 to a word, 37 words.
         assert_eq!((HEIGHT_BITS, HEIGHTS_PER_WORD, HEIGHTMAP_WORDS), (9, 7, 37));
