@@ -346,8 +346,11 @@ impl Game {
     fn show_edit(&self, slot: Slot, before: Look, kinds: [i32; 2]) {
         let id = self.entities.identity(slot).0;
         let after = Look::of(&self.entities, slot, kinds);
+        // Reloading a fireball repeats its item even on a power-only edit.
+        let repeat_item = matches!(slot.pool(), FIREBALLS | LARGE_FIREBALLS)
+            && self.entities.fireball(slot).holds_item();
         for body in &after.own {
-            if !before.own.contains(body) {
+            if repeat_item || !before.own.contains(body) {
                 self.broadcast_entity(id, body.clone());
             }
         }

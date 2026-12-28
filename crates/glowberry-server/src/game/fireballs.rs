@@ -1497,17 +1497,18 @@ pub(super) fn pairing(fireball: &Fireball) -> smallvec::SmallVec<[Bytes; 3]> {
     packets
 }
 
-pub(super) fn metadata(fireball: &Fireball, include_defaults: bool) -> Option<Bytes> {
+pub(super) fn metadata(fireball: &Fireball, editing: bool) -> Option<Bytes> {
     let stack;
     let mut values = smallvec::SmallVec::<[_; 3]>::new();
-    if fireball.holds_item() && fireball.flight_ticks >= 2 {
+    // The common edit path handles changes to flags and gravity.
+    if !editing && fireball.holds_item() && fireball.flight_ticks >= 2 {
         values.push((play::ENTITY_SHARED_FLAGS, EntityData::Byte(1)));
     }
-    if fireball.no_gravity {
+    if !editing && fireball.no_gravity {
         values.push((play::ENTITY_NO_GRAVITY, EntityData::Bool(true)));
     }
     if let Some(Blast::Skull { blue }) = fireball.blast() {
-        if blue || include_defaults {
+        if blue || editing {
             values.push((8, EntityData::Bool(blue)));
         }
     } else if let Some(kind) = fireball.thrown() {
