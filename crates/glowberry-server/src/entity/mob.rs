@@ -358,8 +358,13 @@ pub struct Hatching {
     pub cry: Option<&'static str>,
 }
 
-/// Item component, saved field that takes precedence, and how to update the mob.
-pub struct MobComponent(pub &'static str, pub &'static str, pub fn(&mut Mob, i32));
+/// Item component, saved field that takes precedence, and how to read and update the mob.
+pub struct MobComponent(
+    pub &'static str,
+    pub &'static str,
+    pub fn(&Mob) -> i32,
+    pub fn(&mut Mob, i32),
+);
 
 impl Mob {
     /// Apply after spawn or inheritance so a partial choice keeps the other rolls.
@@ -386,7 +391,7 @@ impl Mob {
                     *target = id;
                 }
             }
-            for &MobComponent(name, field, set) in self.ty.hooks.item_components {
+            for &MobComponent(name, field, _, set) in self.ty.hooks.item_components {
                 if name == key && !overridden(field) {
                     set(self, *value);
                 }

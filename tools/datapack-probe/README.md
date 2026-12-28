@@ -193,6 +193,8 @@ GLOWBERRY_PACK_LOOT_TRACE="$ref" cargo test -p glowberry-server --lib data::reco
 
 The `predicates` fluid cases cover empty fluid, source and falling water,
 flowing water and lava, and a waterlogged slab. State values are strings.
+The `players` recording also asks summoned mobs about colours, collars,
+salmon size and tropical fish patterns.
 
 The replay's `known` gives the reason for each line it leaves out. Vanilla crashes
 the command for a `time_check` with a period of 0, where Glowberry's test fails.

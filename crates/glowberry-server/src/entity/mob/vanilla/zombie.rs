@@ -654,6 +654,7 @@ pub(super) const ZOMBIE_VILLAGER: MobType = MobType {
         item_components: &[MobComponent(
             "minecraft:villager/variant",
             "VillagerData",
+            |mob| i32::from(mob.voice),
             |mob, value| mob.voice = value as u8,
         )],
         water_conversion: None,

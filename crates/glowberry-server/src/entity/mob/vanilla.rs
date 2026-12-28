@@ -420,6 +420,7 @@ static SHEEP: MobType = MobType {
         item_components: &[MobComponent(
             "minecraft:sheep/color",
             "Color",
+            |mob| i32::from(mob.state[0] & COLOUR),
             |mob, value| mob.state[0] = (mob.state[0] & SHEARED) | (value as u8 & COLOUR),
         )],
         read_field: Some(read_sheep),

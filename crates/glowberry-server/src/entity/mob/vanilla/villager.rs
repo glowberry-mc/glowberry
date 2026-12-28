@@ -44,6 +44,7 @@ pub(super) const VILLAGER: MobType = MobType {
         item_components: &[MobComponent(
             "minecraft:villager/variant",
             "VillagerData",
+            |mob| i32::from(mob.villager().unwrap().kind),
             |mob, value| mob.villager_mut().unwrap().inherit_kind(value as u8),
         )],
         data: Some(|| Box::new(Villager::new())),

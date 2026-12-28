@@ -105,6 +105,7 @@ pub(super) static RABBIT: MobType = MobType {
         item_components: &[MobComponent(
             "minecraft:rabbit/variant",
             "RabbitType",
+            |mob| i32::from(mob.variant),
             |mob, value| {
                 if matches!(value, 0..=5 | 99) {
                     mob.variant = value as u8;

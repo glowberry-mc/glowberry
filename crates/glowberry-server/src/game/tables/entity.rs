@@ -4,7 +4,10 @@ use std::borrow::Cow;
 
 use glowberry_data::{Aabb, StaticRegistry};
 use glowberry_nbt::{Compound, Tag};
-use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
+use glowberry_protocol::{
+    item::{Component, ComponentType, ComponentValue, ItemStack},
+    packets::block::BlockPos,
+};
 use uuid::Uuid;
 
 use super::{
@@ -20,7 +23,7 @@ use crate::{
     effects::Effects,
     entity::{
         BOBBERS, STANDS,
-        mob::{Mob, anger, vanilla},
+        mob::{Mob, MobComponent, anger, vanilla},
         physics,
         saved::{EntityTree, StoredEntity},
         stand,
@@ -149,15 +152,16 @@ impl<'a> Who<'a> {
             "minecraft:custom_data" => self.extra()?.get("data").cloned(),
             _ => {
                 let mob = self.mob()?;
+                for &MobComponent(name, _, get, _) in mob.ty.hooks.item_components {
+                    if name == id {
+                        let value = Component::Other(ComponentValue::VarInt(get(mob)));
+                        return ComponentType::from_name(name)?.encode_nbt(&value);
+                    }
+                }
                 let (kind, field) = id.rsplit_once('/')?;
                 let sound = field == "sound_variant";
                 if mob.type_id.name() != kind {
                     return None;
-                }
-                if field == "variant"
-                    && let Some(villager) = mob.villager()
-                {
-                    return Some(Tag::string(villager.kind_name()));
                 }
                 let own = mob.extra.as_ref().and_then(|data| data.get(field));
                 let known = mob
@@ -700,8 +704,19 @@ fn components(tag: &Tag) -> Decoded<Ask> {
     let mut test = ComponentTest::read(Map::of(tag)?)?;
     test.name_variants();
     let known = |name: &str| {
-        matches!(name, "minecraft:custom_name" | "minecraft:custom_data")
-            || name.ends_with("/variant")
+        matches!(
+            name,
+            "minecraft:custom_name"
+                | "minecraft:custom_data"
+                | "minecraft:sheep/color"
+                | "minecraft:shulker/color"
+                | "minecraft:cat/collar"
+                | "minecraft:wolf/collar"
+                | "minecraft:salmon/size"
+                | "minecraft:tropical_fish/pattern"
+                | "minecraft:tropical_fish/base_color"
+                | "minecraft:tropical_fish/pattern_color"
+        ) || name.ends_with("/variant")
             || name.ends_with("/sound_variant")
     };
     if let Some(name) = test.names().find(|name| !known(name)) {

@@ -213,6 +213,7 @@ pub(super) static SHULKER: MobType = MobType {
         item_components: &[MobComponent(
             "minecraft:shulker/color",
             "Color",
+            |mob| i32::from(mob.state[2]),
             |mob, value| mob.state[2] = value as u8 & 15,
         )],
         holds_station: true,

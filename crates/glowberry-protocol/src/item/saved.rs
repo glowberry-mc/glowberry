@@ -55,7 +55,12 @@ impl ComponentType {
     /// Newly generated components can omit default fields. Saved stacks instead
     /// keep the original spelling so a load and save round trip is lossless.
     pub fn canonical_nbt(self, tag: &Tag) -> Option<Tag> {
-        component_value(self, &self.decode_nbt(tag)?)?.to_nbt()
+        self.encode_nbt(&self.decode_nbt(tag)?)
+    }
+
+    /// The saved form of a component, including named colours and variants.
+    pub fn encode_nbt(self, value: &Component) -> Option<Tag> {
+        component_value(self, value)?.to_nbt()
     }
 
     /// Decode a component from a report or command before canonicalisation.

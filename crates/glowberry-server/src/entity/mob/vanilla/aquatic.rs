@@ -487,17 +487,20 @@ pub const fn definition(
                 Colour => &[MobComponent(
                     "minecraft:axolotl/variant",
                     "Variant",
+                    |mob| i32::from(mob.variant),
                     |mob, value| mob.variant = value.clamp(0, 4) as u8,
                 )],
                 Size => &[MobComponent(
                     "minecraft:salmon/size",
                     "type",
+                    |mob| i32::from(mob.state[1]),
                     |mob, value| mob.state[1] = value.clamp(0, 2) as u8,
                 )],
                 Pattern => &[
                     MobComponent(
                         "minecraft:tropical_fish/pattern",
                         "Variant",
+                        |mob| pattern(mob) & 0xffff,
                         |mob, value| {
                             if matches!(value & 255, 0 | 1) && (0..6).contains(&(value >> 8)) {
                                 mob.state[1..3].copy_from_slice(&(value as u16).to_le_bytes());
@@ -507,11 +510,13 @@ pub const fn definition(
                     MobComponent(
                         "minecraft:tropical_fish/base_color",
                         "Variant",
+                        |mob| i32::from(mob.state[3]),
                         |mob, value| mob.state[3] = value as u8 & 15,
                     ),
                     MobComponent(
                         "minecraft:tropical_fish/pattern_color",
                         "Variant",
+                        |mob| i32::from(mob.state[4]),
                         |mob, value| mob.state[4] = value as u8 & 15,
                     ),
                 ],
