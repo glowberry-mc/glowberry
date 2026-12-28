@@ -2167,3 +2167,61 @@ fn a_mount_can_reach_the_viewer_before_its_rider() {
     assert!(returned.contains(&seats(&[rider])));
     game.shutdown();
 }
+
+#[test]
+fn steering_continues_across_a_restart_and_ends_after_the_extra_tick() {
+    fn steering_data(game: &Game) -> Compound {
+        let (_, root) = Game::save_vehicle(&game.entities, &game.players[0]).unwrap();
+        root.compound("Entity")
+            .unwrap()
+            .compound("item_based_steering")
+            .unwrap()
+            .clone()
+    }
+    for (kind, hand, slot) in [("pig", Hand::Main, 36), ("strider", Hand::Off, 45)] {
+        let dir = world();
+        let uuid = Uuid::new_v4();
+        let mut game = open_game(&dir.0);
+        load(&mut game, WEST);
+        let data = glowberry_anvil::PlayerData::new(uuid.as_u128(), glowberry_data::WORLD_VERSION);
+        let _rx = login(&mut game, uuid, data);
+        let id = saddled(&mut game, kind, uuid);
+        take_reins(&mut game, 0, id);
+        assert_eq!(steering_data(&game).bool("boosting"), Some(false));
+        game.boost(0, hand, slot);
+        for _ in 0..3 {
+            game.tick();
+        }
+        let saved = steering_data(&game);
+        assert_eq!(saved.int("boost_time"), Some(3));
+        let duration = saved.int("boost_time_total").unwrap();
+        assert!((140..=980).contains(&duration));
+        game.leave(1, None);
+        game.shutdown();
+
+        let (mut game, _rx) = return_to(&dir.0, uuid);
+        game.boost(0, hand, slot);
+        assert_eq!(steering_data(&game), saved);
+        game.tick();
+        assert_eq!(steering_data(&game).int("boost_time"), Some(4));
+        let vehicle = game.players[0].controls.vehicle;
+        let seat = game.entities.by_id(vehicle).unwrap();
+        assert_eq!(boost_duration(game.entities.mob(seat)), Some(duration));
+        // The short boost in the probe is active through tick five.
+        Boost {
+            elapsed: 4,
+            total: Some(4),
+        }
+        .set(game.entities.mob_mut(seat));
+        game.tick();
+        assert_eq!(steering_data(&game).bool("boosting"), Some(true));
+        game.tick();
+        let ended = steering_data(&game);
+        assert_eq!(ended.bool("boosting"), Some(false));
+        assert_eq!(ended.int("boost_time"), Some(6));
+        assert_eq!(ended.int("boost_time_total"), Some(0));
+        game.boost(0, hand, slot);
+        assert_eq!(steering_data(&game).int("boost_time"), Some(0));
+        game.shutdown();
+    }
+}

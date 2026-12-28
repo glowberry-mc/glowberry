@@ -176,6 +176,76 @@ pub(super) static PATH_PIG: MobType = MobType {
     ..PIG
 };
 
+/// A pig or strider keeps the elapsed time even after the boost ends.
+/// The first state byte belongs to the strider's temperature. Normal
+/// boosts last at most 980 ticks, leaving room for both counters.
+#[derive(Clone, Copy)]
+pub(crate) struct Boost {
+    pub elapsed: i32,
+    pub total: Option<i32>,
+}
+
+impl Boost {
+    pub fn get(mob: &Mob) -> Self {
+        if let Some(boost) = mob.data::<Self>() {
+            return *boost;
+        }
+        let [_, a, b, c, d] = mob.state;
+        let total = u16::from_ne_bytes([c, d]);
+        Self {
+            elapsed: i32::from(u16::from_ne_bytes([a, b])),
+            total: (total != 0).then_some(i32::from(total)),
+        }
+    }
+
+    pub fn set(self, mob: &mut Mob) {
+        if let (Ok(elapsed), Ok(total)) = (
+            u16::try_from(self.elapsed),
+            u16::try_from(self.total.unwrap_or(0)),
+        ) && self.total != Some(0)
+        {
+            mob.state[1..3].copy_from_slice(&elapsed.to_ne_bytes());
+            mob.state[3..].copy_from_slice(&total.to_ne_bytes());
+            if mob.data::<Self>().is_some() {
+                mob.data = None;
+            }
+        } else if let Some(large) = mob.data_mut::<Self>() {
+            *large = self;
+        } else {
+            // Commands and foreign saves can supply arbitrary signed ints.
+            mob.data = Some(Box::new(self));
+        }
+    }
+}
+
+fn read_boost(mob: &mut Mob, key: &str, value: &Tag) -> bool {
+    if key != "item_based_steering" {
+        return false;
+    }
+    if let Some(data) = value.as_compound() {
+        Boost {
+            elapsed: data.int("boost_time").unwrap_or_default(),
+            total: data
+                .bool("boosting")
+                .unwrap_or(false)
+                .then(|| data.int("boost_time_total").unwrap_or_default()),
+        }
+        .set(mob);
+    }
+    true
+}
+
+fn write_boost(mob: &Mob, nbt: &mut Compound) {
+    let boost = Boost::get(mob);
+    nbt.insert(
+        "item_based_steering",
+        Compound::new()
+            .with("boosting", boost.total.is_some())
+            .with("boost_time", boost.elapsed)
+            .with("boost_time_total", boost.total.unwrap_or_default()),
+    );
+}
+
 const PIG: MobType = MobType {
     attributes: &[TEMPT_RANGE],
     riding: &Riding {
@@ -236,6 +306,8 @@ const PIG: MobType = MobType {
                 (20, EntityData::PigSound(mob.voice)),
             ]);
         }),
+        read_field: Some(read_boost),
+        write_fields: Some(write_boost),
         sound: Some(pig_sound),
         ..MobHooks::DEFAULT
     },

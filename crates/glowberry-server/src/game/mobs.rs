@@ -2261,7 +2261,7 @@ fn metadata(mob: &Mob, full: bool) -> Bytes {
     if (full || mob.sync.boost_changed())
         && let Some(duration) = super::riding::boost_duration(mob)
     {
-        values.push((18, EntityData::VarInt(i32::from(duration))));
+        values.push((18, EntityData::VarInt(duration)));
     }
     if full && mob.frozen_ticks > 0 {
         values.push((
