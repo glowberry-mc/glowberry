@@ -100,7 +100,7 @@ const DELIBERATE: [&str; 11] = [
 const FIREBALL: &str = "side:small_fireball top:small_fireball";
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 28] = [
+const GAPS: [(&str, &str, &str); 27] = [
     (
         "put spider 8.5 85 8.5 ; tick 60",
         "",
@@ -129,7 +129,6 @@ const GAPS: [(&str, &str, &str); 28] = [
          top:arrow{Fire:200s,HasVisualFire:1b} top:arrow{Fire:200s,HasVisualFire:1b}!",
         "puts a burning arrow out once it has landed",
     ),
-    ("T sulfur_cube", "fire_charge", "doesn't light a fuse"),
     (
         "put minecart{Motion:[0.4,0.0,0.0]} 6.5 80.2 8.5",
         "",

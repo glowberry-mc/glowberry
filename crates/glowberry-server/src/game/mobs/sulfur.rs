@@ -132,14 +132,23 @@ pub(crate) fn use_item(game: &mut Game, index: usize, slot: Slot, hand: Hand) ->
     } else if held.item().name() == "minecraft:shears" && laden(mob) {
         game.shear_cube(slot);
         game.damage_held_item(index, off, 1);
-    } else if held.item().name() == "minecraft:flint_and_steel"
-        && let Some(fuse) = fuse(mob)
+    } else if matches!(
+        held.item().name(),
+        "minecraft:flint_and_steel" | "minecraft:fire_charge"
+    ) && let Some(fuse) = fuse(mob)
         && game.prime_cube(slot, fuse)
     {
         let pitch = 0.8 + game.rng.next_f32() * 0.4;
         let at = [pos[0], pos[1] + 0.5, pos[2]];
-        game.entity_sound_from("minecraft:item.flintandsteel.use", at, 1., pitch, 7);
-        game.damage_held_item(index, off, 1);
+        if held.item().name() == "minecraft:fire_charge" {
+            game.entity_sound_from("minecraft:item.firecharge.use", at, 1., pitch, 4);
+            if !creative {
+                game.players[index].inventory.consume(off, 1);
+            }
+        } else {
+            game.entity_sound_from("minecraft:item.flintandsteel.use", at, 1., pitch, 7);
+            game.damage_held_item(index, off, 1);
+        }
     } else {
         return false;
     }
