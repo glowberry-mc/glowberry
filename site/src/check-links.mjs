@@ -1,7 +1,8 @@
 import { glob, readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { load } from 'cheerio/slim';
+import { fromHtml } from 'hast-util-from-html';
+import { visit } from 'unist-util-visit';
 import { base, origin } from './repository.mjs';
 
 const output = new URL('../dist/', import.meta.url);
@@ -13,14 +14,16 @@ for await (const file of glob('**/*', { cwd: output, withFileTypes: true })) {
   const path = relative(fileURLToPath(output), join(file.parentPath, file.name));
   assets.add(path);
   if (!path.endsWith('.html')) continue;
-  const html = load(await readFile(join(file.parentPath, file.name), 'utf8'));
-  const anchors = new Set(html('[id]').map((_, node) => html(node).attr('id')).get());
-  // GitHub Pages serves 404.html for missing URLs. Its canonical URL is synthetic.
-  if (path === '404.html') html('link[rel="canonical"]').remove();
-  const links = html('[href], [src]').map((_, node) => {
-    const element = html(node);
-    return element.attr('href') ?? element.attr('src');
-  }).get();
+  const tree = fromHtml(await readFile(join(file.parentPath, file.name), 'utf8'));
+  const anchors = new Set();
+  const links = [];
+  visit(tree, 'element', ({ tagName, properties }) => {
+    if (properties.id !== undefined) anchors.add(properties.id);
+    // GitHub Pages serves 404.html for missing URLs. Its canonical URL is synthetic.
+    if (path === '404.html' && tagName === 'link' && properties.rel?.includes('canonical')) return;
+    const link = properties.href ?? properties.src;
+    if (link !== undefined) links.push(link);
+  });
   pages.set(path, { anchors, links });
 }
 
