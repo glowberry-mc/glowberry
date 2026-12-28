@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from structure_blocks import SPOT, standing, string, suggestions, var
@@ -11,11 +12,27 @@ from test_instances import Instances
 
 
 class Games(Instances):
+    finished = None
+
+    def seen(self, name, packet, body):
+        if self.finished is not None and packet == "system_chat" and b"commands.test.summary.all_required_passed" in body:
+            self.finished.add(name)
+        return super().seen(name, packet, body)
+
     def command(self, tail, wait=0.35):
         self.row("case", tail)
         self.set("data merge storage probe:result {ok:-1,n:-1}")
         line = "execute store success storage probe:result ok int 1 store result storage probe:result n int 1 run test "
+        if tail.startswith("verify "):
+            self.finished = set()
         self.act("L2", "chat_command", string(line + tail), wait)
+        if self.finished is not None:
+            deadline = time.monotonic() + 30
+            while self.finished != self.people.keys():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"Missing test summary for {self.people.keys() - self.finished}")
+                self.gather()
+            self.finished = None
         self.ask("data get storage probe:result")
 
 
@@ -65,7 +82,7 @@ def drive(work, binary, out):
         p.command("run *pass")
         p.command("run a*")
         p.command("run always_pass 1 true")
-        p.command("verify always_pass", 6)
+        p.command("verify always_pass")
     finally:
         p.stop()
 

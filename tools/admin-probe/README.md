@@ -246,6 +246,15 @@ Run `python3 tools/admin-probe/test_environments.py "$ref/environments"` with a 
 
 Vanilla 26.4 runs each environment separately, starting each at batch zero. The order repeated within one server but differed between recordings. Glowberry uses first appearance order. A frozen run applies setup immediately. Stopping, replacing or finishing the test restores the named settings, even after an operator edits them. Unrelated function changes survive unless teardown undoes them. Vanilla saved the active overrides when stopped mid-test. Glowberry keeps the original named values on disk throughout, including on a forced stop. It rejects `timeline_attributes` even inside `all_of` before starting the selection.
 
+To check repeated rounds and hooks that stop or replace their own test, record and replay in fresh directories.
+
+```sh
+python3 tools/admin-probe/test_environments.py "$ref/hooks" hooks
+python3 tools/admin-probe/test_environments.py "$ref/replay" "$ref/hooks" "$CARGO_TARGET_DIR/debug/glowberry"
+```
+
+Setup and teardown run every round. With two overrides of the same rule, setup sees the last value and normal completion restores the original. A stop during setup still runs teardown. In the recording, replacing a test during teardown left the rule at 23. The replay checks the same sequence of calls and requires Glowberry to restore 7 in this case. Glowberry limits nesting to 16 levels below the root and each environment to 256 changes. A reset only needs the structure.
+
 ## Tick control, stopwatches and random numbers
 
 Run `python3 tools/admin-probe/tick.py "$ref/<mode>" <mode>` in the repository root for each mode below, with a fresh `$ref` outside the checkout. This accepts the Minecraft EULA for temporary offline servers on loopback. Most modes take a few minutes.

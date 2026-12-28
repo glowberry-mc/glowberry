@@ -2,8 +2,9 @@
 import json
 from pathlib import Path
 import sys
+import re
 
-from tick import Probe
+from tick import Probe, flatten
 
 
 def pack():
@@ -70,8 +71,78 @@ def record(work, out):
         p.stop()
 
 
+
+def hooks(work, out, binary):
+    files = {}
+    cases = ("repeat", "setup_stop", "setup_run", "teardown_stop", "teardown_run")
+    for name in ("plain", *cases):
+        for stage in ("setup", "teardown"):
+            lines = [
+                f'data modify storage probe:s log append value "{name}_{stage}"',
+                "execute store result storage probe:s during int 1 run gamerule random_tick_speed",
+            ]
+            if name.startswith(stage):
+                command = "stop" if name.endswith("stop") else "run probe:plain"
+                lines.append(f"execute as @a[name=Alice] at @s run test {command}")
+            files[f"probe:{name}_{stage}"] = "\n".join(lines)
+        definitions = [
+            {"type": "game_rules", "rules": {"minecraft:random_tick_speed": n}} for n in (13, 23)
+        ]
+        definitions.append({"type": "function", "setup": f"probe:{name}_setup", "teardown": f"probe:{name}_teardown"})
+        files[f"data/probe/test_environment/{name}.json"] = json.dumps({"type": "all_of", "definitions": definitions})
+        files[f"data/probe/test_instance/{name}.json"] = json.dumps({
+            "type": "block_based", "environment": f"probe:{name}", "structure": "minecraft:empty",
+            "max_ticks": 20, "setup_ticks": 3,
+        })
+    p = Probe(work / "server", out, binary, {"hooks": files})
+    try:
+        p.join()
+        p.do("gamemode creative Alice")
+        p.do("tick freeze")
+        for name in cases:
+            p.do("test stop")
+            p.do("gamerule random_tick_speed 7")
+            p.do("data merge storage probe:s {log:[],during:0}")
+            p.ask(f"test run probe:{name}" + (" 3" if name == "repeat" else ""))
+            p.idle(0.5)
+            for _ in range(2):
+                p.ask("gamerule random_tick_speed")
+                p.ask("data get storage probe:s")
+                p.do("tick step 24")
+                p.idle(1.6)
+    finally:
+        p.stop()
+
+
+def observations(path):
+    # Storage formatting and key order vary. Compare the ordered hook calls and live rule.
+    result = []
+    for line in path.read_text().splitlines():
+        if not line.startswith("reply\t"):
+            continue
+        reply = json.loads(line.split("\t", 2)[2])
+        if reply.get("translate") == "commands.gamerule.query":
+            speed = int(flatten(reply["with"][1]))
+        if reply.get("translate") == "commands.data.storage.query":
+            log = re.findall(r"[a-z_]+_(?:setup|teardown)", flatten(reply["with"][1]))
+            result.append((speed, log))
+    assert len(result) == 10, result
+    return result
+
+
 if __name__ == "__main__":
     folder = Path(sys.argv[1]).resolve()
     folder.mkdir(parents=True)
-    with (folder / "trace.tsv").open("w") as out:
-        record(folder, out)
+    if len(sys.argv) == 2:
+        with (folder / "trace.tsv").open("x") as out:
+            record(folder, out)
+    else:
+        binary = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
+        with (folder / "hooks.tsv").open("x") as out:
+            hooks(folder, out, binary)
+        if binary:
+            vanilla = observations(Path(sys.argv[2]) / "hooks.tsv")
+            actual = observations(folder / "hooks.tsv")
+            # Vanilla leaks 23 when teardown runs a replacement. Require restoration here.
+            assert vanilla[-1][0] == 23 and actual[-1][0] == 7, (vanilla, actual)
+            assert vanilla[:-1] == actual[:-1] and vanilla[-1][1] == actual[-1][1], (vanilla, actual)

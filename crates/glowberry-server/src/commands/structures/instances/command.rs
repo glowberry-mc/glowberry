@@ -303,8 +303,19 @@ fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
         };
         request.existing.clear();
     }
+    let defer = source.conn(game).is_none();
+    if defer {
+        later::room(game)?;
+    }
     let work = request.prepare(game, selected)?;
-    later::start(game, source, ctx, Job::Structures(work))
+    if defer {
+        // A setup hook can request its own test. Unwind the function stack
+        // before starting the next batch, even with a cached template.
+        ctx.later.set(Some(Job::Structures(work)));
+        Ok(())
+    } else {
+        later::start(game, source, ctx, Job::Structures(work))
+    }
 }
 
 type Found = (BlockPos, Instance);
