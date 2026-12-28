@@ -717,6 +717,32 @@ Each column takes its median independently. The last column accounts for
 most of the RSS difference. These runs do not show a saving in settled
 memory or establish how much the allocator retains for lighting.
 
+A follow-up on `f92284af8` used the same seed and view with a local
+protocol client, simulation distance 10, Peaceful difficulty and three
+fresh worlds. Each had 385 loaded chunks. The probe sampled anonymous
+memory in KiB around the server's existing glibc trims, then requested one
+more trim after at least 55 seconds without a chunk batch. The last column
+is the change in anonymous memory one second after that request.
+
+| Run | Before first worker trim | After last worker trim | Settled | Extra trim released |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 35,004 | 30,212 | 30,140 | 60 |
+| 2 | 36,652 | 31,180 | 31,128 | 40 |
+| 3 | 35,856 | 30,908 | 30,884 | 20 |
+
+The centre keeps its ordinary light layers. Promotion drops the generation
+record, including the 80-byte population mask. The idle pipeline sweep
+discards the saved borders and resets lit partial chunks. A departing
+face belongs only to an outstanding load. Workers drop their relighters
+before trimming and retiring.
+
+At settlement `mallinfo2` reported 8,850, 9,856 and 9,171 KiB free across
+the allocator's arenas. These figures include pages already returned to
+the OS and space on pages shared with live allocations. They cannot tell
+us how much is resident or which subsystem freed it. The old 2 MiB RSS
+increase cannot be attributed to a live pre-lighting buffer from these
+measurements. Another trim recovered a median of only 40 KiB.
+
 ### Earlier allocator measurements
 
 The earlier terrain crate kept a 2.65 MiB scratch warm per worker. The figures that follow were measured with it. On normal terrain with seed 42 (median of three runs) the trims took an idle server from 12.1 to 8.4 MiB and a settled one-bot server with 385 chunks from 29.9 to 20.0 MiB, or from 47.6 to 30.8 KiB per chunk above idle. `cargo xtask ram --level normal --seed 42` reports both the reading as chunks settle and the settled one after the trims.
