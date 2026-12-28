@@ -508,6 +508,78 @@ mod tests {
     }
 
     #[test]
+    fn raid_overlay_matches_vanilla() {
+        use crate::world::raids::Raid;
+        use glowberry_data::{debug_subscription, packets::play::clientbound};
+        use glowberry_protocol::{Reader, packets::block::BlockPos};
+        let Some(root) = std::env::var_os("GLOWBERRY_OVERLAY_TRACE") else {
+            return;
+        };
+        let rows = fs::read_to_string(std::path::Path::new(&root).join("values.tsv")).unwrap();
+        let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+        replay.join("Alice");
+        replay.arrive();
+        replay.run("op Alice");
+        replay.run("tp Alice 0 -60 0");
+        replay.wait(0.5);
+        replay.run("tick freeze");
+        replay.game.subscribe_chart(
+            0,
+            play::DebugSubscriptions {
+                raids: true,
+                ..Default::default()
+            },
+        );
+        for scene in ["subscribe", "repeat", "raid", "remove"] {
+            replay.seen = Some(Vec::new());
+            if scene == "raid" {
+                let centre =
+                    rows.lines()
+                        .find_map(|line| {
+                            let body = hex(line.strip_prefix("raid\tdebug/chunk_value\t")?);
+                            (body.len() == 19 && i32::from(body[8]) == debug_subscription::RAIDS)
+                                .then(|| {
+                                    BlockPos::from_packed(i64::from_be_bytes(
+                                        body[11..].try_into().unwrap(),
+                                    ))
+                                })
+                        })
+                        .expect("active raid");
+                replay.game.world.raids.list.push(Raid::new(1, centre, 3));
+            } else if scene == "remove" {
+                replay.game.world.raids.list.clear();
+            }
+            replay.tick();
+            let actual: Vec<_> = replay
+                .seen
+                .take()
+                .unwrap()
+                .into_iter()
+                .filter_map(|(_, body)| {
+                    let mut reader = Reader::new(&body);
+                    if reader.varint().unwrap() != clientbound::DEBUG_CHUNK_VALUE
+                        || reader.i64().unwrap() != 0
+                    {
+                        return None;
+                    }
+                    Some(reader.bytes(reader.remaining()).unwrap().to_vec())
+                })
+                .collect();
+            let expected: Vec<_> = rows
+                .lines()
+                .filter_map(|line| {
+                    let value = hex(line
+                        .strip_prefix(scene)?
+                        .strip_prefix("\tdebug/chunk_value\t0000000000000000")?);
+                    (i32::from(value[0]) == debug_subscription::RAIDS).then_some(value)
+                })
+                .collect();
+            assert_eq!(actual, expected, "{scene}");
+        }
+        replay.game.shutdown();
+    }
+
+    #[test]
     fn neighbour_overlay_matches_vanilla() {
         use glowberry_data::packets::play::clientbound;
         use glowberry_protocol::Reader;

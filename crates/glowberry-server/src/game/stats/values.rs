@@ -6,8 +6,8 @@ use glowberry_data::property::HONEY_LEVEL;
 use glowberry_protocol::packets::{
     block::BlockPos,
     play::{
-        BreezeValue, DebugBreeze, DebugHive, DebugStructure, DebugStructures, DebugSubscriptions,
-        HiveValue,
+        BreezeValue, DebugBreeze, DebugHive, DebugRaids, DebugStructure, DebugStructures,
+        DebugSubscriptions, HiveValue,
     },
 };
 
@@ -24,12 +24,18 @@ use crate::{
 #[derive(Default)]
 pub(super) struct Values {
     structures: FastSet<ChunkPos>,
+    raid_chunks: FastSet<ChunkPos>,
+    raids: HashMap<ChunkPos, Vec<BlockPos>>,
     hives: HashMap<BlockPos, HiveValue>,
     breezes: HashMap<i32, BreezeValue>,
 }
 
 impl Values {
     pub(super) fn keep(&mut self, request: DebugSubscriptions) {
+        if !request.raids {
+            self.raid_chunks = FastSet::default();
+            self.raids = HashMap::new();
+        }
         if !request.structures {
             self.structures = FastSet::default();
         }
@@ -72,6 +78,42 @@ impl Values {
                     self.breezes.insert(id, value);
                     budget -= 1;
                 }
+            }
+        }
+        if request.raids {
+            self.raid_chunks
+                .retain(|pos| player.chunks.sent.contains(pos));
+            self.raids.retain(|pos, _| player.chunks.sent.contains(pos));
+            for &pos in &player.chunks.sent {
+                let centres = world
+                    .raids
+                    .list
+                    .iter()
+                    .map(|raid| raid.centre)
+                    .filter(|&centre| ChunkPos::of_block(centre) == pos);
+                if self.raid_chunks.contains(&pos)
+                    && centres
+                        .clone()
+                        .eq(self.raids.get(&pos).into_iter().flatten().copied())
+                {
+                    continue;
+                }
+                if budget == 0 || !player.out.can_send_bulk() {
+                    return;
+                }
+                let centres: Vec<_> = centres.collect();
+                player.send(&DebugRaids {
+                    x: pos.x,
+                    z: pos.z,
+                    centres: &centres,
+                });
+                self.raid_chunks.insert(pos);
+                if centres.is_empty() {
+                    self.raids.remove(&pos);
+                } else {
+                    self.raids.insert(pos, centres);
+                }
+                budget -= 1;
             }
         }
         if request.structures {
