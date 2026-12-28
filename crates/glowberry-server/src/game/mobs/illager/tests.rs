@@ -776,7 +776,11 @@ fn illusions_match_vanilla() {
             .unwrap();
         // Match the phase of the probe's goal selector without changing the entity id.
         let phase = (game.entities.mob(caster).id & 1) ^ parity;
+        for player in &mut game.players {
+            player.tracking.insert(game.entities.mob(caster).id);
+        }
         let mut pose = 0;
+        let mut flags = 0;
         let mut reload = false;
         for packets in &mut viewers {
             while packets.try_recv().is_ok() {}
@@ -852,12 +856,20 @@ fn illusions_match_vanilla() {
                 "{mode} {line}"
             );
             let mut expected = Vec::new();
+            let mut changed = false;
             while let Some(row) =
                 rows.next_if(|r| !r.starts_with("tick ") && !r.starts_with("reload "))
             {
                 let f: Vec<_> = row.split_whitespace().collect();
                 match f[..] {
-                    ["meta", "Near", "17", value] => pose = value.parse().unwrap(),
+                    ["meta", "Near", "17", value] => {
+                        pose = value.parse().unwrap();
+                        changed = true;
+                    }
+                    ["meta", "Near", "0", value] => {
+                        flags = value.parse().unwrap();
+                        changed = true;
+                    }
                     ["sound", "near", name, "hostile", ..]
                         if name.contains("prepare_") || name.ends_with("cast_spell") =>
                     {
@@ -866,15 +878,20 @@ fn illusions_match_vanilla() {
                     _ => {}
                 }
             }
-            assert!(
-                metadata(mob, false).ends_with(&[17, 0, pose, 255]),
-                "{mode} {line}"
-            );
+            assert_eq!(mob.effects.shared_flags(), flags, "{mode} {line}");
+            let caster_id = mob.id;
+            game.sync_mob(caster, true);
             for packets in &mut viewers {
+                let mut synced = false;
                 let mut sounds = Vec::new();
                 while let Ok(body) = packets.try_recv() {
                     let mut r = Reader::new(&body);
-                    if r.varint().unwrap() == Sound::ID {
+                    let packet = r.varint().unwrap();
+                    if packet == play::SetEntityData::ID && r.varint().unwrap() == caster_id {
+                        assert!(body.ends_with(&[17, 0, pose, 255]), "{mode} {line}");
+                        synced = true;
+                    }
+                    if packet == Sound::ID {
                         let name = SoundEventId((r.varint().unwrap() - 1) as u16).name();
                         if name.contains("prepare_") || name.ends_with("cast_spell") {
                             assert_eq!(r.varint().unwrap(), 5);
@@ -882,6 +899,7 @@ fn illusions_match_vanilla() {
                         }
                     }
                 }
+                assert!(!changed || synced, "{mode} {line}");
                 assert_eq!(sounds, expected, "{mode} {line}");
             }
         }
