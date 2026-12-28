@@ -720,6 +720,12 @@ impl Game {
         }
         self.press_in_flight(slot, before);
         let fireball = self.entities.fireball_mut(slot);
+        // A small fireball starts burning after its first move.
+        if !first && slot.pool() == FIREBALLS {
+            let (bounds, pos) = (fireball.body(), fireball.pos);
+            self.douse_shot(bounds, before, pos);
+        }
+        let fireball = self.entities.fireball_mut(slot);
         if fireball.looks_ahead() {
             return;
         }
