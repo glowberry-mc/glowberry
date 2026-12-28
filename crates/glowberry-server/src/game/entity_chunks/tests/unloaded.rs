@@ -1544,3 +1544,30 @@ fn rejoining_before_retry_restores_the_mount_and_supersedes_the_failed_save() {
     assert_eq!(game.world.homes().outstanding(), [0; 3]);
     game.shutdown();
 }
+
+#[test]
+fn mount_crash_while_the_new_dimension_cannot_write() {
+    let dir = world("mount-crossing");
+    let mut game = prepared(&dir, Dimension::Nether);
+    pig(&mut game, 1, HERE);
+    let _packets = join_probe(&mut game, HERE);
+    let player = game.players[0].uuid;
+    let slot = game.entities.find_mob_by_uuid(1).unwrap();
+    game.board_player(0, game.entities.identity(slot).0);
+    game.save_and_flush();
+    assert_eq!(mount_on_disk(&dir, player), Some(1));
+    game.dismount(0);
+    cross(&mut game, 1, Dimension::Nether, HERE);
+    let nether = game.world.homes().clone();
+    nether.fail(Failures { writes: true, reads: false });
+    game.enter(Dimension::Overworld);
+    game.leave(1, None);
+    drain(&mut game);
+    assert_eq!(mount_on_disk(&dir, player), Some(1));
+    assert!(on_disk(&dir).is_empty());
+    nether.fail(Failures::default());
+    drain(&mut game);
+    assert_eq!(on_disk(&dir), [(Dimension::Nether, FAR, 1)]);
+    assert_eq!(mount_on_disk(&dir, player), None);
+    game.shutdown();
+}
