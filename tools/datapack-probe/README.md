@@ -191,6 +191,9 @@ GLOWBERRY_PACK_LOOT_TRACE="$ref" cargo test -p glowberry-server --lib data::reco
 | `contexts` | What a table is told by blocks, mobs, chests, fishing, gifts, bartering and explosions |
 | `chests` | Chests that name a pack's table, opened before and after it changes or goes |
 
+The `predicates` fluid cases cover empty fluid, source and falling water,
+flowing water and lava, and a waterlogged slab. State values are strings.
+
 The replay's `known` gives the reason for each line it leaves out. Vanilla crashes
 the command for a `time_check` with a period of 0, where Glowberry's test fails.
 
