@@ -922,6 +922,7 @@ mod tests {
             assert_eq!(tnt.portal_cooldown, 300);
             tnt.portal_cooldown = 0;
         }
+        game.shutdown();
     }
 
     #[test]

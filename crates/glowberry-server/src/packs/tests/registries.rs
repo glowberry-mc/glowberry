@@ -327,7 +327,12 @@ fn missing_entries_survive_saving_and_return_with_the_pack() {
             saved::summoned(kind, [0., 0., 0.], 1, &mut data, mobs).unwrap()
         };
         if kind == "minecraft:painting" {
-            assert_eq!(matches!(entity, StoredEntity::Painting(_)), present);
+            // Without its pack it shows the first painting and keeps its name.
+            let StoredEntity::Painting(painting) = &entity else {
+                panic!("a painting is always loaded");
+            };
+            let fallback = crate::entity::painting::Variant::first();
+            assert_eq!(painting.variant.id == fallback.id, !present);
         }
         let nbt = entity.into_nbt().unwrap();
         assert_eq!(nbt.str("variant"), Some("test:first"));
