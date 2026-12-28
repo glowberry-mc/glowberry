@@ -87,27 +87,10 @@ pub fn release(stack: &ItemStack, at: BlockPos, mobs: &MobRegistry, rng: &mut Rn
     mob.yaw = rng.next_f32() * 360.0 - 180.0;
     mob.head_yaw = mob.yaw;
     let component = |name| stack.patch()?.get(ComponentType::from_name(name)?)?;
-    let field = |name, default| match component(name) {
-        Some(Component::Other(ComponentValue::VarInt(value))) => *value,
-        _ => default,
-    };
-    match kind.map_or(Plain, |kind| kind.appearance) {
-        Size => mob.state[1] = field("minecraft:salmon/size", 1).clamp(0, 2) as u8,
-        Pattern => {
-            let default = pattern(&mob);
-            let shape = field("minecraft:tropical_fish/pattern", default & 0xffff);
-            let base = field("minecraft:tropical_fish/base_color", default >> 16 & 15);
-            let spots = field("minecraft:tropical_fish/pattern_color", default >> 24 & 15);
-            if matches!(shape & 255, 0 | 1) && (0..6).contains(&(shape >> 8)) {
-                set_pattern(&mut mob, shape | (base & 15) << 16 | (spots & 15) << 24);
-            }
-        }
-        Colour => {
-            mob.variant =
-                field("minecraft:axolotl/variant", i32::from(mob.variant)).clamp(0, 4) as u8
-        }
-        _ => {}
+    if kind.is_some_and(|kind| matches!(kind.appearance, Size)) {
+        mob.state[1] = 1;
     }
+    mob.apply_components(stack, None);
     let mut extra = Compound::new();
     if let Some(Component::Text(name)) = component("minecraft:custom_name") {
         extra.insert("CustomName", name.clone());

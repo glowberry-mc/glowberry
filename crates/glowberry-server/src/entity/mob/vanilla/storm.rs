@@ -22,6 +22,11 @@ pub(super) static MUSHROOM_COW: MobType = MobType {
         land_stroll: LandStroll::Climb,
         comfort: Some(Comfort::Home(glowberry_data::block::MYCELIUM)),
         voice_volume: COW.hooks.voice_volume,
+        item_components: &[MobComponent(
+            "minecraft:mooshroom/variant",
+            "Type",
+            |mob, value| mob.variant = u8::from(value == 1),
+        )],
         item_use: Some(ItemUse::Farm(farm::mooshroom)),
         shearing_table: Some("minecraft:shearing/mooshroom"),
         interact: Some(|mob, item, rng| {

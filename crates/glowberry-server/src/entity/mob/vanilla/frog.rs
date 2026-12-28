@@ -155,6 +155,7 @@ pub(super) static FROG: MobType = MobType {
     riding: &Riding::ANIMAL,
     descent_scale: None,
     appearance: Some(Variant {
+        component: "minecraft:frog/variant",
         registry: "minecraft:frog_variant",
         default: "minecraft:temperate",
     }),

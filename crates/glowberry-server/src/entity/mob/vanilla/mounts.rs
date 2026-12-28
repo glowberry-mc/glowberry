@@ -371,6 +371,19 @@ const fn hooks(kind: Kind) -> MobHooks {
         },
         cluster_limit: 6,
         mount: Some(kind),
+        item_components: match kind {
+            Horse => &[MobComponent(
+                "minecraft:horse/variant",
+                "Variant",
+                |mob, value| mob.variant = value.clamp(0, 6) as u8,
+            )],
+            Llama | Trader => &[MobComponent(
+                "minecraft:llama/variant",
+                "Variant",
+                |mob, value| mob.variant = value.clamp(0, 3) as u8,
+            )],
+            _ => &[],
+        },
         baby_dimensions: match kind {
             Mule => Some([0.6982422, 0.8, 0.76]),
             Zombie => Some(UNDEAD_FOAL),

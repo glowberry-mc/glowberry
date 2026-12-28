@@ -67,9 +67,8 @@ impl RegisteredMob {
 
     pub(super) fn tidy_variants(self, nbt: &mut glowberry_nbt::Compound) {
         for (key, sound) in [("variant", false), ("sound_variant", true)] {
-            if let Some(variant) = self.definition.variant(sound)
-                && let Some(name) = nbt.str(key)
-                && variant.id_of(name).is_none()
+            if let Some(name) = nbt.str(key)
+                && self.definition.variant_id(name, sound).is_none()
             {
                 nbt.remove(key);
             }
@@ -359,7 +358,45 @@ pub struct Hatching {
     pub cry: Option<&'static str>,
 }
 
+/// Item component, saved field that takes precedence, and how to update the mob.
+pub struct MobComponent(pub &'static str, pub &'static str, pub fn(&mut Mob, i32));
+
+impl Mob {
+    /// Apply after spawn or inheritance so a partial choice keeps the other rolls.
+    pub(crate) fn apply_components(&mut self, stack: &ItemStack, overrides: Option<&Compound>) {
+        use glowberry_protocol::item::{Component, ComponentValue};
+        let Some(patch) = stack.patch() else { return };
+        let overridden = |field| overrides.is_some_and(|data| data.contains(field));
+        for (ty, component) in patch.added() {
+            let Component::Other(ComponentValue::VarInt(value)) = component else {
+                continue;
+            };
+            let key = ty.name();
+            for (variant, field, target) in [
+                (&self.ty.appearance, "variant", &mut self.variant),
+                (&self.ty.voice, "sound_variant", &mut self.voice),
+            ] {
+                if let Some(variant) = variant
+                    && variant.component == key
+                    && !overridden(field)
+                    && let Ok(id) = u8::try_from(*value)
+                    && SyncedRegistry::get(variant.registry)
+                        .is_some_and(|r| usize::from(id) < r.entries.len())
+                {
+                    *target = id;
+                }
+            }
+            for &MobComponent(name, field, set) in self.ty.hooks.item_components {
+                if name == key && !overridden(field) {
+                    set(self, *value);
+                }
+            }
+        }
+    }
+}
+
 pub struct Variant {
+    pub component: &'static str,
     pub registry: &'static str,
     pub default: &'static str,
 }
@@ -785,7 +822,7 @@ pub struct MobHooks {
     pub dimensions: Option<fn(&Mob) -> [f64; 3]>,
     /// Fixed to a surface, with a box that can grow away from it.
     pub anchored: Option<&'static Anchor>,
-    pub egg_colour: Option<&'static str>,
+    pub item_components: &'static [MobComponent],
     /// Ticks between the movement packets of one that changes nothing else.
     pub sync_every: u32,
     /// Runs in place of the usual turn.
@@ -1243,7 +1280,7 @@ impl MobHooks {
         lifeless: false,
         dimensions: None,
         anchored: None,
-        egg_colour: None,
+        item_components: &[],
         turn: None,
         parts: None,
         suffer: None,
