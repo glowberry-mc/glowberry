@@ -274,31 +274,29 @@ impl Game {
             return;
         }
         let here = self.dimension();
-        #[cfg(not(target_arch = "wasm32"))]
-        self.watch(super::Watched::end);
         let mut seats = Vec::new();
         for group in roots.chunk_by(|a, b| a.0 == b.0) {
             self.enter(group[0].0);
-            let mut chunks = HashSet::new();
+            let start = seats.len();
             for &(_, id) in group {
                 for rider in self.entities.links.riders(id) {
                     if let Some(slot) = self.entities.by_id(rider) {
                         let [x, _, z] = self.entities.identity(slot).2;
                         let pos = ChunkPos::containing(x, z);
                         seats.push((self.dimension(), id, rider, Home::Chunk(pos)));
-                        chunks.insert(pos);
                     }
                 }
                 self.release_root(self.entities.by_id(id).expect("live pearl"));
             }
-            if !chunks.is_empty() {
+            let released = &mut seats[start..];
+            if !released.is_empty() {
                 // A released tree with one player belongs in that player's
                 // file. Write it before removing it from the pearl owner's.
                 let mut players = std::mem::take(&mut self.players);
                 for player in &mut players {
                     if let Some(root) = Self::player_tree(&self.entities, player) {
                         let (id, uuid, _) = self.entities.identity(root);
-                        if let Some(seat) = seats.iter_mut().find(|seat| seat.2 == id) {
+                        if let Some(seat) = released.iter_mut().find(|seat| seat.2 == id) {
                             self.world.homes().release([uuid]);
                             seat.3 = Home::PlayerMount(uuid);
                             self.save_player(player);
@@ -306,14 +304,32 @@ impl Game {
                     }
                 }
                 self.players = players;
-                self.persist_entities(false, |_, _, _, pos| chunks.contains(&pos));
+                let chunks: HashSet<_> = released
+                    .iter()
+                    .filter_map(|seat| match seat.3 {
+                        Home::Chunk(pos) => Some(pos),
+                        Home::PlayerMount(_) => None,
+                    })
+                    .collect();
+                if !chunks.is_empty() {
+                    self.persist_entities(false, |_, _, _, pos| chunks.contains(&pos));
+                }
             }
         }
         if !seats.is_empty() {
+            // Shutdown has already put the watchdog to rest.
+            #[cfg(not(target_arch = "wasm32"))]
+            let resume = self.watched.as_ref().is_some_and(super::Watched::on_duty);
+            #[cfg(not(target_arch = "wasm32"))]
+            if resume {
+                self.watch(super::Watched::end);
+            }
             self.flush_dimensions();
+            #[cfg(not(target_arch = "wasm32"))]
+            if resume {
+                self.watch(super::Watched::begin);
+            }
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        self.watch(super::Watched::begin);
         // A failed write must not erase the last copy in the owner’s
         // file. Keep the seat for this final snapshot instead.
         for (dimension, mount, rider, home) in seats {
@@ -354,8 +370,7 @@ impl Game {
         let entities = || self.entity_worlds().map(|(_, entities)| entities);
         let mut live = Vec::with_capacity(entities().map(Entities::len).sum());
         for entities in entities() {
-            let slots = entities.all_slots().filter(|&slot| !entities.removed(slot));
-            live.extend(slots.map(|slot| entities.identity(slot).1));
+            live.extend(entities.live_uuids());
         }
         self.world.homes().add_released(&mut live);
         live

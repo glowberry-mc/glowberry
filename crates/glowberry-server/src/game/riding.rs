@@ -455,6 +455,10 @@ impl Game {
         }
         let seat = entities.by_id(player.controls.vehicle)?;
         let root = entities.root(seat);
+        // A pearl and its passengers belong to the thrower, never the rider.
+        if root.pool() == crate::entity::PEARLS && entities.fireball(root).player_pearl {
+            return None;
+        }
         (Vehicle::of(seat)?.alive(entities) && entities.player_count(root) == 1).then_some(root)
     }
 

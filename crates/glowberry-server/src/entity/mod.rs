@@ -707,6 +707,13 @@ impl Entities {
         self.order.iter().copied()
     }
 
+    /// A reconnect can restore an entity before its old slot is swept.
+    pub(crate) fn live_uuids(&self) -> impl Iterator<Item = u128> + '_ {
+        self.all_slots()
+            .filter(|&slot| !self.removed(slot))
+            .map(|slot| self.identity(slot).1)
+    }
+
     pub fn orb_slots(&self) -> impl Iterator<Item = Slot> + '_ {
         self.order
             .iter()

@@ -192,6 +192,47 @@ fn after_kill(replay: &Replay) -> Replay {
 }
 
 #[test]
+fn a_pearl_survives_same_tick_rejoin_before_sweeping() {
+    let mut replay = ridden_pearl();
+    let uuid = replay.game.entities.identity(replay.tagged("v")).1;
+    replay.leave("Bob");
+    replay.game.flush_dimensions();
+    let data = glowberry_anvil::PlayerData::read(replay.dir.path(), 2)
+        .unwrap()
+        .unwrap();
+    let (joining, _packets) = replay.joining("Bob");
+    replay.game.join(joining, Ok(Some(data)));
+    replay.tick();
+    let mut live = replay.game.entities.player_pearls();
+    assert_eq!(live.next().map(|p| p.uuid), Some(uuid));
+    assert!(live.next().is_none());
+}
+
+#[test]
+fn a_pearl_shutdown_leaves_the_watchdog_at_rest() {
+    let mut replay = ridden_pearl();
+    let (mut watched, resting) = crate::watchdog::Watched::probe();
+    watched.rest();
+    replay.game.watched = Some(watched);
+    replay.game.shutdown();
+    assert!(resting());
+}
+
+#[test]
+fn a_pearl_riders_logout_keeps_the_tree_with_its_owner() {
+    let mut replay = ridden_pearl();
+    replay.ride(Some("r"));
+    replay.leave("Alice");
+    replay.game.flush_dimensions();
+    assert_eq!(replay.game.world.homes().outstanding()[0], 0);
+    assert!(replay.test(PEARL_RIDER));
+    replay.game.save_and_flush();
+    let mut restored = after_kill(&replay);
+    assert!(restored.test(PEARL_RIDER));
+    assert_eq!(restored.game.players[0].controls.vehicle, 0);
+}
+
+#[test]
 fn a_pearl_saves_its_rider_through_an_autosave_and_kill() {
     let replay = ridden_pearl();
     let mut restored = after_kill(&replay);
@@ -237,6 +278,26 @@ fn a_pearl_transfers_the_released_mount_to_its_player_before_logout() {
     let mut restored = after_kill(&replay);
     assert!(!restored.test(PEARL_RIDER));
 
+    assert_eq!(
+        restored.game.players[0].controls.vehicle,
+        restored.game.entities.identity(restored.tagged("r")).0
+    );
+}
+
+#[test]
+fn a_pearl_owner_write_failure_leaves_the_mount_with_its_rider() {
+    let mut replay = ridden_pearl();
+    replay.ride(Some("r"));
+    let file = replay.dir.path().join(format!(
+        "players/data/{}.dat.tmp",
+        replay.game.players[1].uuid
+    ));
+    std::fs::create_dir_all(file).unwrap();
+    replay.leave("Bob");
+    replay.game.flush_dimensions();
+    assert_eq!(replay.game.world.homes().outstanding()[0], 0);
+    let mut restored = after_kill(&replay);
+    assert!(!restored.test(PEARL_RIDER));
     assert_eq!(
         restored.game.players[0].controls.vehicle,
         restored.game.entities.identity(restored.tagged("r")).0
