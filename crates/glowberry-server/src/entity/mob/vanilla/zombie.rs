@@ -57,6 +57,7 @@ pub(super) const ZOMBIE: MobType = MobType {
     initial_state: [1, 0, 1, 0, 0],
     sounds: &sounds!("zombie"),
     hooks: MobHooks {
+        land_stroll: true,
         raids_eggs: true,
         breaks_doors: true,
         melee_check_interval: 20,

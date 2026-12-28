@@ -33,6 +33,7 @@ const HOSTILE: Hostile = Hostile {
 };
 
 const HOOKS: MobHooks = MobHooks {
+    land_stroll: true,
     metadata: Some(|mob, values| {
         values.push((16, EntityData::Byte(u8::from(mob.flags.climbing()))));
     }),

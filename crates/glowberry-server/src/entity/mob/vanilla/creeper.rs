@@ -54,6 +54,7 @@ pub(super) static CREEPER: MobType = MobType {
         ..MobSounds::BLOCK
     },
     hooks: MobHooks {
+        land_stroll: true,
         avoids: Some((6., |mob| {
             use companions::Companion::{Cat, Ocelot};
             matches!(mob.ty.hooks.companion(), Some(Cat | Ocelot))
