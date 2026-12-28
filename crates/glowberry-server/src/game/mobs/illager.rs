@@ -574,18 +574,6 @@ impl Game {
     fn ravager_busy(&mut self, slot: Slot) -> bool {
         let mob = self.entities.mob_mut(slot);
         let [attack, stun, roar, ..] = mob.state;
-        let speed = u16::from_ne_bytes([mob.state[3], mob.state[4]]);
-        let goal = if mob.goal_target == 0 {
-            illager::RAVAGER_WALK
-        } else {
-            illager::RAVAGER_CHASE
-        };
-        let eased = if attack | stun | roar != 0 {
-            0
-        } else {
-            (9 * u32::from(speed) + u32::from(goal) + 5) / 10
-        };
-        mob.state[3..].copy_from_slice(&(eased as u16).to_ne_bytes());
         mob.state[0] = attack.saturating_sub(1);
         mob.state[1] = stun.saturating_sub(1);
         mob.state[2] = if stun == 1 {

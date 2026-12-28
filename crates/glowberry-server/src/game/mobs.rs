@@ -2025,20 +2025,14 @@ impl Game {
                 updates.push(encode(&BossEvent(mob.uuid, BossChange::Progress(progress))));
             }
         }
+        let synchronise = mob.movement_due() || !has_viewers;
+        let speed_changed = has_viewers && synchronise && mob.speed_changed();
         mob.sync.dirty = false;
         mob.sync.clear_arrows_changed();
         mob.sync.clear_effects_changed();
         mob.sync.clear_boost_changed();
         let sync = &mut mob.sync;
-        // Tracking starts at tick zero, before the first movement tick is counted.
-        if sync.urgent()
-            || dirty
-            || mob
-                .ticks
-                .saturating_sub(1)
-                .is_multiple_of(mob.ty.hooks.sync_every)
-            || !has_viewers
-        {
+        if synchronise {
             let moving = distance_squared(sync.base, pos) >= 7.629_394_5e-6;
             let turning = angles[..2] != sync.angles[..2];
             if has_viewers {
@@ -2111,8 +2105,17 @@ impl Game {
             sync.set_on_ground(ground);
             sync.clear_urgent();
         }
+        if speed_changed {
+            mob.state[3] = 0;
+        }
         for body in updates {
             self.broadcast_entity(id, body);
+        }
+        if speed_changed {
+            self.send_attribute(
+                super::effects::Living::Mob(slot),
+                "minecraft:movement_speed",
+            );
         }
         self.villager_birth_hearts(slot);
     }
@@ -2134,6 +2137,23 @@ impl Player {
                 self.send(&BossEvent(uuid, BossChange::Remove));
             }
         }
+    }
+}
+
+impl Mob {
+    // Tracking starts at tick zero, before the first movement tick is counted.
+    pub(super) fn movement_due(&self) -> bool {
+        self.sync.urgent()
+            || self.sync.dirty
+            || self
+                .ticks
+                .saturating_sub(1)
+                .is_multiple_of(self.ty.hooks.sync_every)
+    }
+
+    pub(super) fn speed_changed(&self) -> bool {
+        self.state[3] != 0
+            && self.ty.hooks.attack == Some(AttackGoal::Raider(vanilla::illager::Role::Ravager))
     }
 }
 

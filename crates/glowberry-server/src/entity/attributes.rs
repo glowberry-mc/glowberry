@@ -155,6 +155,19 @@ pub fn change_implicit(nbt: &mut Compound, name: &str, base: f64, change: Change
 
 /// A mob or stand keeps an attribute a command touched, even at its default.
 pub fn change(nbt: &mut Compound, name: &str, base: f64, change: Change<'_>) {
+    // A changing base (for example a chasing ravager) can be written in
+    // place without copying the list and its modifiers every turn.
+    if let Change::Base(value) = change
+        && let Some(Tag::List(entries)) = nbt.get_mut(LIST)
+        && let Some(base) = entries
+            .iter_mut()
+            .filter_map(Tag::as_compound_mut)
+            .find(|entry| entry.str("id") == Some(name))
+            .and_then(|entry| entry.get_mut("base"))
+    {
+        *base = Tag::Double(value);
+        return;
+    }
     edit(nbt, name, base, change, true);
 }
 

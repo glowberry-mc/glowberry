@@ -110,7 +110,7 @@ const GAPS: [(&str, &str, &str); 6] = [
     (
         "put ravager 8.5 85 8.5",
         "",
-        "keeps to the speed it was given",
+        "accelerates, but target acquisition varies the tick and position of its first step",
     ),
     ("S minecraft:trial_spawner", "", "wakes up meanwhile"),
     (
@@ -1594,4 +1594,40 @@ fn burning_shots_respect_the_rules_of_each_block() {
             }
         }
     }
+}
+
+#[test]
+fn ravager_speed_reaches_viewers_on_movement_updates() {
+    use glowberry_protocol::{Clientbound, Reader, encode};
+    let mut replay = Replay::new();
+    replay.step("cmd summon ravager 8.5 85 8.5 {NoAI:1b}");
+    replay.step("cmd attribute @e[type=ravager,limit=1] movement_speed base set 0");
+    let id = replay.newest().unwrap();
+    let mut sent = Vec::new();
+    for tick in 1..=8 {
+        replay.game_tick();
+        while let Ok(packet) = replay.packets[1].try_recv() {
+            let mut reader = Reader::new(&packet);
+            if reader.varint().unwrap() == play::UpdateAttributes::ID
+                && reader.varint().unwrap() == id
+            {
+                sent.push((tick, packet));
+            }
+        }
+    }
+    let expected = [
+        (1, 0.03),
+        (4, 0.10317000000000001),
+        (7, 0.15651093000000002),
+    ]
+    .map(|(tick, base)| {
+        (
+            tick,
+            encode(&play::UpdateAttributes {
+                entity_id: id,
+                attributes: &[(glowberry_data::attribute::MOVEMENT_SPEED.into(), base, &[])],
+            }),
+        )
+    });
+    assert_eq!(sent, expected);
 }
