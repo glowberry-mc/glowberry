@@ -229,6 +229,105 @@ fn a_pearl_keeps_its_saved_rider_if_the_chunk_write_fails() {
 }
 
 #[test]
+fn a_pearl_transfers_the_released_mount_to_its_player_before_logout() {
+    let mut replay = ridden_pearl();
+    replay.ride(Some("r"));
+    replay.leave("Bob");
+    replay.game.flush_dimensions();
+    let mut restored = after_kill(&replay);
+    assert!(!restored.test(PEARL_RIDER));
+
+    assert_eq!(
+        restored.game.players[0].controls.vehicle,
+        restored.game.entities.identity(restored.tagged("r")).0
+    );
+}
+
+#[test]
+fn a_pearl_keeps_the_mount_if_its_players_file_cannot_be_written() {
+    let mut replay = ridden_pearl();
+    replay.ride(Some("r"));
+    let file = replay.dir.path().join(format!(
+        "players/data/{}.dat.tmp",
+        replay.game.players[0].uuid
+    ));
+    std::fs::create_dir_all(file).unwrap();
+    replay.leave("Bob");
+    replay.game.flush_dimensions();
+    let mut restored = after_kill(&replay);
+    assert!(restored.test(PEARL_RIDER));
+}
+
+#[test]
+fn a_pearl_ignores_a_failed_write_in_another_region_on_logout() {
+    let mut replay = ridden_pearl();
+    let region = Dimension::Overworld
+        .folder(replay.dir.path())
+        .join("entities/r.2.0.mca");
+    std::fs::create_dir_all(&region).unwrap();
+    replay.run("summon pig 1030 -50 4 {NoAI:1b}");
+    replay.game.save_and_flush();
+    assert_ne!(replay.game.world.homes().outstanding()[2], 0);
+    replay.leave("Bob");
+    replay.game.flush_dimensions();
+    assert_ne!(replay.game.world.homes().outstanding()[2], 0);
+    let mut restored = after_kill(&replay);
+    assert!(!restored.test(PEARL_RIDER));
+}
+
+#[test]
+fn a_pearl_releases_a_player_and_a_mob_on_owner_death() {
+    let mut replay = ridden_pearl();
+    replay.run("summon ender_pearl 6 -50 4 {Owner:[I;0,0,0,2],NoGravity:1b,Tags:[second]}");
+    replay.ride(Some("second"));
+    assert_ne!(replay.game.players[0].controls.vehicle, 0);
+    replay.run("kill Bob");
+    assert_eq!(replay.game.players[0].controls.vehicle, 0);
+    assert_eq!(replay.game.entities.mob(replay.tagged("r")).vehicle, 0);
+    replay.game.save_and_flush();
+    let mut restored = after_kill(&replay);
+    assert!(!restored.test("if entity @e[type=ender_pearl]"));
+    assert_eq!(restored.game.players[0].controls.vehicle, 0);
+}
+
+#[test]
+fn a_pearl_loaded_from_a_chunk_stays_there_when_its_owner_leaves() {
+    let mut replay = ridden_pearl();
+    let mut chunk_pearl = Fireball::new(99, [7., -50., 4.], [0.; 3]);
+    chunk_pearl.throw(Thrown::Pearl);
+    chunk_pearl.owner = 2;
+    chunk_pearl.no_gravity = true;
+    replay.game.restore_entity(
+        crate::entity::saved::StoredEntity::Fireball(chunk_pearl),
+        9999,
+    );
+    assert_eq!(replay.game.entities.player_pearls().count(), 1);
+    replay.game.save_and_flush();
+    replay.leave("Bob");
+    replay.game.flush_dimensions();
+    let mut restored = after_kill(&replay);
+    assert_eq!(
+        result(&mut restored, "execute if entity @e[type=ender_pearl]"),
+        2
+    );
+    assert_eq!(restored.game.entities.player_pearls().count(), 1);
+}
+
+#[test]
+fn a_pearl_in_both_files_restores_only_once() {
+    let mut replay = ridden_pearl();
+    let owner = glowberry_anvil::PlayerData::read(replay.dir.path(), 2)
+        .unwrap()
+        .unwrap();
+    let slot = replay.tagged("v");
+    replay.game.entities.fireball_mut(slot).player_pearl = false;
+    replay.game.save_and_flush();
+    owner.write(replay.dir.path(), 2).unwrap();
+    let mut restored = after_kill(&replay);
+    assert_eq!(result(&mut restored, "execute if entity @e[tag=v]"), 1);
+}
+
+#[test]
 fn a_pearl_refuses_a_rider_already_loaded_from_the_world() {
     let mut replay = ridden_pearl();
     let owner = glowberry_anvil::PlayerData::read(replay.dir.path(), 2)

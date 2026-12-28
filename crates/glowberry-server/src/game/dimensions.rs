@@ -188,7 +188,29 @@ impl Game {
             .chain(self.parked.iter().map(|p| (&p.world, &p.entities)))
     }
 
+    pub(super) fn ridden_pearls(&self, owner: Option<u128>) -> Vec<(Dimension, i32)> {
+        let mut roots = Vec::new();
+        for (dimension, _, entities) in self.entity_sets() {
+            if entities.links.has_root_riders() {
+                for pearl in entities.player_pearls() {
+                    if owner.is_none_or(|id| id == pearl.owner)
+                        && entities.links.riders(pearl.id).next().is_some()
+                    {
+                        roots.push((dimension, pearl.id));
+                    }
+                }
+            }
+        }
+        roots
+    }
+
     pub(super) fn discard_pearls(&mut self, owner: u128) {
+        let here = self.dimension();
+        for (dimension, id) in self.ridden_pearls(Some(owner)) {
+            self.enter(dimension);
+            self.release_root(self.entities.by_id(id).expect("live pearl"));
+        }
+        self.enter(here);
         self.views_changed |= self.entities.discard_pearls(owner);
         for parked in &mut self.parked {
             parked.views_changed |= parked.entities.discard_pearls(owner);

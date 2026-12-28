@@ -9,7 +9,7 @@ use std::{
 
 use glowberry_anvil::RegionOptions;
 
-use super::Dimension;
+use super::{Dimension, chunk::ChunkPos};
 
 /// One dimension's handle on the record its world shares. An idle world
 /// keeps nothing in it.
@@ -54,14 +54,14 @@ pub struct Failures {
 }
 
 /// What a dimension's IO thread still has to do about its entities.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub(super) struct Counts {
     /// Passes sent to it.
     queued: usize,
     /// Copies left behind by entities that are stored somewhere else next.
     pub left: usize,
     /// Chunks with something they have yet to store after a failure.
-    pub unwritten: usize,
+    pub unwritten: Option<Box<std::collections::HashSet<ChunkPos>>>,
 }
 
 impl Homes {
@@ -138,8 +138,20 @@ impl Homes {
         self.lock().dimensions[self.dimension].queued > 0
     }
 
-    pub fn has_unwritten(&self) -> bool {
-        self.lock().dimensions[self.dimension].unwritten != 0
+    /// A successful player write settles the root UUID. After a failed
+    /// handover the game still has the mount and answers for it again.
+    pub fn take_unstored_mount(&self, uuid: u128) -> bool {
+        let mut shared = self.lock();
+        let pending = shared.released.contains_key(&uuid);
+        shared.settle(&[uuid], u64::MAX);
+        pending
+    }
+
+    pub fn unwritten(&self, pos: ChunkPos) -> bool {
+        self.lock().dimensions[self.dimension]
+            .unwritten
+            .as_ref()
+            .is_some_and(|set| set.contains(&pos))
     }
 
     /// Whether the IO thread has no entity work left, so nothing is lost by
@@ -149,8 +161,8 @@ impl Homes {
             queued,
             left,
             unwritten,
-        } = self.lock().dimensions[self.dimension];
-        queued + left + unwritten == 0
+        } = &self.lock().dimensions[self.dimension];
+        queued + left == 0 && unwritten.is_none()
     }
 
     /// Begins a full save's last step once its writes are sent. Each open
@@ -176,11 +188,16 @@ impl Homes {
     }
 
     /// Notes what is left after a pass, if one just ended.
-    pub(super) fn report(&self, left: usize, unwritten: usize, ended_pass: bool) {
+    pub(super) fn report(
+        &self,
+        left: usize,
+        unwritten: impl ExactSizeIterator<Item = ChunkPos>,
+        ended_pass: bool,
+    ) {
         let counts = &mut self.lock().dimensions[self.dimension];
         counts.queued -= usize::from(ended_pass);
         counts.left = left;
-        counts.unwritten = unwritten;
+        counts.unwritten = (unwritten.len() != 0).then(|| Box::new(unwritten.collect()));
     }
 
     #[cfg(test)]
@@ -205,7 +222,11 @@ impl Homes {
     pub fn outstanding(&self) -> [usize; 3] {
         let shared = self.lock();
         let sum = |count: fn(&Counts) -> usize| shared.dimensions.iter().map(count).sum();
-        [shared.released.len(), sum(|c| c.left), sum(|c| c.unwritten)]
+        [
+            shared.released.len(),
+            sum(|c| c.left),
+            sum(|c| c.unwritten.as_ref().map_or(0, |set| set.len())),
+        ]
     }
 }
 
