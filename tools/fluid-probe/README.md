@@ -171,6 +171,10 @@ such as mobs that swim or fly by rules recorded elsewhere. Mobs crossing the
 river paddle at random, so those only have to end up within three quarters of a
 block of vanilla's.
 
+The shulker needs its support check after movement. With the probe's seed,
+odd entity ids attach under the floor on turn four and even ids stay put.
+This holds in both still and flowing water and lava.
+
 ## Rivers
 
 `RiverProbe.java` records which way mobs go when there is water or lava about,

@@ -711,6 +711,9 @@ fn replay(trace: &str) -> (usize, Mismatches) {
                         break;
                     }
                 }
+                // The next ride removes the entity without a world tick.
+                // Its solid shell must leave with it.
+                game.world.set_solid(id, None);
                 // A falling block may have landed in the scene.
                 if kind == "falling_block" {
                     for pos in stage() {
@@ -866,9 +869,15 @@ fn summon(game: &mut Game, kind: &str, pos: [f64; 3], nbt: &str, turn: i32) -> O
     let slot = game.summon(&format!("minecraft:{kind}"), pos, data).ok()?;
     if slot.is_mob() {
         let mob = game.entities.mob_mut(slot);
-        // Past the first tick, which rolls for a voice.
-        mob.ticks = 1;
-        mob.sound_ticks = 255;
+        if kind == "shulker" {
+            // Match the probe's seeded relocation attempts, including the
+            // first voice roll and the goal checks staggered by entity id.
+            game.rng = Rng::seeded(1421);
+        } else {
+            // Past the first tick, which rolls for a voice.
+            mob.ticks = 1;
+            mob.sound_ticks = 255;
+        }
     }
     Some(slot)
 }
@@ -896,7 +905,10 @@ fn cast(game: &mut Game, pos: [f64; 3]) -> Slot {
 /// One tick of the entity alone. The recorded mobs had no goals, so only their
 /// movement runs here, with whatever the probe told them to do.
 fn step(game: &mut Game, slot: Slot, orders: Orders) {
-    if !slot.is_mob() {
+    // The shell checks its support after movement, on the full entity turn.
+    if !slot.is_mob()
+        || game.entities.mob(slot).type_id.name() == entity::mob::vanilla::shulker::NAME
+    {
         game.tick_entities();
         return;
     }
@@ -1013,4 +1025,41 @@ fn build<'a>(
         }
     }
     checked
+}
+
+#[test]
+fn a_shulker_in_a_current_finds_the_underside_of_the_floor() {
+    let (_dir, mut game, _packets) = stream_game(Dimension::Overworld);
+    commands::console(&mut game, "gamerule spawn_mobs false");
+    commands::console(&mut game, "gamerule random_tick_speed 0");
+    commands::console(&mut game, "difficulty normal");
+    for x in 8..=24 {
+        for z in 2..=14 {
+            game.world.set_block(BlockPos::new(x, 99, z), blocks::STONE);
+            if x > 8 && x < 24 {
+                for y in 100..=104 {
+                    game.world
+                        .set_block(BlockPos::new(x, y, z), water(((x + 1) % 8) as u8));
+                }
+            }
+        }
+    }
+    let slot = summon(
+        &mut game,
+        "shulker",
+        [11.5, 100.5, 8.5],
+        "{Invulnerable:1b}",
+        3,
+    )
+    .unwrap();
+    for turn in 1..=4 {
+        game.tick();
+        let expected = if turn == 4 {
+            [19.5, 98., 2.5]
+        } else {
+            [11.5, 101., 8.5]
+        };
+        assert_eq!(game.entities.mob(slot).pos, expected, "turn {turn}");
+    }
+    game.shutdown();
 }
