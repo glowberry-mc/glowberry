@@ -238,6 +238,7 @@ impl Serverbound {
                 for _ in 0..count {
                     match r.varint()? {
                         debug::DEDICATED_SERVER_TICK_TIME => subscriptions.tick_chart = true,
+                        debug::BREEZES => subscriptions.breezes = true,
                         debug::BEE_HIVES => subscriptions.hives = true,
                         debug::NEIGHBOR_UPDATES => subscriptions.neighbours = true,
                         debug::GAME_EVENTS => subscriptions.events = true,
@@ -878,6 +879,7 @@ impl Clientbound for TickingState {
 pub struct DebugSubscriptions {
     pub tick_chart: bool,
     pub hives: bool,
+    pub breezes: bool,
     pub neighbours: bool,
     pub events: bool,
 }
@@ -888,6 +890,32 @@ pub struct HiveValue {
     pub occupants: usize,
     pub honey: u8,
     pub smoked: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct BreezeValue {
+    pub target: Option<i32>,
+    pub jump: Option<BlockPos>,
+}
+
+pub struct DebugBreeze(pub i32, pub BreezeValue);
+
+impl Clientbound for DebugBreeze {
+    const ID: i32 = clientbound::DEBUG_ENTITY_VALUE;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0);
+        out.put_varint(debug::BREEZES);
+        out.put_bool(true);
+        out.put_bool(self.1.target.is_some());
+        if let Some(id) = self.1.target {
+            out.put_varint(id);
+        }
+        out.put_bool(self.1.jump.is_some());
+        if let Some(pos) = self.1.jump {
+            out.put_i64(pos.packed());
+        }
+    }
 }
 
 pub struct DebugHive(pub BlockPos, pub Option<HiveValue>);
