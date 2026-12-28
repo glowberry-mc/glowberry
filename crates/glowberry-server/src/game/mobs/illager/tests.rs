@@ -923,6 +923,10 @@ fn mirror_ends_celebration_and_releases_its_cooldown() {
     assert!(!illager::celebrating(game.entities.mob(slot)));
     assert!(metadata(game.entities.mob(slot), false).ends_with(&[17, 0, 4, 255]));
     for _ in 1..341 {
+        // Strafing can carry it out of the only loaded chunk, where it and
+        // its cooldown stop ticking.
+        let mob = game.entities.mob_mut(slot);
+        (mob.pos, mob.vel) = (pos, [0.; 3]);
         game.tick_mob(slot, 0);
     }
     let mob = game.entities.mob(slot);
