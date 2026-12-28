@@ -59,6 +59,24 @@ pub(super) fn build_jar(eula: AcceptedEula) -> Result<fs::File, String> {
     jar::get(eula, &cache, requested.as_deref().map(Path::new)).map(|(file, _)| file)
 }
 
+/// Read the trusted definitions before checking any pack image.
+pub(crate) fn generation_source() -> Result<Box<dyn Source>, String> {
+    if let Some(data) = env::var_os("GLOWBERRY_DATA_DIR") {
+        return Ok(Box::new(
+            DirSource::new(Path::new(&data)).map_err(|e| e.to_string())?,
+        ));
+    }
+    let jar = env::var_os("GLOWBERRY_SERVER_JAR");
+    open_jar(
+        require_eula()?,
+        &cache_dir(),
+        jar.as_deref().map(Path::new),
+        None,
+        None,
+    )
+    .map_err(|e| e.to_string())
+}
+
 fn mod_zip(linked: &crate::LinkedBuild) -> io::Result<ModZip> {
     ModZip::new(
         Cursor::new(linked.content),
