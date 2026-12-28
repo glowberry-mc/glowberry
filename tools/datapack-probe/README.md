@@ -360,3 +360,20 @@ each have one gold marker in the origin chunk. Compare every block, biome
 and heightmap in that chunk. The pack also changes carvers, structures,
 sets, pools and processors. A match here only covers placements that
 actually reach the origin.
+
+### Structure order
+
+Run in a fresh directory. The second command uses the decoration orders
+and worlds recorded by the first.
+
+```sh
+python3 tools/datapack-probe/structure_order.py /tmp/order
+python3 tools/datapack-probe/structure_order.py /tmp/order "$server"
+```
+
+At seed 480 in a flat jungle the origin has one temple and four loot
+seeds. Vanilla sorts structures, sets, placements and carvers by path
+across namespaces. Adding `a:temple` or `test:zzz` leaves the pieces, loot
+and blocks identical. Adding `test:aaa` moves the temple from index 25 to
+26. The piece stays put, all four loot seeds change and 542 blocks differ.
+The replay compares each case to its own vanilla recording.

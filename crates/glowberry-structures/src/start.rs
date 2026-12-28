@@ -594,9 +594,43 @@ impl Start {
         })
     }
 
+    // The image uses full ids for binary search. Vanilla orders generation
+    // registries by path first. Only mixed namespaces can need a permutation.
+    fn ranks() -> Option<&'static [(u16, usize)]> {
+        type Ranks = Box<[(u16, usize)]>;
+        static RANKS: std::sync::OnceLock<Option<Ranks>> = std::sync::OnceLock::new();
+        RANKS
+            .get_or_init(|| {
+                if bake::structures()
+                    .map(|s| crate::registry_key(s.id()))
+                    .is_sorted()
+                {
+                    return None;
+                }
+                let mut sorted: Vec<_> = bake::structures().enumerate().collect();
+                sorted.sort_unstable_by_key(|(_, s)| crate::registry_key(s.id()));
+                let mut ranks = vec![(0, 0); sorted.len()];
+                let mut steps = [0; 11];
+                for (rank, (index, definition)) in sorted.into_iter().enumerate() {
+                    let next = &mut steps[definition.step()];
+                    ranks[index] = (rank as u16, *next);
+                    *next += 1;
+                }
+                Some(ranks.into_boxed_slice())
+            })
+            .as_deref()
+    }
+
+    pub(crate) fn rank(&self) -> u16 {
+        Self::ranks().map_or(self.structure, |ranks| ranks[usize::from(self.structure)].0)
+    }
+
     /// Where the structure comes among those of its step, which seeds its
     /// placement in a chunk.
     pub fn order(&self) -> usize {
+        if let Some(ranks) = Self::ranks() {
+            return ranks[usize::from(self.structure)].1;
+        }
         let step = self.step();
         bake::structures()
             .take(usize::from(self.structure))

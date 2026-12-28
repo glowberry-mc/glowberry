@@ -24,6 +24,11 @@ pub use placement::{Structures, Terrain};
 pub use shape::dry_wall;
 pub use start::{Bounds, Piece, PieceKind, Start};
 
+fn registry_key(id: &str) -> (&str, &str) {
+    let (namespace, path) = id.split_once(':').expect("namespaced structure id");
+    (path, namespace)
+}
+
 /// What placing a structure needs of the world beyond what features do.
 pub trait World: FeatureWorld {
     /// Adds an entity from its save data, which holds its `id` and `Pos`.
