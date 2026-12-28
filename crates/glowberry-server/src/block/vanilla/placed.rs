@@ -78,6 +78,22 @@ impl Placement {
         })
     }
 
+    /// These blocks send an update even before they have any stored data.
+    pub(crate) fn empty_update(self) -> Option<Tag> {
+        let mut fields = Compound::new();
+        match self {
+            Self::Banner => {
+                fields.insert("components", Compound::new());
+            }
+            Self::Spawner => {
+                crate::game::spawner_defaults(&mut fields);
+            }
+            Self::Skull => (),
+            _ => return None,
+        }
+        Some(fields.into())
+    }
+
     fn fields(self) -> &'static [&'static str] {
         match self {
             Self::Storage(StorageKind::Hopper) => &["TransferCooldown"],
