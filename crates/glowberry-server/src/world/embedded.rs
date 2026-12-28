@@ -520,6 +520,8 @@ impl World {
             rain_level,
             thunder_level,
             players_read: Vec::new(),
+            #[cfg(unix)]
+            low_disk_space: false,
             sequences,
             save_sequences,
             sequences_changed: false,
