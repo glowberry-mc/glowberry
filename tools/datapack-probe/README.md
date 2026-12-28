@@ -211,6 +211,8 @@ to see each player's own attribute packets alongside the other player's view.
 In 26.4 both see sword attack speed, boots' armour and toughness, Soul Speed's
 two modifiers on soul sand, the speed effect and creative reach. A player who
 comes back into view sends even the bases of attributes affected by old gear.
+At integer Y above soul sand a teleport from stone still uses the old
+supporting column. A second hop between sand columns activates Soul Speed.
 The `attribute_respawns` mode also checks a sword replacement after removing
 its attack speed modifier and a clear and give in one tick. It kills Bob in
 the overworld and the Nether with both values of `keep_inventory`. On respawn

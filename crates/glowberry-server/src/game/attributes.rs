@@ -343,6 +343,7 @@ impl Player {
         self.sent_equipment = [ItemStack::EMPTY; 6];
         self.pending_attributes = AttributeSet::default();
         self.location_groups = 0;
+        self.teleport_support = None;
         let Some(mut list) = self.attributes.take() else {
             return;
         };
@@ -765,7 +766,18 @@ impl Game {
         let player = &self.players[index];
         for name in changed.names() {
             if let Some(body) = player.attribute_packet(name) {
-                self.broadcast_player(player.entity_id, body);
+                // A teleport can take a player out of view before the next peer pass.
+                let [x, _, z] = player.position;
+                let chunk = super::ChunkPos::containing(x, z);
+                let percentage = self.shared.config.entity_broadcast_range.get();
+                for viewer in &self.players {
+                    if viewer.entity_id == player.entity_id
+                        || viewer.peers.contains(&player.entity_id)
+                            && (!player.moved || viewer.can_track_peer(player, chunk, percentage))
+                    {
+                        viewer.send_bytes(body.clone());
+                    }
+                }
             }
         }
     }

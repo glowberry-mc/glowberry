@@ -321,7 +321,9 @@ fn send(
     let index = if crossing {
         game.change_dimension(index, to.dimension, to.position, to.rotation, false)
     } else {
+        let from = game.players[index].position;
         game.teleport_player(index, to.position, angles, to.relative);
+        game.teleport_boots(index, from);
         index
     };
     if let Some(facing) = facing
