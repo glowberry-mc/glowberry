@@ -1,6 +1,6 @@
 """Record tags from data packs, /reload and /datapack on offline dedicated servers.
 
-Usage: reload.py <fresh directory> <blocks|tags|reload|broken|packs|menus|joins|found|scan> [server binary]
+Usage: reload.py <fresh directory> <support|blocks|tags|reload|broken|packs|menus|joins|found|scan> [server binary]
 Set GLOWBERRY_SERVER_JAR to use another jar. Give a server binary to drive it
 instead of vanilla, for reading the two side by side.
 
@@ -802,7 +802,65 @@ def blocks(work, binary, out):
         server.stop()
 
 
-MODES = {"blocks": blocks, "tags": tags, "reload": reload, "broken": broken, "packs": packs, "menus": menus, "joins": joins, "found": found, "scan": scan}
+def support(work, binary, out):
+    """Recheck existing blocks across a tag swap with time stopped."""
+    stages = {"first": {"test": {"data/minecraft/tags/block/beds.json": tag(["shulker_box"])}},
+              "edited": {"test": {f"data/minecraft/tags/fluid/{name}.json": tag([], True)
+                                  for name in ["bubble_column_can_occupy", "supports_lily_pad", "supports_frogspawn"]}}}
+    server = Reload(work / "server", out, binary, stages, "first")
+
+    def advance(count):
+        server.do(f"tick step {count}")
+        server.idle(count / 20 + 0.15)
+
+    def plants():
+        for x, level in enumerate([0, 1, 4, 7, 8], 2):
+            for z, plant in [(1, "lily_pad"), (4, "frogspawn")]:
+                server.do(f"setblock {x} -60 {z} air")
+                server.do(f"setblock {x} -61 {z} water[level={level}]")
+                server.do(f"setblock {x} -60 {z} {plant}")
+                server.do(f"setblock {x} -60 {z+1} glass")
+                server.do(f"setblock {x} -60 {z+1} air")
+                server.command(f"execute if block {x} -60 {z} {plant}")
+
+    def columns():
+        for x in (3, 6):
+            for y in range(-60, -55):
+                server.command(f"execute if block {x} {y} 9 bubble_column")
+
+    try:
+        server.join()
+        server.do("tp Alice 0.5 -60 0.5")
+        server.do("tick freeze")
+        server.do("setblock 2 -61 7 shulker_box")
+        server.do("summon pig 2.5 -52 7.5 {Tags:[fall]}")
+        server.do("fill 2 -60 8 7 -56 10 glass")
+        for x in (3, 6):
+            server.do(f"setblock {x} -61 9 soul_sand")
+            server.do(f"fill {x} -60 9 {x} -56 9 water")
+        advance(35)
+        server.command("data get entity @e[tag=fall,limit=1] Health")
+        columns()
+        plants()
+        server.files("edited")
+        server.watch("reload")
+        plants()
+        server.do("setblock 2 -60 9 stone")
+        server.do("setblock 6 -61 9 stone")
+        columns()
+        for _ in range(30):
+            advance(1)
+            columns()
+        server.watch('datapack disable "file/test"')
+        server.do("summon pig 2.5 -52 7.5 {Tags:[stock]}")
+        advance(35)
+        server.command("data get entity @e[tag=stock,limit=1] Health")
+        plants()
+    finally:
+        server.stop()
+
+
+MODES = {"support": support, "blocks": blocks, "tags": tags, "reload": reload, "broken": broken, "packs": packs, "menus": menus, "joins": joins, "found": found, "scan": scan}
 
 if __name__ == "__main__":
     work = Path(sys.argv[1]).resolve()

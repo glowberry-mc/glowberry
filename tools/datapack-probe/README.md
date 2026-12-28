@@ -112,13 +112,21 @@ read shelves or item frames yet, or a lectern that only claims to hold a book. L
 goes in slots that should refuse it, but not in a decorated pot, and emptying an
 empty slot of a chiselled bookshelf changes what its comparator reads.
 
+## Extracted block facts
+
+Run `python3 tools/datapack-probe/facts.py "$ref/facts"` with stock generated
+data. It flattens the known inputs to the extractor, then empties and fills
+all other block and fluid tags in two fresh packs. Any changed fact names
+its table, row and fields. When one changes, isolate the tag before updating
+the inputs and check whether the server must protect it on reload.
+
 ## Reloads
 
 `reload.py` records tags from packs, `/reload` and `/datapack`: every packet a
 reload could touch, the replies, the completions and the lists in `level.dat`.
 
 ```sh
-for mode in blocks tags reload broken packs menus joins found scan; do
+for mode in support blocks tags reload broken packs menus joins found scan; do
   python3 tools/datapack-probe/reload.py "$ref/$mode" "$mode"
 done
 GLOWBERRY_RELOAD_TRACE="$ref" cargo test -p glowberry-server --lib datapacks::tests
@@ -126,6 +134,7 @@ GLOWBERRY_RELOAD_TRACE="$ref" cargo test -p glowberry-server --lib datapacks::te
 
 | Mode | What it records |
 | --- | --- |
+| `support` | Plant support at five water levels, two existing bubble columns through 30 single ticks and a pig landing on a block added to the bed tag |
 | `blocks` | Mining stone with an iron pickaxe, two bubble columns, block and fluid predicates and the tag packets at login, after an edit and reload, on disable and on re-enable |
 | `tags` | Nested, optional, missing, circular, replaced, filtered and broken tags, in the packet and in commands |
 | `reload` | Edits, `#minecraft:load`, functions that reload, schedules, `/tick` and packs that disappear |
@@ -134,6 +143,14 @@ GLOWBERRY_RELOAD_TRACE="$ref" cargo test -p glowberry-server --lib datapacks::te
 | `menus` | Crafting, stonecutting, smithing and smelting that began before a reload |
 | `joins` | A login and a change of dimension around a reload |
 | `found`, `scan` | When a new pack is noticed and turned on |
+
+In `support`, lily pads and frogspawn survive only over water level 0.
+Levels 1, 4, 7 and falling water (8) fail. Emptying their fluid tags removes
+support at every level. Emptying the column fluid tag leaves an existing
+column intact after a side update. Replacing soul sand with stone clears
+all five bubbles on tick five. A pig dropped eight blocks onto a shulker
+box has five health left with or without the box in `beds`. A shulker box
+already precedes beds in the motion tag, so adding it preserves that order.
 
 In `blocks`, the iron pickaxe first fails the tier check, then loses stone
 from its mining tag. Only disabling the pack lets it collect cobblestone.

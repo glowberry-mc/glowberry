@@ -104,7 +104,19 @@ impl BlockState {
     /// The usual ground-spawn rule for the feet and head blocks. Types can allow extra states.
     pub fn allows_spawn_inside(self) -> bool {
         let id = usize::from(self.0);
-        SPAWN_SPACE[id / 64] & (1 << (id % 64)) != 0
+        let baked = SPAWN_SPACE[id / 64] & (1 << (id % 64)) != 0;
+        if std::ptr::eq(crate::generation::current(), &crate::generation::BAKED) {
+            return baked;
+        }
+        // The stock exclusion masks the dry, non-signalling rail states.
+        // Waterlogged rails and signal sources still fail the other checks.
+        let block = self.block();
+        let tag = crate::tags::block::PREVENT_MOB_SPAWNING_INSIDE;
+        !tag.contains(block.0)
+            && (baked
+                || crate::generation::BAKED.ids(tag).contains(&block.0)
+                    && self.data().fluid.is_empty()
+                    && !block.data().emits_redstone())
     }
 
     /// Whether a mob may stand on this block when it spawns. A bitset rather

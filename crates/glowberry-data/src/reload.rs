@@ -1049,7 +1049,18 @@ fn check_generation_tags(next: &Generation<'_>, layers: &[Layer]) -> Result<(), 
         fluid::WATER,
         fluid::LAVA,
     ];
-    for &key in READS.iter().chain(crate::WORLDGEN_BLOCK_TAGS) {
+    // Extract measures these predicates on whole states. Membership alone
+    // cannot recover the result for a previously excluded state.
+    const BAKED_FLAGS: &[TagKey] = &[
+        block::BLOCKS_MOTION,
+        block::BLOCKS_MOTION_IN_HEIGHTMAP,
+        block::BLOCKS_MOTION_IN_HEIGHTMAP_NO_LEAVES,
+        block::REPLACEABLE,
+        block::CAUSES_SUFFOCATION,
+        block::CAMPFIRES,
+        block::DEFAULT_IMMUNE_TO,
+    ];
+    for &key in READS.iter().chain(crate::WORLDGEN_TAGS).chain(BAKED_FLAGS) {
         let tags = &next.tags[usize::from(key.registry)];
         let at = usize::from(key.index);
         if !tags.tags[at].present() || next.ids(key) != BAKED.ids(key) {
@@ -1065,8 +1076,13 @@ fn check_generation_tags(next: &Generation<'_>, layers: &[Layer]) -> Result<(), 
                 })
                 .map(|layer| layer.pack.as_str())
                 .collect();
+            let reason = if BAKED_FLAGS.contains(&key) {
+                "the server uses fixed block state flags for it"
+            } else {
+                "world generation reads it"
+            };
             return Err(Error::new(format!(
-                "data packs [{}] change {file}, which world generation reads",
+                "data packs [{}] cannot change {file} because {reason}",
                 packs.join(", ")
             )));
         }
