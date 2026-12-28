@@ -191,6 +191,11 @@ impl Look {
                 own.remove(0);
                 own
             }
+            FIREBALLS | LARGE_FIREBALLS => {
+                super::fireballs::metadata(entities.fireball(slot), true)
+                    .into_iter()
+                    .collect()
+            }
             CRYSTALS => super::crystals::metadata(entities.crystal(slot), true)
                 .into_iter()
                 .collect(),

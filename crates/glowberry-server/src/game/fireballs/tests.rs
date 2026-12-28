@@ -1103,3 +1103,27 @@ fn frozen_pearl_expiry_matches_vanilla() {
         game.shutdown();
     }
 }
+
+#[test]
+fn clearing_a_blue_skull_updates_viewers_but_not_new_pairings() {
+    let (_dir, mut game) = fixture();
+    let slot = game.launch_fireball(
+        (0, 0),
+        START,
+        [1., 0., 0.],
+        Some(Blast::Skull { blue: true }),
+    );
+    let id = game.entities.fireball(slot).id;
+    let (out, mut packets) = crate::net::play_channel();
+    game.players[0].out = out;
+    game.players[0].tracking.insert(id);
+    let mut data = game.entities.snapshot_data(slot).unwrap();
+    data.insert("dangerous", 0i8);
+    assert!(game.edit_entity(slot, data));
+    let reset = encode(&play::SetEntityData {
+        entity_id: id,
+        values: &[(8, EntityData::Bool(false))],
+    });
+    assert!(std::iter::from_fn(|| packets.try_recv().ok()).any(|body| body == reset));
+    assert_eq!(pairing(game.entities.fireball(slot)).len(), 1);
+}

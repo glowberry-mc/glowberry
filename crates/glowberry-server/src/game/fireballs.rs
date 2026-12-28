@@ -1492,6 +1492,12 @@ pub(super) fn pairing(fireball: &Fireball) -> smallvec::SmallVec<[Bytes; 3]> {
         data: fireball.owner_id,
         velocity: fireball.velocity,
     });
+    let mut packets = smallvec::smallvec![add];
+    packets.extend(metadata(fireball, false));
+    packets
+}
+
+pub(super) fn metadata(fireball: &Fireball, include_defaults: bool) -> Option<Bytes> {
     let stack;
     let mut values = smallvec::SmallVec::<[_; 3]>::new();
     if fireball.holds_item() && fireball.flight_ticks >= 2 {
@@ -1500,8 +1506,10 @@ pub(super) fn pairing(fireball: &Fireball) -> smallvec::SmallVec<[Bytes; 3]> {
     if fireball.no_gravity {
         values.push((play::ENTITY_NO_GRAVITY, EntityData::Bool(true)));
     }
-    if let Some(Blast::Skull { blue: true }) = fireball.blast() {
-        values.push((8, EntityData::Bool(true)));
+    if let Some(Blast::Skull { blue }) = fireball.blast() {
+        if blue || include_defaults {
+            values.push((8, EntityData::Bool(blue)));
+        }
     } else if let Some(kind) = fireball.thrown() {
         if !kind.is_wind() && kind != Thrown::Spit {
             stack = fireball.stack(kind);
@@ -1543,14 +1551,12 @@ pub(super) fn pairing(fireball: &Fireball) -> smallvec::SmallVec<[Bytes; 3]> {
             RocketFlight::Rising => {}
         }
     }
-    let mut packets = smallvec::smallvec![add];
-    if !values.is_empty() {
-        packets.push(encode(&play::SetEntityData {
+    (!values.is_empty()).then(|| {
+        encode(&play::SetEntityData {
             entity_id: fireball.id,
             values: &values,
-        }));
-    }
-    packets
+        })
+    })
 }
 
 #[cfg(test)]

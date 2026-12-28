@@ -537,8 +537,14 @@ impl super::Game {
             // Unlike a blaze the dispenser starts the charge at full speed.
             let velocity =
                 projectile::launch(step, launch.power, launch.uncertainty, &mut self.rng);
-            let slot = self.launch_small_fireball(owner, position, velocity);
-            self.entities.fireball_mut(slot).velocity = velocity;
+            let mut ball = crate::entity::fireball::Fireball::new(
+                crate::host::uuid().as_u128(),
+                position,
+                velocity,
+            );
+            ball.velocity = velocity;
+            ball.carry(&ammunition.with_count(1));
+            self.release(owner, ball);
             return;
         }
         let ammunition = ammunition.with_count(1);
