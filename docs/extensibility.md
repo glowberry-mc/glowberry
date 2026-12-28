@@ -371,7 +371,11 @@ A command that waits, such as `/locate`, holds up the rest of its function and w
 
 **Loot tables, predicates, item modifiers and number providers.** These follow [recordings of vanilla](../tools/datapack-probe/README.md#loot-tables-predicates-and-item-modifiers). `glowberry_data::definitions` keeps the packs' files as text beside the baked tables. Vanilla's own loot tables stay baked records, so a block or mob whose table no pack replaces rolls as it does without packs. The first use of a pack's file reads it into closures in `game/tables.rs`, and the next swap drops them. A chest or a function that waits rolls the tables in force when it carries on. A saved chest whose table has gone opens empty, as in vanilla.
 
-Like vanilla's, a reload fails for any file here that doesn't parse, for a reference to something that isn't there and for files that lead back to themselves. It also fails for what Glowberry can't do yet, and the message names it: entity components outside the list below and text in a modifier that uses a selector other than `@s` or an entity's NBT. Entity predicates read `custom_name`, `custom_data`, variants, sound variants, sheep and shulker colours, cat and wolf collars, salmon size, and tropical fish patterns and colours. Other item components stay refused because a saved entity has no general mapping to an item stack.
+Like vanilla's, a reload fails for any file here that doesn't parse, for a reference to something that isn't there and for files that lead back to themselves. Errors name the unsupported field or type.
+
+With an entity context, modifier text can read `@s` and its NBT, including plain and interpreted values. Other selectors, block and storage NBT stay refused. A loot roll can run with only a merchant or a saved entity, without access to the command selector's full view of the game.
+
+Entity predicates read `custom_name`, `custom_data`, variants, sound variants, sheep and shulker colours, cat and wolf collars, salmon size, and tropical fish patterns and colours. Other item components stay refused because a saved entity has no general mapping to an item stack.
 
 The `environment_attribute` provider and check use the scene’s position and clock. Fluid predicates accept exact values and inclusive ranges for `level` (1 to 8) and `source` (`"true"` or `"false"`). Empty fluid has neither property. A file may nest 128 levels deep, where vanilla takes 255.
 

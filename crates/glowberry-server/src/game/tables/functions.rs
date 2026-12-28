@@ -454,7 +454,7 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
             let target = map.maybe("target", |tag| choice(tag, &targets))?;
             let id = format!("minecraft:{}", target.unwrap_or("custom_name"));
             on(move |stack, roll| match &name {
-                Some(name) => stack.set(&id, name.shown(roll)),
+                Some(name) => stack.set(&id, name.shown(roll)?),
                 None => Ok(()),
             })
         }
@@ -466,7 +466,10 @@ fn read(decoder: &mut Decoder, id: &str, map: Map<'_>) -> Decoded<Change> {
             let way = Way::read(map)?;
             on(move |stack, roll| {
                 let mut lore = stack.list(LORE);
-                let lines = lines.iter().map(|line| line.shown(roll)).collect();
+                let lines = lines
+                    .iter()
+                    .map(|line| line.shown(roll))
+                    .collect::<Ran<_>>()?;
                 way.put(&mut lore, lines);
                 stack.set(LORE, lore)
             })

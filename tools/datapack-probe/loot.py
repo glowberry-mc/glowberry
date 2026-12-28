@@ -190,6 +190,9 @@ def broken(work, binary, out, only=None):
 # A stack behind each `=`, and modifiers that are tried on it one after another.
 MODIFIERS = r"""
 = stone
+set_name,name:{nbt:"Tags[]",entity:"@s"},entity:this|set_name,name:{nbt:"Tags[0]",entity:"@s",plain:true},entity:this
+set_name,name:{nbt:"SelectedItem.id",entity:"@s"},entity:this|set_name,name:{nbt:"XpLevel",entity:"@s"},entity:this
+set_name,name:{nbt:"Missing",entity:"@s"},entity:this|set_name,name:{nbt:"Tags[]",entity:"@s",interpret:true},entity:this
 set_name|set_name,name:"X"|set_name,name:{selector:"@s"}|set_name,name:{selector:"@s"},entity:this|set_name,name:"X",target:nope
 set_name,name:"X",target:item_name|set_name,name:"X",entity:nope|set_name,name:{text:"r",color:red},target:item_name
 = stone
