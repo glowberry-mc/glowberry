@@ -148,7 +148,7 @@ public final class FeatureProbe {
                   try { ok = state.canSurvive(levels.get(i), at); } catch (RuntimeException e) { ok = false; }
                   if (ok) { on.append(' ').append(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(all.get(i))); count++; }
                }
-               if (count != 0 && count != all.size()) System.out.println("survives " + describe(state) + " " + count + " :" + on);
+               if (count != 0 && count != all.size()) System.out.println("survives " + ProbeTerrain.describe(state) + " " + count + " :" + on);
             }
          }
          case "states" -> {
@@ -158,7 +158,7 @@ public final class FeatureProbe {
                for (var direction : net.minecraft.core.Direction.values()) {
                   if (state.isFaceSturdy(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO, direction)) faces |= 1 << direction.ordinal();
                }
-               System.out.println("state " + net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.getId(state) + " " + state.isSolid() + " " + faces + " " + describe(state));
+               System.out.println("state " + net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.getId(state) + " " + state.isSolid() + " " + faces + " " + ProbeTerrain.describe(state));
             }
          }
          case "decorate" -> decorate(args[1], args[2], args[3], Integer.parseInt(args[4]), Integer.parseInt(args[5]));
@@ -453,110 +453,16 @@ public final class FeatureProbe {
 
    // ------------------------------------------------------------ features
 
-   static String describe(final net.minecraft.world.level.block.state.BlockState state) {
-      String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-      if (state.getProperties().isEmpty()) return name;
-      StringBuilder sb = new StringBuilder(name).append('[');
-      state.getValues().forEach(p -> sb.append(p.property().getName()).append('=').append(p.valueName()).append(','));
-      sb.setCharAt(sb.length() - 1, ']');
-      return sb.toString();
-   }
-
-   static net.minecraft.world.level.block.state.BlockState parseState(final String text) throws Exception {
-      return net.minecraft.commands.arguments.blocks.BlockStateParser.parseForBlock(
-         registries.lookupOrThrow(Registries.BLOCK), text, false).blockState();
-   }
-
-   /**
-    * A synthetic world behind vanilla's level interface that logs every read and write. Its terrain is
-    * given as layers from the bottom, `block*count,block*count,...`, with air above. Boxes of columns
-    * may have layers of their own, each added as ` / x1..x2 z1..z2 : layers`; a later box wins.
-    */
-   static final class Fake implements java.lang.reflect.InvocationHandler {
-      final Map<ChunkPos, net.minecraft.world.level.chunk.ProtoChunk> chunks = new HashMap<>();
-      final Map<net.minecraft.core.BlockPos, net.minecraft.world.level.block.entity.BlockEntity> blockEntities = new HashMap<>();
-      final List<net.minecraft.world.level.block.state.BlockState> layers;
-      final List<Box> boxes = new ArrayList<>();
-      final Holder<net.minecraft.world.level.biome.Biome> biome;
+   static final class Fake extends ProbeTerrain {
       /** When set, the biome outside this chunk. */
       Holder<net.minecraft.world.level.biome.Biome> outside;
       ChunkPos inside;
-      final StringBuilder log;
-      final int brightness = Integer.parseInt(System.getenv().getOrDefault("PROBE_BRIGHTNESS", "0"));
-      boolean quiet;
-
-      record Box(int x1, int x2, int z1, int z2, List<net.minecraft.world.level.block.state.BlockState> layers) {}
 
       Fake(final String terrain, final String biome, final StringBuilder log) throws Exception {
-         String[] columns = terrain.split("/");
-         layers = parseLayers(columns[0]);
-         for (int i = 1; i < columns.length; i++) {
-            String[] box = columns[i].split(":");
-            String[] spans = box[0].trim().split(" ");
-            String[] x = spans[0].split("\\.\\.");
-            String[] z = spans[1].split("\\.\\.");
-            boxes.add(new Box(Integer.parseInt(x[0]), Integer.parseInt(x[1]), Integer.parseInt(z[0]), Integer.parseInt(z[1]), parseLayers(box[1])));
-         }
-         this.biome = registries.lookupOrThrow(Registries.BIOME).getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.parse(biome)));
-         this.log = log;
+         super(registries, HEIGHT, terrain, biome, log, ",", 0);
       }
 
-      static List<net.minecraft.world.level.block.state.BlockState> parseLayers(final String text) throws Exception {
-         List<net.minecraft.world.level.block.state.BlockState> layers = new ArrayList<>();
-         for (String layer : text.trim().split(",")) {
-            String[] parts = layer.split("\\*");
-            net.minecraft.world.level.block.state.BlockState state = parseState(parts[0]);
-            int count = parts.length > 1 ? Integer.parseInt(parts[1]) : 1;
-            for (int i = 0; i < count; i++) layers.add(state);
-         }
-         return layers;
-      }
-
-      /** The block the terrain has at a position before anything is placed. */
-      net.minecraft.world.level.block.state.BlockState layer(final int x, final int y, final int z) {
-         List<net.minecraft.world.level.block.state.BlockState> column = layers;
-         for (Box box : boxes) {
-            if (x >= box.x1 && x <= box.x2 && z >= box.z1 && z <= box.z2) column = box.layers;
-         }
-         int i = y + 64;
-         return i >= 0 && i < column.size() ? column.get(i) : net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
-      }
-
-      /** The chunk at `x z`, made from the layers the first time it is asked for. */
-      net.minecraft.world.level.chunk.ProtoChunk chunk(final int x, final int z) {
-         return chunks.computeIfAbsent(new ChunkPos(x, z), pos -> {
-            var chunk = new net.minecraft.world.level.chunk.ProtoChunk(pos, net.minecraft.world.level.chunk.UpgradeData.EMPTY, HEIGHT, factory(biome), null);
-            chunk.fillNoiseBiomesFromNoise(factory, (qx, qy, qz) -> biomeAt(qx >> 2, qz >> 2));
-            chunk.fillBiomes((bx, by, bz) -> biomeAt(bx >> 4, bz >> 4));
-            for (int y = -64; y < 320; y++) {
-               var section = chunk.getSection(chunk.getSectionIndex(y));
-               for (int i = 0; i < 256; i++) {
-                  var state = layer(pos.getMinBlockX() + (i & 15), y, pos.getMinBlockZ() + (i >> 4));
-                  if (state != net.minecraft.world.level.block.Blocks.AIR.defaultBlockState()) section.setBlockState(i & 15, y & 15, i >> 4, state, false);
-               }
-            }
-            return chunk;
-         });
-      }
-
-      net.minecraft.world.level.block.state.BlockState get(final net.minecraft.core.BlockPos pos) {
-         return chunk(pos.getX() >> 4, pos.getZ() >> 4).getBlockState(pos);
-      }
-
-      void set(final net.minecraft.core.BlockPos pos, final net.minecraft.world.level.block.state.BlockState state) {
-         var old = get(pos);
-         chunk(pos.getX() >> 4, pos.getZ() >> 4).setBlockState(pos, state, 0);
-         if (!old.is(state.getBlock())) {
-            blockEntities.remove(pos);
-            if (state.hasBlockEntity() && state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock block) {
-               var entity = block.newBlockEntity(pos, state);
-               if (entity != null) blockEntities.put(pos, entity);
-            }
-         } else if (blockEntities.containsKey(pos)) {
-            blockEntities.get(pos).setBlockState(state);
-         }
-      }
-
+      @Override
       Holder<net.minecraft.world.level.biome.Biome> biomeAt(final int chunkX, final int chunkZ) {
          return outside != null && (chunkX != inside.x() || chunkZ != inside.z()) ? outside : biome;
       }
@@ -568,22 +474,18 @@ public final class FeatureProbe {
          return -64;
       }
 
-      void line(final String text) {
-         if (!quiet) log.append(text).append('\n');
-      }
-
       public Object invoke(final Object proxy, final java.lang.reflect.Method method, final Object[] args) throws Throwable {
          switch (method.getName()) {
             case "getBlockState": {
                net.minecraft.core.BlockPos pos = (net.minecraft.core.BlockPos)args[0];
                net.minecraft.world.level.block.state.BlockState state = get(pos);
-               line("get " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + describe(state));
+               line("get " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + ProbeTerrain.describe(state));
                return state;
             }
             case "getFluidState": {
                net.minecraft.core.BlockPos pos = (net.minecraft.core.BlockPos)args[0];
                net.minecraft.world.level.block.state.BlockState state = get(pos);
-               line("fluid " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + describe(state));
+               line("fluid " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + ProbeTerrain.describe(state));
                return state.getFluidState();
             }
             case "isStateAtPosition": {
@@ -591,7 +493,7 @@ public final class FeatureProbe {
                net.minecraft.world.level.block.state.BlockState state = get(pos);
                @SuppressWarnings("unchecked")
                boolean result = ((java.util.function.Predicate<net.minecraft.world.level.block.state.BlockState>)args[1]).test(state);
-               line("test " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + describe(state) + " " + result);
+               line("test " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + ProbeTerrain.describe(state) + " " + result);
                return result;
             }
             case "isFluidAtPosition": {
@@ -599,13 +501,13 @@ public final class FeatureProbe {
                net.minecraft.world.level.block.state.BlockState state = get(pos);
                @SuppressWarnings("unchecked")
                boolean result = ((java.util.function.Predicate<net.minecraft.world.level.material.FluidState>)args[1]).test(state.getFluidState());
-               line("testfluid " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + describe(state) + " " + result);
+               line("testfluid " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + ProbeTerrain.describe(state) + " " + result);
                return result;
             }
             case "setBlock": {
                net.minecraft.core.BlockPos pos = ((net.minecraft.core.BlockPos)args[0]).immutable();
                net.minecraft.world.level.block.state.BlockState state = (net.minecraft.world.level.block.state.BlockState)args[1];
-               line("set " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + describe(state) + " " + args[2]);
+               line("set " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " " + ProbeTerrain.describe(state) + " " + args[2]);
                set(pos, state);
                return true;
             }
@@ -805,21 +707,6 @@ public final class FeatureProbe {
    }
 
    static net.minecraft.core.RegistryAccess access;
-   static net.minecraft.world.level.chunk.PalettedContainerFactory factory;
-
-   static net.minecraft.world.level.chunk.PalettedContainerFactory factory(final Holder<net.minecraft.world.level.biome.Biome> fallback) {
-      if (factory == null) {
-         net.minecraft.core.IdMapper<Holder<net.minecraft.world.level.biome.Biome>> biomes = new net.minecraft.core.IdMapper<>();
-         registries.lookupOrThrow(Registries.BIOME).listElements().forEach(biomes::add);
-         factory = new net.minecraft.world.level.chunk.PalettedContainerFactory(
-            net.minecraft.world.level.chunk.Strategy.createForBlockStates(net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY),
-            net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), null,
-            fallback, net.minecraft.world.level.chunk.Strategy.createForNoiseBiomes(biomes), null,
-            net.minecraft.world.level.chunk.Strategy.createForBiomes(biomes), null);
-      }
-      return factory;
-   }
-
    /** Copies of the worldgen registries the decoration looks things up in, holding the same values. */
    @SuppressWarnings({"unchecked", "rawtypes"})
    static net.minecraft.core.RegistryAccess access() {
@@ -953,7 +840,7 @@ public final class FeatureProbe {
          for (int y = -64; y < 320; y++) for (int i = 0; i < 256; i++) {
             var at = new net.minecraft.core.BlockPos(pos.getMinBlockX() + (i & 15), y, pos.getMinBlockZ() + (i >> 4));
             var state = c.getBlockState(at);
-            if (state != fake.layer(at.getX(), y, at.getZ())) log.append("final ").append(at.getX()).append(' ').append(y).append(' ').append(at.getZ()).append(' ').append(describe(state)).append('\n');
+            if (state != fake.layer(at.getX(), y, at.getZ())) log.append("final ").append(at.getX()).append(' ').append(y).append(' ').append(at.getZ()).append(' ').append(ProbeTerrain.describe(state)).append('\n');
          }
       });
    }
