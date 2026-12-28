@@ -36,7 +36,6 @@ pub(super) static ENDERMAN: MobType = MobType {
         targeting: PlayerTargeting {
             search_interval: 1,
             unseen_updates: 0,
-            disguise: None,
             min_range: 0.,
         },
         despawn: Despawn::MONSTER,

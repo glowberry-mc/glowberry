@@ -372,6 +372,8 @@ pub fn generate(
     let mut armour = Vec::new();
     let mut villager_food = Vec::new();
     let mut damage_tags = Vec::new();
+    let mut visibility = Vec::new();
+    let mobs = registry_entries(registries, "minecraft:entity_type");
     let mut name_keys = String::new();
     let mut name_offsets = vec![0u32];
     // Intern defaults and whole sets of defaults. Registry ids and offsets
@@ -391,6 +393,20 @@ pub fn generate(
         assert!(item.block == -1 || (0..data.blocks.len() as i32).contains(&item.block));
         let defaults = item_defaults(components_dir, &item.name, blocks, &mut tools);
         let parts = &defaults.components;
+        if let Some(rule) = parts.get("minecraft:mob_visibility") {
+            let targets = &rule["targeting_entity_types"];
+            let scale = rule["visibility"].as_f64().unwrap() as f32;
+            for target in targets
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(std::slice::from_ref(targets))
+            {
+                let mob = mobs[target.as_str().unwrap()]["protocol_id"]
+                    .as_u64()
+                    .unwrap();
+                visibility.push((item.id, mob, scale));
+            }
+        }
         if let Some(tag) = parts
             .get("minecraft:damage_resistant")
             .and_then(|value| value["types"].as_str())
@@ -480,6 +496,11 @@ pub fn generate(
         .unwrap();
     }
     out.push_str("];\n");
+    writeln!(
+        out,
+        "static MOB_VISIBILITY: &[(u16, u16, f32)] = &{visibility:?};"
+    )
+    .unwrap();
     writeln!(out, "const COMPONENT_JSON: &str = {json:?};").unwrap();
     writeln!(
         out,

@@ -128,6 +128,7 @@ fn effects_match_vanilla() {
     let trace = std::fs::read_to_string(path).unwrap();
     let mut checked = 0;
     let mut modifiers = 0;
+    let zombie = glowberry_data::EntityTypeId::from_name("minecraft:zombie").unwrap();
     for line in trace.lines() {
         let row = line.split_whitespace().collect::<Vec<_>>();
         let name = row[1];
@@ -229,12 +230,42 @@ fn effects_match_vanilla() {
                 );
                 game.clear_effects(PLAYER, None);
             }
+            "head" | "layer" => {
+                use crate::game::{commands::probe_item, mobs::hostile::visible_range};
+                use crate::inventory::{ARMOUR, HOTBAR, OFF_HAND};
+                let player = &mut game.players[0];
+                let mut slot = ARMOUR.start;
+                let observer = if row[0] == "layer" {
+                    player
+                        .inventory
+                        .set_slot(ARMOUR.start, probe_item("zombie_head"));
+                    slot = match name {
+                        "armor.feet" => ARMOUR.end - 1,
+                        "weapon.mainhand" => HOTBAR.start,
+                        "weapon.offhand" => OFF_HAND,
+                        _ => panic!("{line}"),
+                    };
+                    player.inventory.set_slot(slot, probe_item(row[2]));
+                    zombie
+                } else {
+                    player.inventory.set_slot(slot, probe_item(name));
+                    glowberry_data::EntityTypeId::from_name(row[2]).unwrap()
+                };
+                assert_eq!(
+                    visible_range(player, 1., observer),
+                    row[3].parse::<f64>().unwrap(),
+                    "{line}"
+                );
+                player.inventory.set_slot(slot, ItemStack::EMPTY);
+                player.inventory.set_slot(ARMOUR.start, ItemStack::EMPTY);
+            }
             "target" => {
                 if name == "true" {
                     game.add_effect(PLAYER, dose("minecraft:invisibility", 100, 0));
                 }
                 let range =
-                    crate::game::mobs::hostile::visible_range(&game.players[0], 16., None).max(2.);
+                    crate::game::mobs::hostile::visible_range(&game.players[0], 16., zombie)
+                        .max(2.);
                 assert_eq!(
                     range >= row[2].parse::<f64>().unwrap(),
                     row[3] == "true",

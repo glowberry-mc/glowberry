@@ -38,7 +38,6 @@ const fn guardian(elder: bool, sounds: &'static MobSounds) -> MobType {
             targeting: PlayerTargeting {
                 search_interval: 5,
                 unseen_updates: 30,
-                disguise: None,
                 min_range: 3.,
             },
             despawn: Despawn::MONSTER,

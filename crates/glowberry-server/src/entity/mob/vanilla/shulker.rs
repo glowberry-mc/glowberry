@@ -175,7 +175,6 @@ pub(super) static SHULKER: MobType = MobType {
         targeting: PlayerTargeting {
             search_interval: 0,
             unseen_updates: 0,
-            disguise: None,
             min_range: 0.,
         },
         despawn: Despawn {

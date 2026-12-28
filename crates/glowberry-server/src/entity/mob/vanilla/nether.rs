@@ -30,7 +30,6 @@ pub(super) static ZOMBIFIED_PIGLIN: MobType = MobType {
         targeting: PlayerTargeting {
             search_interval: 5,
             unseen_updates: 150,
-            disguise: None,
             min_range: 0.,
         },
         despawn: Despawn::MONSTER,
@@ -174,7 +173,6 @@ const TUSKED_HOSTILE: Hostile = Hostile {
     targeting: PlayerTargeting {
         search_interval: 5,
         unseen_updates: 30,
-        disguise: None,
         min_range: 0.,
     },
     despawn: Despawn::MONSTER,
@@ -361,7 +359,6 @@ pub(super) const PIGLIN_HOSTILE: Hostile = Hostile {
     targeting: PlayerTargeting {
         search_interval: 3,
         unseen_updates: 30,
-        disguise: Some("minecraft:piglin_head"),
         min_range: 0.,
     },
     despawn: Despawn {
@@ -626,7 +623,6 @@ pub(super) static BRUTE_TYPE: MobType = MobType {
     follow_range: 12.0,
     hostile: Some(Hostile {
         targeting: PlayerTargeting {
-            disguise: None,
             ..PIGLIN_HOSTILE.targeting
         },
         despawn: Despawn::MONSTER,

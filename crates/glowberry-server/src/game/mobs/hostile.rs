@@ -1,7 +1,7 @@
 //! Hostile goals on the game thread, before navigation and movement.
 
 use glowberry_anvil::Difficulty;
-use glowberry_data::{Aabb, block, enchantments::ValueKind};
+use glowberry_data::{Aabb, EntityTypeId, TagKey, block, enchantments::ValueKind};
 use glowberry_protocol::packets::play::GameMode;
 
 use super::{
@@ -310,8 +310,7 @@ impl Game {
                     .enumerate()
                     .filter(|(_, player)| valid(player) && within_height(mob, player))
                     .filter_map(|(index, player)| {
-                        let visible_range =
-                            visible_range(player, range, hostile.targeting.disguise);
+                        let visible_range = visible_range(player, range, mob.type_id);
                         let distance = distance_squared(mob.pos, player.position);
                         let [x, y, z] = mob.pos;
                         let eye_distance =
@@ -844,8 +843,8 @@ fn can_hunt(hunter: &Mob, prey: &Mob) -> bool {
 }
 
 /// How far away a mob can pick out `player`: less when they crouch, are
-/// invisible or wear the head that disguises them from it.
-pub(in crate::game) fn visible_range(player: &Player, range: f64, disguise: Option<&str>) -> f64 {
+/// invisible or wearing equipment that hides them from it.
+pub(in crate::game) fn visible_range(player: &Player, range: f64, observer: EntityTypeId) -> f64 {
     let mut visible_range = range;
     if player.effects.level("minecraft:invisibility") > 0 {
         let armour = crate::inventory::ARMOUR
@@ -856,17 +855,36 @@ pub(in crate::game) fn visible_range(player: &Player, range: f64, disguise: Opti
     if player.crouching() {
         visible_range *= 0.8;
     }
-    if disguise.is_some_and(|name| {
-        player
-            .inventory
-            .slot(crate::inventory::ARMOUR.start)
-            .item()
-            .name()
-            == name
-    }) {
-        visible_range *= 0.5;
+    for slot in crate::inventory::ARMOUR {
+        let stack = player.inventory.slot(slot);
+        if !stack.is_empty()
+            && let Some(scale) = visibility(stack, observer)
+            && crate::inventory::armour_slot(stack) == Some(slot)
+        {
+            visible_range *= f64::from(scale);
+        }
     }
     visible_range
+}
+
+fn visibility(stack: &glowberry_protocol::item::ItemStack, observer: EntityTypeId) -> Option<f32> {
+    use glowberry_protocol::item::{Component, ComponentValue as V};
+    let Some(patch) = enchantments::component(stack, "minecraft:mob_visibility") else {
+        return stack.item().mob_visibility(observer);
+    };
+    let Component::Other(V::Record(fields)) = patch? else {
+        return None;
+    };
+    let [targets, V::Float(scale)] = fields.as_ref() else {
+        return None;
+    };
+    let matches = match targets {
+        V::RegistryTag(name) => TagKey::lookup("minecraft:entity_type", name)
+            .is_some_and(|tag| tag.contains(observer.0)),
+        V::RegistryList(ids) => ids.contains(&V::VarInt(i32::from(observer.0))),
+        _ => false,
+    };
+    matches.then(|| f32::from_bits(*scale))
 }
 
 /// Cubes only go after players within four blocks of their own height.

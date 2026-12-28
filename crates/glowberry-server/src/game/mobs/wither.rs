@@ -112,7 +112,7 @@ impl Game {
         let mut count = 0;
         for victim in self.attackable_in(slot, &area) {
             let reach = match victim {
-                Living::Player(i) => hostile::visible_range(&self.players[i], range, None),
+                Living::Player(i) => hostile::visible_range(&self.players[i], range, boss.type_id),
                 Living::Mob(other)
                     if !tags::entity_type::WITHER_FRIENDS
                         .contains(self.entities.mob(other).type_id.0) =>

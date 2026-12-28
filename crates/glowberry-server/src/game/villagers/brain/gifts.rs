@@ -26,7 +26,7 @@ impl Game {
             .filter_map(|p| {
                 let distance = distance_squared(p.position, mob.pos);
                 (distance < 16. * 16.
-                    && distance <= visible_range(p, 16., None).max(2.).powi(2)
+                    && distance <= visible_range(p, 16., mob.type_id).max(2.).powi(2)
                     && !Ray::between(eyes, p.actor().eye_position()).hits_collision(&self.world))
                 .then_some((distance, p.position))
             })

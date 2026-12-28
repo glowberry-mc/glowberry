@@ -2820,6 +2820,39 @@ public final class MobProbe {
             player.removeAllEffects();
         }
         var zombie = EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND);
+        var server = world.getServer();
+        var source = server.createCommandSourceStack().withLevel(world).withEntity(player).withSuppressedOutput();
+        for (String item : List.of("piglin_head", "wither_skeleton_skull", "zombie_head", "skeleton_skull",
+                "creeper_head", "zombie_head[!mob_visibility]",
+                "zombie_head[!equippable]",
+                "stick[equippable={slot:head},mob_visibility={targeting_entity_types:'minecraft:zombie',visibility:0.25f}]",
+                "iron_boots[mob_visibility={targeting_entity_types:'minecraft:zombie',visibility:0.25f}]",
+                "stick[mob_visibility={targeting_entity_types:'minecraft:zombie',visibility:0.25f}]",
+                "iron_helmet[mob_visibility={targeting_entity_types:['zombie'],visibility:0.25f}]",
+                "iron_helmet[mob_visibility={targeting_entity_types:['piglin','creeper'],visibility:0.75f}]",
+                "iron_helmet[mob_visibility={targeting_entity_types:'#skeletons',visibility:0.25f}]",
+                "iron_helmet[mob_visibility={targeting_entity_types:'minecraft:zombie',visibility:0.25f}]",
+                "iron_helmet[mob_visibility={targeting_entity_types:'#minecraft:skeletons',visibility:0.75f}]")) {
+            server.getCommands().performPrefixedCommand(source, "item replace entity @s armor.head with " + item);
+            var worn = player.getItemBySlot(EquipmentSlot.HEAD);
+            if (!BuiltInRegistries.ITEM.getKey(worn.getItem()).getPath().equals(item.split("\\[")[0]))
+                throw new AssertionError("Could not equip " + item + ": " + worn);
+            for (var type : List.of(EntityTypes.PIGLIN, EntityTypes.PIGLIN_BRUTE, EntityTypes.WITHER_SKELETON,
+                    EntityTypes.ZOMBIE, EntityTypes.HUSK, EntityTypes.CREEPER, EntityTypes.SKELETON)) {
+                var observer = type.create(world, EntitySpawnReason.COMMAND);
+                dump.printf("head %s %s %s%n", item, BuiltInRegistries.ENTITY_TYPE.getKey(type),
+                    player.getVisibilityPercent(world, observer));
+            }
+        }
+        server.getCommands().performPrefixedCommand(source, "item replace entity @s armor.head with zombie_head");
+        for (String slot : List.of("armor.feet", "weapon.mainhand", "weapon.offhand")) {
+            var stack = slot.equals("armor.feet") ? "iron_boots" : "stick";
+            var patch = "[mob_visibility={targeting_entity_types:'minecraft:zombie',visibility:0.25f}]";
+            server.getCommands().performPrefixedCommand(source, "item replace entity @s " + slot + " with " + stack + patch);
+            dump.printf("layer %s %s %s%n", slot, stack + patch, player.getVisibilityPercent(world, zombie));
+            server.getCommands().performPrefixedCommand(source, "item replace entity @s " + slot + " with air");
+        }
+        player.setItemSlot(EquipmentSlot.HEAD, ItemStack.EMPTY);
         var targeting = net.minecraft.world.entity.ai.targeting.TargetingConditions.forCombat().range(16).ignoreLineOfSight();
         for (boolean hidden : List.of(false, true)) {
             if (hidden) player.addEffect(new MobEffectInstance(MobEffects.INVISIBILITY, 100));
