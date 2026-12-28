@@ -275,6 +275,11 @@ Run `python3 tools/datapack-probe/registries.py <fresh folder> <mode>` once per 
 
 `wire` checks both known pack replies, replacements, pack order and filters. Compare entries by name because Glowberry keeps stock ids. `broken` records startup decisions. `damage_new` and `damage_changed` watch damage, tags, scaling and death messages. `enchant_new`, `decor` and `variants` cover commands, components and entities. `restarts` follows a pack through reload, disable, enable and restart. Glowberry deliberately preserves missing names on disk. The save fixture checks their return.
 
+The `enchant_new` recording checks nested `all_of` arithmetic on protection
+and a constant chance provider. Its boots have no attribute modifiers so
+the result measures protection alone. To replay only this mode, record to
+`$ref/enchant_new` and run `GLOWBERRY_REGISTRY_TRACE="$ref" cargo test -p glowberry-server --lib registry_enchantments`.
+
 Use `tools/replays.sh record <folder> pack-registries pack-broken pack-references` then `tools/replays.sh run <folder> pack-registries pack-broken pack-references`. Keep recordings outside the checkout.
 
 ## Exploration maps

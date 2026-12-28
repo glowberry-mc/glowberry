@@ -613,10 +613,27 @@ def damage_changed(p):
 HELD = ("diamond_sword", "stick", "book", "enchanted_book", "diamond_chestplate", "leather_boots", "bow")
 
 
-@session(packs={"a": BARE | TAGS})
+COMBINED = files(enchantment={
+    "combined": enchantment("#minecraft:enchantable/armor", ("armor",), {"minecraft:damage_protection": [
+        {"effect": {"type": "minecraft:all_of", "effects": [
+            value(2, "set")["effect"], {"type": "minecraft:all_of", "effects": [
+                value(3)["effect"], value(2, "multiply")["effect"]]}]},
+         "requirements": {"type": "minecraft:weather_check"}}]}),
+    "steady": enchantment(effects={"minecraft:item_damage": [
+        value(0, "set", {"type": "minecraft:random_chance", "chance": {"type": "minecraft:constant", "value": 1}})]}),
+})
+
+
+@session(packs={"a": BARE | TAGS | COMBINED})
 def enchant_new(p):
     """Which items take new enchantments, their levels, and who gets on with whom."""
     p.freeze()
+    # Isolate protection from when armour attributes first take effect.
+    p.do('summon pig 4 -60 4 {Tags:[combined],NoAI:1b,Health:10f,equipment:{feet:{id:"minecraft:leather_boots",components:{"minecraft:attribute_modifiers":[],"minecraft:enchantments":{"t:combined":1}}}}}')
+    p.value("damage @e[tag=combined,limit=1] 5 minecraft:cactus")
+    p.show("entity @e[tag=combined,limit=1]", "Health")
+    p.do("item replace entity Alice weapon.mainhand with diamond_sword")
+    p.value("enchant Alice t:steady")
     for held in HELD:
         for name in ("keen", "shell", "ward", "stout", "plain", "hot"):
             p.do(f"item replace entity Alice weapon.mainhand with {held}")
