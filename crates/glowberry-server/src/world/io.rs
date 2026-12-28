@@ -777,7 +777,9 @@ struct Worker {
     retry_borders: Vec<LevelFile>,
     #[cfg(not(target_arch = "wasm32"))]
     unreadable: Vec<&'static str>,
-    /// The latest snapshot waiting for another home or a failed write.
+    /// A full save waiting for the last pending player file.
+    pending_save: Option<u64>,
+    /// The latest snapshot waiting for a queued pass or a failed player write.
     pending_players: HashMap<u128, Box<PlayerWrite>>,
     /// Sticky through flush and shutdown, including writes of unloaded chunks.
     failed: bool,
@@ -835,6 +837,7 @@ impl Worker {
             #[cfg(not(target_arch = "wasm32"))]
             unreadable: Vec::new(),
             pending_players: HashMap::new(),
+            pending_save: None,
             failed: false,
             loaded,
         }
@@ -1148,44 +1151,41 @@ impl Worker {
         true
     }
 
-    /// One player write can free another. Stop when only failed writes
-    /// and files still waiting for a new home remain.
     fn retry_players(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        while !self.pending_players.is_empty() {
-            let before = self.pending_players.len();
-            self.pending_players.retain(|&uuid, write| {
-                if !self.entities.can_replace(uuid, write) {
-                    return true;
-                }
-                if let Err(e) = write.data.write(&self.world, uuid) {
-                    if !self.failed {
-                        error!(uuid = %uuid::Uuid::from_u128(uuid), "saving pending player data: {e}");
-                    }
-                    self.failed = true;
-                    return true;
-                }
-                self.entities.player_saved(uuid, write);
-                false
-            });
-            if self.pending_players.len() == before {
-                break;
+        self.pending_players.retain(|&uuid, write| {
+            if !self.entities.attempted(write) {
+                return true;
             }
-            if self.pending_players.is_empty() {
-                self.pending_players.shrink_to_fit();
+            if let Err(e) = write.data.write(&self.world, uuid) {
+                if !self.failed {
+                    error!(uuid = %uuid::Uuid::from_u128(uuid), "saving pending player data: {e}");
+                }
+                self.failed = true;
+                return true;
+            }
+            self.entities.player_saved(uuid, write);
+            false
+        });
+        if self.pending_players.is_empty() {
+            self.pending_players.shrink_to_fit();
+            if let Some(save) = self.pending_save.take() {
+                self.entities.reached(save);
+                self.failed |= !self.entities.retry();
             }
         }
     }
 
     fn retry_storage(&mut self, save: Option<u64>) {
         self.retry_players();
-        if let Some(save) = save
-            && self.pending_players.is_empty()
-        {
-            self.entities.reached(save);
+        if let Some(save) = save {
+            if self.pending_players.is_empty() {
+                self.entities.reached(save);
+            } else {
+                self.pending_save = Some(save);
+            }
         }
         self.failed |= !self.entities.retry();
-        self.retry_players();
     }
 
     fn handle(&mut self, request: Request) {
@@ -1434,7 +1434,7 @@ impl Worker {
             #[cfg(not(target_arch = "wasm32"))]
             Request::SavePlayer {
                 uuid,
-                data,
+                mut data,
                 statistics,
                 advancements,
             } => {
@@ -1447,7 +1447,13 @@ impl Worker {
                     error!(uuid = %uuid::Uuid::from_u128(uuid), "saving player statistics: {e}");
                 }
                 // A pending snapshot is also what an immediate rejoin reads.
-                if !self.entities.can_replace(uuid, &data) {
+                // Superseding a snapshot must not overtake its handovers.
+                if let Some(older) = self.pending_players.get(&uuid) {
+                    for (wait, previous) in data.waits.iter_mut().zip(older.waits) {
+                        *wait = (*wait).max(previous);
+                    }
+                }
+                if !self.entities.attempted(&data) {
                     self.pending_players.insert(uuid, data);
                     return;
                 }

@@ -1609,7 +1609,7 @@ impl Game {
             let ids = crate::world::entity_storage::player_entities(data);
             self.world
                 .homes()
-                .player_snapshot(player.uuid.as_u128(), &ids, &[]);
+                .player_snapshot(player.uuid.as_u128(), &ids, false);
         }
         self.restore_pearls(&mut player);
         self.notices.send_with("players/joined", || {
@@ -1910,7 +1910,7 @@ impl Game {
         let Some(index) = self.locate(conn) else {
             return;
         };
-        self.leave_pearl_riders(Some(self.players[index].uuid.as_u128()));
+        let moved = self.leave_pearl_riders(Some(self.players[index].uuid.as_u128()));
         let was_sleeping = self.wake_without_progress(index);
         // The cursor, open container and crafting grid go back in, or on the
         // floor. That can earn one more reward.
@@ -1925,13 +1925,6 @@ impl Game {
         if let Some(reason) = kick_reason {
             player.send(&play::Disconnect(&reason));
         }
-        // From here the file is the only home of a mount that leaves too.
-        if let Some(root) = Self::player_tree(&self.entities, &player) {
-            let tree = self.entities.all_slots();
-            let tree = tree.filter(|&slot| self.entities.root(slot) == root);
-            let uuids = tree.map(|slot| self.entities.identity(slot).1);
-            self.world.homes().release(uuids);
-        }
         if let Some(root) = self.queue_player(&mut player, true) {
             let gone = self
                 .entities
@@ -1941,6 +1934,7 @@ impl Game {
             self.unseat(player.entity_id);
         }
         self.discard_pearls(player.uuid.as_u128());
+        self.save_riders(&moved);
         // Dropping `player` drops its queue, which closes the connection.
         info!(name = %player.name, "left");
         self.notices.send_with("players/left", || {
@@ -2071,23 +2065,21 @@ impl Game {
         });
         let owner = player.uuid.as_u128();
         let ids = player_entities(&snapshot);
-        let homes = self.world.homes();
-        let mut outgoing = homes.player_entities(owner);
-        outgoing.retain(|id| !ids.contains(id));
-        if !outgoing.is_empty() {
-            if !ids.is_empty() && homes.swapping(owner, &ids, &outgoing) {
-                self.spare_mounts(&ids);
-            }
-            let live = self.live_uuids();
-            outgoing.retain(|id| !live.contains(id));
+        let (trees, mut waits) =
+            self.world
+                .homes()
+                .handover(owner, &ids, leaving && !self.parked.is_empty());
+        if !trees.is_empty() {
+            self.spare_mounts(&trees, &mut waits);
         }
-        let pass = self.world.homes().player_snapshot(owner, &ids, &outgoing);
+        let pass = self.world.homes().player_snapshot(owner, &ids, leaving);
         self.world.save_player(
             owner,
             PlayerWrite {
                 data: snapshot,
                 ids,
                 pass,
+                waits,
                 leaving,
             },
             player.statistics.clone(),
@@ -3665,6 +3657,12 @@ impl Game {
                     self.settle_now(index);
                 }
                 self.save_players();
+            }
+        }
+        // A later player's spare can belong in an earlier dimension.
+        for dimension in Dimension::ALL {
+            if self.is_open(dimension) {
+                self.enter(dimension);
                 // As after a reload, a fed dolphin looks for its landmark anew.
                 self.entities.guides.clear();
                 self.save_entities();
@@ -3698,7 +3696,7 @@ impl Game {
         let mut flushed = Vec::new();
         // The overworld retries pending player files. A flush must let
         // the other dimensions finish their handovers before that retry.
-        let files_last = !self.parked.is_empty() && self.world.homes().has_player_entities();
+        let files_last = !self.parked.is_empty();
         for dimension in Dimension::ALL {
             if files_last && dimension == Dimension::Overworld {
                 continue;

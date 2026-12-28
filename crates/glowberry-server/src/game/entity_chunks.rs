@@ -264,7 +264,7 @@ impl Game {
 
     /// A pearl stays in the departing owner's file. Its riders stay in
     /// the world, just like a mount the player got off before leaving.
-    pub(super) fn leave_pearl_riders(&mut self, owner: Option<u128>) {
+    pub(super) fn leave_pearl_riders(&mut self, owner: Option<u128>) -> Vec<u128> {
         let here = self.dimension();
         let mut moved = owner
             .map(|id| self.world.homes().player_entities(id))
@@ -279,21 +279,22 @@ impl Game {
             self.release_root(self.entities.by_id(id).expect("live pearl"));
         }
         self.enter(here);
-        // Shutdown already writes all players and chunks.
-        let Some(owner) = owner else { return };
+        moved
+    }
+
+    /// After staging the departing player's spares and queuing their
+    /// file, save any rider who now owns one of the released trees.
+    pub(super) fn save_riders(&mut self, moved: &[u128]) {
         if moved.is_empty() {
             return;
         }
-        // A released passenger may have crossed dimensions or now carry
-        // another player. Queue that home without waiting for the disk.
+        let here = self.dimension();
         let mut owners = HashSet::new();
         for dimension in Dimension::ALL {
             if !self.is_open(dimension) {
                 continue;
             }
             self.enter(dimension);
-            let mut chunks = HashSet::new();
-
             for slot in self.entities.all_slots() {
                 if !moved.contains(&self.entities.identity(slot).1) {
                     continue;
@@ -309,16 +310,9 @@ impl Game {
                     && self.entities.fireball(root).player_pearl
                 {
                     owners.insert(self.entities.fireball(root).owner);
-                } else {
-                    let [x, _, z] = self.entities.identity(root).2;
-                    chunks.insert(ChunkPos::containing(x, z));
                 }
             }
-            if !chunks.is_empty() {
-                self.persist_entities(false, |_, _, _, pos| chunks.contains(&pos));
-            }
         }
-        owners.remove(&owner);
         for dimension in Dimension::ALL {
             if owners.is_empty() || !self.is_open(dimension) {
                 continue;
@@ -335,9 +329,9 @@ impl Game {
         self.enter(here);
     }
 
-    /// In a swap neither player can write first. Stage the incoming
-    /// trees as ordinary spare copies before queuing the second file.
-    pub(super) fn spare_mounts(&mut self, incoming: &[u128]) {
+    /// Store each departing tree once before replacing the previous file.
+    /// A player pearl itself never goes in a chunk. Start at its direct rider.
+    pub(super) fn spare_mounts(&mut self, outgoing: &[u128], waits: &mut [u64; 3]) {
         let here = self.dimension();
         for dimension in Dimension::ALL {
             if !self.is_open(dimension) {
@@ -345,18 +339,25 @@ impl Game {
             }
             self.enter(dimension);
             let mut writes = HashMap::new();
-            for slot in self.entities.all_slots() {
-                let (id, uuid, [x, _, z]) = self.entities.identity(slot);
-                if !incoming.contains(&uuid) {
+            let mut roots = HashSet::new();
+            for mut slot in self.entities.all_slots() {
+                if !outgoing.contains(&self.entities.identity(slot).1) {
                     continue;
                 }
-                // A pearl itself stays with its owner. Start at its rider.
-                if let Some(parent) = self
+                while let Some(parent) = self
                     .entities
                     .parent(slot)
                     .and_then(|id| self.entities.by_id(id))
-                    && incoming.contains(&self.entities.identity(parent).1)
                 {
+                    if parent.pool() == crate::entity::PEARLS
+                        && self.entities.fireball(parent).player_pearl
+                    {
+                        break;
+                    }
+                    slot = parent;
+                }
+                let (id, _, [x, _, z]) = self.entities.identity(slot);
+                if !roots.insert(id) {
                     continue;
                 }
                 if let Some(tree) = self.entities.snapshot_tree(slot) {
@@ -371,8 +372,12 @@ impl Game {
                 }
             }
             if !writes.is_empty() {
-                self.world
+                let pass = self
+                    .world
                     .save_entities(writes.into_iter().collect(), self.live_uuids());
+                if dimension != Dimension::Overworld {
+                    waits[dimension as usize] = pass;
+                }
             }
         }
         self.enter(here);

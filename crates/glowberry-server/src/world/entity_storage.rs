@@ -93,6 +93,8 @@ pub(crate) struct PlayerWrite {
     pub ids: Vec<u128>,
     pub pass: u64,
     pub leaving: bool,
+    /// Other dimensions must attempt these passes before this file replaces its predecessor.
+    pub waits: [u64; 3],
 }
 
 /// Takes the entities whose UUID is `gone` out of a stored chunk. Riders
@@ -469,7 +471,8 @@ impl EntityStorage {
             self.failing.shrink_to_fit();
         }
         let left = self.hidden.values().map(|hidden| hidden.left.len()).sum();
-        self.homes.report(left, self.unwritten.len(), ended_pass);
+        self.homes
+            .report(left, self.unwritten.len(), ended_pass.then_some(self.seen));
     }
 
     /// Whether the copy that pass `left` left behind is all there may be on
@@ -644,7 +647,7 @@ impl EntityStorage {
             check();
         }
         self.unwritten.remove(&pos);
-        self.homes.lock().stored_entities(&here, self.seen, None);
+        self.homes.lock().settle(&here, self.seen);
         if let Some(pass) = &mut self.pass {
             pass.written.extend(here);
         }
@@ -652,8 +655,8 @@ impl EntityStorage {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn can_replace(&self, owner: u128, write: &PlayerWrite) -> bool {
-        self.homes.lock().can_replace(owner, &write.ids)
+    pub fn attempted(&self, write: &PlayerWrite) -> bool {
+        self.homes.lock().attempted(&write.waits)
     }
 
     pub fn player_saved(&self, owner: u128, write: &PlayerWrite) {
@@ -661,11 +664,11 @@ impl EntityStorage {
         if let Some(check) = self.homes.lock().after_write.clone() {
             check();
         }
-        self.homes.lock().stored_entities(
-            &write.ids,
-            write.pass,
-            (!write.leaving).then_some(owner),
-        );
+        let mut shared = self.homes.lock();
+        shared.settle(&write.ids, write.pass);
+        if write.leaving {
+            shared.logged_out(owner, write.pass);
+        }
     }
 
     fn read_bytes(&mut self, pos: ChunkPos) -> Result<Option<Vec<u8>>, String> {

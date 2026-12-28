@@ -29,8 +29,8 @@ pub(super) struct Shared {
     /// Entities the game has let go of, each with the pass that takes it to
     /// its new home, until its bytes are on disk there.
     released: HashMap<u128, u64>,
-    /// A player file may be the last copy of these entities. Include
-    /// queued snapshots, since the next save can overtake the disk.
+    /// Only the last snapshot queued for each player. A logout retires
+    /// its own snapshot once written, unless the player has rejoined.
     players: Vec<PlayerHome>,
     /// Numbers the passes and full saves in the order the game sends them.
     sent: u64,
@@ -65,8 +65,9 @@ pub struct Failures {
 /// What a dimension's IO thread still has to do about its entities.
 #[derive(Default)]
 pub(super) struct Counts {
-    /// Passes sent to it.
-    queued: usize,
+    /// Last pass queued here and last one attempted, even on error.
+    sent: u64,
+    attempted: u64,
     /// Copies left behind by entities that are stored somewhere else next.
     pub left: usize,
     /// Chunks with something they have yet to store after a failure.
@@ -128,8 +129,8 @@ impl Homes {
     /// Counts a pass about to be sent and returns its number.
     pub(super) fn sent(&self) -> u64 {
         let mut shared = self.lock();
-        shared.dimensions[self.dimension].queued += 1;
         shared.sent += 1;
+        shared.dimensions[self.dimension].sent = shared.sent;
         shared.sent
     }
 
@@ -144,11 +145,8 @@ impl Homes {
     /// Whether entity writes are on their way to the IO thread.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn is_writing(&self) -> bool {
-        self.lock().dimensions[self.dimension].queued > 0
-    }
-
-    pub fn has_player_entities(&self) -> bool {
-        !self.lock().players.is_empty()
+        let counts = &self.lock().dimensions[self.dimension];
+        counts.sent != counts.attempted
     }
 
     pub fn player_entities(&self, owner: u128) -> Vec<u128> {
@@ -160,28 +158,43 @@ impl Homes {
             .collect()
     }
 
-    /// If another queued file already claims a mount this player is
-    /// leaving behind, both writes may be waiting for each other.
-    pub fn swapping(&self, owner: u128, incoming: &[u128], outgoing: &[u128]) -> bool {
+    /// A departing player can take the last live copy of a different
+    /// player's old mount. Their files may be written in either order.
+    pub fn handover(
+        &self,
+        owner: u128,
+        ids: &[u128],
+        may_wait_on_logout: bool,
+    ) -> (Vec<u128>, [u64; 3]) {
         let shared = self.lock();
-        let claimed = |ids: &[u128]| {
-            shared
-                .players
-                .iter()
-                .any(|home| home.owner != owner && ids.contains(&home.entity))
-        };
-        claimed(outgoing) && claimed(incoming)
+        let trees: Vec<_> = shared
+            .players
+            .iter()
+            .filter_map(|home| {
+                let held = home.owner == owner;
+                let taken = ids.contains(&home.entity);
+                ((held && !taken) || (may_wait_on_logout && !held && taken)).then_some(home.entity)
+            })
+            .collect();
+        // If an unload already queued the tree, the live pools no longer
+        // say where it went. Fence the passes in flight at that point.
+        let unloaded = trees.iter().any(|id| shared.released.contains_key(id));
+        let waits = std::array::from_fn(|i| {
+            if unloaded && i != Dimension::Overworld as usize {
+                shared.dimensions[i].sent
+            } else {
+                0
+            }
+        });
+        (trees, waits)
     }
 
-    /// Called on join and before queuing a save. A dead entity needs no
-    /// replacement. An unloaded one still waiting for disk does.
-    pub fn player_snapshot(&self, owner: u128, ids: &[u128], gone: &[u128]) -> u64 {
+    /// Register the exact pass before the file can reach the IO thread.
+    pub fn player_snapshot(&self, owner: u128, ids: &[u128], leaving: bool) -> u64 {
         let mut shared = self.lock();
         shared.sent += 1;
         let pass = shared.sent;
-        shared.players.retain(|home| {
-            home.owner != owner || (!gone.contains(&home.entity) && !ids.contains(&home.entity))
-        });
+        shared.players.retain(|home| home.owner != owner);
         shared.players.extend(ids.iter().map(|&entity| PlayerHome {
             owner,
             entity,
@@ -190,18 +203,17 @@ impl Homes {
         if shared.players.is_empty() {
             shared.players.shrink_to_fit();
         }
+        if leaving {
+            shared.released.extend(ids.iter().map(|&id| (id, pass)));
+        }
         pass
     }
 
     /// Whether the IO thread has no entity work left, so nothing is lost by
     /// closing the dimension.
     pub fn is_settled(&self) -> bool {
-        let Counts {
-            queued,
-            left,
-            unwritten,
-        } = &self.lock().dimensions[self.dimension];
-        queued + left == 0 && *unwritten == 0
+        let counts = &self.lock().dimensions[self.dimension];
+        counts.sent == counts.attempted && counts.left == 0 && counts.unwritten == 0
     }
 
     /// Begins a full save's last step once its writes are sent. Each open
@@ -227,9 +239,11 @@ impl Homes {
     }
 
     /// Notes what is left after a pass, if one just ended.
-    pub(super) fn report(&self, left: usize, unwritten: usize, ended_pass: bool) {
+    pub(super) fn report(&self, left: usize, unwritten: usize, ended: Option<u64>) {
         let counts = &mut self.lock().dimensions[self.dimension];
-        counts.queued -= usize::from(ended_pass);
+        if let Some(pass) = ended {
+            counts.attempted = pass;
+        }
         counts.left = left;
         counts.unwritten = unwritten;
     }
@@ -262,22 +276,19 @@ impl Homes {
 
 impl Shared {
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn can_replace(&self, owner: u128, ids: &[u128]) -> bool {
-        self.players
+    pub(super) fn attempted(&self, waits: &[u64; 3]) -> bool {
+        self.dimensions
             .iter()
-            .all(|home| home.owner != owner || ids.contains(&home.entity))
+            .zip(waits)
+            .all(|(counts, &pass)| counts.attempted >= pass)
     }
 
-    /// Only a newer write elsewhere can retire a player file's copy.
-    /// On logout its own saved tree is safe until the next login.
-    pub(super) fn stored_entities(&mut self, ids: &[u128], pass: u64, keep: Option<u128>) {
-        self.players.retain(|home| {
-            Some(home.owner) == keep || home.pass > pass || !ids.contains(&home.entity)
-        });
+    pub(super) fn logged_out(&mut self, owner: u128, pass: u64) {
+        self.players
+            .retain(|home| home.owner != owner || home.pass != pass);
         if self.players.is_empty() {
             self.players.shrink_to_fit();
         }
-        self.settle(ids, pass);
     }
 
     /// These are on disk as of pass `at`. One let go of since then still has
@@ -301,8 +312,7 @@ impl Shared {
 mod tests {
     use super::*;
 
-    /// A player's file that fails to write isn't tried again, so nothing else
-    /// has the mount they left with.
+    /// A failed logout still owns its mount until a retry or rejoin.
     #[test]
     fn a_save_is_not_stored_while_an_older_release_is_not() {
         let homes = Homes::new(Dimension::Overworld);

@@ -2164,15 +2164,15 @@ impl World {
     /// Hands the IO thread a pass of entity writes. `live` has the UUID of
     /// everything that is still about, in any dimension: the IO thread keeps
     /// the last stored copy of those, whatever the writes leave out.
-    pub fn save_entities(&self, writes: Vec<(ChunkPos, EntityWrite)>, live: Vec<u128>) {
+    pub fn save_entities(&self, writes: Vec<(ChunkPos, EntityWrite)>, live: Vec<u128>) -> u64 {
         let pass = self.homes.sent();
         self.io.send(Request::BeginEntities(live, pass));
         for (pos, write) in writes {
             self.io.send(Request::SaveEntities(pos, Box::new(write)));
         }
-        let files = (self.dimension() != Dimension::Overworld && self.homes.has_player_entities())
-            .then(|| self.state().files.clone());
+        let files = (self.dimension() != Dimension::Overworld).then(|| self.state().files.clone());
         self.io.send(Request::EndEntities(files));
+        pass
     }
 
     /// Tells the IO thread it has every write of full save `save`.
