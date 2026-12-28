@@ -632,7 +632,7 @@ fn management_waits_for_unknown_players_and_changes_the_view() {
         call("serversettings/view_distance/set", 3.into()),
         call("serversettings/view_distance/set", 100.into()),
     ];
-    let Outcome::Unknown(calls, unknown) = run(&mut game, calls, None) else {
+    let Outcome::Unknown(calls, unknown, joins) = run(&mut game, calls, None) else {
         panic!("Bob should need a lookup");
     };
     assert_eq!(unknown.len(), 1);
@@ -643,7 +643,7 @@ fn management_waits_for_unknown_players_and_changes_the_view() {
     );
 
     let bob = Uuid::from_u128(2);
-    let found = Some(vec![(bob, "Bob".to_owned())]);
+    let found = Some((joins, vec![(bob, "Bob".to_owned())]));
     let Outcome::Done(results) = run(&mut game, calls, found) else {
         panic!("a second lookup would never end");
     };
@@ -656,6 +656,19 @@ fn management_waits_for_unknown_players_and_changes_the_view() {
     assert!(results[2].is_err());
     assert_eq!(game.players[0].view.radius, 3);
     assert_eq!(messages(&mut alice, out::SET_CHUNK_CACHE_RADIUS).len(), 1);
+
+    let calls = vec![call("allowlist/add", serde_json::json!([{"name":"Pear"}]))];
+    let Outcome::Unknown(calls, _, joins) = run(&mut game, calls, None) else {
+        panic!("Pear should need a lookup");
+    };
+    let _peer = join_reader(&mut game, 3, "Pear");
+    game.leave(3, None);
+    let stale = Some((joins, vec![(Uuid::from_u128(4), "Pear".into())]));
+    assert!(matches!(run(&mut game, calls, stale), Outcome::Done(_)));
+    assert_eq!(
+        game.shared.admin.read().unwrap().whitelist()[0].uuid,
+        Uuid::from_u128(3)
+    );
     game.shutdown();
 }
 

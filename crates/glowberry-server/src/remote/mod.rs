@@ -53,7 +53,7 @@ pub(crate) enum Request {
     Management {
         calls: Vec<Call>,
         /// Players looked up since the last attempt, if there was one.
-        profiles: Option<Vec<Profile>>,
+        profiles: Option<(u64, Vec<Profile>)>,
         reply: oneshot::Sender<Outcome>,
     },
     /// Answers with the names of everyone online.

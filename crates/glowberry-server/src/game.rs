@@ -1610,6 +1610,10 @@ impl Game {
             .send_all(&mut Player::sink(&player.out));
         player.send(&SetHeldSlot(player.inventory.selected() as i32));
 
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.profiles.joins = self.profiles.joins.wrapping_add(1);
+        }
         let cache = self.profiles.cache.get_mut();
         let previous = cache.by_id(player.uuid);
         cache.add((player.uuid, player.name.clone()));

@@ -17,7 +17,9 @@ pub(in crate::game) struct Profiles {
     #[cfg(not(target_arch = "wasm32"))]
     pending: VecDeque<Request>,
     #[cfg(not(target_arch = "wasm32"))]
-    active: Option<std::thread::JoinHandle<Option<Profile>>>,
+    active: Option<(u64, std::thread::JoinHandle<Option<Profile>>)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::game) joins: u64,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -78,7 +80,18 @@ pub(super) fn by_id(game: &Game, id: Uuid) -> Option<Profile> {
 
 // A join may have superseded a lookup while it was in flight.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn remember_lookup(game: &mut Game, profile: Profile) {
+pub(super) fn remember_lookup(game: &mut Game, joins: u64, profile: Profile) {
+    // The player may have left again. Unrelated joins need not invalidate
+    // other results in the same management batch.
+    if game.profiles.joins != joins
+        && game
+            .profiles
+            .cache
+            .get_mut()
+            .contains_identity(profile.0, &profile.1)
+    {
+        return;
+    }
     if !game
         .all_players()
         .any(|p| p.uuid == profile.0 || p.name.eq_ignore_ascii_case(&profile.1))
@@ -289,17 +302,21 @@ pub(in crate::game) fn poll(game: &mut Game) {
     let Some(request) = game.profiles.pending.front() else {
         return;
     };
-    if let Some(job) = &game.profiles.active {
+    if let Some((_, job)) = &game.profiles.active {
         if !job.is_finished() {
             return;
         }
-        if let Ok(Some(profile)) = game.profiles.active.take().unwrap().join() {
-            remember_lookup(game, profile);
+        let (joins, job) = game.profiles.active.take().unwrap();
+        if let Ok(Some(profile)) = job.join() {
+            remember_lookup(game, joins, profile);
         }
     } else if !request.query.cached(game) {
         let server = game.shared.config.session_server.clone();
         let query = request.query.clone();
-        game.profiles.active = Some(std::thread::spawn(move || query.lookup(&server)));
+        game.profiles.active = Some((
+            game.profiles.joins,
+            std::thread::spawn(move || query.lookup(&server)),
+        ));
         return;
     }
     let request = game.profiles.pending.pop_front().unwrap();
@@ -364,6 +381,38 @@ mod tests {
     }
 
     #[test]
+    fn offline_removals_do_not_resolve_names_from_the_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = open_game(dir.path());
+        let mixed = offline_uuid("Plum");
+        {
+            let mut lists = game.shared.admin.write().unwrap();
+            for name in ["Plum", "pear"] {
+                let id = offline_uuid(name);
+                lists.op(id, name.into());
+                lists.whitelist_add(id, name.into());
+                lists.ban_player(id, name.into(), "Server".into(), None);
+            }
+        }
+        for command in ["deop", "whitelist remove", "pardon"] {
+            for arg in ["Plum", "pear", &mixed.to_string()] {
+                console(&mut game, &format!("{command} {arg}"));
+            }
+        }
+        assert_eq!(
+            named(&game, "Plum"),
+            Some((offline_uuid("plum"), "plum".into()))
+        );
+        let lists = game.shared.admin.read().unwrap();
+        assert_eq!(lists.op_names(), ["Plum"]);
+        assert_eq!(lists.whitelist_names(), ["Plum"]);
+        assert_eq!(lists.listed_player_bans().len(), 1);
+        assert_eq!(lists.listed_player_bans()[0].uuid, mixed);
+        drop(lists);
+        game.shutdown();
+    }
+
+    #[test]
     fn restarted_commands_use_the_latest_owner_without_a_lookup() {
         let dir = tempfile::tempdir().unwrap();
         let old = Uuid::from_u128(1);
@@ -394,6 +443,44 @@ mod tests {
         assert!(lists.is_operator(new));
         assert!(!lists.is_operator(old));
         drop(lists);
+        game.shutdown();
+    }
+
+    #[test]
+    fn a_join_then_logout_wins_over_a_late_command_lookup() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = open_game(dir.path());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let config = &mut Arc::get_mut(&mut game.shared).unwrap().config;
+        config.online_mode = true;
+        config.session_server = format!("http://{}", listener.local_addr().unwrap());
+        console(&mut game, "op Pear");
+        poll(&mut game);
+        let _reader = crate::game::tests::join_reader(&mut game, 3, "Pear");
+        game.leave(3, None);
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut lines = BufReader::new(&stream).lines();
+        while !lines.next().unwrap().unwrap().is_empty() {}
+        let body = r#"{"name":"Pear","id":"00000000000000000000000000000004"}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let wait = Wait::new("the late profile");
+        while !game.profiles.pending.is_empty() {
+            wait.on_thread();
+            poll(&mut game);
+        }
+        assert!(
+            game.shared
+                .admin
+                .read()
+                .unwrap()
+                .is_operator(Uuid::from_u128(3))
+        );
+        assert!(by_id(&game, Uuid::from_u128(4)).is_none());
         game.shutdown();
     }
 

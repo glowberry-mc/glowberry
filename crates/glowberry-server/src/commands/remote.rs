@@ -88,22 +88,22 @@ const MAX_LOOKUPS: usize = 64;
 fn manage(
     game: &mut Game,
     calls: Vec<crate::remote::Call>,
-    looked_up: Option<Vec<profiles::Profile>>,
+    looked_up: Option<(u64, Vec<profiles::Profile>)>,
 ) -> crate::remote::Outcome {
     use super::management::{Action, unknown_profiles};
     use crate::remote::Outcome;
     game.note_command();
     game.enter(Dimension::Overworld);
-    if let Some(found) = looked_up {
+    if let Some((joins, found)) = looked_up {
         for profile in found {
-            profiles::remember_lookup(game, profile);
+            profiles::remember_lookup(game, joins, profile);
         }
     } else {
         let unknown = calls.iter();
         let unknown = unknown.flat_map(|call| unknown_profiles(game, call.method, &call.param));
         let unknown: Vec<_> = unknown.take(MAX_LOOKUPS).collect();
         if !unknown.is_empty() {
-            return Outcome::Unknown(calls, unknown);
+            return Outcome::Unknown(calls, unknown, game.profiles.joins);
         }
     }
     let run = |call: &crate::remote::Call| match call.method.action {
