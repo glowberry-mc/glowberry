@@ -239,14 +239,11 @@ fn structures(pos: ChunkPos, starts: &glowberry_nbt::Compound) -> Option<DebugSt
     let starts: Vec<_> = starts
         .iter()
         .filter_map(|(id, tag)| {
-            let start = glowberry_structures::Start::from_nbt(id, tag.as_compound()?)?;
+            let (bounds, pieces) =
+                glowberry_structures::Start::saved_bounds(id, tag.as_compound()?, corners)?;
             Some(DebugStructure {
-                bounds: corners(start.bounds()),
-                pieces: start
-                    .pieces
-                    .iter()
-                    .map(|piece| corners(piece.bounds))
-                    .collect(),
+                bounds: corners(bounds),
+                pieces,
             })
         })
         .collect();

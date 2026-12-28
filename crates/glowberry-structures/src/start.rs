@@ -640,11 +640,11 @@ impl Start {
 
     /// The box around every piece. A start always has a piece.
     pub fn bounds(&self) -> Bounds {
-        let bounds = bounds(&self.pieces);
-        if bake::structure(usize::from(self.structure))
-            .kind()
-            .adjusts_terrain()
-        {
+        Self::adjusted_bounds(usize::from(self.structure), bounds(&self.pieces))
+    }
+
+    fn adjusted_bounds(structure: usize, bounds: Bounds) -> Bounds {
+        if bake::structure(structure).kind().adjusts_terrain() {
             bounds.expanded(12)
         } else {
             bounds
@@ -704,9 +704,7 @@ impl Start {
             .with("Children", Tag::list(children))
     }
 
-    /// Reads a saved start back, or `None` if this crate can't place it:
-    /// an unknown structure, or any piece it doesn't build.
-    pub fn from_nbt(id: &str, tag: &Compound) -> Option<Self> {
+    fn children<'a>(id: &str, tag: &'a Compound) -> Option<(usize, &'a [Tag])> {
         // Older starts repeat the id inside the record, including the INVALID sentinel.
         if tag.str("id").is_some_and(|saved| saved != id) {
             return None;
@@ -721,6 +719,36 @@ impl Start {
         {
             return None;
         }
+        Some((structure, children))
+    }
+
+    /// Read the overlay boxes in piece order without loading templates or placement data.
+    pub fn saved_bounds<T>(
+        id: &str,
+        tag: &Compound,
+        map: impl Fn(Bounds) -> T,
+    ) -> Option<(Bounds, Vec<T>)> {
+        let (structure, children) = Self::children(id, tag)?;
+        tag.int("ChunkX")?;
+        tag.int("ChunkZ")?;
+        let mut boxes = children
+            .iter()
+            .map(|child| Bounds::from_nbt(child.as_compound()?));
+        let mut bounds = boxes.next()??;
+        let mut pieces = Vec::with_capacity(children.len());
+        pieces.push(map(bounds));
+        for piece in boxes {
+            let piece = piece?;
+            bounds = bounds.joined(piece);
+            pieces.push(map(piece));
+        }
+        Some((Self::adjusted_bounds(structure, bounds), pieces))
+    }
+
+    /// Reads a saved start back, or `None` if this crate can't place it:
+    /// an unknown structure, or any piece it doesn't build.
+    pub fn from_nbt(id: &str, tag: &Compound) -> Option<Self> {
+        let (structure, children) = Self::children(id, tag)?;
         let pieces: Option<Vec<Piece>> = children
             .iter()
             .map(|piece| Piece::from_nbt(piece.as_compound()?))
