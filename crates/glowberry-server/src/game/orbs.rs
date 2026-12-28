@@ -171,7 +171,11 @@ impl Orb {
 }
 
 impl Game {
-    pub(super) fn spawn_experience(&mut self, pos: [f64; 3], mut amount: i32) {
+    pub(super) fn spawn_experience(&mut self, pos: [f64; 3], amount: i32) {
+        self.scatter_experience(pos, amount, [0, 1, 0]);
+    }
+
+    pub(super) fn scatter_experience(&mut self, pos: [f64; 3], mut amount: i32, normal: [i32; 3]) {
         for points in VALUES {
             while amount >= points {
                 amount -= points;
@@ -193,22 +197,28 @@ impl Game {
                     orb.age = 0;
                     continue;
                 }
-                self.add_experience_orb(pos, points);
+                self.launch_orb(pos, points, normal);
             }
         }
     }
 
     pub(super) fn add_experience_orb(&mut self, pos: [f64; 3], points: i32) {
+        self.launch_orb(pos, points, [0, 1, 0]);
+    }
+
+    fn launch_orb(&mut self, pos: [f64; 3], points: i32, normal: [i32; 3]) {
         let id = self.next_entity_id;
         self.next_entity_id += 1;
         let uuid = (u128::from(self.rng.next_u64()) << 64 | u128::from(self.rng.next_u64()))
             & !(0xF000 << 64 | 0xC000 << 48)
             | (0x4000 << 64 | 0x8000 << 48);
-        let velocity = [
-            self.rng.between_f64(-0.2, 0.2),
-            self.rng.between_f64(0.0, 0.4),
-            self.rng.between_f64(-0.2, 0.2),
-        ];
+        // Only the axis perpendicular to the struck face is one-sided.
+        let velocity = std::array::from_fn(|axis| {
+            let speed = if axis == 1 { 0.4 } else { 0.2 };
+            let lo = if normal[axis] > 0 { 0.0 } else { -speed };
+            let hi = if normal[axis] < 0 { 0.0 } else { speed };
+            self.rng.between_f64(lo, hi)
+        });
         let orb = Orb {
             id,
             uuid,

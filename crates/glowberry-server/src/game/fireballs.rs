@@ -1035,7 +1035,13 @@ impl Game {
                     }
                 }));
                 let amount = 3 + self.rng.below(5) + self.rng.below(5);
-                self.spawn_experience(pos, amount as i32);
+                if let Impact::Block(_, face) = impact {
+                    let normal = face.step();
+                    let start = std::array::from_fn(|i| pos[i] + 0.25 * f64::from(normal[i]));
+                    self.scatter_experience(start, amount as i32, normal);
+                } else {
+                    self.spawn_experience(pos, amount as i32);
+                }
                 return;
             }
             Thrown::Pearl => {
