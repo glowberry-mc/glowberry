@@ -241,14 +241,13 @@ impl Ray {
                 state.data().collision.boxes()
             };
             let origin = cell.map(f64::from);
-            if shape == Shape::Selection
-                && (state.block() == blocks::BAMBOO.block()
-                    || state.block() == blocks::BAMBOO_SAPLING.block())
-            {
-                boxes = state.outline().boxes();
-            }
             let solid = if shape == Shape::Vibration {
                 origin
+            } else if shape == Shape::Selection
+                && let Some(shifted) = state.data().shifted_outline_origin(cell)
+            {
+                boxes = state.outline().boxes();
+                shifted
             } else {
                 state.data().shape_origin(cell)
             };

@@ -52,3 +52,9 @@ allows placement and whether an arrow embeds there. Both checks follow
 the shifted boxes. Each `path` gives reachability and relative nodes for
 a pig on a one-block-wide lane. In every column the pig steps up one block
 over bamboo and stays at lane height for the other four blocks.
+
+The extractor checks both shapes separately. Of the 39 blocks with a model
+offset, 19 shift only the outline, three shift both shapes and 17 shift
+neither. A dandelion shifts its outline but short grass does not. Refresh
+`glowberry/block_data.json` with `cargo xtask datagen` when upgrading from
+a report without these fields.

@@ -97,6 +97,9 @@ struct Block {
     encouragement: u8,
     flammability: u8,
     lava_fuel: bool,
+    horizontal_offset: f64,
+    offsets_collision: bool,
+    offsets_outline: bool,
 }
 
 #[derive(Deserialize)]
@@ -318,6 +321,27 @@ pub fn generate(
             out,
             "Instrument {{ name: {:?}, sound: SoundEventId({}), tunable: {}, works_above: {} }},",
             instrument.name, instrument.sound, instrument.tunable, instrument.works_above,
+        )
+        .unwrap();
+    }
+    // Keep one byte per block, outside the hot state table.
+    let mut limits = Vec::new();
+    let mut offsets = Vec::new();
+    for block in &data.blocks {
+        let limit = |moves| if moves { block.horizontal_offset } else { 0.0 };
+        let pair = (limit(block.offsets_collision), limit(block.offsets_outline));
+        let id = limits.iter().position(|&v| v == pair).unwrap_or_else(|| {
+            limits.push(pair);
+            limits.len() - 1
+        });
+        offsets.push(u8::try_from(id).expect("too many distinct block offsets"));
+    }
+    writeln!(out, "];\nstatic COLUMN_OFFSETS: &[u8] = &{offsets:?};").unwrap();
+    out.push_str("static OFFSET_LIMITS: &[OffsetLimits] = &[\n");
+    for (collision, outline) in limits {
+        writeln!(
+            out,
+            "OffsetLimits {{ collision: {collision:?}, outline: {outline:?} }},"
         )
         .unwrap();
     }
