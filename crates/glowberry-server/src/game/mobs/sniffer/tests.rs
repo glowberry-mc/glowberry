@@ -195,18 +195,46 @@ fn ticks(body: &str) -> Ticks<'_> {
     ticks
 }
 
-/// When the recording first shows `state` after `from`.
-fn next_shown(ticks: &Ticks<'_>, from: i64, states: &[&str]) -> Option<i64> {
+/// First matching state shown after `from`.
+fn next_shown(
+    ticks: &Ticks<'_>,
+    from: i64,
+    states: &[&'static str],
+) -> Option<(i64, &'static str)> {
     ticks.range(from + 1..).find_map(|(&tick, rows)| {
-        rows.iter()
+        let mut changes = rows
+            .iter()
             .filter_map(|row| row.strip_prefix("see 0 metadata E0 "))
-            .any(|row| {
-                states
-                    .iter()
-                    .any(|state| row.contains(&format!("18={state}")))
-            })
-            .then_some(tick)
+            .flat_map(|row| row.split_whitespace())
+            .filter_map(|field| field.strip_prefix("18="));
+        changes.find_map(|change| {
+            states
+                .iter()
+                .copied()
+                .find(|&name| name == change)
+                .map(|name| (tick, name))
+        })
     })
+}
+
+fn happy_end(ticks: &Ticks<'_>, from: i64, scenting: Option<i64>) -> Option<i64> {
+    let endings = &["IDLING", "SNIFFING", "SCENTING"];
+    let (tick, pose) = next_shown(ticks, from, endings)?;
+    // Only the idle packet can be the end of an earlier, overlapping scent.
+    if pose == "IDLING" && scenting.is_some_and(|since| tick - since > 40) {
+        return next_shown(ticks, tick, endings).map(|(at, _)| at);
+    }
+    Some(tick)
+}
+
+#[test]
+fn only_an_idle_pose_can_be_the_end_of_an_earlier_scent() {
+    let rows = ticks(
+        "t 50 0\nsee 0 metadata E0 18=IDLING\nt 60 0\nsee 0 metadata E0 18=SNIFFING\nt 90 0\nsee 0 metadata E0 18=IDLING",
+    );
+    assert_eq!(happy_end(&rows, 45, Some(0)), Some(60));
+    assert_eq!(happy_end(&rows, 55, Some(0)), Some(60));
+    assert_eq!(happy_end(&rows, 45, None), Some(50));
 }
 
 impl Stage {
@@ -333,23 +361,16 @@ impl Stage {
         match (act(mob), sniffer::timer(mob)) {
             (Act::Dig, 0) => {
                 let up = next_shown(ticks, tick, &["RISING"]);
-                set_wait(mob, up.map_or(180, |up| (up - tick - 1) as u8));
+                set_wait(mob, up.map_or(180, |(up, _)| (up - tick - 1) as u8));
             }
             (Act::Happy, left) if left > 1 => {
                 let from = if state.shown == 1 {
                     Some(tick)
                 } else {
-                    next_shown(ticks, tick, &["FEELING_HAPPY"])
+                    next_shown(ticks, tick, &["FEELING_HAPPY"]).map(|(at, _)| at)
                 };
                 // A new sniff can replace the happy pose before its memory expires.
-                let mut end = from
-                    .and_then(|from| next_shown(ticks, from, &["IDLING", "SNIFFING", "SCENTING"]));
-                if state
-                    .scenting
-                    .is_some_and(|since| end.is_some_and(|end| end - since > 40))
-                {
-                    end = end.and_then(|end| next_shown(ticks, end, &["IDLING"]));
-                }
+                let end = from.and_then(|from| happy_end(ticks, from, state.scenting));
                 let left = end.map_or(100, |end| (end - tick).max(1));
                 begin(mob, Act::Happy, left as u8);
             }
