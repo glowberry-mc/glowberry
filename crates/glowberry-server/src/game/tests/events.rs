@@ -813,8 +813,8 @@ fn plots(
         let mut seen = BTreeSet::new();
         let mut wrong = Vec::new();
         // Whatever is left to chance gets a few goes at everything vanilla did.
-        for attempt in 0..40 {
-            if attempt > 0 && (!chance || attempt >= 4 && wanted.is_subset(&seen)) {
+        for attempt in 0..if chance { 256 } else { 1 } {
+            if attempt >= 4 && wanted.is_subset(&seen) {
                 break;
             }
             for step in plot {

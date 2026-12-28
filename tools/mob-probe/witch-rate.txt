@@ -1,0 +1,2 @@
+affected
+repeat 512 | plot ; rate entity_damage witch - ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; Alice at 8.5 80 3.5 ; cmd effect give Alice resistance 1000 4 ; cmd summon witch 8.5 80 8.5 {fire_ticks:1,Health:10f,attributes:[{id:movement_speed,base:0}]} ; tick 170
