@@ -1,0 +1,14 @@
+# Measure swimming separately from when a wandering spider starts to move.
+affected
+plot
+# The height varies with each kick even at zero movement speed.
+chance
+Bob at 0.5 80 0.5
+Alice at 0.5 80 0.5
+cmd fill 3 80 3 13 82 13 water
+cmd fill 2 80 2 2 83 14 stone
+cmd fill 14 80 2 14 83 14 stone
+cmd fill 3 80 2 13 83 2 stone
+cmd fill 3 80 14 13 83 14 stone
+cmd summon spider 5.5 81.5 8.5 {attributes:[{id:movement_speed,base:0}],Motion:[1.0d,0.0d,0.0d]}
+tick 5

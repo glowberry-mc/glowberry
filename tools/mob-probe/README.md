@@ -2631,7 +2631,19 @@ The rest are plots. `bodies` moves every entity through air, water and landings,
 `gear` changes what mobs and stands wear, `habits` waits for what mobs do of
 their own accord, `players` uses items and `blocks` works the machines. `quiet`
 tries what is easily sent once too often, too early or out of turn. `rare`
-repeats what only happens now and then.
+repeats what only happens now and then. A spider with no rider sent no
+`swim` in 128 drops lasting 60 ticks, but did swim in longer runs. In
+`swim` a push sends it across the pool. In 20 runs the strokes always
+came on ticks 2 and 5 at X 7.3000 and 8.8616. Its height varied with
+each kick, even at zero movement speed. The shorter drop in `bodies`
+still produces an extra stroke here.
+
+In `contact`, a burning pig and zombie take the first hit before water
+touching their side or upper body puts them out. An untamed skeleton
+horse makes a sound when saddled. A shield in the other hand stops an
+axe scraping or unwaxing a copper golem statue. In `splash`, a villager the same width as the witch in `habits`
+at the edge of a poison splash can take damage later. Flight widens the
+box used to measure the dose, without widening the search for victims.
 
 Each recording seeds its plot world's gameplay draws. Other sources of
 randomness can still affect when a mob acts. A plot marked `chance`
@@ -2659,7 +2671,9 @@ and 42. A burning pig takes damage before it moves. When a burn and a harder
 landing coincide, both are heard, then `hit_ground`. A fatal landing sends
 `entity_damage`, `entity_die`, then `hit_ground`. Timed movement runs at
 night because the sun sets an exposed zombie alight at random. The daylight
-plot checks which events that produces.
+plot checks which events that produces. In `bee`, a wither rose gives a bee
+40 ticks of Wither instead of feeding it, even as a baby or in love.
+The first point of damage comes on the next tick.
 
 An empty dispenser or dropper sends `block_activate`. So does a lever
 switched on or a button pressed by a wind charge, with no source in either
@@ -2689,6 +2703,8 @@ What `quiet` showed:
 - An item in use sends `item_interact_finish` when it is let go of, swapped or
   used up to its limit, unless none of it is left: thrown away, cleared or the
   last one eaten.
+  Replacing it with air by command sends the finish on the next tick.
+  Changing the contents of a bundle or charging a crossbow leaves it in use.
   What counts is the slot at the last bite, whatever was in it at the first.
 - A mob that raises a bow, a crossbow or a trident sends `item_interact_start`,
   then `item_interact_finish` as it lets go, before the shot, or when it

@@ -272,6 +272,11 @@ fn click(
         }
         Contents::Books { .. } => {
             let insert = old.is_empty();
+            if insert && state.get_str(OCCUPIED[slot]) == Some("true") {
+                // A command can set the bit without supplying a book.
+                settle(level, pos, true, true);
+                return true;
+            }
             if insert && !tags::item::BOOKSHELF_BOOKS.contains(held.item().0) {
                 return true;
             }
@@ -297,6 +302,8 @@ fn click(
             if !old.is_empty() {
                 drop = Some(old.clone());
                 (ItemStack::EMPTY, None)
+            } else if state.get(HAS_RECORD) == Some(true) {
+                return true;
             } else if display::song(held).is_some() {
                 (
                     held.with_count(1),

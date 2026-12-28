@@ -10,6 +10,7 @@ use hive::hive_data;
 use super::{Game, Mob, Pursuit, Slot, StoredEntity, Target, distance_squared, hostile, nearest};
 use crate::{
     block::{self},
+    effects::{Effect, EffectId},
     entity::{
         intersects,
         mob::{
@@ -25,7 +26,7 @@ use glowberry_data::{
     property::{Direction, FACING},
     tags,
 };
-use glowberry_protocol::packets::block::BlockPos;
+use glowberry_protocol::packets::block::{BlockPos, Hand};
 use smallvec::SmallVec;
 
 fn centre(pos: BlockPos) -> [f64; 3] {
@@ -112,6 +113,23 @@ fn attack_check(mob: &Mob) -> bool {
 }
 
 impl Game {
+    /// A wither rose poisons even a bee that has already been fed.
+    pub(crate) fn offer_bee_rose(&mut self, index: usize, slot: Slot, hand: Hand) -> bool {
+        let player = &mut self.players[index];
+        let item = player
+            .inventory
+            .slot(super::super::bows::hand_slot(player, hand))
+            .item();
+        if item.name() != "minecraft:wither_rose" {
+            return false;
+        }
+        player.statistics.used(item);
+        self.spend_food(index, hand == Hand::Off, item);
+        let wither = EffectId::named("minecraft:wither").unwrap();
+        self.add_effect(Living::Mob(slot), Effect::new(wither, 40, 0, true));
+        true
+    }
+
     pub(crate) fn bee_hurt_by(&mut self, slot: Slot, index: usize) {
         // A hit before the first turn hurts, but never starts retaliation.
         if self.entities.mob(slot).ticks != 0 {

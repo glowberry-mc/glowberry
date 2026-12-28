@@ -22,6 +22,7 @@ pub(super) static MUSHROOM_COW: MobType = MobType {
         comfort: Some(Comfort::Home(glowberry_data::block::MYCELIUM)),
         voice_volume: COW.hooks.voice_volume,
         item_use: Some(ItemUse::Farm(farm::mooshroom)),
+        shearing_table: Some("minecraft:shearing/mooshroom"),
         interact: Some(|mob, item, rng| {
             if item.name() != "minecraft:shears" || mob.age < 0 {
                 return None;

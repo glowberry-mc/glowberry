@@ -439,6 +439,11 @@ fn set_player_slot(player: &mut Player, slot: usize, stack: &ItemStack) -> bool 
             let Some(index) = player_index(player, slot) else {
                 return false;
             };
+            if let Some(draw) = &mut player.draw
+                && draw.slot == index
+            {
+                draw.replaced = stack.is_empty();
+            }
             player.inventory.set_slot(index, stack.clone());
             if inventory::CRAFTING.contains(&index) {
                 player.inventory.refresh_result();

@@ -1,0 +1,2 @@
+affected
+each bee{NoAI:1b} bee{NoAI:1b,InLove:600} bee{NoAI:1b,Age:-2000} bee{NoAI:1b,Age:2000} | plot ; Bob at 0.5 80 0.5 ; put $ 8.5 80 8.5 ; tick 3 ; cmd item replace entity Alice hotbar.0 with wither_rose 4 ; Alice tap last 0 0.5 0 ; tick 2 ; Alice tap last 0 0.5 0 ; tick 50

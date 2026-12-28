@@ -37,6 +37,7 @@ impl Game {
             slot,
             start: self.ticks,
             contacts: None,
+            replaced: false,
             stack: stack.clone(),
             action: UseAction::Brush,
         };

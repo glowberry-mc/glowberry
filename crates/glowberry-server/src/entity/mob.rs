@@ -841,6 +841,7 @@ pub struct MobHooks {
     /// While this holds, only gravity changes its speed.
     pub glides: Option<fn(&Mob) -> bool>,
     pub interact: Option<InteractHook>,
+    pub shearing_table: Option<&'static str>,
     pub grazes: bool,
     /// Lays eggs after courtship instead of bearing a child.
     pub clutch: Option<&'static Clutch>,
@@ -1256,6 +1257,7 @@ impl MobHooks {
         heavy_landing: None,
         glides: None,
         interact: None,
+        shearing_table: None,
         grazes: false,
         clutch: None,
         no_young: false,

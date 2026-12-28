@@ -250,23 +250,6 @@ impl Game {
                 mob.sync.dirty = true;
                 self.entity_sound("minecraft:entity.iron_golem.repair", pos, 1., 1.);
             }
-            ("minecraft:snow_golem", "minecraft:shears") if mob.state[0] != 0 => {
-                mob.state[0] = 0;
-                mob.sync.dirty = true;
-                self.entity_sound("minecraft:entity.snow_golem.shear", pos, 1., 1.);
-                let event = glowberry_data::game_event::SHEAR;
-                self.world.game_event(&self.rules, event, pos, false, None);
-                self.mob_drop(
-                    pos,
-                    ItemStack::new(
-                        glowberry_data::ItemId::from_name("minecraft:carved_pumpkin").unwrap(),
-                        1,
-                        None,
-                    ),
-                );
-                self.damage_held_item(index, hand == Hand::Off, 1);
-                return true;
-            }
             _ => return false,
         }
         self.players[index].statistics.used(held.item());

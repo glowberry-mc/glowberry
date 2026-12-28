@@ -340,6 +340,7 @@ static SHEEP: MobType = MobType {
         }),
         read_field: Some(read_sheep),
         write_fields: Some(write_sheep),
+        shearing_table: Some("minecraft:shearing/sheep"),
         interact: Some(shear),
         item_use: Some(ItemUse::Farm(farm::dye)),
         grazes: true,

@@ -63,6 +63,7 @@ pub(super) static BEE: MobType = MobType {
     },
     hooks: MobHooks {
         alights: true,
+        item_use: Some(ItemUse::Game(crate::game::Game::offer_bee_rose)),
         comfort: Some(Comfort::Anywhere),
         neutral: Some(NeutralAnger {
             on_clear: Some(|mob| {

@@ -79,7 +79,32 @@ impl Game {
         let id = mob.id;
         let tame = mounts::tame(mob);
         if !tame && kind == Kind::Skeleton {
-            return Some(false);
+            // Even a foal takes a saddle here, without letting the player ride.
+            if crate::inventory::equipment_slot(held) != Some(glowberry_data::EquipmentSlot::Saddle)
+                || !crate::inventory::equipment::wearable(held, mob.type_id)
+                    .is_some_and(|gear| gear.equip_on_interact)
+                || !mob.equipment("saddle").is_empty()
+            {
+                return Some(false);
+            }
+            let saddle = held.with_count(1);
+            let sound = mob
+                .ty
+                .riding
+                .saddle
+                .as_ref()
+                .filter(|_| !mob.flags.silent())
+                .map(|rules| (rules.sound, mob.pos));
+            if player.game_mode != GameMode::Creative {
+                self.players[index].inventory.consume(hand == Hand::Off, 1);
+            }
+            self.entities.mob_mut(slot).equip_loot("saddle", &saddle);
+            self.gear_event(slot, &ItemStack::EMPTY, &saddle);
+            self.sync_mount_equipment(slot);
+            if let Some((sound, pos)) = sound {
+                self.entity_sound(sound, pos, 1., 1.);
+            }
+            return Some(true);
         }
         if kind == Kind::Trader && mob.flags.leashed() && !tame {
             return Some(false);

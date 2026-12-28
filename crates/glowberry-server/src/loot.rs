@@ -1719,22 +1719,17 @@ impl InteractionRandom for Shearing<'_> {
 }
 
 fn shear(mob: &Mob, stage: Staged<'_>, rng: &mut impl LootRandom) -> SmallVec<[ItemStack; 5]> {
-    let id = shearing_id(mob).expect("a shearable mob has a table");
+    let id = mob
+        .ty
+        .hooks
+        .shearing_table
+        .expect("a shearable mob has a table");
     let context = Context {
         stage,
         ..mob_context(mob, None, Killer::default(), &ItemStack::EMPTY)
     };
     let wool = roll(id, &context, rng);
     wool.unwrap_or_else(Stock::take).into()
-}
-
-fn shearing_id(mob: &Mob) -> Option<&'static str> {
-    Some(match mob.type_id.name() {
-        "minecraft:sheep" => "minecraft:shearing/sheep",
-        "minecraft:mooshroom" => "minecraft:shearing/mooshroom",
-        "minecraft:bogged" => "minecraft:shearing/bogged",
-        _ => return None,
-    })
 }
 
 pub(crate) fn interact(
@@ -1746,7 +1741,7 @@ pub(crate) fn interact(
 ) -> Option<crate::entity::mob::MobInteraction> {
     let interact = mob.ty.hooks.interact?;
     if item.name() == "minecraft:shears"
-        && let Some(id) = shearing_id(mob)
+        && let Some(id) = mob.ty.hooks.shearing_table
     {
         sequence(world, id, |world, rng| {
             interact(mob, item, &mut Shearing { rng, world, stage })
