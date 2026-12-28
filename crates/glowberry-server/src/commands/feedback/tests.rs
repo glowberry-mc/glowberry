@@ -176,20 +176,13 @@ fn command_feedback_matches_vanilla() {
         let (header, body) = case.split_once('\n').unwrap();
         let (level, command) = header.split_once('\t').unwrap();
         let level = level.parse().unwrap();
-        let sender = Sender::Player(0);
-        let game = &mut replay.game;
-        let parsed = game.commands.dispatcher.parse(command, 0, level);
         let mut actual = Vec::new();
-        if let Some(execute) = parsed.execute.filter(|_| parsed.cursor == command.len()) {
-            run::line(game, sender, command, &parsed.context, execute, |result| {
-                actual.push(format!(
-                    "result\t{}\t{}",
-                    result.is_some(),
-                    result.unwrap_or(0)
-                ));
-            });
-        } else {
-            parsed.error(command).send(game, sender, command);
+        for result in replay::player_results(&mut replay.game, command, level) {
+            actual.push(format!(
+                "result\t{}\t{}",
+                result.is_some(),
+                result.unwrap_or(0)
+            ));
         }
         replay.receive();
         for (who, packet) in replay.seen.as_mut().unwrap().drain(..) {

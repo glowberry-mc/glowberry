@@ -70,20 +70,7 @@ fn border_matches_vanilla() {
     let (commands, plots) = trace.split_once("plot\n").unwrap();
     for section in commands.split("command\t").skip(1) {
         let (cmd, rows) = section.split_once('\n').unwrap();
-        let parsed = game.commands.dispatcher.parse(cmd, 0, 4);
-        let mut actual = Vec::new();
-        if let Some(run) = parsed.execute.filter(|_| parsed.cursor == cmd.len()) {
-            run::line(
-                &mut game,
-                Sender::Player(0),
-                cmd,
-                &parsed.context,
-                run,
-                |n| actual.push(n),
-            );
-        } else {
-            dispatch(&mut game, Sender::Player(0), cmd, 4);
-        }
+        let actual = replay::player_results(&mut game, cmd, 4);
         let outcomes: Vec<_> = rows
             .lines()
             .filter_map(|l| l.strip_prefix("outcome\t"))
@@ -221,19 +208,7 @@ fn border_sizes_match_each_tick() {
     let trace = std::fs::read_to_string(file).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let mut game = open_game(tmp.path());
-    let run = |game: &mut Game, cmd: &str| {
-        let parsed = game.commands.dispatcher.parse(cmd, 0, 4);
-        let mut result = None;
-        run::line(
-            game,
-            Sender::Console,
-            cmd,
-            &parsed.context,
-            parsed.execute.unwrap(),
-            |n| result = n,
-        );
-        result.unwrap()
-    };
+    let run = |game: &mut Game, cmd: &str| probe_run(game, cmd).pop().flatten().unwrap();
     run(&mut game, "worldborder set 60");
     run(
         &mut game,

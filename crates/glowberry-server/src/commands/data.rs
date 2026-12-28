@@ -446,6 +446,7 @@ mod recorded;
 
 #[cfg(test)]
 mod tests {
+    use super::replay::{run_and_capture, translation_key, unwrap_arg};
     use super::*;
     use glowberry_data::packets::play::clientbound;
     use glowberry_nbt::Tag;
@@ -489,30 +490,6 @@ mod tests {
         out
     }
 
-    /// Unwrap heterogeneous NBT list element `{ "": v }` into `v`.
-    fn unwrap_arg(tag: &Tag) -> &Tag {
-        if let Some(c) = tag.as_compound()
-            && c.len() == 1
-            && let Some(v) = c.get("")
-        {
-            return v;
-        }
-        tag
-    }
-
-    fn translation_key(tag: &Tag) -> Option<(&str, &[Tag])> {
-        let c = tag.as_compound()?;
-        if let Some(key) = c.str("translate") {
-            return Some((key, c.list("with").unwrap_or(&[])));
-        }
-        if let Some(extra) = c.list("extra")
-            && let Some(first) = extra.first()
-        {
-            return translation_key(first);
-        }
-        None
-    }
-
     fn flatten_text(tag: &Tag) -> String {
         fn walk(tag: &Tag, out: &mut String) {
             match unwrap_arg(tag) {
@@ -553,38 +530,6 @@ mod tests {
                 al.len() == bl.len() && al.iter().zip(bl).all(|(av, bv)| tags_equal(av, bv))
             }
             _ => a == b,
-        }
-    }
-
-    fn run_and_capture(game: &mut Game, cmd: &str) -> Option<(bool, i32)> {
-        let parsed = game.commands.dispatcher.parse(cmd, 0, 4);
-        if let Some(run_cmd) = parsed.execute.filter(|_| parsed.cursor == cmd.len()) {
-            let mut outcome = None;
-            run::line(
-                game,
-                Sender::Player(0),
-                cmd,
-                &parsed.context,
-                run_cmd,
-                |n| {
-                    outcome = Some(match n {
-                        Some(v) => (true, v),
-                        None => (false, 0),
-                    });
-                },
-            );
-            outcome
-        } else {
-            let err = parsed.error.unwrap_or_else(|| {
-                let key = if parsed.cursor != cmd.len() && parsed.node != 0 {
-                    "command.unknown.argument"
-                } else {
-                    "command.unknown.command"
-                };
-                CommandError::at(key, parsed.cursor)
-            });
-            err.send(game, Sender::Player(0), cmd);
-            None
         }
     }
 

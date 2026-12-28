@@ -716,6 +716,7 @@ mod tests {
     };
     use uuid::Uuid;
 
+    use super::replay::{run_and_capture, translation_key, unwrap_arg};
     use super::*;
     use crate::{
         game::{
@@ -886,61 +887,6 @@ mod tests {
         (chat, times)
     }
 
-    fn unwrap_arg(tag: &glowberry_nbt::Tag) -> &glowberry_nbt::Tag {
-        if let Some(c) = tag.as_compound()
-            && c.len() == 1
-            && let Some(v) = c.get("")
-        {
-            return v;
-        }
-        tag
-    }
-
-    fn translation_key(tag: &glowberry_nbt::Tag) -> Option<(&str, &[glowberry_nbt::Tag])> {
-        let c = tag.as_compound()?;
-        if let Some(key) = c.str("translate") {
-            return Some((key, c.list("with").unwrap_or(&[])));
-        }
-        if let Some(extra) = c.list("extra")
-            && let Some(first) = extra.first()
-        {
-            return translation_key(first);
-        }
-        None
-    }
-
-    fn run_and_capture(game: &mut Game, cmd: &str) -> Option<(bool, i32)> {
-        let parsed = game.commands.dispatcher.parse(cmd, 0, 4);
-        if let Some(run_cmd) = parsed.execute.filter(|_| parsed.cursor == cmd.len()) {
-            let mut outcome = None;
-            run::line(
-                game,
-                Sender::Player(0),
-                cmd,
-                &parsed.context,
-                run_cmd,
-                |n| {
-                    outcome = Some(match n {
-                        Some(v) => (true, v),
-                        None => (false, 0),
-                    });
-                },
-            );
-            outcome
-        } else {
-            let err = parsed.error.unwrap_or_else(|| {
-                let key = if parsed.cursor != cmd.len() && parsed.node != 0 {
-                    "command.unknown.argument"
-                } else {
-                    "command.unknown.command"
-                };
-                CommandError::at(key, parsed.cursor)
-            });
-            err.send(game, Sender::Player(0), cmd);
-            None
-        }
-    }
-
     fn step_clock_tick(game: &mut Game) {
         game.world.tick();
         let step = game.world.step_time_and_weather();
@@ -1062,17 +1008,7 @@ mod tests {
 
         // Direct End dimension uses `minecraft:the_end` as default clock.
         game.enter(crate::world::Dimension::End);
-        let parsed = game.commands.dispatcher.parse("time query time", 0, 4);
-        let mut end_res = None;
-        run::line(
-            &mut game,
-            Sender::Console,
-            "time query time",
-            &parsed.context,
-            parsed.execute.unwrap(),
-            |n| end_res = n,
-        );
-        assert_eq!(end_res, Some(500));
+        assert_eq!(probe_run(&mut game, "time query time"), [Some(500)]);
         game.enter(crate::world::Dimension::Overworld);
         drain_packets(&mut rx);
 

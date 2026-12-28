@@ -23,6 +23,52 @@ use crate::entity::mob::MobRegistry;
 use crate::game::entity_chunks::tests::{open_as_configured, open_config};
 use crate::net::OutboundReceiver;
 
+/// Run each branch as the first player, including the usual feedback for a parse error.
+pub(super) fn player_results(game: &mut Game, line: &str, level: u8) -> Vec<Option<i32>> {
+    let parsed = game.commands.dispatcher.parse(line, 0, level);
+    let sender = Sender::Player(0);
+    let mut results = Vec::new();
+    if let Some(execute) = parsed.execute.filter(|_| parsed.cursor == line.len()) {
+        run::line(game, sender, line, &parsed.context, execute, |n| {
+            results.push(n)
+        });
+    } else {
+        parsed.error(line).send(game, sender, line);
+    }
+    results
+}
+
+/// A parse error has no result. A command that ran and failed has success zero.
+pub(super) fn run_and_capture(game: &mut Game, line: &str) -> Option<(bool, i32)> {
+    player_results(game, line, 4)
+        .pop()
+        .map(|n| (n.is_some(), n.unwrap_or(0)))
+}
+
+/// Unwrap heterogeneous NBT list element `{ "": v }` into `v`.
+pub(super) fn unwrap_arg(tag: &Tag) -> &Tag {
+    if let Some(c) = tag.as_compound()
+        && c.len() == 1
+        && let Some(v) = c.get("")
+    {
+        return v;
+    }
+    tag
+}
+
+pub(super) fn translation_key(tag: &Tag) -> Option<(&str, &[Tag])> {
+    let c = tag.as_compound()?;
+    if let Some(key) = c.str("translate") {
+        return Some((key, c.list("with").unwrap_or(&[])));
+    }
+    if let Some(extra) = c.list("extra")
+        && let Some(first) = extra.first()
+    {
+        return translation_key(first);
+    }
+    None
+}
+
 pub(super) fn trace(mode: &str) -> Option<String> {
     let dir = std::env::var_os("GLOWBERRY_LOCATE_TRACE")?;
     let path = std::path::Path::new(&dir).join(format!("{mode}/{mode}.tsv"));
