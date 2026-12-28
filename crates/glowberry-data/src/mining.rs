@@ -35,39 +35,52 @@ pub fn destroy_progress_with_attributes(
     efficiency: f32,
     submerged: f32,
 ) -> f32 {
-    let hardness = block.data().destroy_speed;
-    if hardness < 0.0 {
-        return 0.0;
-    }
-    if hardness == 0.0 {
-        return 1.0;
-    }
+    let tool = tool.and_then(ItemId::tool);
+    let speed = tool.map_or(1., |t| t.mining_speed(block));
+    let correct = tool.is_some_and(|t| t.can_harvest(block));
+    modifiers.progress(block, speed, correct, efficiency, submerged)
+}
 
-    let tool_data = tool.and_then(ItemId::tool);
-    let mut speed = tool_data.map_or(1.0, |t| t.mining_speed(block));
+impl MiningModifiers {
+    /// Apply the player's modifiers after resolving the stack's rules for this block.
+    pub fn progress(
+        self,
+        block: BlockId,
+        mut speed: f32,
+        correct: bool,
+        efficiency: f32,
+        submerged: f32,
+    ) -> f32 {
+        let hardness = block.data().destroy_speed;
+        if hardness < 0.0 {
+            return 0.0;
+        }
+        if hardness == 0.0 {
+            return 1.0;
+        }
 
-    if speed > 1.0 {
-        speed += efficiency;
-    }
-    if modifiers.haste > 0 {
-        speed *= 1.0 + f32::from(modifiers.haste) * 0.2;
-    }
-    if modifiers.mining_fatigue > 0 {
-        let penalty = match modifiers.mining_fatigue {
-            1 => 0.3,
-            2 => 0.09,
-            3 => 0.0027,
-            _ => 0.00081,
-        };
-        speed *= penalty;
-    }
-    speed *= submerged;
-    if !modifiers.on_ground {
-        speed /= 5.0;
-    }
+        if speed > 1.0 {
+            speed += efficiency;
+        }
+        if self.haste > 0 {
+            speed *= 1.0 + f32::from(self.haste) * 0.2;
+        }
+        if self.mining_fatigue > 0 {
+            let penalty = match self.mining_fatigue {
+                1 => 0.3,
+                2 => 0.09,
+                3 => 0.0027,
+                _ => 0.00081,
+            };
+            speed *= penalty;
+        }
+        speed *= submerged;
+        if !self.on_ground {
+            speed /= 5.0;
+        }
 
-    let can_harvest =
-        !block.needs_harvest_tool() || tool_data.is_some_and(|t| t.can_harvest(block));
-    let divisor = if can_harvest { 30.0 } else { 100.0 };
-    speed / hardness / divisor
+        let can_harvest = !block.needs_harvest_tool() || correct;
+        let divisor = if can_harvest { 30.0 } else { 100.0 };
+        speed / hardness / divisor
+    }
 }

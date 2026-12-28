@@ -2470,6 +2470,7 @@ public final class MobProbe {
                     case "jockeys" -> jockeys(server.overworld());
                     case "projectiles" -> projectiles(server.overworld());
                     case "combat" -> combat(server.overworld());
+                    case "tools" -> tools(server.overworld());
                     case "weapons" -> weapons(server.overworld());
                     case "grudges" -> grudges(server.overworld());
                     case "effects" -> effects(server.overworld());
@@ -3730,6 +3731,27 @@ public final class MobProbe {
                 hit.discard();
             }
         }
+    }
+
+    static void tools(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        var player = new CombatClient().join(world, "Miner");
+        player.setPos(8, 100, 8);
+        player.setOnGround(true);
+        for (String spec : List.of(
+                "stick,components:{tool:{rules:[{blocks:'minecraft:stone',speed:7},{blocks:'#minecraft:mineable/pickaxe',correct_for_drops:true}],default_mining_speed:2}}",
+                "iron_pickaxe,components:{tool:{rules:[{blocks:['minecraft:stone','minecraft:dirt'],speed:3,correct_for_drops:false}],damage_per_block:3}}",
+                "iron_pickaxe,components:{'!tool':{}}")) {
+            var stack = ItemStack.CODEC.parse(world.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE),
+                net.minecraft.nbt.TagParser.parseCompoundFully("{id:" + spec + "}")).getOrThrow();
+            player.setItemSlot(EquipmentSlot.MAINHAND, stack);
+            for (var block : List.of(Blocks.STONE, Blocks.DIRT, Blocks.IRON_ORE)) {
+                var state = block.defaultBlockState();
+                dump.printf("%s %s %s %s%n", stackBytes(world, stack), BuiltInRegistries.BLOCK.getKey(block),
+                    state.getDestroyProgress(player, world, new BlockPos(8, 100, 9)), player.hasCorrectToolForDrops(state));
+            }
+        }
+        world.getServer().getPlayerList().remove(player);
     }
 
     static void combat(ServerLevel world) throws Exception {

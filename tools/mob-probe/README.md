@@ -747,6 +747,15 @@ another mob, `U` is anger at nobody in particular and `s` marks a sitting wolf.
 
 The other rows repeat exactly from one recording to the next.
 
+## Mining tools
+
+Run `tools/replays.sh record "$ref" tools` and `tools/replays.sh run "$ref" tools`.
+The recording pairs the held stack with mining progress per tick and the
+drop check for stone, dirt and iron ore. The replay saves and reloads the
+stack, digs the block and checks the drops. A stick takes speed and harvest
+permission from different rules. An iron pickaxe replaces its rules or
+loses the tool component entirely.
+
 ## Player combat
 
 Record combat on 26.4 with two survival players and a pig or zombie in a

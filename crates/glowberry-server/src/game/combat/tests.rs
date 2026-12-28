@@ -301,6 +301,44 @@ fn stack(hex: &str) -> ItemStack {
     result
 }
 
+#[test]
+fn replay_vanilla_tools() {
+    let Some(path) = std::env::var_os("GLOWBERRY_MINING_TOOL_TRACE") else {
+        return;
+    };
+    let (_dir, mut game, _clients) = arena();
+    let pos = glowberry_protocol::packets::block::BlockPos::new(8, 100, 5);
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let row = line.split_whitespace().collect::<Vec<_>>();
+        let [wire, block, progress, drops] = row[..] else {
+            panic!("{line}")
+        };
+        let held = stack(wire);
+        let saved = held.to_nbt(|ty| panic!("lost {ty:?}")).unwrap();
+        let loaded = ItemStack::from_nbt(&saved).unwrap();
+        assert!(held.same_kind(&loaded), "{line}");
+        game.players[0].inventory.set_slot(36, loaded);
+        let state = glowberry_data::BlockId::from_name(block)
+            .unwrap()
+            .default_state();
+        game.entities.remove_where(|_, _| true);
+        game.world.set_block(pos, state);
+        assert_eq!(
+            game.dig_progress(0, state),
+            progress.parse::<f32>().unwrap(),
+            "{line}"
+        );
+        assert!(game.destroy_block(0, pos));
+        assert_eq!(
+            game.entities
+                .all_slots()
+                .any(|s| s.pool() == crate::entity::ITEMS),
+            drops == "true",
+            "{line}"
+        );
+    }
+}
+
 fn death(r: &mut Reader<'_>) -> String {
     let tag = glowberry_nbt::read_network(
         r.bytes(r.remaining()).unwrap(),
