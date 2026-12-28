@@ -437,7 +437,8 @@ impl EntityStorage {
             self.failing.shrink_to_fit();
         }
         let left = self.hidden.values().map(|hidden| hidden.left.len()).sum();
-        self.homes.report(left, self.unwritten.len(), ended_pass);
+        self.homes
+            .report(left, self.unwritten.keys().copied(), ended_pass);
     }
 
     /// Whether the copy that pass `left` left behind is all there may be on

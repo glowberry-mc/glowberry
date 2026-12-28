@@ -207,6 +207,13 @@ impl Game {
                 continue;
             }
             self.enter(dimension);
+            if self.entity_sets().any(|(_, _, entities)| {
+                entities
+                    .all_slots()
+                    .any(|slot| entities.identity(slot).1 == pearl.uuid)
+            }) {
+                continue;
+            }
             pearl.owner = player.uuid.as_u128();
             pearl.owner_id = player.entity_id;
             pearl.player_pearl = true;

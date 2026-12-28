@@ -100,6 +100,19 @@ pub(super) fn spawn(
                 SummonError::DuplicateUuid => "commands.summon.failed.uuid",
             })
         })?;
+        if slot.pool() == crate::entity::PEARLS {
+            let owner = game.entities.fireball(slot).owner;
+            let player = game
+                .all_players()
+                .find(|p| p.uuid.as_u128() == owner)
+                .map(|p| p.entity_id);
+            if let Some(id) = player {
+                let pearl = game.entities.fireball_mut(slot);
+                pearl.owner_id = id;
+                pearl.player_pearl = true;
+                game.views_changed = true;
+            }
+        }
         if context.get("nbt").is_none() {
             game.finalise_raider(slot);
         }

@@ -202,16 +202,6 @@ impl Game {
                 self.entities.add_tnt(entity)
             }
             StoredEntity::Fireball(mut entity) => {
-                if entity.thrown() == Some(crate::entity::projectile::Thrown::Pearl)
-                    && entity.owner != 0
-                    && let Some(owner) = self
-                        .all_players()
-                        .find(|p| p.uuid.as_u128() == entity.owner)
-                        .map(|p| p.entity_id)
-                {
-                    entity.owner_id = owner;
-                    entity.player_pearl = true;
-                }
                 entity.id = id;
                 self.views_changed |= entity.player_pearl;
                 self.entities.add_fireball(entity)
@@ -275,22 +265,17 @@ impl Game {
     /// A departing owner's pearl leaves its riders behind. Store their chunks
     /// before replacing the player file that may hold their only saved copy.
     pub(super) fn leave_pearl_riders(&mut self, owner: Option<u128>) {
-        let mut roots = Vec::new();
-        for (dimension, _, entities) in self.entity_sets() {
-            if entities.links.has_root_riders() {
-                for pearl in entities.player_pearls() {
-                    if owner.is_none_or(|id| id == pearl.owner)
-                        && entities.links.riders(pearl.id).next().is_some()
-                    {
-                        roots.push((dimension, pearl.id));
-                    }
-                }
-            }
+        enum Home {
+            Chunk(ChunkPos),
+            PlayerMount(u128),
         }
+        let roots = self.ridden_pearls(owner);
         if roots.is_empty() {
             return;
         }
         let here = self.dimension();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.watch(super::Watched::end);
         let mut seats = Vec::new();
         for group in roots.chunk_by(|a, b| a.0 == b.0) {
             self.enter(group[0].0);
@@ -298,28 +283,50 @@ impl Game {
             for &(_, id) in group {
                 for rider in self.entities.links.riders(id) {
                     if let Some(slot) = self.entities.by_id(rider) {
-                        seats.push((self.dimension(), id, rider));
                         let [x, _, z] = self.entities.identity(slot).2;
-                        chunks.insert(ChunkPos::containing(x, z));
+                        let pos = ChunkPos::containing(x, z);
+                        seats.push((self.dimension(), id, rider, Home::Chunk(pos)));
+                        chunks.insert(pos);
                     }
                 }
                 self.release_root(self.entities.by_id(id).expect("live pearl"));
             }
             if !chunks.is_empty() {
+                // A released tree with one player belongs in that player's
+                // file. Write it before removing it from the pearl owner's.
+                let mut players = std::mem::take(&mut self.players);
+                for player in &mut players {
+                    if let Some(root) = Self::player_tree(&self.entities, player) {
+                        let (id, uuid, _) = self.entities.identity(root);
+                        if let Some(seat) = seats.iter_mut().find(|seat| seat.2 == id) {
+                            self.world.homes().release([uuid]);
+                            seat.3 = Home::PlayerMount(uuid);
+                            self.save_player(player);
+                        }
+                    }
+                }
+                self.players = players;
                 self.persist_entities(false, |_, _, _, pos| chunks.contains(&pos));
             }
         }
         if !seats.is_empty() {
             self.flush_dimensions();
-            // A failed chunk write must not erase the last copy in the
-            // player file. Keep the seat for this final snapshot instead.
-            for (dimension, mount, rider) in seats {
-                self.enter(dimension);
-                if self.world.homes().has_unwritten() {
-                    let mount = self.entities.by_id(mount).expect("live pearl");
-                    let rider = self.entities.by_id(rider).expect("live rider");
-                    self.entities.link_rider(mount, rider);
-                }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.watch(super::Watched::begin);
+        // A failed write must not erase the last copy in the owner’s
+        // file. Keep the seat for this final snapshot instead.
+        for (dimension, mount, rider, home) in seats {
+            self.enter(dimension);
+            let homes = self.world.homes();
+            let failed = match home {
+                Home::Chunk(pos) => homes.unwritten(pos),
+                Home::PlayerMount(uuid) => homes.take_unstored_mount(uuid),
+            };
+            if failed {
+                let mount = self.entities.by_id(mount).expect("live pearl");
+                let rider = self.entities.by_id(rider).expect("live rider");
+                self.entities.link_rider(mount, rider);
             }
         }
         self.enter(here);
