@@ -2484,7 +2484,7 @@ impl World {
                 }
             }
             let chunk = self.chunks.get_mut(&at).expect("a loaded chunk");
-            chunk.sections[section].biomes = palette::Biomes::from_entries(&entries);
+            storage::replace_biomes(chunk, section, palette::Biomes::from_entries(&entries));
         }
         count
     }

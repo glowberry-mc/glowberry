@@ -796,6 +796,44 @@ pub(super) fn load_blocks(blocks: Option<Paletted<BlockStateEntry>>) -> Result<B
     })
 }
 
+pub(super) fn replace_biomes(chunk: &mut Chunk, section: usize, biomes: Biomes) {
+    let y = ((chunk.min_y() >> 4) + section as i32) as i8;
+    let old = &chunk.sections[section].biomes;
+    if let Some(saved) = chunk
+        .retained
+        .as_mut()
+        .and_then(|r| r.section_extra.iter_mut().find(|(sy, _)| *sy == y))
+        .and_then(|(_, extra)| extra.compound_mut("biomes"))
+    {
+        let names: Vec<_> = saved
+            .list("palette")
+            .unwrap()
+            .iter()
+            .map(|t| t.as_str().unwrap())
+            .collect();
+        let data = words(saved.long_array("data").map(Into::into)).unwrap_or_default();
+        let registry = self::biomes();
+        let disk = palette::edit_biome_names(&names, &data, |i| {
+            let new = biomes.get(i);
+            (new != old.get(i)).then(|| registry.entries[usize::from(new)])
+        });
+        let names = disk
+            .palette
+            .into_iter()
+            .map(|name| Tag::String(name.into()))
+            .collect::<Vec<_>>();
+        let packed = longs(disk.data);
+        saved.insert("palette", names);
+        if let Some(data) = packed {
+            saved.insert("data", Tag::long_array(data));
+        } else {
+            saved.remove("data");
+        }
+    }
+    chunk.sections[section].biomes = biomes;
+    chunk.dirty = true;
+}
+
 pub(super) fn load_section(
     blocks: Option<Paletted<BlockStateEntry>>,
     biome_names: Option<Paletted<Box<str>>>,
@@ -818,8 +856,8 @@ fn section_with_fallback(
                 palette: match biome_ids(&container.palette) {
                     Ok(ids) => ids,
                     Err(e) => {
-                        // Full chunks never rewrite biome cells. Keep the original
-                        // palette and indices together, including any real plains.
+                        // Keep missing names distinct from real plains. A biome
+                        // fill edits this container alongside the live section.
                         let Some(extra) = preserve else { return Err(e) };
                         let mut original = Compound::new().with(
                             "palette",
@@ -2730,6 +2768,55 @@ mod tests {
                 vec![Tag::IntArray(Box::default()); SECTIONS],
             );
         });
+    }
+
+    #[test]
+    fn biome_fill_survives_missing_pack_and_restoration() {
+        use crate::packs::tests::{Server, child};
+        const RESTORE: &str = "GLOWBERRY_TEST_RESTORE_BIOME";
+        let pos = ChunkPos { x: 0, z: 0 };
+        let id = |name| biomes().id_of(name).unwrap() as u16;
+        if let Some(file) = std::env::var_os(RESTORE) {
+            glowberry_data::registries::extend([("worldgen/biome", "test:gone")]).unwrap();
+            let bytes = std::fs::read(file).unwrap();
+            let restored = load(read_data(&bytes).unwrap(), Height::OVERWORLD).unwrap();
+            assert_eq!(restored.biome(0, 0, 0), id("minecraft:desert"));
+            assert_eq!(restored.biome(1, 0, 0), id("test:gone"));
+            return;
+        }
+        let server = Server::new("fill-missing");
+        let mut world = super::super::World::open(&server.config()).unwrap();
+        for name in ["minecraft:plains", "test:gone"] {
+            let mut data = save(pos, &Chunk::empty(), 0);
+            let section = data.sections.iter_mut().find(|s| s.y == 0).unwrap();
+            section.biomes = Some(Paletted {
+                palette: vec![name.into()],
+                data: None,
+            });
+            let chunk = load(data, Height::OVERWORLD).unwrap();
+            assert!(!chunk.dirty);
+            world.chunks.insert(pos, Box::new(chunk));
+            let at = BlockPos::new(0, 0, 0);
+            assert_eq!(
+                world.fill_biomes(pos, at, at, id("minecraft:desert"), |_| true),
+                1
+            );
+            let chunk = world.loaded(pos).unwrap();
+            assert!(chunk.dirty);
+            let mut direct = Vec::new();
+            save_bytes(pos, chunk, None, 1, &mut direct).unwrap();
+            for bytes in [direct, save(pos, chunk, 1).to_bytes().unwrap()] {
+                let again = load(read_data(&bytes).unwrap(), Height::OVERWORLD).unwrap();
+                assert_eq!(again.biome(0, 0, 0), id("minecraft:desert"));
+                assert_eq!(again.biome(1, 0, 0), id("minecraft:plains"));
+                if name == "test:gone" {
+                    let file = server.0.join("edited.nbt");
+                    std::fs::write(&file, save(pos, &again, 2).to_bytes().unwrap()).unwrap();
+                    child(RESTORE, file.to_str().unwrap());
+                }
+            }
+        }
+        world.shutdown();
     }
 
     #[test]
