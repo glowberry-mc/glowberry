@@ -98,6 +98,8 @@ pub struct Report {
     /// Function files by id.
     pub functions: BTreeMap<String, Vec<u8>>,
     pub function_tags: BTreeMap<String, Vec<u8>>,
+    /// Still compressed. The IO thread opens one when asked for it.
+    pub templates: BTreeMap<String, Vec<u8>>,
     /// Reloadable content and trade registries in the same layout as the server jar.
     pub files: BTreeMap<String, Vec<u8>>,
     /// Registry entries and game tests applied at startup.
@@ -237,6 +239,13 @@ impl Report {
             };
             let baked = is_baked_resource(&path);
             match policy::verdict(kind, namespace, baked) {
+                Verdict::Apply if kind == Kind::Element("structure") => {
+                    let name = &rest["structure/".len()..rest.len() - ".nbt".len()];
+                    let bytes = read(&path, 64 << 20, false)?;
+                    report
+                        .templates
+                        .insert(format!("{namespace}:{name}"), bytes);
+                }
                 Verdict::Apply => {
                     let parsed = !matches!(kind, Kind::Tags(_));
                     let bytes = read(&path, MAX_RESOURCE, parsed)?;

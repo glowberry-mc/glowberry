@@ -11,6 +11,7 @@ use crate::packs::{CreateError, Folders, Lists, Loaded, Look, Packs, Refusal, Sa
 pub(super) struct Fresh {
     tables: Prepared,
     functions: Option<Library>,
+    templates: std::collections::BTreeMap<String, Vec<u8>>,
     packs: Packs,
     lists: Option<Lists>,
     /// The packs change something that is only read as the server starts.
@@ -131,6 +132,7 @@ impl Work {
             layers,
             below,
             functions,
+            templates,
             ..
         } = loaded;
         // Commands can name tags the packs add.
@@ -151,6 +153,7 @@ impl Work {
         Ok(Fresh {
             tables,
             functions,
+            templates,
             packs: selection.packs(),
             lists: selection.lists(),
             restart: restart || trades_changed,
@@ -253,6 +256,7 @@ fn swap(game: &mut Game, source: Option<Sender>, fresh: Result<Fresh, String>) {
     if let Some(lists) = &fresh.lists {
         game.world.set_pack_lists(lists);
     }
+    game.world.structures().set_templates(fresh.templates);
     game.swap_tables(fresh.tables);
     hold_load(game);
     functions::replace(game, fresh.functions);

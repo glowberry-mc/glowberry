@@ -1,8 +1,6 @@
 mod registries;
 mod zip;
 
-use std::collections::BTreeMap;
-
 use glowberry_anvil::{LevelData, level::Spawn};
 use glowberry_data::{DATA_PACK_VERSION, WORLD_VERSION};
 
@@ -224,10 +222,8 @@ fn a_pack_is_reported_by_what_it_would_change() {
             .keys()
             .eq(["data/minecraft/enchantment/mending.json"])
     );
-    assert_eq!(
-        report.ignored,
-        BTreeMap::from([("structure".to_owned(), 1)])
-    );
+    assert!(report.ignored.is_empty());
+    assert!(report.templates.keys().eq(["tweaks:hut"]));
     assert!(report.functions.keys().eq(["tweaks:load", "tweaks:tick"]));
     assert!(report.function_tags.keys().eq(["minecraft:tick"]));
     assert_eq!(report.legacy.iter().collect::<Vec<_>>(), ["recipes"]);

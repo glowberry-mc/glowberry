@@ -668,3 +668,62 @@ fn attack_criteria_match_vanilla() {
         }
     }
 }
+
+#[test]
+fn pack_templates_follow_reloads_and_yield_to_world_files() {
+    use glowberry_data::block;
+    use glowberry_protocol::packets::block::BlockPos;
+    use glowberry_structures::saved::Capture;
+
+    if !alone() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    put(dir.path(), "p", &[]);
+    put(dir.path(), "tests", &[(
+        "data/p/test_instance/room.json".into(),
+        r#"{"type":"function","function":"minecraft:always_pass","structure":"p:room","environment":"minecraft:default","max_ticks":20,"setup_ticks":10}"#.into(),
+    )]);
+    let write = |path: &Path, state| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut capture = Capture::new([1; 3]);
+        capture.block([0; 3], state, true, None);
+        capture
+            .finish()
+            .write(std::fs::File::create(path).unwrap())
+            .unwrap();
+    };
+    let pack = dir.path().join("datapacks/p/data/p/structure");
+    write(&pack.join("a.nbt"), block::GOLD_BLOCK);
+    write(&pack.join("b.nbt"), block::GOLD_BLOCK);
+    write(&pack.join("room.nbt"), block::STONE);
+    write(
+        &dir.path().join("generated/p/structure/b.nbt"),
+        block::DIAMOND_BLOCK,
+    );
+    let mut replay = Replay::open(dir, CONFIG);
+    replay.join("Alice");
+    replay.arrive();
+    replay.run(r#"setblock 2 -60 2 structure_block{mode:"LOAD",name:"p:a",posX:1,posY:0,posZ:2,sizeX:1,sizeY:1,sizeZ:1}"#);
+    replay.run("setblock 1 -60 2 redstone_block");
+    assert_eq!(
+        replay.game.world.block(BlockPos::new(3, -60, 4)),
+        block::GOLD_BLOCK
+    );
+    let place = |replay: &mut Replay, name, x| {
+        let command = format!("place template p:{name} {x} -60 4");
+        assert_eq!(replay.value(&command).1[1], "1");
+        replay.game.world.block(BlockPos::new(x, -60, 4))
+    };
+    assert_eq!(place(&mut replay, "a", 4), block::GOLD_BLOCK);
+    assert_eq!(place(&mut replay, "b", 5), block::DIAMOND_BLOCK);
+    write(&pack.join("a.nbt"), block::IRON_BLOCK);
+    run(&mut replay, "reload");
+    assert_eq!(place(&mut replay, "a", 6), block::IRON_BLOCK);
+    replay.run("gamemode creative Alice");
+    replay.run("test run p:room");
+    assert!(replay.game.game_tests.is_some());
+    replay.run("test stop");
+    run(&mut replay, r#"datapack disable "file/p""#);
+    assert_eq!(replay.value("place template p:a 7 -60 4").1[1], "0");
+}
