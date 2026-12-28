@@ -154,6 +154,9 @@ pub(super) fn register(commands: &mut Dispatcher) {
 /// Compiles the packs' functions once every command is registered.
 pub(in crate::game) fn load(game: &mut Game) {
     let files = game.world.take_functions();
+    if files.functions.is_empty() && files.tags.is_empty() {
+        return replace(game, None);
+    }
     let level = game.shared.config.function_permission_level;
     let library = Library::load(&files, &game.commands.dispatcher, level);
     if library.is_some() {
