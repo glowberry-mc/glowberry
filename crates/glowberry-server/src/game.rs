@@ -869,7 +869,8 @@ struct ChunkSender {
     sent: FastSet<ChunkPos>,
     /// Last horizontal position, view radius and broadcast percentage checked
     /// against this set of chunks. Invalidate on delivery and view changes.
-    peer_view: Option<([f64; 2], i32, u16)>,
+    /// The last flag records the mount at the previous unfrozen world tick.
+    peer_view: Option<([f64; 2], i32, u16, bool)>,
     /// Waiting to be sent, nearest last so `pop` takes the nearest.
     pending: Vec<ChunkPos>,
     batches_in_flight: u32,

@@ -64,6 +64,7 @@ impl Game {
         if viewer.camera != Some(id) {
             self.teleport_player(index, pos, rot, [false; 5]);
             self.players[index].camera = Some(id);
+            self.players[index].chunks.peer_view = None;
             // A command may move the viewer beyond the chunks already sent.
             // In that case pairing sends the camera after the spawn packet.
             let viewer = &self.players[index];
@@ -81,6 +82,7 @@ impl Game {
     }
 
     pub(super) fn restore_camera(&mut self, index: usize) {
+        self.players[index].chunks.peer_view = None;
         let p = &self.players[index];
         let (id, pos, rot) = (p.entity_id, p.position, [p.yaw, p.pitch]);
         self.teleport_player(index, pos, rot, [false; 5]);

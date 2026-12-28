@@ -688,13 +688,21 @@ impl Game {
                 continue;
             }
             let [x, _, z] = player.position;
-            let view = ([x, z], player.view.radius, percentage);
+            // The seat packet goes out even while frozen. The visibility
+            // check after dismount waits for the next world step.
+            let mounted = if self.pace.is_still() {
+                player.chunks.peer_view.is_some_and(|view| view.3)
+            } else {
+                player.controls.vehicle != 0
+            };
+            let view = ([x, z], player.view.radius, percentage, mounted);
             let previous = player.chunks.peer_view.replace(view);
             refresh |= previous != Some(view);
             if all_paired {
                 all_paired = player.peers.len() + 1 == count
-                    && previous.is_some_and(|([px, pz], _, _)| {
-                        ChunkPos::containing(px, pz) == ChunkPos::containing(x, z)
+                    && previous.is_some_and(|([px, pz], _, _, was_mounted)| {
+                        was_mounted == mounted
+                            && ChunkPos::containing(px, pz) == ChunkPos::containing(x, z)
                     });
                 range = range.min(f64::from(player.view.radius * 16));
                 min_x = min_x.min(x);
@@ -746,6 +754,9 @@ impl Game {
                     super::items::PLAYER_RANGE,
                     percentage,
                 ) || !viewer.chunks.sent.contains(&chunk)
+                    || (player.game_mode == play::GameMode::Spectator
+                        && (viewer.game_mode != play::GameMode::Spectator
+                            || player.camera.is_some()))
                 {
                     viewer.forget_peer(&self.entities, id, &mut gone);
                     continue;

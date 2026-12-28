@@ -353,6 +353,45 @@ fn observers_reconstruct_a_random_walk_across_corrections() {
 }
 
 #[test]
+fn a_spectator_dismount_refreshes_viewers_on_the_next_world_step() {
+    let (_dir, mut game, _alice) = joined_game();
+    let _bob = join_reader(&mut game, 2, "bob");
+    for player in &mut game.players {
+        player.position = [0., 64., 0.];
+        player.chunks.sent.insert(ChunkPos { x: 0, z: 0 });
+    }
+    let alice = game.players[0].entity_id;
+    let bob = game.players[1].entity_id;
+    game.players[1].controls.vehicle = 123;
+    game.sync_peers();
+    assert!(game.players[0].peers.contains(&bob));
+
+    game.set_frozen(true);
+    game.advance_pace();
+    game.players[1].controls.vehicle = 0;
+    game.set_game_mode(1, GameMode::Spectator);
+    game.sync_peers();
+    assert!(game.players[0].peers.contains(&bob));
+    game.step_ticks(1);
+    game.advance_pace();
+    game.sync_peers();
+    assert!(!game.players[0].peers.contains(&bob));
+    assert!(game.players[1].peers.contains(&alice));
+
+    game.set_game_mode(0, GameMode::Spectator);
+    game.players[1].chunks.peer_view = None;
+    game.sync_peers();
+    assert!(game.players[0].peers.contains(&bob));
+    assert!(game.attach_camera(1, alice));
+    game.sync_peers();
+    assert!(!game.players[0].peers.contains(&bob));
+    game.release_camera(1);
+    game.sync_peers();
+    assert!(game.players[0].peers.contains(&bob));
+    game.shutdown();
+}
+
+#[test]
 fn peer_steps_respect_precision_and_mount_boundaries() {
     let (_dir, mut game, _alice) = joined_game();
     let mut bob = join_reader(&mut game, 2, "bob");
