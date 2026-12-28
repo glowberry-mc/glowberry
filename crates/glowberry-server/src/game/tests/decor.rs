@@ -1050,7 +1050,27 @@ impl Replay {
     fn check(&mut self, at: &str, step: &str, lines: &[&str]) {
         let mut theirs = self.theirs(lines);
         for (id, line) in std::mem::take(&mut self.dropped) {
-            if self.game.entities.by_id(id).is_some() {
+            if let Some(slot) = self.game.entities.by_id(id) {
+                // A frame can toss its contents close enough for the attacker
+                // to collect. Use the recorded horizontal roll at release.
+                if step.contains(" hit ") && self.tick == 0 {
+                    let item = self.game.entities.item_mut(slot);
+                    // K writes positions to six decimal places.
+                    let [x, y, z] = item.pos;
+                    let at = format!("{x:.6},{y:.6},{z:.6}");
+                    for row in lines.iter().filter_map(|line| line.strip_prefix("K 0 ")) {
+                        let mut parts = row.split(' ');
+                        let name = parts.next().unwrap();
+                        if self.labels.get(name).is_some_and(|kind| kind == "item")
+                            && parts.next() == Some(at.as_str())
+                        {
+                            let [x, _, z] = vector(parts.next().unwrap());
+                            item.vel[0] = x;
+                            item.vel[2] = z;
+                            break;
+                        }
+                    }
+                }
                 self.seen.note(line);
             }
         }
