@@ -122,9 +122,9 @@ A tick that takes longer than `max-tick-time` milliseconds ends the server with 
 
 ### World types
 
-The Nether and [the End](features.md#the-end) open when needed. If players visited the End while it was switched off, saved void chunks stay empty. New chunks generate normally. Players who logged out there return to their saved positions. They may need to bridge from the arrival platform to solid ground. If the centre is empty, the exit fountain can appear at y 1. An exit that was already open counts as a defeated dragon.
+The Nether and [the End](features.md#the-end) open when needed. Older Glowberry builds could save empty chunks in the End, and those stay empty. New chunks generate normally. Players who logged out there return to their saved positions. They may need to bridge from the arrival platform to solid ground. If the centre is empty, the exit fountain can appear at y 1. An exit that was already open counts as a defeated dragon.
 
-To start the End afresh, first bring everyone back to the overworld, including anyone who last logged out in the End. Stop the server and back up the whole world. Check the backup, then move the entire `dimensions/minecraft/the_end` directory out of the world folder. This sets aside all End builds, entities and dragon fight progress together. Restart the server. The next visit generates a fresh End.
+To start the End afresh, first bring everyone back to the overworld, including anyone who last logged out in the End. Stop the server and back up the whole world. Check the backup, then move the entire `dimensions/minecraft/the_end` directory out of the world folder. This sets aside all End builds, entities, dragon fight progress, forced chunks and the End's world border together. Player files keep spawn points and ender pearls saved in the End. Restart the server. The next visit generates a fresh End.
 
 `level-type` picks the generator of a new world. As in vanilla the `minecraft:` can be left out, and any other name gives a normal world.
 
