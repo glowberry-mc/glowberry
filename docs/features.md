@@ -30,7 +30,7 @@ Finished overworld worlds still have block-state differences when both servers d
 New worlds can be normal, amplified, large biomes, single biome, superflat, flat in all dimensions or the debug world ([how to choose](running.md#world-types)). The spawn point, structures, `/locate` and maps follow the type.
 
 - **Superflat.** Every shipped preset works through `generator-settings`, with its layers, biome, features, lakes and structure sets. The Void has its stone platform.
-- **Debug world.** It shows every block state and one of each entity. Entities Glowberry doesn't support yet stay in the save but can't be seen.
+- **Debug world.** It shows every block state and one of each entity.
 - **Bonus chest.** `--bonusChest` places the chest and its torches in the spawn chunk. Glowberry keeps it a block away from the chunk's edge, where vanilla doesn't.
 
 ### Overworld structures
@@ -233,4 +233,4 @@ Current redstone limits:
 - **`/rotate`.** Turns anything by angles, towards a place or towards another entity.
 - **`/enchant` and `/swing`.** Vanilla's checks and messages, and any swing animation.
 - **`/compute`.** Works out a number provider and returns it, with the player, entity, block, damage or fishing context it is given. Float providers can read environment attributes. Predicates can compare numbers, flags and colours.
-- **Current limits.** Arrows, items, orbs, lit TNT, crystals and frames can't carry or be carried by command. Entering spectator mode dismounts a player. A command can seat them again.
+- **Current limits.** Arrows, items, orbs, lit TNT, crystals and frames can carry riders but can't be put on anything. Entering spectator mode dismounts a player. A command can seat them again.

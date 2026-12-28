@@ -211,10 +211,8 @@ and start records across those saves.
   leaf check. A neighbour one step nearer a log already accounts for the
   leaf's distance, so that face schedules no tick.
 - The witch, the cat, the villager, the zombie villager and the drowned
-  are saved as vanilla saves them and stay encoded until Glowberry has
-  those mobs. Unsupported village and outpost mobs are kept in the same way.
-  Outposts also set the area where pillagers spawn during play. Glowberry
-  has no pillager simulation yet.
+  are saved as vanilla saves them and come alive when their chunk loads.
+  Outposts also set the area where pillagers spawn during play.
 - A mansion mob, elder guardian, drowned or its mount saves the follow
   range bonus from the level's random. A drowned's knockback resistance
   and reinforcement chance vary even with the same draws from the level
@@ -236,10 +234,8 @@ and start records across those saves.
   2,446 fossil starts over three seeds did. The starts test names them.
 - A fortress's blaze spawners and a bastion's magma cube spawner run, and
   a fortress sets where blazes, wither skeletons and the rest spawn during
-  play. Zombified piglins are in its list but Glowberry has no such mob yet,
-  so their draws are skipped.
-- A bastion's piglins, piglin brutes and hoglins are saved as entity data
-  until Glowberry has those mobs.
+  play.
+- A bastion's piglins, piglin brutes and hoglins load from saved entity data.
 - A portal's vines and leaves depend on what stood in its box when its
   chunk was decorated. Two ticket-based runs can disagree on whether a
   neighbouring tree is present. With `worlddiff --exact-order --structures`,
@@ -253,7 +249,7 @@ and start records across those saves.
   comparison still finds sculk differences inside the piece boxes.
 - Trial spawners and vaults keep their vanilla configuration on disk. The
   server runs them from that saved data.
-- Ocean monuments save their elder guardians. Glowberry has no guardian
-  simulation or monument-specific natural spawning during play.
+- Ocean monuments save their elder guardians and set where guardians spawn
+  during play.
 - Mansion vindicators, evokers and allays load from the entity data saved
   with their rooms.
