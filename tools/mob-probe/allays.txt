@@ -885,6 +885,7 @@ case note_save 60
 41 restore
 
 case note_far 700
+0 watch nearest_visible_wanted_item
 0 fresh
 0 mode 0 survival
 0 at 0 28.5 162 8.5
