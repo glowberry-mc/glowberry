@@ -238,9 +238,14 @@ fn items_carts_and_boats_feel_what_they_touch() {
     near(fall(honey, 7.572_499), -0.121_030_001);
 
     let fast = "{Motion:[1d,0d,0d]}";
-    let mut speed = |fluid| ride("minecart", [stone, fluid], ground, fast, 1).0[0] - ground[0];
-    near(speed(blocks::AIR), 0.4);
-    near(speed(blocks::WATER), 0.2);
+    // Both start dry. Only on the second move does water halve the cap
+    // before the floor halves the remaining speed.
+    let mut travel =
+        |fluid, ticks| ride("minecart", [stone, fluid], ground, fast, ticks).0[0] - ground[0];
+    near(travel(blocks::AIR, 1), 0.4);
+    near(travel(blocks::WATER, 1), 0.4);
+    near(travel(blocks::AIR, 2), 0.6);
+    near(travel(blocks::WATER, 2), 0.5);
     game.shutdown();
 }
 
