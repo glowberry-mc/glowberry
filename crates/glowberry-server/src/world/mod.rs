@@ -334,6 +334,8 @@ struct LevelState {
     sky_darken: u8,
     /// Player files read since the game thread last asked.
     players_read: Vec<PlayerRead>,
+    #[cfg(unix)]
+    low_disk_space: bool,
     maps: Maps,
     structures: structures::Shelf,
     sequences: glowberry_nbt::Compound,
@@ -992,6 +994,8 @@ impl World {
             rain_level,
             thunder_level,
             players_read: Vec::new(),
+            #[cfg(unix)]
+            low_disk_space: false,
             sequences,
             save_sequences,
             sequences_changed: false,
@@ -1084,6 +1088,8 @@ impl World {
             rain_level: 0.0,
             thunder_level: 0.0,
             players_read: Vec::new(),
+            #[cfg(unix)]
+            low_disk_space: false,
             sequences: Default::default(),
             save_sequences: true,
             sequences_changed: false,
@@ -1863,6 +1869,11 @@ impl World {
                         self.maps().loaded(id, header);
                         continue;
                     }
+                    #[cfg(unix)]
+                    io::Loaded::LowDiskSpace => {
+                        self.state_mut().low_disk_space = true;
+                        continue;
+                    }
                     io::Loaded::Player(read) => {
                         if let Some(state) = &mut self.state {
                             state.players_read.push(read);
@@ -2102,6 +2113,11 @@ impl World {
             test.protect(&mut file);
         }
         self.send_file_request(Request::File(file));
+    }
+
+    #[cfg(unix)]
+    pub fn take_disk_warning(&mut self) -> bool {
+        std::mem::take(&mut self.state_mut().low_disk_space)
     }
 
     /// Player files read since the last call.
@@ -3446,6 +3462,8 @@ impl World {
         let board = self.board_mut();
         board.changed = false;
         board.bars_changed = false;
+        #[cfg(unix)]
+        self.send_file_request(Request::CheckDiskSpace);
     }
 
     fn save_level(&mut self) {
