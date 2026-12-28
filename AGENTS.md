@@ -22,8 +22,8 @@ For permitted reading, use Vineflower on the inner jar under
 Keep recordings, operator jars, woven classes and guest libraries out too.
 
 Work clean room on features, structures, presets, spawning, redstone,
-pistons, neighbour updates and tick scheduling. This includes the code
-that decides order within a tick. The same rule applies to these paths.
+pistons, neighbour updates and tick scheduling. The same rule applies to
+these paths.
 
 * Joining questions, server settings, spectator visibility and held items.
 * The dragon fight, armour stands, mannequins, steps and falls, piglin

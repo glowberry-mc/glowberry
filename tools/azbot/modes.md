@@ -9,7 +9,8 @@ clients and restarts. These are the observations that distinguish the other runs
 
 * `walk-flat` checks unobstructed travel. `walk-seed-42` stops at a step.
 * `glide` compares the pilot's boost, crash and correction with an observer's pose and motion.
-* `suffocate` swaps stone for glass around the player's head.
+* `suffocate` swaps stone for glass around the player's head. The launcher
+  doesn't run it, so pass `--suffocate` to the bot.
 * `damage` covers environmental hits, drowning, respawn and offhand death protection.
 * `combat` checks PvP, charge, sweeps, shields, knockback, spears and a mace kill from both sides.
 * `consume` checks containers, cleansing, hunger and chorus fruit cooldown.

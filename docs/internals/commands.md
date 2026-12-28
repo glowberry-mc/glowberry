@@ -8,8 +8,8 @@ deliberately stricter than vanilla, including creative pick block, cart
 metadata, equipment and displayed items. Validate item patches before
 placement. Use `ItemStack::public` or `public_data` on public paths. Keep
 the whole stack in storage, the owner's inventory and open containers.
-Drop operator subscriptions on deop and logout. Changing dimension clears
-the overlay value cache but retains subscriptions.
+Drop operator subscriptions on deop and logout. Respawning or changing
+dimension clears the overlay value cache but retains subscriptions.
 
 Keep console input separate from networking so an open terminal cannot
 prevent shutdown. Recheck permissions by connection id after profile
