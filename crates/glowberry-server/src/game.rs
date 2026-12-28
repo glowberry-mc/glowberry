@@ -2,6 +2,7 @@
 //! and handles packets between ticks, as vanilla's main thread does.
 
 use std::{
+    cell::LazyCell,
     collections::{HashMap, VecDeque},
     net::IpAddr,
     sync::{
@@ -493,7 +494,7 @@ pub(crate) struct Game {
     masks: Option<Vec<filter::Mask>>,
     chat_type: i32,
     signed: Option<(i64, play::Signed)>,
-    commands: commands::Commands,
+    commands: LazyCell<commands::Commands>,
     /// Set while a command from RCON runs.
     capture: std::cell::RefCell<Option<commands::remote::Capture>>,
     /// Set while a command block or cart's command runs.
@@ -996,13 +997,27 @@ impl Game {
     }
 
     fn new(shared: Arc<Shared>, world: World) -> Self {
-        let commands = commands::Commands::load(|feature| world.has_feature(feature));
+        // Only experimental game rules change the stock tree. Register those
+        // while we have the world's flags, otherwise wait for the first user.
+        let commands: LazyCell<commands::Commands> = if glowberry_anvil::VANILLA_RULES
+            .iter()
+            .filter_map(|rule| rule.feature)
+            .any(|feature| world.has_feature(feature))
+        {
+            commands::Commands::load(|feature| world.has_feature(feature)).into()
+        } else {
+            LazyCell::new(|| commands::Commands::load(|_| false))
+        };
         let mut game = Self::with_commands(shared, world, commands);
         game.open_forced_dimensions();
         game
     }
 
-    fn with_commands(shared: Arc<Shared>, world: World, commands: commands::Commands) -> Self {
+    fn with_commands(
+        shared: Arc<Shared>,
+        world: World,
+        commands: LazyCell<commands::Commands>,
+    ) -> Self {
         tables::bind_mobs(world.weak_mobs());
         let spawning = spawning::Cycle::new();
         let notices = shared
