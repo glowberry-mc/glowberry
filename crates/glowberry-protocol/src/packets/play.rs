@@ -238,6 +238,7 @@ impl Serverbound {
                 for _ in 0..count {
                     match r.varint()? {
                         debug::DEDICATED_SERVER_TICK_TIME => subscriptions.tick_chart = true,
+                        debug::GAME_EVENT_LISTENERS => subscriptions.listeners = true,
                         debug::STRUCTURES => subscriptions.structures = true,
                         debug::BREEZES => subscriptions.breezes = true,
                         debug::BEE_HIVES => subscriptions.hives = true,
@@ -882,6 +883,7 @@ pub struct DebugSubscriptions {
     pub hives: bool,
     pub breezes: bool,
     pub structures: bool,
+    pub listeners: bool,
     pub neighbours: bool,
     pub events: bool,
 }
@@ -953,6 +955,36 @@ impl Clientbound for DebugStructures {
             }
         }
     }
+}
+
+#[derive(Clone, Copy)]
+pub struct BlockListener(pub BlockPos, pub u8);
+
+impl Clientbound for BlockListener {
+    const ID: i32 = clientbound::DEBUG_BLOCK_VALUE;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i64(self.0.packed());
+        write_listener(out, self.1);
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct EntityListener(pub i32, pub u8);
+
+impl Clientbound for EntityListener {
+    const ID: i32 = clientbound::DEBUG_ENTITY_VALUE;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0);
+        write_listener(out, self.1);
+    }
+}
+
+fn write_listener(out: &mut BytesMut, range: u8) {
+    out.put_varint(debug::GAME_EVENT_LISTENERS);
+    out.put_bool(true);
+    out.put_varint(range.into());
 }
 
 pub struct DebugHive(pub BlockPos, pub Option<HiveValue>);

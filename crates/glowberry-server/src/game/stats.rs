@@ -11,7 +11,10 @@ use glowberry_protocol::{
 };
 
 use super::{ConnId, Game};
-use crate::{host::Instant, world::World};
+use crate::{
+    host::Instant,
+    world::{DebugUpdate, World, chunk::ChunkPos},
+};
 
 struct Subscription {
     conn: ConnId,
@@ -98,7 +101,7 @@ impl Game {
         self.refresh_debug_events();
     }
 
-    fn refresh_debug_events(&mut self) {
+    pub(super) fn refresh_debug_events(&mut self) {
         let worlds = std::iter::once((&mut self.world, &self.players))
             .chain(self.parked.iter_mut().map(|p| (&mut p.world, &p.players)));
         for (world, players) in worlds {
@@ -108,10 +111,11 @@ impl Game {
                     if players.iter().any(|player| player.conn == viewer.conn) {
                         wanted.neighbours |= viewer.request.neighbours;
                         wanted.events |= viewer.request.events;
+                        wanted.listeners |= viewer.request.listeners;
                     }
                 }
             }
-            if wanted.neighbours || wanted.events {
+            if wanted.neighbours || wanted.events || wanted.listeners {
                 world
                     .debug_events
                     .get_or_insert_with(Default::default)
@@ -141,22 +145,40 @@ impl Game {
         {
             let admin = self.shared.admin.read().unwrap();
             for (index, event) in queue.pending.drain(..).enumerate() {
-                let chunk = match event {
-                    DebugEvent::Neighbour(pos) => crate::world::chunk::ChunkPos::of_block(pos),
-                    DebugEvent::Game(_, [x, _, z]) => {
-                        crate::world::chunk::ChunkPos::containing(x, z)
-                    }
-                };
                 let mut packet = None;
                 for viewer in &chart.viewers {
-                    if index >= viewer.skip
-                        && viewer.request.accepts(event)
-                        && let Some(player) = self.players.iter().find(|p| p.conn == viewer.conn)
-                        && player.chunks.sent.contains(&chunk)
-                        && admin.is_operator(player.uuid)
-                        && player.out.can_send_bulk()
-                    {
-                        player.send_bytes(packet.get_or_insert_with(|| encode(&event)).clone());
+                    if index < viewer.skip {
+                        continue;
+                    }
+                    let Some(player) = self.players.iter().find(|p| p.conn == viewer.conn) else {
+                        continue;
+                    };
+                    let visible = match event {
+                        DebugUpdate::Event(event) => {
+                            viewer.request.accepts(event)
+                                && player.chunks.sent.contains(&match event {
+                                    DebugEvent::Neighbour(pos) => ChunkPos::of_block(pos),
+                                    DebugEvent::Game(_, [x, _, z]) => ChunkPos::containing(x, z),
+                                })
+                        }
+                        DebugUpdate::Block(value) => {
+                            viewer.request.listeners
+                                && player.chunks.sent.contains(&ChunkPos::of_block(value.0))
+                        }
+                        DebugUpdate::Entity(value) => {
+                            viewer.request.listeners && player.tracking.contains(&value.0)
+                        }
+                    };
+                    if visible && admin.is_operator(player.uuid) && player.out.can_send_bulk() {
+                        player.send_bytes(
+                            packet
+                                .get_or_insert_with(|| match event {
+                                    DebugUpdate::Event(event) => encode(&event),
+                                    DebugUpdate::Block(value) => encode(&value),
+                                    DebugUpdate::Entity(value) => encode(&value),
+                                })
+                                .clone(),
+                        );
                     }
                 }
             }

@@ -558,17 +558,42 @@ pub(crate) struct SolidBody {
     pub bounds: glowberry_data::Aabb,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum DebugUpdate {
+    Event(glowberry_protocol::packets::play::DebugEvent),
+    Block(glowberry_protocol::packets::play::BlockListener),
+    Entity(glowberry_protocol::packets::play::EntityListener),
+}
+
 #[derive(Default)]
 pub(crate) struct DebugEvents {
     pub subscriptions: glowberry_protocol::packets::play::DebugSubscriptions,
-    pub pending: Vec<glowberry_protocol::packets::play::DebugEvent>,
+    pub pending: Vec<DebugUpdate>,
 }
 
 impl DebugEvents {
+    fn block_listener(&mut self, pos: BlockPos, state: BlockState, data: &BlockEntityData) {
+        use glowberry_protocol::packets::play::BlockListener;
+        let radius = match data {
+            BlockEntityData::Sensor(_) => {
+                glowberry_block_updates::block::vanilla::redstone::sensor::range(state)
+            }
+            BlockEntityData::Catalyst(_) => catalysts::REACH,
+            _ => return,
+        };
+        self.listener(DebugUpdate::Block(BlockListener(pos, radius)));
+    }
+
+    fn listener(&mut self, update: DebugUpdate) {
+        if self.subscriptions.listeners && self.pending.len() < 4096 {
+            self.pending.push(update);
+        }
+    }
+
     pub fn push(&mut self, event: glowberry_protocol::packets::play::DebugEvent) {
         // A fill can cause millions of updates in one tick.
         if self.pending.len() < 4096 && self.subscriptions.accepts(event) {
-            self.pending.push(event);
+            self.pending.push(DebugUpdate::Event(event));
         }
     }
 }
@@ -1699,6 +1724,18 @@ impl World {
                         }
                         self.listeners.load(&self.block_rules, pos, &chunk);
                         self.catalysts.load(&self.block_rules, pos, &chunk);
+                        if let Some(queue) = &mut self.debug_events
+                            && queue.subscriptions.listeners
+                        {
+                            for entry in chunk.block_entities() {
+                                let at = entry.pos.world_pos(pos);
+                                queue.block_listener(
+                                    at,
+                                    chunk.block((at.x & 15) as usize, at.y, (at.z & 15) as usize),
+                                    &entry.data,
+                                );
+                            }
+                        }
                         self.springs.load(&self.block_rules, pos, &chunk);
                         if has_daylight {
                             chunk.block_positions(pos, block::DAYLIGHT_DETECTOR.block(), |at| {
@@ -2527,6 +2564,12 @@ impl World {
                         }
                         _ => {}
                     }
+                }
+                if let Some(queue) = &mut self.debug_events
+                    && queue.subscriptions.listeners
+                    && let Some(entry) = chunk.block_entity(local)
+                {
+                    queue.block_listener(pos, state, &entry.data);
                 }
                 if !self.open_inventories.is_empty() {
                     self.open_inventories.blocks.remove(&pos);

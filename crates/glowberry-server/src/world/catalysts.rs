@@ -17,7 +17,7 @@ use std::collections::HashMap;
 
 pub(crate) const ID: &str = "minecraft:sculk_catalyst";
 /// How far off a catalyst takes in a death.
-const REACH: u8 = 8;
+pub(super) const REACH: u8 = 8;
 /// The most charges one catalyst keeps going.
 const CROWD: usize = 32;
 /// A save can't put a charge further out than any world goes, nor have one
