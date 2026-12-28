@@ -62,7 +62,7 @@ pub(crate) enum Outcome {
     /// Each call's result, or what is wrong with its parameter.
     Done(Vec<Result<Value, String>>),
     /// Nothing has run. Look these players up and ask again.
-    Unknown(Vec<Call>, Vec<Query>),
+    Unknown(Vec<Call>, Vec<Query>, u64),
 }
 
 pub(super) async fn session(peer: Peer, api: Arc<Api>) {
@@ -333,9 +333,9 @@ impl Api {
             self.requests.send(request).await?;
             match outcome.await.ok()? {
                 Outcome::Done(results) => return Some(results),
-                Outcome::Unknown(again, players) => {
+                Outcome::Unknown(again, players, joins) => {
                     calls = again;
-                    profiles = Some(self.look_up(players).await);
+                    profiles = Some((joins, self.look_up(players).await));
                 }
             }
         }

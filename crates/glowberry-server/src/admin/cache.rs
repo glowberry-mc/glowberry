@@ -34,7 +34,7 @@ fn next_month(now: OffsetDateTime) -> OffsetDateTime {
     let month = now.month().next();
     let year = now.year() + i32::from(month == Month::January);
     let day = now.day().min(time::util::days_in_month(month, year));
-    let date = Date::from_calendar_date(year, month, day).expect("next month");
+    let date = Date::from_calendar_date(year, month, day).unwrap_or(Date::MAX);
     now.replace_date(date)
 }
 
@@ -64,6 +64,13 @@ impl Cache {
         if let Some(file) = &mut self.file {
             file.dirty = true;
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn contains_identity(&self, id: Uuid, name: &str) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.id == id || entry.name.eq_ignore_ascii_case(name))
     }
 
     fn touch(&mut self, index: usize) -> (Uuid, String) {
@@ -143,6 +150,8 @@ mod disk {
         path: PathBuf,
         preserve: bool,
         pub(super) dirty: bool,
+        // Failed snapshots wait for a change or shutdown, even while paused.
+        failed: bool,
         writer: Option<thread::JoinHandle<bool>>,
     }
 
@@ -217,7 +226,9 @@ mod disk {
                 file: Some(File {
                     path,
                     preserve,
+                    // Vanilla rewrites existing files at startup too.
                     dirty: true,
+                    failed: false,
                     writer: None,
                 }),
             };
@@ -254,15 +265,17 @@ mod disk {
                 })
                 .inspect_err(|error| warn!(%error, "could not start usercache writer"))
                 .ok();
+            file.failed = file.writer.is_none();
         }
     }
 
     impl File {
         fn finish(&mut self) {
-            if let Some(job) = self.writer.take()
-                && job.join().unwrap_or(false)
-            {
-                self.preserve = false;
+            if let Some(job) = self.writer.take() {
+                self.failed = !job.join().unwrap_or(false);
+                if !self.failed {
+                    self.preserve = false;
+                }
             }
         }
     }
@@ -271,10 +284,32 @@ mod disk {
         fn drop(&mut self) {
             if let Some(file) = &mut self.file {
                 file.finish();
+                file.dirty |= file.failed;
                 self.poll();
                 self.file.as_mut().unwrap().finish();
             }
         }
+    }
+
+    #[test]
+    fn failed_writes_wait_for_a_change_or_shutdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("missing");
+        let mut cache = Cache::load(&parent, true);
+        cache.file.as_mut().unwrap().finish();
+        cache.poll();
+        assert!(!cache.needs_write());
+        assert!(cache.file.as_ref().unwrap().writer.is_none());
+        cache.add((Uuid::from_u128(1), "Pear".into()));
+        cache.poll();
+        cache.file.as_mut().unwrap().finish();
+        assert!(cache.file.as_ref().unwrap().failed);
+        fs::create_dir(&parent).unwrap();
+        drop(cache);
+        assert_eq!(
+            Cache::load(&parent, true).named("Pear").unwrap().0,
+            Uuid::from_u128(1)
+        );
     }
 }
 
@@ -294,6 +329,8 @@ mod tests {
             next_month(datetime!(2028-12-31 03:04 UTC)),
             datetime!(2029-01-31 03:04 UTC)
         );
+        let last = datetime!(9999-12-31 23:59 UTC);
+        assert_eq!(next_month(last), last);
         let mut cache = Cache::default();
         for i in 1..=LIMIT {
             cache.add((Uuid::from_u128(i as u128), format!("Test{i}")));
@@ -335,10 +372,26 @@ mod tests {
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved[0]["name"], "plum");
         assert_eq!(saved[1], row("Berry"));
+        let newer = Uuid::from_u128(2);
+        let mut good = row("Plum");
+        good["uuid"] = newer.to_string().into();
+        let mut duplicate = good.clone();
+        duplicate["uuid"] = Uuid::from_u128(3).to_string().into();
+        fs::write(
+            &path,
+            serde_json::json!([row("Berry"), good, duplicate]).to_string(),
+        )
+        .unwrap();
+        {
+            let mut cache = Cache::load(dir.path(), true);
+            assert!(cache.named("Berry").is_none());
+            assert_eq!(cache.named("plum").unwrap().0, newer);
+            assert!(cache.by_id(Uuid::from_u128(3)).is_none());
+        }
         fs::write(&path, "{").unwrap();
         drop(Cache::load(dir.path(), true));
         assert_eq!(
-            fs::read_to_string(path.with_added_extension("unreadable-2")).unwrap(),
+            fs::read_to_string(path.with_added_extension("unreadable-3")).unwrap(),
             "{"
         );
         assert_eq!(fs::read_to_string(path).unwrap(), "[]");
