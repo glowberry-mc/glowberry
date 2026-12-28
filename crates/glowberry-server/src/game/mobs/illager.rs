@@ -70,6 +70,11 @@ impl Game {
                 pursuit: Some(Pursuit::Hold),
             });
         }
+        if attack == AttackGoal::Raider(Role::Illusioner)
+            && let Some(goal) = self.illusion_goal(slot, victim)
+        {
+            return Some(goal);
+        }
         let raid = victim.is_none().then(|| self.raid_of(slot)).flatten();
         let raiding = raid.is_some();
         let won = raid
@@ -245,6 +250,104 @@ impl Game {
             },
         );
         chosen
+    }
+
+    fn illusion_goal(&mut self, slot: Slot, victim: Option<Living>) -> Option<Target> {
+        use crate::effects::{Effect, EffectId};
+        use illager::{Illusion, Spells};
+
+        let mob = self.entities.mob(slot);
+        let (id, pos, silent) = (mob.id, mob.pos, mob.flags.silent());
+        let mut lock = mob.state[4];
+        let mut spells = mob.data::<Spells>().copied().unwrap_or_default();
+        let old = spells.pose;
+        spells.mirror = spells.mirror.saturating_sub(1);
+        spells.blind = spells.blind.saturating_sub(1);
+        let mut sound = None;
+        let mut cast = None;
+        // The pose and wind-up follow goal updates. The lock in the save
+        // counts every tick, including the first, and survives a reload alone.
+        if mob.goal_update() {
+            if lock == 0 {
+                spells.pose = Illusion::None;
+                if let Some(target) = victim {
+                    if spells.mirror == 0 && mob.effects.level("minecraft:invisibility") == 0 {
+                        spells.pose = Illusion::Mirror;
+                        spells.mirror = 340;
+                        sound = Some("minecraft:entity.illusioner.prepare_mirror");
+                    } else if spells.blind == 0
+                        && illager::last_blinded(mob) != target.id(self)
+                        && self
+                            .world
+                            .regional_difficulty(ChunkPos::containing(pos[0], pos[2]))
+                            > 2.
+                    {
+                        spells.pose = Illusion::Blind;
+                        spells.blind = 180;
+                        sound = Some("minecraft:entity.illusioner.prepare_blindness");
+                        let target = target.id(self);
+                        illager::remember_blindness(self.entities.mob_mut(slot), target);
+                    }
+                }
+                if spells.pose != Illusion::None {
+                    self.lower_weapon(slot);
+                    let mob = self.entities.mob_mut(slot);
+                    mob.set_aggressive(false);
+                    mob.reset_navigation();
+                    lock = 20;
+                    spells.windup = 10;
+                }
+            }
+            if victim.is_none() {
+                spells.windup = 0;
+            } else if spells.windup > 0 {
+                spells.windup -= 1;
+                if spells.windup == 0 {
+                    sound = Some("minecraft:entity.illusioner.cast_spell");
+                    cast = match spells.pose {
+                        Illusion::Mirror => {
+                            Some((Living::Mob(slot), "minecraft:invisibility", 1200))
+                        }
+                        Illusion::Blind => {
+                            victim.map(|target| (target, "minecraft:blindness", 400))
+                        }
+                        Illusion::None => None,
+                    };
+                }
+            }
+        }
+        let mob = self.entities.mob_mut(slot);
+        mob.state[4] = lock.saturating_sub(1);
+        mob.sync.dirty |= old != spells.pose;
+        if spells.mirror == 0 && spells.blind == 0 {
+            mob.data = None;
+        } else if let Some(active) = mob.data_mut::<Spells>() {
+            *active = spells;
+        } else {
+            mob.data = Some(Box::new(spells));
+        }
+        if let Some((target, name, ticks)) = cast {
+            self.add_effect_from(
+                target,
+                Effect::new(EffectId::named(name).unwrap(), ticks, 0, true),
+                Some(id),
+            );
+        }
+        if let Some(sound) = sound
+            && !silent
+        {
+            self.entity_sound_from(sound, pos, 1., 1., 5);
+        }
+        if lock == 0 && spells.pose == Illusion::None {
+            return None;
+        }
+        let mut target = victim.map(|v| self.melee_target(v).0).unwrap_or(Target {
+            feet: pos,
+            eyes: None,
+            pursuit: None,
+        });
+        target.pursuit = Some(Pursuit::Hold);
+        Some(target)
     }
 
     // The cast locks movement for longer than the wind-up. The combat spells

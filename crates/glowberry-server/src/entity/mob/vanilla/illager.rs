@@ -64,6 +64,35 @@ pub fn celebrate(mob: &mut Mob, on: bool) {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+#[repr(u8)]
+pub enum Illusion {
+    #[default]
+    None,
+    Mirror = 4,
+    Blind = 5,
+}
+
+// Only live cooldowns need storage. The bow owns the first four state bytes,
+// leaving the fifth for the saved cast timer.
+#[derive(Clone, Copy, Default)]
+pub struct Spells {
+    pub pose: Illusion,
+    pub mirror: u16,
+    pub blind: u8,
+    pub windup: u8,
+}
+
+// The last victim outlives both cooldowns. Illusioners have neither variants
+// nor courtship, so the network id can stay inline even after combat.
+pub fn last_blinded(mob: &Mob) -> i32 {
+    i32::from_ne_bytes([mob.variant, mob.voice, mob.goals.1[1], mob.goals.1[2]])
+}
+
+pub fn remember_blindness(mob: &mut Mob, id: i32) {
+    [mob.variant, mob.voice, mob.goals.1[1], mob.goals.1[2]] = id.to_ne_bytes();
+}
+
 fn raider_metadata(mob: &Mob, values: &mut Metadata<'_>) {
     values.push((16, EntityData::Bool(celebrating(mob))));
     match mob.ty.hooks.attack {
@@ -71,6 +100,10 @@ fn raider_metadata(mob: &Mob, values: &mut Metadata<'_>) {
             values.push((17, EntityData::Bool(mob.state[3] != 0)))
         }
         Some(AttackGoal::Raider(Role::Evoker)) => values.push((17, EntityData::Byte(mob.state[1]))),
+        Some(AttackGoal::Raider(Role::Illusioner)) => {
+            let pose = mob.data::<Spells>().map_or(Illusion::None, |s| s.pose);
+            values.push((17, EntityData::Byte(pose as u8)));
+        }
         Some(AttackGoal::Witch) => values.push((17, EntityData::Bool(mob.state[0] != 0))),
         _ => {}
     }
@@ -88,6 +121,7 @@ pub(super) const RAIDER: MobHooks = MobHooks {
             "StunTick" if mob.type_id.name() == "minecraft:ravager" => 1,
             "RoarTick" if mob.type_id.name() == "minecraft:ravager" => 2,
             "SpellTicks" if mob.ty.hooks.attack == Some(AttackGoal::Raider(Role::Evoker)) => 0,
+            "SpellTicks" if mob.ty.hooks.attack == Some(AttackGoal::Raider(Role::Illusioner)) => 4,
             "CanJoinRaid" => {
                 if mob.ty.hooks.attack == Some(AttackGoal::Witch) {
                     mob.state[2] = u8::from(value.as_bool() == Some(true));
@@ -123,7 +157,7 @@ pub(super) const RAIDER: MobHooks = MobHooks {
                 nbt.insert("SpellTicks", i32::from(mob.state[0]));
             }
             Some(AttackGoal::Raider(Role::Illusioner)) => {
-                nbt.insert("SpellTicks", 0_i32);
+                nbt.insert("SpellTicks", i32::from(mob.state[4]));
             }
             Some(AttackGoal::Raider(Role::Pillager)) => {
                 nbt.insert("Inventory", Vec::<Tag>::new());

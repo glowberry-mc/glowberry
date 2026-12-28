@@ -1415,6 +1415,28 @@ Crossbow release times
 vary, so the replay checks the interval range for both runs. Use the
 [patrol probe](../spawn-probe/README.md#outposts-and-patrols) for captains.
 
+## Illusioners
+
+```sh
+tools/run-java.sh tools/mob-probe/StepProbe.java "$ref" illusions
+GLOWBERRY_ILLUSIONS="$ref/illusions" cargo test -p glowberry-server --lib illusions_match_vanilla
+```
+
+The probe holds the caster still and fixes its target before each turn. Both
+observers track it. Field 17 selects the pose and spell colour (4 for mirrors,
+5 for blindness, 0 at rest). Mirrors set flag 32 and field 10 includes the
+invisibility swirl (#f6f6f6). Neither viewer gets extra entities or spell
+particle packets. The hit on tick 45 sends ordinary damage and health updates.
+The client handles the copies and their movement.
+
+A spell takes 20 ticks and fires on its tenth goal update, tick 18 or 19
+when starting on the first turn. Mirrors give 1200 ticks of invisibility.
+Clearing it early exposes the 340 tick cooldown. Blindness requires regional
+difficulty strictly above 2, lasts 400 ticks and can start every 180 ticks
+provided the last victim was somebody else. The long plot switches from a
+golem to a survival player and back. Reloading after 11 ticks keeps the nine
+remaining ticks but loses the pose, pending effect and cooldowns.
+
 ## Raids
 
 ```sh
