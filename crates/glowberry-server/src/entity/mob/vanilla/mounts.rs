@@ -375,11 +375,13 @@ const fn hooks(kind: Kind) -> MobHooks {
             Horse => &[MobComponent(
                 "minecraft:horse/variant",
                 "Variant",
+                |mob| i32::from(mob.variant),
                 |mob, value| mob.variant = value.clamp(0, 6) as u8,
             )],
             Llama | Trader => &[MobComponent(
                 "minecraft:llama/variant",
                 "Variant",
+                |mob| i32::from(mob.variant),
                 |mob, value| mob.variant = value.clamp(0, 3) as u8,
             )],
             _ => &[],

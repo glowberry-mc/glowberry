@@ -222,6 +222,7 @@ static CAT_TYPE: MobType = MobType {
         item_components: &[MobComponent(
             "minecraft:cat/collar",
             "CollarColor",
+            |mob| i32::from(mob.state[1]),
             |mob, value| mob.state[1] = value as u8 & 15,
         )],
         item_use: Some(ItemUse::Companion(Companion::Cat)),
@@ -324,6 +325,7 @@ static WOLF_TYPE: MobType = MobType {
         item_components: &[MobComponent(
             "minecraft:wolf/collar",
             "CollarColor",
+            |mob| i32::from(mob.state[1]),
             |mob, value| mob.state[1] = value as u8 & 15,
         )],
         item_use: Some(ItemUse::Companion(Companion::Wolf)),
@@ -367,6 +369,7 @@ static PARROT_TYPE: MobType = MobType {
         item_components: &[MobComponent(
             "minecraft:parrot/variant",
             "Variant",
+            |mob| i32::from(mob.variant),
             |mob, value| mob.variant = value.clamp(0, 4) as u8,
         )],
         item_use: Some(ItemUse::Companion(Companion::Parrot)),

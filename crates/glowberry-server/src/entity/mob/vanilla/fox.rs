@@ -304,6 +304,7 @@ pub(super) static FOX: MobType = MobType {
         item_components: &[MobComponent(
             "minecraft:fox/variant",
             "Type",
+            |mob| i32::from(mob.variant),
             |mob, value| mob.variant = u8::from(value == 1) * SNOW,
         )],
         generated_litter: Some(member),

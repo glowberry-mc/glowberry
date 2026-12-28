@@ -500,6 +500,20 @@ def asked(p, half):
 def players(p):
     """What can be asked about a player."""
     asked(p, 0)
+    for mob, data, components in (
+        ("sheep", "Color:14b", {"color": "red"}),
+        ("cat", "CollarColor:11b", {"collar": "blue"}),
+        ("wolf", "CollarColor:11b", {"collar": "blue"}),
+        ("shulker", "Color:14b", {"color": "red"}),
+        ("salmon", 'type:"large"', {"size": "large"}),
+        ("tropical_fish", "Variant:235077632", {"pattern": "kob", "base_color": "blue", "pattern_color": "red"}),
+    ):
+        p.do(f"summon {mob} 4 -60 3 {{Tags:[test_{mob}],NoAI:1b,{data}}}")
+        for field, expected in components.items():
+            for value in (expected, {"size": "small", "pattern": "sunstreak"}.get(field, "white")):
+                test = f'components:{{"{mob}/{field}":{value}}}'
+                p.value(f"execute as @e[tag=test_{mob}] if predicate {{type:entity_properties,entity:this,predicate:{{{test}}}}}")
+
 
 
 @session()

@@ -25,6 +25,7 @@ pub(super) static MUSHROOM_COW: MobType = MobType {
         item_components: &[MobComponent(
             "minecraft:mooshroom/variant",
             "Type",
+            |mob| i32::from(mob.variant),
             |mob, value| mob.variant = u8::from(value == 1),
         )],
         item_use: Some(ItemUse::Farm(farm::mooshroom)),
