@@ -958,7 +958,15 @@ impl Game {
             .iter()
             .filter(|p| p.tracking.contains(&vehicle))
         {
-            let known = |&id: &i32| super::leads::knows(&self.entities, viewer, id);
+            // A mount's changed seat list still names a spectator who
+            // vanished from this viewer on the previous dismount.
+            let known = |&id: &i32| {
+                super::leads::knows(&self.entities, viewer, id)
+                    || self
+                        .players
+                        .iter()
+                        .any(|p| p.entity_id == id && p.game_mode == GameMode::Spectator)
+            };
             if passengers.iter().all(known) {
                 viewer.send_bytes(full.get_or_insert_with(|| seats(&passengers)).clone());
             } else {
