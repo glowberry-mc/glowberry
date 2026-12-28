@@ -68,10 +68,19 @@ public final class StepProbe {
             walker = new Listener("Walker", 0.5, 100, 40.5);
             near = new Listener("Near", 0.5, 100, 3.5);
             far = new Listener("Far", 0.5, 100, 16.6);
+            if (List.of(args).contains("illusions")) {
+                far.player.setPos(3.5, 100, 0.5);
+                for (int i = 0; i < 5; i++) tick();
+                for (var client : List.of(near, far)) {
+                    client.player.connection.chunkSender.sendNextChunks(client.player);
+                    world.getChunkSource().move(client.player);
+                }
+            }
             for (var script : args) {
                 try (var file = new PrintWriter(Files.newBufferedWriter(Path.of(Path.of(script).getFileName().toString())))) {
                     out = file;
-                    play(Path.of(script));
+                    if (script.equals("illusions")) illusions();
+                    else play(Path.of(script));
                 }
             }
         } catch (Throwable failure) {
@@ -79,6 +88,66 @@ public final class StepProbe {
             System.exit(1);
         }
         System.exit(0);
+    }
+
+    static boolean detailed;
+
+    static void illusions() throws Exception {
+        detailed = true;
+        for (var mode : List.of("easy", "normal", "hard", "old", "reload", "player", "clear", "below", "edge", "above")) {
+            clean();
+            far.player.setPos(3.5, 100, 0.5);
+            world.getServer().setDifficulty(switch (mode) {
+                case "easy" -> Difficulty.EASY;
+                case "normal", "old", "below", "edge", "above" -> Difficulty.NORMAL;
+                default -> Difficulty.HARD;
+            }, true);
+            int time = switch (mode) {
+                case "old" -> 3600000;
+                case "below" -> 1199900;
+                case "edge" -> 1199999;
+                case "above" -> 1200100;
+                default -> 0;
+            };
+            world.getChunk(SITE).setInhabitedTime(time);
+            var types = net.minecraft.world.entity.EntityTypes.ILLUSIONER;
+            var mob = MobProbe.placeMob(world, types.create(world, EntitySpawnReason.COMMAND), 0.5, 100, 0.5);
+            var golem = MobProbe.placeMob(world, net.minecraft.world.entity.EntityTypes.IRON_GOLEM.create(world, EntitySpawnReason.COMMAND), 7, 100, 0);
+            golem.setNoAi(true);
+            walker.player.setPos(8, 100, 0);
+            walker.player.setGameMode(GameType.SURVIVAL);
+            walker.player.setPermanentlyInvulnerable(false);
+            walker.player.removeAllEffects();
+            mover = mob;
+            out.println("case " + mode + " " + mob.getId() % 2 + " " + world.getCurrentDifficultyAt(SITE).getEffectiveDifficulty());
+            hush();
+            for (int i = 1; i <= (mode.equals("hard") ? 1250 : mode.equals("clear") ? 400 : 100); i++) {
+                if (mode.equals("reload") && i == 12) {
+                    var data = MobProbe.saveMob(world, mob);
+                    mob.discard();
+                    mob = types.create(world, EntitySpawnReason.COMMAND);
+                    mob.load(net.minecraft.world.level.storage.TagValueInput.create(net.minecraft.util.ProblemReporter.DISCARDING, world.registryAccess(), data));
+                    world.addFreshEntity(mob);
+                    mover = mob;
+                    out.println("reload " + mob.getId() % 2);
+                }
+                mob.setPos(0.5, 100, 0.5);
+                mob.setDeltaMovement(Vec3.ZERO);
+                if (mode.equals("clear") && i == 60) mob.removeAllEffects();
+                mob.setTarget(mode.equals("player") || i >= 100 && i < 260 ? walker.player : golem);
+                world.getChunk(SITE).setInhabitedTime(time);
+                if (i == 45) mob.hurtServer(world, world.damageSources().generic(), 1);
+                tick();
+                if (i == 21) out.println("local " + world.getCurrentDifficultyAt(SITE).getEffectiveDifficulty());
+                var blind = net.minecraft.world.effect.MobEffects.BLINDNESS;
+                var hidden = mob.getEffect(net.minecraft.world.effect.MobEffects.INVISIBILITY);
+                out.printf("tick %d %d %d %d %d%n", i, MobProbe.saveMob(world, mob).getIntOr("SpellTicks", -1),
+                    hidden == null ? 0 : hidden.getDuration(), golem.hasEffect(blind) ? golem.getEffect(blind).getDuration() : 0,
+                    walker.player.hasEffect(blind) ? walker.player.getEffect(blind).getDuration() : 0);
+                heard.forEach(out::println);
+                hush();
+            }
+        }
     }
 
     static void play(Path script) throws Exception {
@@ -317,6 +386,19 @@ public final class StepProbe {
         }
 
         @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
+            if (detailed && mover != null) {
+                if (packet instanceof ClientboundSetEntityDataPacket p && p.id() == mover.getId())
+                    for (var entry : p.packedItems()) {
+                        Object value = entry.value();
+                        if (value instanceof List<?> list && !list.isEmpty()
+                                && list.getFirst() instanceof net.minecraft.core.particles.ColorParticleOption colour)
+                            value = colour.getRed() + "," + colour.getGreen() + "," + colour.getBlue() + "," + colour.getAlpha();
+                        heard.add("meta " + name + " " + entry.id() + " " + value);
+                    }
+                if (packet instanceof ClientboundLevelParticlesPacket p) heard.add("particle " + name + " " + p.particle().getType());
+                if (packet instanceof ClientboundDamageEventPacket p) heard.add("damage " + name + " " + p.sourceType().value().msgId());
+                if (packet instanceof ClientboundAddEntityPacket p) heard.add("add " + name + " " + p.getType());
+            }
             switch (packet) {
                 case ClientboundBundlePacket bundle -> bundle.subPackets().forEach(this::send);
                 case ClientboundAddEntityMotionPacket p -> {

@@ -720,3 +720,166 @@ fn illager_encounters_replay_vanilla() {
     }
     game.world.shutdown();
 }
+
+#[test]
+fn illusions_match_vanilla() {
+    use crate::effects::Effects;
+    use glowberry_data::SoundEventId;
+    use glowberry_protocol::{Clientbound, Reader, packets::block::Sound};
+
+    let Ok(path) = std::env::var("GLOWBERRY_ILLUSIONS") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game) = arena();
+    let pos = [3.5, 80., 8.5];
+    let mut viewers = [
+        join_probe(&mut game, [11.5, 80., 8.5]),
+        join_probe(&mut game, [4., 80., 11.]),
+    ];
+    game.players[0].game_mode = GameMode::Survival;
+    game.players[1].game_mode = GameMode::Spectator;
+    let duration = |effects: &Effects, name| {
+        effects
+            .iter()
+            .find(|e| e.id.name() == name)
+            .map_or(0, |e| e.duration)
+    };
+    for case in trace.split("case ").skip(1) {
+        let mut rows = case.lines().peekable();
+        let header = rows.next().unwrap();
+        let mut fields = header.split_whitespace();
+        let mode = fields.next().unwrap();
+        let parity = fields.next().unwrap().parse::<i32>().unwrap();
+        game.entities.remove_where(|_, _| true);
+        game.clear_effects(Living::Player(0), None);
+        game.world.set_difficulty(match mode {
+            "easy" => Difficulty::Easy,
+            "normal" | "old" | "below" | "edge" | "above" => Difficulty::Normal,
+            _ => Difficulty::Hard,
+        });
+        game.world.set_test_inhabited(
+            ChunkPos { x: 0, z: 0 },
+            match mode {
+                "old" => 3_600_000,
+                "below" => 1_199_901,
+                "edge" => 1_200_000,
+                "above" => 1_200_101,
+                _ => 0,
+            },
+        );
+        let golem = game
+            .summon("minecraft:iron_golem", [10., 80., 8.5], Compound::new())
+            .unwrap();
+        let caster = game
+            .summon_command("minecraft:illusioner", pos, Some(Compound::new()))
+            .unwrap();
+        // Match the phase of the probe's goal selector without changing the entity id.
+        let phase = (game.entities.mob(caster).id & 1) ^ parity;
+        let mut pose = 0;
+        let mut reload = false;
+        for packets in &mut viewers {
+            while packets.try_recv().is_ok() {}
+        }
+        while let Some(line) = rows.next() {
+            if let Some(next) = line.strip_prefix("reload ") {
+                let mob = game.entities.mob(caster);
+                let id = mob.id;
+                let data = StoredEntity::Mob(mob.clone()).into_nbt().unwrap();
+                let StoredEntity::Mob(mut loaded) = StoredEntity::read_counting(
+                    data,
+                    game.world.mob_registry(),
+                    &mut Default::default(),
+                )
+                .unwrap() else {
+                    panic!()
+                };
+                loaded.id = id;
+                *game.entities.mob_mut(caster) = loaded;
+                assert_eq!(next.parse::<i32>().unwrap(), parity);
+                pose = 0;
+                reload = true;
+                continue;
+            }
+            let ticks: Vec<i32> = line
+                .strip_prefix("tick ")
+                .unwrap()
+                .split_whitespace()
+                .map(|s| s.parse().unwrap())
+                .collect();
+            let t = ticks[0];
+            if t == 60 && mode == "clear" {
+                game.clear_effects(Living::Mob(caster), None);
+            }
+            if t == 45 {
+                game.damage_mob(caster, 1., "minecraft:generic", None, 0, false);
+            }
+            let target = if mode == "player" || (100..260).contains(&t) {
+                Living::Player(0)
+            } else {
+                Living::Mob(golem)
+            };
+            let id = target.id(&game);
+            let mob = game.entities.mob_mut(caster);
+            mob.goal_target = id;
+            mob.pos = pos;
+            mob.vel = [0.; 3];
+            if mob.ticks == 1 {
+                mob.ticks += phase as u32;
+            }
+            if reload {
+                game.tick_mob_effects(golem);
+            }
+            game.tick_mob(caster, 0);
+            if !reload {
+                game.tick_mob_effects(golem);
+            }
+            game.tick_player_effects(0);
+            let mob = game.entities.mob(caster);
+            assert_eq!(
+                [
+                    i32::from(mob.state[4]),
+                    duration(&mob.effects, "minecraft:invisibility"),
+                    duration(&game.entities.mob(golem).effects, "minecraft:blindness"),
+                    duration(&game.players[0].effects, "minecraft:blindness")
+                ],
+                ticks[1..],
+                "{mode} {line}"
+            );
+            let mut expected = Vec::new();
+            while let Some(row) =
+                rows.next_if(|r| !r.starts_with("tick ") && !r.starts_with("reload "))
+            {
+                let f: Vec<_> = row.split_whitespace().collect();
+                match f[..] {
+                    ["meta", "Near", "17", value] => pose = value.parse().unwrap(),
+                    ["sound", "near", name, "hostile", ..]
+                        if name.contains("prepare_") || name.ends_with("cast_spell") =>
+                    {
+                        expected.push(name)
+                    }
+                    _ => {}
+                }
+            }
+            assert!(
+                metadata(mob, false).ends_with(&[17, 0, pose, 255]),
+                "{mode} {line}"
+            );
+            for packets in &mut viewers {
+                let mut sounds = Vec::new();
+                while let Ok(body) = packets.try_recv() {
+                    let mut r = Reader::new(&body);
+                    if r.varint().unwrap() == Sound::ID {
+                        let name = SoundEventId((r.varint().unwrap() - 1) as u16).name();
+                        if name.contains("prepare_") || name.ends_with("cast_spell") {
+                            assert_eq!(r.varint().unwrap(), 5);
+                            sounds.push(name.strip_prefix("minecraft:").unwrap());
+                        }
+                    }
+                }
+                assert_eq!(sounds, expected, "{mode} {line}");
+            }
+        }
+    }
+    game.world.shutdown();
+}
