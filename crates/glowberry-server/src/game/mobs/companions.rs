@@ -202,6 +202,32 @@ impl Game {
         );
     }
 
+    pub(crate) fn dry_wolf(&mut self, slot: Slot) {
+        let mob = self.entities.mob_mut(slot);
+        if mob.health <= 0. || mob.no_ai {
+            return;
+        }
+        let pos = mob.pos;
+        let Some(event) = shake(mob, self.world.rains_at(crate::entity::mob::block_at(pos))) else {
+            return;
+        };
+        let (id, silent) = (mob.id, mob.flags.silent());
+        self.broadcast_entity(
+            id,
+            encode(&play::EntityEvent {
+                entity_id: id,
+                event,
+            }),
+        );
+        if event == 8 {
+            if !silent {
+                let pitch = (self.rng.next_f32() - self.rng.next_f32()) * 0.2 + 1.;
+                self.entity_sound("minecraft:entity.wolf.shake", pos, 0.4, pitch);
+            }
+            self.mob_event(slot, glowberry_data::game_event::ENTITY_ACTION, pos);
+        }
+    }
+
     pub(super) fn companion_goal(&mut self, slot: Slot, target: Option<Target>) -> Option<Target> {
         let mob = self.entities.mob(slot);
         // A leap ends on the first goal update back on the ground. Water or a

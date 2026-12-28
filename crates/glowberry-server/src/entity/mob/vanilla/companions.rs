@@ -251,6 +251,24 @@ fn skeleton_prey(prey: &Mob) -> bool {
     )
 }
 
+/// Above the sitting flags a wolf keeps a wet coat (1), then the remaining
+/// shake time in pairs of ticks. Going back in cancels a shake in progress.
+pub(crate) fn shake(mob: &mut Mob, raining: bool) -> Option<u8> {
+    let coat = mob.state[0] >> 3;
+    let wet = mob.nav_state.wet() || raining;
+    let (next, event) = if wet {
+        (1, (coat > 1).then_some(56))
+    } else if coat == 1 && mob.on_ground && mob.path_target().is_none() {
+        (21, Some(8))
+    } else if coat > 1 && mob.ticks.is_multiple_of(2) {
+        (if coat == 2 { 0 } else { coat - 1 }, None)
+    } else {
+        return None;
+    };
+    mob.state[0] = (mob.state[0] & 7) | (next << 3);
+    event
+}
+
 static WOLF_TYPE: MobType = MobType {
     attributes: &[(Attribute::AttackDamage, 4.), TEMPT_RANGE],
     translation: "entity.minecraft.wolf",
@@ -292,6 +310,7 @@ static WOLF_TYPE: MobType = MobType {
             _ => mob.ty.sounds.get(action),
         }),
         item_use: Some(ItemUse::Companion(Companion::Wolf)),
+        after_move: Some(crate::game::Game::dry_wolf),
         tame_prey: Some(skeleton_prey),
         prey: Some(|prey, world| {
             skeleton_prey(prey)
