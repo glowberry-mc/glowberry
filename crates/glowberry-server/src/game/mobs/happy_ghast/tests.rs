@@ -233,7 +233,9 @@ struct Stage {
 
 impl Stage {
     fn open() -> (TestWorld, Self) {
-        let (dir, watch) = Watch::open();
+        let (dir, mut watch) = Watch::open();
+        // Viewers need the rider's or lead holder's chunk before they can see the link.
+        crate::game::mobs::replay::look_on(&mut watch.replay.game);
         let stage = Self {
             watch,
             seated: [0; 4],
