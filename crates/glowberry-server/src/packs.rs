@@ -303,7 +303,10 @@ impl Registries {
         !self.hidden.is_empty() || self.id() != current
     }
 
-    pub(crate) fn dimensions(&self) -> Result<Vec<crate::world::dimension::pack::File>, String> {
+    pub(crate) fn dimensions(
+        &self,
+        world: &Path,
+    ) -> Result<crate::world::dimension::pack::Prepared, String> {
         use glowberry_bake::Source;
         let mut dimensions = Vec::new();
         for (path, pack) in &self.packs {
@@ -378,8 +381,7 @@ impl Registries {
                 value,
             });
         }
-        crate::world::dimension::pack::prepare(&mut dimensions, &self.packs)?;
-        Ok(dimensions)
+        crate::world::dimension::pack::prepare(dimensions, world, &self.packs)
     }
 
     /// Adds the entries to the registries. This comes before anything reads

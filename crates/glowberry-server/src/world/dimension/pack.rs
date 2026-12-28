@@ -8,11 +8,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use glowberry_data::{
-    DimensionType, OVERWORLD_TYPE, SyncedRegistry, THE_END_TYPE, THE_NETHER_TYPE,
-};
+use glowberry_data::{DimensionType, OVERWORLD_TYPE, THE_END_TYPE, THE_NETHER_TYPE};
 use glowberry_light::Height;
-use glowberry_nbt::{Compound, Limits};
+#[cfg(test)]
+use glowberry_nbt::Compound;
 use serde_json::Value;
 
 use super::{Catalogue, Dimension, Extra, PACKS, Source};
@@ -110,19 +109,9 @@ impl Kind {
         }
     }
 
-    // Check all other properties against the actual synced type. That keeps
-    // the baked environment, light rules and client in agreement.
-    fn read(file: &File) -> Result<Self, String> {
-        let registry = SyncedRegistry::get("minecraft:dimension_type").unwrap();
-        let properties = |id: &str| -> Result<Compound, String> {
-            let index = registry
-                .id_of(id)
-                .ok_or_else(|| format!("unknown type {id}"))?;
-            let mut value =
-                glowberry_nbt::read_network(registry.entry_nbt(index as usize), Limits::network())
-                    .map_err(|e| e.to_string())?
-                    .into_compound()
-                    .ok_or("expected dimension type")?;
+    // Compare the source documents before the client image exists.
+    fn read(file: &File, stock: &dyn glowberry_bake::Source) -> Result<Self, String> {
+        let properties = |mut value: Value| {
             for key in [
                 "min_y",
                 "height",
@@ -131,14 +120,17 @@ impl Kind {
                 "has_skylight",
                 "has_ceiling",
             ] {
-                value.remove(key);
+                if let Some(map) = value.as_object_mut() {
+                    map.remove(key);
+                }
             }
-            Ok(value)
+            value
         };
-        let given = properties(&file.id)?;
+        let given = properties(file.value.clone());
         let mut base = None;
         for level in Dimension::ALL {
-            if properties(level.id())? == given {
+            let path = glowberry_bake::resource_path("dimension_type", level.id());
+            if properties(stock.json(&path).map_err(|e| e.to_string())?) == given {
                 base = Some(level);
                 break;
             }
@@ -350,73 +342,22 @@ fn check_path(world: &Path, id: &str) -> Result<String, String> {
     Ok(folder)
 }
 
-// Resolve pack-only inputs before installing the synced registry. A new
-// fixed biome has a name at this point, but no numeric id until registration.
-pub(crate) fn prepare(
-    files: &mut [File],
-    entries: &BTreeMap<String, String>,
-) -> Result<(), String> {
-    let mut count = 0;
-    for index in 0..files.len() {
-        let file = &files[index];
-        if file.is_type {
-            continue;
-        }
-        count += 1;
-        if count > SLOTS.len() {
-            return Err(format!("{}: over five extra dimensions", file.file));
-        }
-        if file.custom.is_none() && file.list.is_none() {
-            continue;
-        }
-        let kind = file.value["type"]
-            .as_str()
-            .ok_or_else(|| format!("{}: expected type id", file.file))?;
-        let compatible = match files.iter().find(|f| f.is_type && f.id == kind) {
-            Some(ty) => {
-                ty.value["min_y"] == OVERWORLD_TYPE.min_y
-                    && ty.value["height"] == OVERWORLD_TYPE.height
-                    && ty.value["has_skylight"] == OVERWORLD_TYPE.has_skylight
-            }
-            None => matches!(kind, "overworld" | "minecraft:overworld"),
-        };
-        if !compatible {
-            return Err(format!(
-                "{}: type: {kind} must have overworld height and skylight",
-                file.file
-            ));
-        }
-        let file = &mut files[index];
-        let spec = &mut file.value["generator"];
-        if file.custom.is_some() {
-            spec["settings"] = "minecraft:overworld".into();
-        }
-        if let Some(name) = file.list.as_ref().and_then(super::biomes::List::only) {
-            spec["biome_source"] = serde_json::json!({"type":"minecraft:fixed","biome":name});
-            file.list = None;
-        } else if file.list.is_some() {
-            spec["biome_source"] =
-                serde_json::json!({"type":"minecraft:multi_noise","preset":"minecraft:overworld"});
-        }
-        let mut check = spec.clone();
-        let source = &mut check["biome_source"];
-        if matches!(source["type"].as_str(), Some("fixed" | "minecraft:fixed"))
-            && let Some(id) = source["biome"].as_str()
-            && id.split_once(':').is_some_and(|(ns, _)| !ns.contains('/'))
-            && entries.contains_key(&glowberry_bake::resource_path("worldgen/biome", id))
-        {
-            source["biome"] = "minecraft:plains".into();
-        }
-        generator(&check, Kind::stock(Dimension::Overworld))
-            .map_err(|e| format!("{}: generator: {e}", file.file))?;
-    }
-    Ok(())
+pub(crate) struct Prepared {
+    levels: Vec<(File, String, String, Kind)>,
+    markers: Vec<Marker>,
 }
 
-pub(crate) fn register(mut files: Vec<File>, world: &Path) -> Result<Vec<Marker>, String> {
-    if files.is_empty() && PACKS.get().is_none() {
-        return Ok(Vec::new());
+pub(crate) fn prepare(
+    mut files: Vec<File>,
+    world: &Path,
+    entries: &BTreeMap<String, String>,
+) -> Result<Prepared, String> {
+    let mut levels: Vec<(File, String, String, Kind)> = Vec::new();
+    let mut markers = Vec::new();
+    if files.is_empty() {
+        return Ok(Prepared { levels, markers });
     }
+    let stock = crate::content::generation_source()?;
     let mut types = BTreeMap::new();
     for file in &files {
         if file.id.len() > 255 {
@@ -426,27 +367,29 @@ pub(crate) fn register(mut files: Vec<File>, world: &Path) -> Result<Vec<Marker>
             if types.len() >= 64 {
                 return Err(format!("{}: over 64 pack dimension types", file.file));
             }
-            let kind = Kind::read(file).map_err(|e| format!("{}: {e}", file.file))?;
+            let kind = Kind::read(file, &*stock).map_err(|e| format!("{}: {e}", file.file))?;
             types.insert(file.id.clone(), kind);
         }
     }
-    let mut extra = Vec::new();
-    let mut extents = Vec::new();
-    let mut names = Dimension::ALL.map(Dimension::id).to_vec();
-    for file in files.iter_mut().filter(|f| !f.is_type) {
+    let mut sets_on_disk = None;
+    files.retain(|f| !f.is_type);
+    for mut file in files {
         let fail = |e: String| format!("{}: {e}", file.file);
-        if extra.len() == SLOTS.len() {
+        if levels.len() == SLOTS.len() {
             return Err(fail("over five extra dimensions".into()));
         }
         let folder = check_path(world, &file.id).map_err(fail)?;
-        if names.iter().any(|&other| {
+        let overlaps = |other: &str| {
             file.id
                 .strip_prefix(other)
                 .is_some_and(|s| s.starts_with('/'))
                 || other
                     .strip_prefix(&file.id)
                     .is_some_and(|s| s.starts_with('/'))
-        }) {
+        };
+        if Dimension::ALL.into_iter().any(|level| overlaps(level.id()))
+            || levels.iter().any(|(f, _, _, _)| overlaps(&f.id))
+        {
             return Err(fail("overlapping dimension folders".into()));
         }
         let name = file.value["type"]
@@ -463,13 +406,92 @@ pub(crate) fn register(mut files: Vec<File>, world: &Path) -> Result<Vec<Marker>
             .map(Kind::stock)
             .or_else(|| types.get(name.as_str()).copied())
             .ok_or_else(|| fail(format!("unknown dimension type {name}")))?;
-        let (terrain, mut source) = generator(&file.value["generator"], kind).map_err(fail)?;
+        let spec = &mut file.value["generator"];
+        if file.custom.is_some() {
+            spec["settings"] = "minecraft:overworld".into();
+        }
+        if let Some(name) = file.list.as_ref().and_then(super::biomes::List::only) {
+            spec["biome_source"] = serde_json::json!({"type":"minecraft:fixed","biome":name});
+            file.list = None;
+        } else if file.list.is_some() {
+            spec["biome_source"] =
+                serde_json::json!({"type":"minecraft:multi_noise","preset":"minecraft:overworld"});
+        }
+        // Check the generator now, substituting only names that need the
+        // installed biome ids or the structure image for their final lookup.
+        let mut check = spec.clone();
+        let flat = matches!(check["type"].as_str(), Some("flat" | "minecraft:flat"));
+        if flat
+            && let Some(sets) = check["settings"]
+                .as_object_mut()
+                .and_then(|m| m.remove("structure_overrides"))
+        {
+            let ids = sets
+                .as_array()
+                .map_or(std::slice::from_ref(&sets), Vec::as_slice);
+            if ids.len() > 256 {
+                return Err(fail("structure_overrides: over 256 entries".into()));
+            }
+            if sets_on_disk.is_none() {
+                sets_on_disk = Some(
+                    stock
+                        .resources("worldgen/structure_set")
+                        .map_err(|e| fail(e.to_string()))?,
+                )
+            }
+            for id in ids {
+                let id = id
+                    .as_str()
+                    .ok_or_else(|| fail("structure_overrides: expected id".into()))?;
+                let path = glowberry_bake::resource_path("worldgen/structure_set", id);
+                if id.split_once(':').is_some_and(|(ns, _)| ns.contains('/'))
+                    || (!entries.contains_key(&path)
+                        && !sets_on_disk
+                            .as_ref()
+                            .unwrap()
+                            .iter()
+                            .any(|f| f.path == path))
+                {
+                    return Err(fail(format!("structure_overrides: unknown set {id}")));
+                }
+            }
+        }
+        let source = if flat {
+            &mut check["settings"]
+        } else {
+            &mut check["biome_source"]
+        };
+        if let Some(id) = source["biome"].as_str()
+            && id.split_once(':').is_some_and(|(ns, _)| !ns.contains('/'))
+            && entries.contains_key(&glowberry_bake::resource_path("worldgen/biome", id))
+        {
+            source["biome"] = "minecraft:plains".into();
+        }
+        generator(&check, kind).map_err(fail)?;
+        if let Some(marker) =
+            check_extent(&world.join(&folder), kind).map_err(|e| fail(e.to_string()))?
+        {
+            markers.push(marker)
+        }
+        levels.push((file, folder, name, kind));
+    }
+    Ok(Prepared { levels, markers })
+}
+
+pub(crate) fn register(prepared: Prepared) -> Result<Vec<Marker>, String> {
+    if prepared.levels.is_empty() && PACKS.get().is_none() {
+        return Ok(Vec::new());
+    }
+    let mut names = Dimension::ALL.map(Dimension::id).to_vec();
+    let mut extra = Vec::new();
+    for (mut file, folder, name, kind) in prepared.levels {
+        let (terrain, mut source) =
+            generator(&file.value["generator"], kind).map_err(|e| format!("{}: {e}", file.file))?;
         if (file.custom.is_some() || file.list.is_some())
             && let Source::Noise(preset) = source
         {
             source = Source::Custom(preset, file.custom.take().map(Box::new));
         }
-        extents.push((world.join(&folder), kind, &file.file));
         let id = file.id.clone().leak();
         names.push(id);
         extra.push(Extra {
@@ -484,14 +506,6 @@ pub(crate) fn register(mut files: Vec<File>, world: &Path) -> Result<Vec<Marker>
             border: format!("{folder}/data/minecraft/world_border.dat"),
         });
     }
-    let mut pending = Vec::new();
-    for (folder, kind, file) in extents {
-        if let Some(marker) =
-            check_extent(&folder, kind).map_err(|error| format!("{file}: {error}"))?
-        {
-            pending.push(marker);
-        }
-    }
     let levels = Dimension::ALL
         .into_iter()
         .chain(SLOTS.into_iter().take(extra.len()))
@@ -504,7 +518,7 @@ pub(crate) fn register(mut files: Vec<File>, world: &Path) -> Result<Vec<Marker>
     PACKS
         .set(catalogue)
         .map_err(|_| "dimension definitions require a restart".to_owned())?;
-    Ok(pending)
+    Ok(prepared.markers)
 }
 
 /// Keep the original file independently of the normal rotating backup before

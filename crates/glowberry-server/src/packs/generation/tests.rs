@@ -400,13 +400,74 @@ fn bound_ore_and_weighted_placements() {
 
 #[test]
 fn check_custom_sources_before_registry_install() {
+    if !crate::packs::tests::alone() {
+        return;
+    }
     let server = Server::new("source-before-registry");
     let path = "data/test/dimension/invalid.json";
-    let level = json!({"type":"minecraft:the_nether","generator":{"type":"minecraft:noise","settings":"minecraft:overworld","biome_source":{"type":"minecraft:checkerboard","biomes":["minecraft:plains"]}}});
-    server.pack("world/datapacks/tiles", &[(path, &level.to_string())]);
-    let error = crate::world::World::open(&server.config()).err().unwrap();
-    for field in ["file/tiles", path, "type: minecraft:the_nether"] {
+    let biome = crate::content::generation_source()
+        .unwrap()
+        .json("data/minecraft/worldgen/biome/plains.json")
+        .unwrap();
+    let level = json!({"type":"minecraft:the_nether","generator":{"type":"minecraft:noise","settings":"minecraft:overworld","biome_source":{"type":"minecraft:checkerboard","biomes":["test:unpublished"]}}});
+    server.pack(
+        "world/datapacks/tiles",
+        &[
+            (path, &level.to_string()),
+            (
+                "data/test/worldgen/biome/unpublished.json",
+                &biome.to_string(),
+            ),
+        ],
+    );
+    let mut baked = false;
+    let error = crate::world::World::open_with_content(
+        &server.config(),
+        crate::entity::mob::MobRegistry::vanilla(),
+        &server.0.join("mods"),
+        |_| {
+            baked = true;
+            Err("unexpected image bake".into())
+        },
+    )
+    .err()
+    .unwrap();
+    let registry = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+    assert!(
+        !baked && registry.id_of("test:unpublished").is_none(),
+        "{error}"
+    );
+    for field in ["file/tiles", path, "height"] {
         assert!(error.contains(field), "{error}")
     }
     assert!(!server.0.join("world/level.dat").exists());
+}
+
+#[test]
+fn material_cannot_be_a_cave_or_aquifer_state() {
+    let base = crate::content::generation_source().unwrap();
+    let mut settings = base
+        .json("data/minecraft/worldgen/noise_settings/overworld.json")
+        .unwrap();
+    let path = "data/test/worldgen/noise_settings/bad.json";
+    for id in [
+        "air",
+        "cave_air",
+        "void_air",
+        "water",
+        "lava",
+        "kelp",
+        "bubble_column",
+        "sea_pickle",
+        "chest",
+    ] {
+        settings["material_rule"] =
+            json!({"type":"minecraft:block","result_state":format!("minecraft:{id}")});
+        let (_, error) =
+            terrain::check(&*base, &BTreeMap::from([(path, settings.clone())])).unwrap_err();
+        assert!(
+            error.contains("material_rule: result_state") && error.contains(id),
+            "{error}"
+        );
+    }
 }

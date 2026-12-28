@@ -224,8 +224,12 @@ fn material(v: &Value, depth: usize, fallback: bool, left: &mut usize) -> Result
                 .as_str()
                 .ok_or("result_state: expected block id")?;
             if !id.contains(':')
-                || !glowberry_data::BlockId::from_name(id)
-                    .is_some_and(|b| b.data().block_entity_type().is_none())
+                || !glowberry_data::BlockId::from_name(id).is_some_and(|b| {
+                    let state = b.default_state().data();
+                    !state.is_air()
+                        && state.fluid.is_empty()
+                        && b.data().block_entity_type().is_none()
+                })
             {
                 return Err(format!("result_state: unsupported block {id}"));
             }
