@@ -1148,8 +1148,7 @@ fn a_burn_and_a_harder_landing_can_both_hurt_on_the_same_tick() {
     );
 }
 
-/// An enderman the fall sends away is gone before the thud. Now and then it
-/// stays for it.
+/// A teleport moves the thud away from the place that took the hit.
 #[test]
 fn a_fall_is_not_felt_where_it_was_left() {
     let mut replay = Replay::new();
@@ -1159,10 +1158,17 @@ fn a_fall_is_not_felt_where_it_was_left() {
         replay.step("cmd summon enderman 8.5 85 8.5 {NoAI:0b}");
         replay.said.clear();
         replay.step("tick 13");
-        let heard = |event| replay.said.iter().any(|(_, row)| row.starts_with(event));
-        assert!(heard("entity_damage "));
-        assert_ne!(heard("teleport "), heard("hit_ground "));
-        left |= heard("teleport ");
+        let at = |event: &str| {
+            replay
+                .said
+                .iter()
+                .find_map(|(_, row)| row.starts_with(event).then(|| place(row)))
+        };
+        let impact = at("entity_damage ").unwrap();
+        let thud = at("hit_ground ").unwrap();
+        let moved = at("teleport ").is_some();
+        assert_eq!(impact != thud, moved);
+        left |= moved;
     }
     assert!(left);
 }
