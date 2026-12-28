@@ -61,7 +61,7 @@ pub(super) struct Counts {
     /// Copies left behind by entities that are stored somewhere else next.
     pub left: usize,
     /// Chunks with something they have yet to store after a failure.
-    pub unwritten: Option<Box<std::collections::HashSet<ChunkPos>>>,
+    pub unwritten: Box<[ChunkPos]>,
 }
 
 impl Homes {
@@ -150,8 +150,7 @@ impl Homes {
     pub fn unwritten(&self, pos: ChunkPos) -> bool {
         self.lock().dimensions[self.dimension]
             .unwritten
-            .as_ref()
-            .is_some_and(|set| set.contains(&pos))
+            .contains(&pos)
     }
 
     /// Whether the IO thread has no entity work left, so nothing is lost by
@@ -162,7 +161,7 @@ impl Homes {
             left,
             unwritten,
         } = &self.lock().dimensions[self.dimension];
-        queued + left == 0 && unwritten.is_none()
+        queued + left == 0 && unwritten.is_empty()
     }
 
     /// Begins a full save's last step once its writes are sent. Each open
@@ -191,13 +190,13 @@ impl Homes {
     pub(super) fn report(
         &self,
         left: usize,
-        unwritten: impl ExactSizeIterator<Item = ChunkPos>,
+        unwritten: impl Iterator<Item = ChunkPos>,
         ended_pass: bool,
     ) {
         let counts = &mut self.lock().dimensions[self.dimension];
         counts.queued -= usize::from(ended_pass);
         counts.left = left;
-        counts.unwritten = (unwritten.len() != 0).then(|| Box::new(unwritten.collect()));
+        counts.unwritten = unwritten.collect();
     }
 
     #[cfg(test)]
@@ -225,7 +224,7 @@ impl Homes {
         [
             shared.released.len(),
             sum(|c| c.left),
-            sum(|c| c.unwritten.as_ref().map_or(0, |set| set.len())),
+            sum(|c| c.unwritten.len()),
         ]
     }
 }
