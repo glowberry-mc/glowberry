@@ -1966,10 +1966,7 @@ impl Game {
                 attack.direct.is_some(),
             );
         }
-        if attack
-            .sync_motion
-            .unwrap_or(motion != [0.; 3] && kind != DamageKind::Thorns)
-        {
+        if attack.sync_motion.unwrap_or(motion != [0.; 3]) {
             self.players[index].set_motion(motion);
         } else if motion != [0.; 3] {
             self.players[index].nudge(motion);
