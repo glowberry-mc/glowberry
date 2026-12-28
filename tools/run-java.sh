@@ -52,8 +52,9 @@ main="$(basename "$source" .java)"
 classes="$repo/target/tools/$version/$main"
 mkdir -p "$classes" "$work"
 sources="$(dirname "$source")"
-if [ ! -e "$classes/$main.class" ] || [ -n "$(find "$sources" -maxdepth 1 -name '*.java' -newer "$classes/$main.class")" ]; then
-    javac -nowarn -cp "$classpath" -sourcepath "$sources" -d "$classes" "$source"
+shared="$repo/tools/probe-common"
+if [ ! -e "$classes/$main.class" ] || [ -n "$(find "$sources" "$shared" -maxdepth 1 -name '*.java' -newer "$classes/$main.class")" ]; then
+    javac -nowarn -cp "$classpath" -sourcepath "$sources:$shared" -d "$classes" "$source"
 fi
 cd "$work"
 exec nice -n 15 java -Xmx2g -cp "$classes:$classpath" "$main" "$@"

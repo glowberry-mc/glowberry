@@ -10,7 +10,7 @@ class CheckProbes {
             var source = Path.of(args[i]);
             var name = source.getFileName().toString().replaceFirst("\\.java$", "");
             int status = compiler.run(null, null, null, "-nowarn", "-cp", args[0],
-                    "-sourcepath", source.getParent().toString(),
+                    "-sourcepath", source.getParent() + java.io.File.pathSeparator + source.getParent().resolveSibling("probe-common"),
                     "-d", "target/tools-check/" + name, source.toString());
             if (status != 0) System.exit(status);
         }
