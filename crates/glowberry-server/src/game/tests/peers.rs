@@ -627,12 +627,13 @@ fn a_teleport_changes_soul_speed_once_on_reaching_new_footing() {
         "fill 2 63 9 3 63 9 soul_sand",
         "setblock 5 63 9 stone",
         "tp bob 5.5 64 9.5",
-        "item replace entity bob armor.feet with diamond_boots[enchantments={soul_speed:2}]",
+        "item replace entity bob armor.feet with diamond_boots[unbreakable={},enchantments={soul_speed:2}]",
     ] {
         commands::console(&mut game, command);
     }
     game.tick_player_use(1);
     updates(&mut bob, id);
+    // Unbreakable, as random wear would send the equipment again.
     // At integer Y the sand is an eighth of a block below the soles.
     // The first hop still finds support in the previous stone column.
     for (x, count) in [(2, None), (3, Some(1)), (2, None), (5, Some(0))] {
