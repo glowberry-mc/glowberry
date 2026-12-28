@@ -384,6 +384,14 @@ impl Game {
         if let Some(velocity) = after.velocity
             && before.velocity != after.velocity
         {
+            // A moving fireball reports its accelerated velocity on its
+            // next tracking update. A stop still needs a final zero.
+            if velocity != [0.; 3]
+                && matches!(slot.pool(), FIREBALLS | LARGE_FIREBALLS)
+                && !self.entities.is_guided(slot)
+            {
+                return;
+            }
             self.broadcast_projectile_motion(slot, id, velocity);
         }
     }

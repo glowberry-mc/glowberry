@@ -41,8 +41,7 @@ class Listener(Client):
                 if name in ("set_entity_motion", "projectile_power"):
                     buf = io.BytesIO(body)
                     self.bundle.append(number(buf))
-                    if name == "projectile_power":
-                        self.bundle.append(buf.read().hex())
+                    self.bundle.append(buf.read().hex())
             if name == "add_transient_block":
                 assert self.previous == ("block_update", body)
                 self.landings.append(body.hex())
@@ -90,9 +89,9 @@ def visit(connect, sync):
          "tick step 6")
     for viewer in (alice, bob):
         viewer.check_alive()
-        motion, first_id, power, second_id, value = viewer.shots[0]
+        motion, first_id, velocity, power, second_id, value = viewer.shots[0]
         assert first_id == second_id
-        result.append([motion, power, value])
+        result.append([motion, velocity, power, value])
     sync(alice, "kill @e[tag=ball]", "tick unfreeze", "setblock 3 -58 0 gravel",
          "item replace entity Alice hotbar.0 with stone 4")
     for viewer in (alice, bob):
@@ -102,7 +101,7 @@ def visit(connect, sync):
         alice.send("container_click", var(0) + var(0) + struct.pack(">hb", slot, 0) + bytes(3))
         alice.barrier()
     alice.send("container_close", var(0))
-    alice.barrier()
+    alice.until("set_player_inventory")
     result.append(alice.returns)
     for mode in ("peaceful", "easy", "normal", "hard"):
         line = "difficulty " + mode

@@ -1447,7 +1447,7 @@ impl Game {
                 let due = if age == u8::MAX {
                     self.ticks.is_multiple_of(2)
                 } else {
-                    age.is_multiple_of(2)
+                    !age.is_multiple_of(2)
                 };
                 if due && velocity != [0.; 3] {
                     self.broadcast_projectile_motion(slot, id, velocity);
