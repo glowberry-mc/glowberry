@@ -14,9 +14,7 @@ use glowberry_protocol::packets::block::BlockPos;
 use crate::block_entity::{BlockEntityData, LocalPos};
 
 use super::{
-    chunk::{
-        Chunk, ChunkPos, HEIGHTMAP_WORDS, HEIGHTMAPS, Heightmap, Section, WORLDGEN_HEIGHTMAPS,
-    },
+    chunk::{Chunk, ChunkPos, HEIGHTMAPS, Heightmap, Section, WORLDGEN_HEIGHTMAPS},
     palette::{self, Biomes, Blocks, DiskContainer},
     pipeline::Stage,
     scheduled::ChunkTicks,
@@ -570,10 +568,8 @@ pub fn take_up(chunk: &mut Chunk) {
     let mut frozen = [None, None];
     if let Some(retained) = &mut chunk.retained {
         for (name, longs) in &retained.heightmaps {
-            if let Some(kind) = WORLDGEN_HEIGHTMAPS.iter().position(|n| *n == &**name)
-                && longs.len() == HEIGHTMAP_WORDS
-            {
-                frozen[kind] = Some(Heightmap(std::array::from_fn(|i| longs[i] as u64)));
+            if let Some(kind) = WORLDGEN_HEIGHTMAPS.iter().position(|n| *n == &**name) {
+                frozen[kind] = Heightmap::unpack(chunk.sections.len(), longs);
             }
         }
         retained.drop_known_heightmaps();
@@ -679,15 +675,23 @@ pub fn save_generating(pos: ChunkPos, chunk: &Chunk, stage: Stage, time: i64) ->
     data.heightmaps
         .retain(|(name, _)| !HEIGHTMAPS.iter().any(|(known, _)| *known == &**name));
     for ((name, _), map) in HEIGHTMAPS.iter().zip(&chunk.heightmaps) {
-        data.heightmaps
-            .push(((*name).into(), map.0.iter().map(|&w| w as i64).collect()));
+        data.heightmaps.push((
+            (*name).into(),
+            map.packed(chunk.sections.len(), |words| {
+                words.iter().map(|&w| w as i64).collect()
+            }),
+        ));
     }
     if let Some(proto) = &chunk.generation {
         data.heightmaps
             .retain(|(name, _)| !WORLDGEN_HEIGHTMAPS.contains(&&**name));
         for (name, map) in WORLDGEN_HEIGHTMAPS.iter().zip(&proto.heightmaps) {
-            data.heightmaps
-                .push(((*name).into(), map.0.iter().map(|&w| w as i64).collect()));
+            data.heightmaps.push((
+                (*name).into(),
+                map.packed(chunk.sections.len(), |words| {
+                    words.iter().map(|&w| w as i64).collect()
+                }),
+            ));
         }
         if !proto.post_processing.is_empty() {
             let mut sections: Vec<Vec<Tag>> = vec![Vec::new(); chunk.sections.len()];
@@ -1899,10 +1903,9 @@ fn load_inner(
     for (name, longs) in data.heightmaps {
         let known = HEIGHTMAPS.iter().position(|(n, _)| *n == &*name);
         if let Some(kind) = known
-            && longs.len() == HEIGHTMAP_WORDS
+            && let Some(map) = Heightmap::unpack(height.sections, &longs)
         {
-            let words = std::array::from_fn(|i| longs[i] as u64);
-            chunk.heightmaps[kind] = Heightmap(words);
+            chunk.heightmaps[kind] = map;
             missing[kind] = false;
         }
         // A known heightmap of the wrong size is rebuilt, as vanilla does.
@@ -2033,7 +2036,12 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
     let mut heightmaps = Vec::with_capacity(HEIGHTMAPS.len());
     if full {
         for ((name, _), map) in HEIGHTMAPS.iter().zip(&chunk.heightmaps) {
-            heightmaps.push(((*name).into(), map.0.iter().map(|&w| w as i64).collect()));
+            heightmaps.push((
+                (*name).into(),
+                map.packed(chunk.sections.len(), |words| {
+                    words.iter().map(|&w| w as i64).collect()
+                }),
+            ));
         }
     }
     let (status, mut extra) = match retained {
@@ -2237,17 +2245,23 @@ pub fn save_bytes(
             }
         }
         for ((name, _), map) in HEIGHTMAPS.iter().zip(&chunk.heightmaps) {
-            nbt_u64_long_array(out, name, &map.0);
+            map.packed(chunk.sections.len(), |words| {
+                nbt_u64_long_array(out, name, words)
+            });
         }
         if let Some(proto) = &chunk.generation {
             for (name, map) in WORLDGEN_HEIGHTMAPS.iter().zip(&proto.heightmaps) {
-                nbt_u64_long_array(out, name, &map.0);
+                map.packed(chunk.sections.len(), |words| {
+                    nbt_u64_long_array(out, name, words)
+                });
             }
         }
     } else {
         if full {
             for ((name, _), map) in HEIGHTMAPS.iter().zip(&chunk.heightmaps) {
-                nbt_u64_long_array(out, name, &map.0);
+                map.packed(chunk.sections.len(), |words| {
+                    nbt_u64_long_array(out, name, words)
+                });
             }
         }
         if let Some(r) = retained {
@@ -2533,6 +2547,25 @@ mod tests {
             properties: Some(vec![("facing".into(), "up".into())]),
         };
         assert!(block_state(&bad).is_err());
+    }
+
+    #[test]
+    fn short_dimension_heightmaps() {
+        let height = Height::new(-32, 8);
+        let mut chunk =
+            FlatGenerator::plain("minecraft:plains", &[(block::STONE, 2)], height).generate();
+        chunk.set_block(15, 95, 15, block::STONE);
+        let pos = ChunkPos { x: 0, z: 0 };
+        let mut bytes = Vec::new();
+        save_bytes(pos, &chunk, None, 1, &mut bytes).unwrap();
+        let data = ChunkData::from_bytes(&bytes).unwrap();
+        assert_eq!(data, save(pos, &chunk, 1));
+        for (_, words) in &data.heightmaps {
+            assert_eq!(words.len(), 32);
+            assert_eq!(words[0], 0x0202_0202_0202_0202);
+            assert_eq!(words[31] as u64 >> 56, 128);
+        }
+        assert_eq!(load(data, height).unwrap().heightmaps, chunk.heightmaps);
     }
 
     #[test]

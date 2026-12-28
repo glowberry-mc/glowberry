@@ -1,13 +1,14 @@
 """Record dimension registration, travel and restarts in a fresh directory."""
+from io import BytesIO
 import json
 from pathlib import Path
 import shutil
 import sys
+import time
 
 from functions import pack
-from locations import FLAT, Server, record
+from locations import FLAT, Server, flatten, record
 from tick_end import Client, data, number
-from io import BytesIO
 
 
 def dimensions(block):
@@ -35,13 +36,23 @@ class Recorder(Client):
         return name, body
 
 
-def visit(work, label, files, travel=False):
+def loaded(server, name, x=0, z=0):
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        replies = server.run(f"execute in {name} if loaded {x} 0 {z}")
+        if any(b"conditional.pass" in reply for reply in replies):
+            return
+        server.idle(0.5)
+    raise TimeoutError(f"{name} did not load {x}, {z}")
+
+
+def visit(work, label, files, travel=False, binary=None):
     folder = work / "world/datapacks"
     if files is not None:
         pack(folder, "test", files)
     with (work.parent / f"{label}.tsv").open("w") as out:
         Recorder.out = out
-        server = Server(work, out, **FLAT)
+        server = Server(work, out, binary, **FLAT)
         try:
             server.ready()
             server.client = Recorder(server.port)
@@ -65,7 +76,7 @@ def visit(work, label, files, travel=False):
             server.idle(1)
             if label == "changed":
                 run("execute in test:deep/one run forceload add 1024 0")
-                server.idle(2)
+                loaded(server, "test:deep/one", 1024)
                 for block in ("stone", "dirt"):
                     run(f"execute in test:deep/one if block 1024 -32 0 {block}")
             if label in ("added", "changed"):
@@ -81,19 +92,32 @@ def visit(work, label, files, travel=False):
     shutil.copy(file, work.parent / f"{label}.dat")
 
 
-def main(root):
+def check_order(path):
+    lines = path.read_text().splitlines()
+    levels, = [line.split("\t")[1:] for line in lines if line.startswith("levels\t")]
+    names = [level.removeprefix("minecraft:") for level in levels]
+    reply = lines[lines.index("command\tdata get storage test:order levels") + 1]
+    order = json.loads(flatten(json.loads(reply.split("\t")[2])["with"][1]))
+    assert names[0] == "overworld" and order == names * 3, (path, names, order)
+
+
+def main(root, binary=None):
     root.mkdir()
     overrides(root)
     world = root / "new"
-    visit(world, "first", dimensions("minecraft:stone"), True)
+    visit(world, "first", dimensions("minecraft:stone"), True, binary=binary)
     folder = world / "world/datapacks/test"
     folder.rename(root / "original")
-    visit(world, "changed", dimensions("minecraft:dirt"))
+    visit(world, "changed", dimensions("minecraft:dirt"), binary=binary)
     folder.rename(root / "replacement")
-    visit(world, "removed", None)
-    visit(world, "restored", dimensions("minecraft:stone"))
-    visit(root / "existing", "plain", None)
-    visit(root / "existing", "added", dimensions("minecraft:stone"))
+    visit(world, "removed", None, binary=binary)
+    visit(world, "restored", dimensions("minecraft:stone"), binary=binary)
+    visit(root / "existing", "plain", None, binary=binary)
+    visit(root / "existing", "added", dimensions("minecraft:stone"), binary=binary)
+    for label in ("added", "changed"):
+        check_order(root / f"{label}.tsv")
+    assert len({(root / f"{label}.dat").read_bytes()
+                for label in ("first", "changed", "removed", "restored", "plain", "added")}) == 1
     for path in sorted((world / "world/dimensions/test").rglob("*.mca")):
         print(path.relative_to(world))
 
@@ -128,8 +152,12 @@ def order(server):
 
     run("gamerule command_blocks_work true")
     for name in ids:
-        run(f"execute in {name} run forceload add 0 0")
-    server.idle(4)
+        run(f"execute in {name} run forceload add -16 -16 31 31")
+    # A scheduled tick can read one chunk beyond the forced chunk.
+    for name in ids:
+        for x in (-16, 0, 16):
+            for z in (-16, 0, 16):
+                loaded(server, name, x, z)
     run("tick freeze")
     for name in ids:
         command = f'data modify storage test:order levels append value "{name}"'
@@ -145,4 +173,4 @@ def order(server):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), str(Path(sys.argv[2]).resolve()) if len(sys.argv) > 2 else None)

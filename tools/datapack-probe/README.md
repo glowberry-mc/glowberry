@@ -271,8 +271,33 @@ file stays unchanged. The short level saves under
 and the new floor at x 1024. On removal, the player keeps their position
 in the overworld. Restoring the pack brings back the armour stand and gold
 block. A repeating command block in each level appends to one list for
-three steps. Compare the list with that run's login order. The overworld
+three steps. The probe forces the surrounding eight chunks too, so
+scheduled ticks can run. It checks the list against that run's login
+order and checks that the six saved presets are identical. The overworld
 comes first and the remaining order can change between processes.
 
 Use `original` with the preset probe and `overrides` with the worldgen
 harness. Keep the output outside the checkout.
+
+Append a server binary to the dimensions command for the same sequence
+on Glowberry. The driver enables the experimental End for the tick check.
+Glowberry preserves the missing player's original file in a separate
+backup and keeps the stock order followed by sorted extra levels.
+
+For saved chunks, run the following from the repository root. Use fresh
+directories. The first two commands force the origin of a short flat
+world, an empty flat world and two noise worlds. The comparison reads
+the actual blocks and biomes independently of palette order. Neighbour
+decoration can arrive in different orders on the dedicated servers.
+The last command uses the worlddiff probe to reproduce vanilla's order
+and checks all blocks, biomes and heightmaps in each origin chunk.
+Append one or more names to select cases from `fixed`, `noise`,
+`amplified`, `large_biomes`, `nether` and `end`. These probes accept
+the EULA for temporary worlds.
+
+```sh
+python3 tools/datapack-probe/dimension_chunks.py /tmp/vanilla-levels
+python3 tools/datapack-probe/dimension_chunks.py /tmp/gb-levels "$server"
+python3 tools/datapack-probe/dimension_chunks.py compare /tmp/vanilla-levels /tmp/gb-levels
+python3 tools/datapack-probe/dimension_chunks.py ordered /tmp/ordered-levels "$server"
+```

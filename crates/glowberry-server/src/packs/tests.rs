@@ -246,7 +246,7 @@ fn world_generation_packs_stop_the_world_opening() {
             "noise",
             "data/minecraft/worldgen/noise_settings/overworld.json",
         ),
-        ("dimension", "data/terra/dimension/moon.json"),
+        ("dimension", "data/minecraft/dimension/overworld.json"),
         (
             "dimension-type",
             "data/minecraft/dimension_type/overworld.json",

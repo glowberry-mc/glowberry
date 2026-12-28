@@ -34,7 +34,7 @@ fn day(scene: &Scene<'_>) -> i64 {
 }
 
 fn overworld(scene: &Scene<'_>) -> bool {
-    scene.world.dimension() == Dimension::Overworld
+    scene.world.dimension().environment() == Dimension::Overworld
 }
 
 fn biome(scene: &Scene<'_>) -> Option<u16> {
@@ -75,10 +75,10 @@ fn degrees(scene: &Scene<'_>) -> f32 {
 }
 
 fn light(scene: &Scene<'_>) -> f32 {
-    match scene.world.dimension() {
+    match scene.world.dimension().environment() {
         Dimension::Nether => 4.,
         Dimension::End => 15.,
-        Dimension::Overworld => 15. * daylight(day(scene), spawns::overworld_sky_light()),
+        _ => 15. * daylight(day(scene), spawns::overworld_sky_light()),
     }
 }
 
@@ -113,14 +113,14 @@ pub(super) fn number(key: &str) -> Decoded<Sample<f32>> {
         "visual/cloud_fog_end_distance" => |_| 2048.,
         "visual/cloud_height" => |_| 192.33,
         "visual/fog_end_distance" => |s| {
-            if s.world.dimension() == Dimension::Nether {
+            if s.world.dimension().environment() == Dimension::Nether {
                 96.
             } else {
                 1024.
             }
         },
         "visual/fog_start_distance" => |s| {
-            if s.world.dimension() == Dimension::Nether {
+            if s.world.dimension().environment() == Dimension::Nether {
                 10.
             } else {
                 0.
@@ -168,11 +168,13 @@ pub(super) enum Check {
 impl Check {
     pub(super) fn matches(&self, scene: &Scene<'_>) -> bool {
         match self {
-            Self::Composite(matches) => matches.at(scene.world.dimension() as usize, || {
-                scene
-                    .world
-                    .environment_biome(scene.origin.map(|v| v.floor() as i32))
-            }),
+            Self::Composite(matches) => {
+                matches.at(scene.world.dimension().environment() as usize, || {
+                    scene
+                        .world
+                        .environment_biome(scene.origin.map(|v| v.floor() as i32))
+                })
+            }
             Self::Phase(expected) => {
                 let phase = if overworld(scene) {
                     spawns::moon_phase(scene.world.day_time())
@@ -189,7 +191,7 @@ impl Check {
             Self::Colour(key, value) => {
                 spawns::environment_colour(
                     key,
-                    scene.world.dimension() as usize,
+                    scene.world.dimension().environment() as usize,
                     biome(scene),
                     day(scene),
                 ) == Some(*value)
@@ -205,8 +207,10 @@ pub(super) fn check(map: Map<'_>) -> Decoded<Check> {
         "gameplay/fast_lava" => |s| s.world.dimension().settings().fast_lava,
         "gameplay/can_start_raid" => |s| s.world.dimension().settings().can_start_raid,
         "gameplay/water_evaporates" => |s| s.world.dimension().settings().water_evaporates,
-        "gameplay/piglins_zombify" => |s| s.world.dimension() != Dimension::Nether,
-        "gameplay/respawn_anchor_works" => |s| s.world.dimension() == Dimension::Nether,
+        "gameplay/piglins_zombify" => |s| s.world.dimension().environment() != Dimension::Nether,
+        "gameplay/respawn_anchor_works" => {
+            |s| s.world.dimension().environment() == Dimension::Nether
+        }
         "gameplay/nether_portal_spawns_piglin" | "visual/has_sky_occluder" => overworld,
         "gameplay/increased_fire_burnout" => {
             |s| climate(s).is_some_and(|c| c.increased_fire_burnout)

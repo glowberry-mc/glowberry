@@ -43,9 +43,9 @@ pub(super) struct Shared {
     stored: u64,
     /// A bit for each dimension that has yet to finish the last one begun.
     awaiting: u8,
-    dimensions: [Counts; 3],
+    dimensions: smallvec::SmallVec<[Counts; 3]>,
     #[cfg(test)]
-    failures: [Failures; 3],
+    failures: [Failures; 8],
     #[cfg(test)]
     pub(super) after_write: Option<Arc<dyn Fn() + Send + Sync>>,
 }
@@ -104,7 +104,13 @@ impl Homes {
             regions: RegionOptions::default(),
             #[cfg(not(target_arch = "wasm32"))]
             failure: tokio::sync::watch::channel(false).0,
-            shared: Default::default(),
+            shared: Arc::new(Mutex::new(Shared {
+                dimensions: Dimension::registered()
+                    .iter()
+                    .map(|_| Counts::default())
+                    .collect(),
+                ..Shared::default()
+            })),
         }
     }
 
@@ -189,7 +195,7 @@ impl Homes {
         owner: u128,
         ids: &[u128],
         may_wait_on_logout: bool,
-    ) -> (Vec<u128>, [u64; 3]) {
+    ) -> (Vec<u128>, smallvec::SmallVec<[u64; 3]>) {
         let shared = self.lock();
         let trees: Vec<_> = shared
             .players
@@ -203,13 +209,15 @@ impl Homes {
         // If an unload already queued the tree, the live pools no longer
         // say where it went. Fence the passes in flight at that point.
         let unloaded = trees.iter().any(|id| shared.released.contains_key(id));
-        let waits = std::array::from_fn(|i| {
-            if unloaded && i != Dimension::Overworld as usize {
-                shared.dimensions[i].sent
-            } else {
-                0
-            }
-        });
+        let waits = (0..shared.dimensions.len())
+            .map(|i| {
+                if unloaded && i != Dimension::Overworld as usize {
+                    shared.dimensions[i].sent
+                } else {
+                    0
+                }
+            })
+            .collect();
         (trees, waits)
     }
 
@@ -300,7 +308,7 @@ impl Homes {
 
 impl Shared {
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn attempted(&self, waits: &[u64; 3]) -> bool {
+    pub(super) fn attempted(&self, waits: &[u64]) -> bool {
         self.dimensions
             .iter()
             .zip(waits)

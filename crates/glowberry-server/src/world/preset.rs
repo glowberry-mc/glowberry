@@ -214,7 +214,7 @@ impl Source {
 
     /// Gets the generator ready to make a dimension's chunks.
     pub fn terrain(&self, dimension: Dimension, seed: i64, structures: bool) -> Terrain {
-        match (self, dimension) {
+        match (self, dimension.terrain()) {
             (Self::Flat(flat), _) => Terrain::flat(flat.clone(), seed, structures),
             (Self::Debug, _) => Terrain::Quick(Quick::Debug(DebugGenerator::new(dimension))),
             (Self::Noise(preset), Dimension::Overworld) => {
@@ -226,6 +226,7 @@ impl Source {
             (Self::Noise(_), Dimension::End) => {
                 Terrain::End(Arc::new(generation::End::new(seed, structures)))
             }
+            _ => unreachable!("terrain resolved at registration"),
         }
     }
 }

@@ -193,11 +193,9 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
         warn!("Experimental End enabled. Saved void chunks stay void.");
     }
     if pregen {
-        if let Err(message) = content::open(eula, None, linked.as_ref(), None) {
-            error!("{message}");
-            return ExitCode::FAILURE;
-        }
-        return match world::pregen::run(&config, std::env::args().skip(2)) {
+        return match world::pregen::run(&config, std::env::args().skip(2), |resources| {
+            content::open(eula, None, linked.as_ref(), resources)
+        }) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 error!("{message}");

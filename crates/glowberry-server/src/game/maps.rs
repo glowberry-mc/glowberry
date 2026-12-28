@@ -59,7 +59,10 @@ impl Player {
         };
         // A saved death stays visible even if travel to the End is now disabled.
         let saved = data.str("dimension")?;
-        let dimension = Dimension::ALL.into_iter().find(|d| d.id() == saved)?;
+        let dimension = Dimension::registered()
+            .iter()
+            .copied()
+            .find(|d| d.id() == saved)?;
         Some((dimension.id(), BlockPos::new(x, y, z)))
     }
 }

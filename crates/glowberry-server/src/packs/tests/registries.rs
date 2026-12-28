@@ -399,3 +399,61 @@ fn game_tests_from_packs_reach_the_editor_without_network_ids() {
     assert!(glowberry_data::test_info("minecraft:always_pass").is_some());
     world.shutdown();
 }
+
+#[test]
+fn pack_level_uses_its_own_type_and_folder() {
+    use crate::world::{Dimension, chunk::ChunkPos};
+    use glowberry_data::block;
+    if !alone() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let source = PathBuf::from(std::env::var_os("GLOWBERRY_DATA_DIR").unwrap());
+    let mut kind: serde_json::Value = serde_json::from_slice(
+        &fs::read(source.join("data/minecraft/dimension_type/overworld.json")).unwrap(),
+    )
+    .unwrap();
+    kind["min_y"] = (-32).into();
+    kind["height"] = 128.into();
+    kind["logical_height"] = 128.into();
+    kind["coordinate_scale"] = 2.0.into();
+    let level = r#"{"type":"test:short","generator":{"type":"minecraft:flat","settings":{
+        "biome":"minecraft:plains","structure_overrides":[],
+        "layers":[{"block":"minecraft:stone","height":2}]}}}"#;
+    Server::write(
+        &dir.path().join("datapacks/test"),
+        &[
+            ("data/test/dimension_type/short.json", &kind.to_string()),
+            ("data/test/dimension/deep/one.json", level),
+        ],
+    );
+    let mut world = open_world(dir.path());
+    let dim = Dimension::from_id("test:deep/one").unwrap();
+    assert_eq!(dim.coordinate_scale(), 2.);
+    let registry = SyncedRegistry::get("minecraft:dimension_type").unwrap();
+    assert_eq!(registry.entries[dim.type_id() as usize], "test:short");
+    assert!(
+        glowberry_anvil::gen_settings::WorldGenSettings::read(dir.path())
+            .unwrap()
+            .unwrap()
+            .dimension(dim.id())
+            .is_none()
+    );
+    let mut extra = world.open_dimension(dim);
+    world.hand_over(&mut extra);
+    let pos = ChunkPos { x: 0, z: 0 };
+    extra.chunk(pos);
+    extra.wait_for_chunks();
+    let chunk = extra.loaded(pos).unwrap();
+    assert_eq!((chunk.min_y(), chunk.max_y()), (-32, 96));
+    assert_eq!(chunk.block(0, -32, 0), block::STONE);
+    assert_eq!(chunk.block(0, -30, 0), block::AIR);
+    extra.hand_over(&mut world);
+    extra.shutdown();
+    world.shutdown();
+    assert!(
+        dir.path()
+            .join("dimensions/test/deep/one/region/r.0.0.mca")
+            .exists()
+    );
+}

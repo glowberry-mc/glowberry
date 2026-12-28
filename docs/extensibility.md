@@ -359,11 +359,22 @@ A changed set refers to the same baked offers as before wherever it can. A pack'
 
 Trade and set files together have a limit of 4,096 entries and 8 MiB. Trade tags have 4,096 files, 4 MiB and 65,536 nested member visits. Each file has 64 KiB and a path of up to 512 bytes, with 32 levels of nesting for a trade. Each set can offer up to 32 trades from 256 candidates. Items with components in one offer can take up to 8 KiB together after modifiers. Changed sets share the loot step limits. A stopped draw leaves existing offers alone and can be tried again.
 
-**What a pack may change, and what happens otherwise.** A pack cannot add blocks, items or entity types. Glowberry reports pack content as follows.
+#### Pack dimensions
+
+A pack can add up to five dimensions and 64 types outside the Minecraft namespace. For example, `data/test/dimension/deep/one.json` defines `test:deep/one`. Travel with `/execute in test:deep/one run teleport @s 0 10 0`. The server opens the dimension on demand. Its generator comes from the current pack on each start. Restart after editing the pack. The three preset generators stay in `world_gen_settings.dat`.
+
+Use a built-in type or a copy of the overworld, Nether or End type with changes to `min_y`, `height`, `logical_height`, `coordinate_scale` and `has_skylight`. The world must fit between y -64 and 319 in whole sections of 16. A flat generator accepts existing biomes and an empty layer list gives a void. Noise needs the height and skylight of its built-in generator. Overworld, amplified and large biomes accept the overworld preset or a fixed biome. Nether and End noise use their usual biome sources. Other combinations stop startup. Files have a 1 MiB limit and 32 levels of nesting. Ids have a 255 byte limit.
+
+The folder is `dimensions/test/deep/one`. Keep the bottom, height and skylight fixed. Glowberry checks existing sections on first import and records the extent in `glowberry-height`. Changing the generator affects new chunks and can leave seams. Removing a pack leaves the folder intact. On the next login a player saved there keeps their coordinates in the overworld. The original file stays beside the player file as `<uuid>.missing-dimension-<id>.bak`. Keep your own backup before changing packs.
+
+#### What a pack may change
+
+A pack cannot add blocks, items or entity types. Glowberry reports pack content as follows.
 
 | Content | Action |
 | --- | --- |
-| `worldgen/**`, `dimension/**`, `dimension_type/**`, a `minecraft:` structure template | Error. Vanilla terrain generated into such a world leaves permanent seams |
+| Extra `dimension/**` and `dimension_type/**` outside `minecraft:` | [Loaded at startup](#pack-dimensions) |
+| `worldgen/**`, vanilla dimensions or types, a `minecraft:` structure template | Error. Vanilla terrain generated into such a world leaves permanent seams |
 | Worldgen or dimension tags, and edits to vanilla block or fluid tags | Error, since generation reads some of them |
 | Any other tag, including new block and fluid tags | Applied, with `replace`, nested and optional entries |
 | A world whose `enabled_features` is more than `minecraft:vanilla` | Error |

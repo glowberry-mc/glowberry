@@ -98,11 +98,7 @@ fn visit(pos: BlockPos, speed: f32, close: f32) -> Target {
 }
 
 fn dimension_index(dimension: Dimension) -> u8 {
-    match dimension {
-        Dimension::Overworld => 0,
-        Dimension::Nether => 1,
-        Dimension::End => 2,
-    }
+    dimension as u8
 }
 
 impl Game {

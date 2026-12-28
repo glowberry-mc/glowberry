@@ -201,8 +201,8 @@ impl Game {
             return;
         }
         let to = match self.dimension() {
-            Dimension::Overworld | Dimension::End => Dimension::Nether,
             Dimension::Nether => Dimension::Overworld,
+            _ => Dimension::Nether,
         };
         let allowed = self.rule("minecraft:allow_entering_nether_using_portals");
         if to == Dimension::Nether && allowed == RuleValue::Bool(false) {

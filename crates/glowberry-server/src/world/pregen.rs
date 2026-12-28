@@ -22,16 +22,20 @@ use crate::{
 
 mod fingerprint;
 
-pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), String> {
+pub fn run(
+    config: &Config,
+    args: impl Iterator<Item = String>,
+    open: impl FnOnce(Option<glowberry_bake::MemorySource>) -> Result<(), String>,
+) -> Result<(), String> {
     let mut args: Vec<_> = args.collect();
     let usage = "usage: glowberry pregen <min-x> <min-z> <max-x> <max-z> [--reverse | --decoration-order FILE] [--dimension ID]";
-    let dimension = match args.iter().position(|arg| arg == "--dimension") {
+    let requested = match args.iter().position(|arg| arg == "--dimension") {
         Some(index) if index + 1 < args.len() => {
-            let id: Vec<_> = args.drain(index..index + 2).collect();
-            Dimension::from_id(&id[1]).ok_or_else(|| format!("unknown dimension {}", id[1]))?
+            args.remove(index);
+            Some(args.remove(index))
         }
         Some(_) => return Err(usage.into()),
-        None => Dimension::Overworld,
+        None => None,
     };
     let (coords, reverse, order) = match args.as_slice() {
         [coords @ .., flag, file] if coords.len() == 4 && flag == "--decoration-order" => {
@@ -59,7 +63,14 @@ pub fn run(config: &Config, args: impl Iterator<Item = String>) -> Result<(), St
     // Refuse to open an existing world, even accidentally through the default path.
     fs::create_dir(&config.world)
         .map_err(|e| format!("creating fresh world {}: {e}", config.world.display()))?;
-    let mut world = World::open(config)?;
+    let mut world = World::open_with_content(
+        config,
+        MobRegistry::vanilla(),
+        Path::new(crate::packs::MODS_DIR),
+        open,
+    )?;
+    let id = requested.as_deref().unwrap_or(Dimension::Overworld.id());
+    let dimension = Dimension::from_id(id).ok_or_else(|| format!("unknown dimension {id}"))?;
     let shutdown = select_dimension(&mut world, dimension);
     // Chunks made whole, with nothing to decorate, have no order to follow.
     if let Some(order) = order.filter(|_| world.staged.is_some()) {

@@ -243,7 +243,7 @@ impl Cycle {
 
     fn count(&mut self, world: &SpawnWorld<'_>) -> Counts {
         self.density.0.clear();
-        let charged = world.terrain.dimension() == crate::world::Dimension::Nether;
+        let charged = world.terrain.dimension().terrain() == crate::world::Dimension::Nether;
         let mut total = [0; Category::ALL.len()];
         for slot in world.entities.mob_slots() {
             let mob = world.entities.mob(slot);
@@ -1125,10 +1125,11 @@ pub(crate) fn animal_allows(
 /// can spawn in.
 pub(super) fn monster_light_rule(dimension: crate::world::Dimension) -> (u8, u8, u8) {
     let [overworld, nether, end] = spawns::monster_light();
-    let [limit, min, max] = match dimension {
+    let [limit, min, max] = match dimension.environment() {
         crate::world::Dimension::Overworld => overworld,
         crate::world::Dimension::Nether => nether,
         crate::world::Dimension::End => end,
+        _ => unreachable!(),
     };
     (limit, min, max)
 }

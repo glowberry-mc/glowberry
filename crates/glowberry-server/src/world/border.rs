@@ -48,48 +48,56 @@ impl Default for Border {
     }
 }
 
+fn files() -> impl Iterator<Item = &'static str> {
+    FILES
+        .into_iter()
+        .chain(Dimension::registered()[3..].iter().map(|d| d.border_file()))
+}
+
 impl Border {
     pub(super) fn load<E: std::fmt::Display>(
         time: i64,
         limit: i32,
         mut read: impl FnMut(&'static str) -> Result<Option<Compound>, E>,
-    ) -> [Self; 3] {
-        FILES.map(|path| {
-            let mut b = Self {
-                start: time,
-                ..Self::default()
-            };
-            let p = &mut b.packet;
-            p.limit = limit;
-            match read(path) {
-                Ok(Some(data)) => {
-                    b.save = Save::Clean;
-                    let number = |key, default| {
-                        data.double(key)
-                            .filter(|n| n.is_finite())
-                            .unwrap_or(default)
-                    };
-                    p.center = ["center_x", "center_z"]
-                        .map(|key| number(key, 0.).clamp(-MAX_SIZE / 2., MAX_SIZE / 2.));
-                    p.size = number("size", MAX_SIZE).clamp(1., MAX_SIZE);
-                    p.ticks = data.long("lerp_time").unwrap_or(0).max(0);
-                    if p.ticks > 0 {
-                        b.save = Save::Moving(time);
+    ) -> smallvec::SmallVec<[Self; 3]> {
+        files()
+            .map(|path| {
+                let mut b = Self {
+                    start: time,
+                    ..Self::default()
+                };
+                let p = &mut b.packet;
+                p.limit = limit;
+                match read(path) {
+                    Ok(Some(data)) => {
+                        b.save = Save::Clean;
+                        let number = |key, default| {
+                            data.double(key)
+                                .filter(|n| n.is_finite())
+                                .unwrap_or(default)
+                        };
+                        p.center = ["center_x", "center_z"]
+                            .map(|key| number(key, 0.).clamp(-MAX_SIZE / 2., MAX_SIZE / 2.));
+                        p.size = number("size", MAX_SIZE).clamp(1., MAX_SIZE);
+                        p.ticks = data.long("lerp_time").unwrap_or(0).max(0);
+                        if p.ticks > 0 {
+                            b.save = Save::Moving(time);
+                        }
+                        p.target = number("lerp_target", p.size).clamp(1., MAX_SIZE);
+                        p.warning_time = data.int("warning_time").unwrap_or(p.warning_time);
+                        p.warning_blocks = data.int("warning_blocks").unwrap_or(p.warning_blocks);
+                        b.damage = number("damage_per_block", b.damage);
+                        b.buffer = number("safe_zone", b.buffer);
                     }
-                    p.target = number("lerp_target", p.size).clamp(1., MAX_SIZE);
-                    p.warning_time = data.int("warning_time").unwrap_or(p.warning_time);
-                    p.warning_blocks = data.int("warning_blocks").unwrap_or(p.warning_blocks);
-                    b.damage = number("damage_per_block", b.damage);
-                    b.buffer = number("safe_zone", b.buffer);
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!(%path,%error,"leaving unreadable border untouched");
+                        b.save = Save::Unreadable;
+                    }
                 }
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(%path,%error,"leaving unreadable border untouched");
-                    b.save = Save::Unreadable;
-                }
-            }
-            b
-        })
+                b
+            })
+            .collect()
     }
 
     fn at(mut self, time: i64) -> Self {
@@ -174,7 +182,7 @@ impl World {
         let index = self.dimension as usize;
         if matches!(border.save, Save::Unreadable) {
             tracing::warn!(
-                path = FILES[index],
+                path = files().nth(index).unwrap(),
                 "border change will not be saved this session"
             );
         } else {
@@ -184,7 +192,7 @@ impl World {
     }
 
     pub(super) fn save_borders(&mut self) {
-        for (index, path) in FILES.into_iter().enumerate() {
+        for (index, path) in files().enumerate() {
             let border = self.state().borders[index];
             match border.save {
                 Save::Unreadable | Save::Clean => continue,

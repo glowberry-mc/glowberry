@@ -124,7 +124,7 @@ public final class WorldDiffProbe {
          try {
             server.open(storage);
             var level = server.getLevel(ResourceKey.create(Registries.DIMENSION,
-               Identifier.withDefaultNamespace(dimension)));
+               Identifier.parse(dimension)));
             var chunks = level.getChunkSource();
             for (int z = minZ - 1; z <= maxZ + 1; z++) {
                for (int x = minX - 1; x <= maxX + 1; x++) {

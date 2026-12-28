@@ -175,6 +175,15 @@ impl Report {
                     report.function_tags.insert(id, bytes);
                     continue;
                 }
+                Kind::Element(kind @ ("dimension" | "dimension_type"))
+                    if namespace != "minecraft" =>
+                {
+                    let bytes = read(&path, MAX_RESOURCE, true)?;
+                    crate::world::dimension::pack::check_file(kind, &bytes)
+                        .map_err(|error| io::Error::other(format!("data/{path}: {error}")))?;
+                    report.registries.insert(format!("data/{path}"), bytes);
+                    continue;
+                }
                 Kind::Element("block_transformer") if is_baked_resource(&path) => {
                     let bytes = read(&path, MAX_RESOURCE, true)?;
                     glowberry_data::transform::validate(&bytes).map_err(|field| {
@@ -252,7 +261,12 @@ impl Report {
                     let bytes = read(&path, MAX_RESOURCE, parsed)?;
                     report.files.insert(format!("data/{path}"), bytes);
                 }
-                Verdict::Refuse => *report.refused.entry(label).or_default() += 1,
+                Verdict::Refuse => {
+                    *report
+                        .refused
+                        .entry(format!("{label} (data/{path})"))
+                        .or_default() += 1
+                }
                 Verdict::Warn => report.overrides.push(format!("data/{path}")),
                 Verdict::Count => *report.ignored.entry(label).or_default() += 1,
             }

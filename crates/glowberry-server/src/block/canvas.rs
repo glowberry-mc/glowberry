@@ -191,13 +191,13 @@ impl FeatureWorld for Canvas<'_, '_> {
     }
 
     fn generation(&self) -> Bounds {
-        match self.world().dimension() {
-            Dimension::Overworld => self.bounds(),
+        match self.world().dimension().terrain() {
             // Neither fills its top half with ground.
             Dimension::Nether | Dimension::End => Bounds {
                 min_y: 0,
                 max_y: 127,
             },
+            _ => self.bounds(),
         }
     }
 

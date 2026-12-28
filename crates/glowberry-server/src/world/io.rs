@@ -1420,7 +1420,7 @@ impl Worker {
             Request::LoadPlayer { conn, uuid } => {
                 let data = match self.pending_players.get(&uuid) {
                     Some(pending) => Ok(Some(pending.data.clone())),
-                    None => PlayerData::read(&self.world, uuid).map_err(|e| e.to_string()),
+                    None => super::dimension::pack::read_player(&self.world, uuid),
                 };
                 let statistics = Statistics::read(&self.world, uuid);
                 let advancements = Box::new(crate::advancements::Saved::read(&self.world, uuid));
@@ -1449,7 +1449,7 @@ impl Worker {
                 // A pending snapshot is also what an immediate rejoin reads.
                 // Superseding a snapshot must not overtake its handovers.
                 if let Some(older) = self.pending_players.get(&uuid) {
-                    for (wait, previous) in data.waits.iter_mut().zip(older.waits) {
+                    for (wait, &previous) in data.waits.iter_mut().zip(&older.waits) {
                         *wait = (*wait).max(previous);
                     }
                 }
