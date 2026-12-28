@@ -1983,6 +1983,13 @@ repeats its steps for every word before the bar, in place of `$`. The
 replay reads the steps back from the recording. Set `GLOWBERRY_STAND_FAULTS`
 to a file for the full list of differences.
 
+In the stand and display scripts, `sweep` gathers loose items and experience
+orbs at separate fixed positions before killing all non-players. A bouncing
+trident and a pushed pig are also moved after their motion has been recorded.
+This keeps random positions out of the death events during cleanup. The
+recording contains the commands themselves. Players collect the random number
+of orbs from a thrown experience bottle before the stand is killed.
+
 | Script | Covers |
 | --- | --- |
 | `place` | Facing, faces, landing blocks, room and entities in the way |
