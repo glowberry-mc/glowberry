@@ -2401,6 +2401,10 @@ GLOWBERRY_WILDLIFE_TRACE="$ref/traces" cargo test -p glowberry-server --lib -- \
   and mobs with `mob_griefing` on and off.
 - `dolphins` records roaming, surfacing, leaping, drying out and stranding.
   `dolphin-company` places a swimmer, a pod and a dropped toy nearby.
+  A stranded dolphin springs up as it lands.
+  It throws a toy on the next goal update. The vertical speed follows the
+  pitch, with no random lift. The last plot in `event-rates.txt` checks
+  whether the item has landed within 15 ticks of being summoned.
   `dolphin-boats` connects an in-memory packet client and ticks the driver.
   It sends input, paddle and vehicle packets across open water, recording
   both positions and the gap every ten ticks. Across two runs of 48 seeds

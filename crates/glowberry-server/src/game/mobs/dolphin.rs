@@ -108,7 +108,9 @@ impl Game {
         if mob.no_ai {
             return None;
         }
-        self.throw_toy(slot);
+        if mob.goal_update() {
+            self.throw_toy(slot);
+        }
         let mob = self.entities.mob(slot);
         if mob.health <= 0. || mob.vehicle != 0 || !wet {
             return None;
@@ -367,7 +369,25 @@ impl Game {
         self.show_toy(id, stack);
     }
 
-    /// It lets go on the very next tick, flicking the item ahead of it.
+    pub(crate) fn dolphin_flop(&mut self, slot: Slot) {
+        let mob = self.entities.mob_mut(slot);
+        if !mob.on_ground
+            || mob.no_ai
+            || mob.health <= 0.
+            || mob.vehicle != 0
+            || mob.travel_fluid(&self.world) == Some(TravelFluid::Water)
+        {
+            return;
+        }
+        mob.vel[0] += self.rng.between_f64(-0.2, 0.2);
+        mob.vel[1] += 0.5;
+        mob.vel[2] += self.rng.between_f64(-0.2, 0.2);
+        mob.yaw = self.rng.next_f32() * 360.;
+        mob.head_yaw = mob.yaw;
+        mob.on_ground = false;
+    }
+
+    /// It lets go on the next goal update, flicking the item ahead of it.
     fn throw_toy(&mut self, slot: Slot) {
         let mob = self.entities.mob(slot);
         if mob.extra.is_none() {
@@ -379,13 +399,12 @@ impl Game {
         }
         let (id, pos) = (mob.id, mob.pos);
         let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
-        let (rise, level) = f64::from(-mob.pitch).to_radians().sin_cos();
+        let (rise, level) = f64::from(mob.pitch).to_radians().sin_cos();
         let turn = self.rng.next_f64() * std::f64::consts::TAU;
         let stray = self.rng.next_f64() * 0.02;
-        let lift = self.rng.between_f64(-0.1, 0.1);
         let vel = [
             -sin * level * 0.3 + turn.cos() * stray,
-            rise * 0.3 + lift,
+            rise * 0.45,
             cos * level * 0.3 + turn.sin() * stray,
         ];
         self.entities.mob_mut(slot).strip([0]);
