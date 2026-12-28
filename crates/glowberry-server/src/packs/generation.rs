@@ -1,6 +1,11 @@
 //! Validate effective generation definitions before passing anything to a
 //! baker. A stock entry may point back into an override, so checking only
 //! the files supplied by packs misses cycles.
+mod schema;
+#[cfg(test)]
+mod tests;
+
+use schema::{decode, fixed_fields, supported};
 use std::collections::{BTreeMap, BTreeSet};
 
 use glowberry_bake::{Source, resource_path};
@@ -95,16 +100,23 @@ pub(super) fn validate(
         return Ok(());
     };
     let blame = |path: &str, error: String| format!("data pack {}, {path}: {error}", packs[path]);
-    let source = crate::content::generation_source().map_err(|e| blame(first, e))?;
-    check(&*source, &files).map_err(|(path, error)| blame(path, error))?;
-    for (index, &path) in files.keys().enumerate() {
-        if kind(path) != Some("biome") {
-            return Err(blame(path, "unsupported generation overlay".into()));
-        }
-        if index >= 48 {
-            return Err(blame(path, "over 48 pack biomes".into()));
+    let mut counts = BTreeMap::new();
+    for &path in files.keys() {
+        let registry = kind(path).unwrap();
+        let n = counts.entry(registry).or_insert(0);
+        *n += 1;
+        let limit = match registry {
+            "biome" => 48,
+            "structure" | "structure_set" => 16,
+            "carver" => 8,
+            _ => 128,
+        };
+        if *n > limit {
+            return Err(blame(path, format!("over {limit} {registry} entries")));
         }
     }
+    let source = crate::content::generation_source().map_err(|e| blame(first, e))?;
+    check(&*source, &files).map_err(|(path, error)| blame(path, error))?;
     Ok(())
 }
 
@@ -252,165 +264,6 @@ fn measure<'a>(
     Ok(size)
 }
 
-// A variant with no dedicated decoder must match a trusted definition.
-// This also bounds inline providers, template sizes and processor counts.
-// Only remove fields here if validated independently below.
-fn fixed_fields(registry: &str, value: &Value) -> String {
-    let mut fixed = value.clone();
-    if let Some(map) = fixed.as_object_mut() {
-        let mutable: &[&str] = match registry {
-            "biome" => &[
-                "temperature",
-                "downfall",
-                "has_precipitation",
-                "features",
-                "carvers",
-            ],
-            "structure" if value["type"] == "minecraft:shipwreck" => &["is_beached"],
-            "template_pool" => &["fallback"],
-            "carver" => &["probability"],
-            _ => &[],
-        };
-        for field in mutable {
-            map.remove(*field);
-        }
-    }
-    fixed.to_string()
-}
-
-fn keys(v: &Value, allowed: &[&str]) -> Result<(), String> {
-    let obj = v.as_object().ok_or("expected object")?;
-    if let Some(field) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
-        return Err(format!("unsupported field {field}"));
-    }
-    Ok(())
-}
-
-fn ids(value: &Value, field: &str, max: usize) -> Result<(), String> {
-    let list = value
-        .as_array()
-        .ok_or_else(|| format!("{field}: expected list"))?;
-    if list.len() > max || !list.iter().all(Value::is_string) {
-        return Err(format!("{field}: expected up to {max} named entries"));
-    }
-    Ok(())
-}
-
-fn number(v: &Value, field: &str, min: f64, max: f64) -> Result<(), String> {
-    if !v[field].as_f64().is_some_and(|n| (min..=max).contains(&n)) {
-        return Err(format!("{field}: expected {min} to {max}"));
-    }
-    Ok(())
-}
-
-fn decode(registry: &str, v: &Value, stock: &BTreeSet<String>) -> Result<Node, String> {
-    let mut node = Node::default();
-    if !v.is_object() {
-        return Err("expected an object".into());
-    }
-    let trusted = stock.contains(&fixed_fields(registry, v));
-    match registry {
-        "feature" if v["type"] == "minecraft:no_op" => keys(v, &["type"])?,
-        "feature"
-            if !trusted
-                && matches!(
-                    v["type"].as_str(),
-                    Some(
-                        "minecraft:sequence"
-                            | "minecraft:simple_random_selector"
-                            | "minecraft:overlay"
-                    )
-                ) =>
-        {
-            keys(v, &["type", "features"])?;
-            ids(&v["features"], "features", 64)?;
-            if v["features"] == serde_json::json!([]) {
-                return Err("features: empty selection".into());
-            }
-        }
-        "placed_feature" if !trusted => {
-            keys(v, &["feature", "placement"])?;
-            if !v["feature"].is_string() {
-                return Err("feature: expected a named feature".into());
-            }
-            let list = v["placement"]
-                .as_array()
-                .ok_or("placement: expected list")?;
-            if list.len() > 16 {
-                return Err("placement: over 16 modifiers".into());
-            }
-            node.repeats = 1;
-            for (i, modifier) in list.iter().enumerate() {
-                match modifier["type"].as_str() {
-                    Some("minecraft:count") => {
-                        keys(modifier, &["type", "count"])?;
-                        let n = modifier["count"]
-                            .as_u64()
-                            .filter(|n| (1..=256).contains(n))
-                            .ok_or_else(|| format!("placement[{i}].count: expected 1 to 256"))?;
-                        node.repeats *= n as usize;
-                        if node.repeats > 4096 {
-                            return Err(format!("placement[{i}].count: over 4096 attempts"));
-                        }
-                    }
-                    Some("minecraft:biome" | "minecraft:in_square") => keys(modifier, &["type"])?,
-                    Some("minecraft:rarity_filter") => {
-                        keys(modifier, &["type", "chance"])?;
-                        if !modifier["chance"]
-                            .as_u64()
-                            .is_some_and(|n| (1..=65536).contains(&n))
-                        {
-                            return Err(format!("placement[{i}].chance: expected 1 to 65536"));
-                        }
-                    }
-                    _ => return Err(format!("placement[{i}].type: unsupported modifier")),
-                }
-            }
-        }
-        "biome" => {
-            number(v, "temperature", -2., 2.)?;
-            number(v, "downfall", 0., 1.)?;
-            if !v["has_precipitation"].is_boolean() {
-                return Err("has_precipitation: expected boolean".into());
-            }
-            ids(&v["carvers"], "carvers", 16)?;
-            let steps = v["features"].as_array().ok_or("features: expected list")?;
-            if steps.len() > 11 {
-                return Err("features: over 11 steps".into());
-            }
-            for (i, step) in steps.iter().enumerate() {
-                ids(step, &format!("features[{i}]"), 128)?;
-            }
-            if !trusted {
-                return Err("unsupported biome attributes or effects".into());
-            }
-        }
-        "template_pool" if trusted => {
-            if !v["fallback"].is_string() {
-                return Err("fallback: expected pool id".into());
-            }
-        }
-        "carver" if trusted => number(v, "probability", 0., 1.)?,
-        "structure" if trusted && v["type"] == "minecraft:shipwreck" => {
-            if !v["is_beached"].is_boolean() {
-                return Err("is_beached: expected boolean".into());
-            }
-        }
-        _ if !trusted => {
-            let field = match registry {
-                "structure_set" => "placement or structures",
-                "processor_list" => "processors",
-                "template_pool" => "elements",
-                _ => "type or configuration",
-            };
-            return Err(format!("unsupported {registry} {field}"));
-        }
-        _ => {}
-    }
-    node.collect(registry, v, "", "");
-    Ok(node)
-}
-
 // Relative feature order is a separate graph for each decoration step.
 // Check it iteratively before the baker's recursive ordering walk.
 #[derive(Default)]
@@ -473,6 +326,28 @@ impl Order {
     }
 }
 
+/// Ignore added placements when comparing the stock part of a biome.
+/// A list may omit the empty steps at its end.
+fn decoration_key(v: &Value, files: &BTreeMap<&str, Value>) -> String {
+    let mut steps = v["features"].clone();
+    if let Some(list) = steps.as_array_mut() {
+        for step in list.iter_mut().filter_map(Value::as_array_mut) {
+            step.retain(|id| {
+                let Some(id) = id.as_str() else { return true };
+                !id.contains(':')
+                    || !files.contains_key(resource_path("worldgen/placed_feature", id).as_str())
+            })
+        }
+        while list
+            .last()
+            .is_some_and(|step| step.as_array().is_some_and(Vec::is_empty))
+        {
+            list.pop();
+        }
+    }
+    steps.to_string()
+}
+
 fn check<'a>(base: &dyn Source, files: &BTreeMap<&'a str, Value>) -> Result<(), (&'a str, String)> {
     let Some((&first, _)) = files.first_key_value() else {
         return Ok(());
@@ -489,10 +364,15 @@ fn check<'a>(base: &dyn Source, files: &BTreeMap<&'a str, Value>) -> Result<(), 
             .map_err(|e| (first, e.to_string()))?
         {
             let v = base.json(&file.path).map_err(|e| (first, e.to_string()))?;
-            if changed {
+            if changed
+                && matches!(
+                    registry,
+                    "feature" | "placed_feature" | "structure" | "biome" | "carver"
+                )
+            {
                 stock.insert(fixed_fields(registry, &v));
                 if registry == "biome" {
-                    decoration.insert((v["features"].to_string(), v["carvers"].to_string()));
+                    decoration.insert(decoration_key(&v, files));
                     if let Some((&path, new)) = files.get_key_value(file.path.as_str())
                         && new["carvers"] != v["carvers"]
                     {
@@ -516,12 +396,10 @@ fn check<'a>(base: &dyn Source, files: &BTreeMap<&'a str, Value>) -> Result<(), 
         for (&path, value) in files.iter().filter(|(p, _)| kind(p) == Some(registry)) {
             let mut node = decode(registry, value, &stock).map_err(|e| (path, e))?;
             if registry == "biome" {
-                if !decoration
-                    .contains(&(value["features"].to_string(), value["carvers"].to_string()))
-                {
+                if !decoration.contains(&decoration_key(value, files)) {
                     return Err((
                         path,
-                        "features and carvers must match a shipped biome".into(),
+                        "features must match a shipped biome plus pack placements".into(),
                     ));
                 }
                 order
@@ -552,6 +430,9 @@ fn check<'a>(base: &dyn Source, files: &BTreeMap<&'a str, Value>) -> Result<(), 
             .checked_sub(size.work)
             .ok_or((path, "combined expanded work limit".into()))?;
     }
+    for (&path, v) in files {
+        supported(path, v, files, base, &graph).map_err(|e| (path, e))?;
+    }
     // A change to a leaf may put a previously cheap stock parent over
     // budget. Check all the roots too, reusing the sizes above.
     for path in graph.keys() {
@@ -561,158 +442,4 @@ fn check<'a>(base: &dyn Source, files: &BTreeMap<&'a str, Value>) -> Result<(), 
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::packs::tests::Server;
-    use serde_json::json;
-
-    #[test]
-    fn across_packs_and_stock() {
-        let server = Server::new("generation-links");
-        server.pack(
-            "world/datapacks/a",
-            &[(
-                "data/test/worldgen/feature/loop.json",
-                r#"{"type":"minecraft:sequence","features":["minecraft:trees_plains"]}"#,
-            )],
-        );
-        server.pack(
-            "world/datapacks/b",
-            &[
-                (
-                    "data/minecraft/worldgen/feature/trees_plains.json",
-                    r#"{"type":"minecraft:sequence","features":["test:loop"]}"#,
-                ),
-                (
-                    "data/test/worldgen/placed_feature/loop.json",
-                    r#"{"feature":"test:loop","placement":[]}"#,
-                ),
-            ],
-        );
-        let error = server.open(None).unwrap_err();
-        for part in [
-            "file/b",
-            "worldgen/feature/trees_plains.json",
-            "features",
-            "cycle",
-        ] {
-            assert!(error.contains(part), "{error}");
-        }
-    }
-
-    #[test]
-    fn reference_packs() {
-        let base = crate::content::generation_source().unwrap();
-        let mut files = BTreeMap::new();
-        for (from, to) in [
-            (
-                "feature/ice_cave_ore_iron_small",
-                "feature/ice_cave_ore_iron",
-            ),
-            (
-                "placed_feature/acacia_checked",
-                "placed_feature/pine_checked",
-            ),
-            ("carver/cave_extra_underground", "carver/cave"),
-            ("structure/shipwreck_beached", "structure/shipwreck_beached"),
-            ("structure_set/jungle_temples", "structure_set/swamp_huts"),
-            ("template_pool/empty", "template_pool/trail_ruins/roads"),
-            ("processor_list/empty", "processor_list/high_wall"),
-            ("biome/plains", "biome/plains"),
-        ] {
-            let v = base
-                .json(&format!("data/minecraft/worldgen/{from}.json"))
-                .unwrap();
-            files.insert(format!("data/minecraft/worldgen/{to}.json"), v);
-        }
-        files
-            .get_mut("data/minecraft/worldgen/biome/plains.json")
-            .unwrap()["temperature"] = json!(0.125);
-        files
-            .get_mut("data/minecraft/worldgen/structure/shipwreck_beached.json")
-            .unwrap()["is_beached"] = json!(false);
-        check(
-            &*base,
-            &files.iter().map(|(p, v)| (p.as_str(), v.clone())).collect(),
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn reject_bad_ranges_and_dangling_references() {
-        for n in [json!(0), json!(-1), json!(257), json!(1.5), json!(1e100)] {
-            let value =
-                json!({"feature":"test:oak","placement":[{"type":"minecraft:count","count":n}]});
-            assert!(
-                decode("placed_feature", &value, &BTreeSet::new())
-                    .err()
-                    .unwrap()
-                    .contains("count")
-            );
-        }
-        let files = BTreeMap::from([(
-            "data/test/worldgen/placed_feature/oak.json",
-            json!({"feature":"test:missing","placement":[]}),
-        )]);
-        let base = crate::content::generation_source().unwrap();
-        let (_, error) = check(&*base, &files).unwrap_err();
-        assert!(
-            error.contains("feature: unknown reference data/test/worldgen/feature/missing.json"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn incompatible_decoration_orders() {
-        let mut order = Order::default();
-        order
-            .add(&json!({"features":[["test:a","test:b"]]}))
-            .unwrap();
-        order
-            .add(&json!({"features":[[],["test:b","test:a"]]}))
-            .unwrap();
-        order.check().unwrap();
-        order
-            .add(&json!({"features":[["test:b","test:a"]]}))
-            .unwrap();
-        assert!(order.check().unwrap_err().contains("features[0]"));
-    }
-
-    #[test]
-    fn graph_limits_include_repeated_and_cached_paths() {
-        let mut graph = Graph::new();
-        for n in 0..=MAX_DEPTH {
-            let mut node = Node::default();
-            if n != 0 {
-                node.edges.push(("feature".into(), (n - 1).to_string()));
-            }
-            graph.insert(n.to_string(), node);
-        }
-        let mut done = BTreeMap::new();
-        for path in graph
-            .keys()
-            .filter(|p| p.parse::<usize>().unwrap() < MAX_DEPTH)
-        {
-            measure(path, &graph, &mut vec![], &mut done).unwrap();
-        }
-        let path = MAX_DEPTH.to_string();
-        assert!(
-            measure(&path, &graph, &mut vec![], &mut done)
-                .err()
-                .unwrap()
-                .contains("depth")
-        );
-        for node in graph.values_mut() {
-            node.repeats = 256;
-        }
-        assert!(
-            measure("2", &graph, &mut vec![], &mut BTreeMap::new())
-                .err()
-                .unwrap()
-                .contains("work")
-        );
-    }
 }

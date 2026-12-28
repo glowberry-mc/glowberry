@@ -85,18 +85,41 @@ fn mod_zip(linked: &crate::LinkedBuild) -> io::Result<ModZip> {
     )
 }
 
-pub(crate) fn pack_images() -> &'static [Spec] {
-    let biomes =
-        glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").expect("biome registry");
-    let changed = (0..biomes.entries.len()).any(|id| !biomes.is_vanilla(id));
-    &IMAGES[..if changed { 3 } else { DATA }]
+pub(crate) struct Overlay {
+    pub files: MemorySource,
+    pub images: &'static [Spec],
+}
+
+impl Overlay {
+    pub fn new(files: MemorySource, paths: impl Iterator<Item = impl AsRef<str>>) -> Self {
+        let mut count = DATA;
+        for path in paths {
+            match path
+                .as_ref()
+                .strip_prefix("data/")
+                .and_then(|p| p.split_once('/'))
+                .and_then(|(_, p)| p.strip_prefix("worldgen/"))
+                .and_then(|p| p.split_once('/'))
+            {
+                Some(("feature" | "placed_feature" | "biome" | "carver", _)) => {
+                    count = count.max(3)
+                }
+                Some(_) => count = IMAGES.len(),
+                None => {}
+            }
+        }
+        Self {
+            files,
+            images: &IMAGES[..count],
+        }
+    }
 }
 
 pub fn open(
     eula: AcceptedEula,
     explicit_jar: Option<OsString>,
     linked: Option<&crate::LinkedBuild>,
-    packs: Option<MemorySource>,
+    packs: Option<Overlay>,
 ) -> Result<(), String> {
     let cache = cache_dir();
     jar::remove_stale_downloads(&cache);
@@ -126,11 +149,14 @@ pub fn open(
         })
         .map_err(|e| e.to_string())
     };
-    let Some(packs) = packs else {
+    let Some(Overlay {
+        files: packs,
+        images: affected,
+    }) = packs
+    else {
         return check(IMAGES, id, None);
     };
     let with_packs = LayeredSource::<JarSource<fs::File>, MemorySource>::identity(id, packs.id());
-    let affected = pack_images();
     check(&IMAGES[affected.len()..], id, None)?;
     check(affected, with_packs, Some(packs))
 }
@@ -178,7 +204,7 @@ fn open_generated(
     images: &Path,
     data: &Path,
     linked: Option<&crate::LinkedBuild>,
-    packs: Option<MemorySource>,
+    packs: Option<Overlay>,
 ) -> Result<(), String> {
     let source = DirSource::new(data).map_err(|e| e.to_string())?;
     let version = source.json("version.json").map_err(|e| e.to_string())?;
@@ -193,10 +219,13 @@ fn open_generated(
         let source = layered(base, linked, packs).map_err(|e| e.to_string())?;
         glowberry_bake::check(images, specs, source.as_ref()).map_err(|e| e.to_string())
     };
-    let Some(packs) = packs else {
+    let Some(Overlay {
+        files: packs,
+        images: affected,
+    }) = packs
+    else {
         return check(IMAGES, source, None);
     };
-    let affected = pack_images();
     check(&IMAGES[affected.len()..], source, None)?;
     let source = DirSource::new(data).map_err(|e| e.to_string())?;
     check(affected, source, Some(packs))
