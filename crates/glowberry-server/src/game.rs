@@ -242,6 +242,7 @@ fn kick(key: &'static str) -> Text {
 /// What the network tasks send the game thread.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct Inbox {
+    pub cache: crate::admin::cache::Cache,
     pub events: Receiver<Event>,
     /// `None` when every remote service is off.
     pub remote: Option<crate::remote::Requests>,
@@ -256,7 +257,7 @@ use crate::watchdog::Watched;
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run(
     shared: Arc<Shared>,
-    inbox: Inbox,
+    mut inbox: Inbox,
     world: World,
     registrations: crate::compiled_mods::Registrations,
     launch_plan: crate::guest_launcher::LaunchPlan,
@@ -265,6 +266,9 @@ pub fn run(
 ) {
     use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
     let mut game = Game::new(shared, world);
+    game.profiles
+        .cache
+        .replace(std::mem::take(&mut inbox.cache));
     game.after_break = registrations.after_break;
     game.clients = registrations.clients;
     if let crate::guest_launcher::LaunchPlan::Tier1 {
@@ -1606,10 +1610,17 @@ impl Game {
             .send_all(&mut Player::sink(&player.out));
         player.send(&SetHeldSlot(player.inventory.selected() as i32));
 
-        let message = Text::translate(
-            "multiplayer.player.joined",
-            [commands::display_name(self.world.board(), &player).into()],
-        )
+        let cache = self.profiles.cache.get_mut();
+        let previous = cache.by_id(player.uuid);
+        cache.add((player.uuid, player.name.clone()));
+        let display = commands::display_name(self.world.board(), &player);
+        let message = match previous {
+            Some((_, old)) if !old.eq_ignore_ascii_case(&player.name) => Text::translate(
+                "multiplayer.player.joined.renamed",
+                [display.into(), Text::plain(old).into()],
+            ),
+            _ => Text::translate("multiplayer.player.joined", [display.into()]),
+        }
         .color("yellow");
         // Only players already online hear the announcement. A guest handles
         // it after the new player is available to its join hook.

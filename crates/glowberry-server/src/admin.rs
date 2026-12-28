@@ -5,6 +5,7 @@
 //! thread. Every file is read and written in vanilla's JSON layout so servers
 //! can swap between Glowberry and vanilla without converting lists.
 
+pub(crate) mod cache;
 mod files;
 
 use std::{net::IpAddr, path::PathBuf, time::UNIX_EPOCH};
@@ -429,30 +430,6 @@ impl AdminLists {
 
     pub fn listed_ip_bans(&self) -> &[IpBanEntry] {
         &self.banned_ips
-    }
-
-    fn profiles(&self) -> impl Iterator<Item = (Uuid, &str)> {
-        self.ops
-            .iter()
-            .map(|e| (e.uuid, e.name.as_str()))
-            .chain(self.whitelist.iter().map(|e| (e.uuid, e.name.as_str())))
-            .chain(
-                self.banned_players
-                    .iter()
-                    .map(|e| (e.uuid, e.name.as_str())),
-            )
-    }
-
-    pub fn profile_by_id(&self, id: Uuid) -> Option<(Uuid, String)> {
-        self.profiles()
-            .find(|(uuid, _)| *uuid == id)
-            .map(|(_, name)| (id, name.to_owned()))
-    }
-
-    pub fn find_known_profile(&self, name: &str) -> Option<(Uuid, String)> {
-        self.profiles()
-            .find(|(_, n)| n.eq_ignore_ascii_case(name))
-            .map(|(id, n)| (id, n.to_owned()))
     }
 
     /// Checks player bans, whitelist and IP bans in vanilla's login order.
@@ -994,7 +971,15 @@ mod tests {
         }
         assert!(lists.is_operator(short) && lists.bypasses_player_limit(short));
         assert_eq!(lists.permission(short), 0);
-        assert_eq!(lists.profile_by_id(short).unwrap().1, "7");
+        assert_eq!(
+            lists
+                .operators()
+                .iter()
+                .find(|op| op.uuid == short)
+                .unwrap()
+                .name,
+            "7"
+        );
         for ip in [[192, 0, 2, 1], [192, 0, 2, 2]] {
             assert!(lists.check_login(Uuid::max(), ip.into()).is_err());
         }

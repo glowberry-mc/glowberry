@@ -96,7 +96,7 @@ fn manage(
     game.enter(Dimension::Overworld);
     if let Some(found) = looked_up {
         for profile in found {
-            game.profiles.remember(profile);
+            profiles::remember_lookup(game, profile);
         }
     } else {
         let unknown = calls.iter();
