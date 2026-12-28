@@ -2716,15 +2716,24 @@ tools/mob-probe/run.sh "$ref/rates" script "$PWD/tools/mob-probe/event-rates.txt
 GLOWBERRY_EVENT_RATES="$ref/rates/event-rates.txt" cargo test -p glowberry-server --lib repeated_mob_events_match_vanilla
 tools/mob-probe/run.sh "$ref/flight" script "$PWD/tools/mob-probe/free-ghast.txt"
 GLOWBERRY_EVENT_RATES="$ref/flight/free-ghast.txt" cargo test -p glowberry-server --lib repeated_mob_events_match_vanilla
+tools/mob-probe/run.sh "$ref/witch" script "$PWD/tools/mob-probe/witch-rate.txt"
+GLOWBERRY_EVENT_RATES="$ref/witch/witch-rate.txt" cargo test -p glowberry-server --lib repeated_mob_events_match_vanilla
 ```
 
 Each `rate` names an event, source and affected block. Count it at most once
 within earshot per try. In 128 tries a camel can sit with an unsaddled
 rider, a bat sometimes steps in the pool and a ghast pushed downwards
 always steps. In 512 free flights from five blocks up, lasting 300
-ticks each, five vanilla ghasts and four here stepped on the floor. Compare the two counts within
-four standard deviations at their pooled rate. Require at least one
+ticks each, five vanilla ghasts and four here stepped on the floor.
+Compare the two counts within four standard deviations at their pooled rate. Require at least one
 occurrence if vanilla saw any, and match an always or never result exactly.
+
+The witch in `habits` took damage from her own splash in 18 of 512 vanilla
+plots and 20 here. At the vanilla rate, 40 attempts miss that event about
+one time in four. A `chance` plot therefore gets up to 256 attempts, which
+brings that risk below one in 8,000. After the first four it stops as soon
+as all recorded events have occurred. Any event still missing at the limit
+fails the comparison. Other plots get one attempt.
 
 A wet wolf shakes once it has dry ground and no path to follow. Going back
 into water interrupts the shake. The shake sends `entity_action`.
