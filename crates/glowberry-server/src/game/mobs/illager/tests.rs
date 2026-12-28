@@ -906,3 +906,27 @@ fn illusions_match_vanilla() {
     }
     game.world.shutdown();
 }
+
+#[test]
+fn mirror_ends_celebration_and_releases_its_cooldown() {
+    let (_dir, mut game) = arena();
+    let _packets = join_probe(&mut game, [11.5, 80., 8.5]);
+    game.players[0].game_mode = GameMode::Survival;
+    let pos = [3.5, 80., 8.5];
+    let slot = game
+        .summon_command("minecraft:illusioner", pos, Some(Compound::new()))
+        .unwrap();
+    let mob = game.entities.mob_mut(slot);
+    mob.goal_target = game.players[0].entity_id;
+    illager::celebrate(mob, true);
+    game.tick_mob(slot, 0);
+    assert!(!illager::celebrating(game.entities.mob(slot)));
+    assert!(metadata(game.entities.mob(slot), false).ends_with(&[17, 0, 4, 255]));
+    for _ in 1..341 {
+        game.tick_mob(slot, 0);
+    }
+    let mob = game.entities.mob(slot);
+    assert_eq!(mob.effects.level("minecraft:invisibility"), 1);
+    assert!(mob.data.is_none());
+    game.world.shutdown();
+}

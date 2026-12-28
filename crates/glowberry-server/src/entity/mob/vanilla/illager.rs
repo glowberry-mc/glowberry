@@ -252,6 +252,7 @@ const ILLUSIONER: MobType = MobType {
     sounds: &sounds!("illusioner", BLOCK),
     hooks: MobHooks {
         attack: Some(AttackGoal::Raider(Role::Illusioner)),
+        edited: Some(|mob, before| mob.data = before),
         ..RAIDER
     },
     ..EVOKER
