@@ -31,6 +31,7 @@ class Probe(Functions):
     def __init__(self, work, out, binary, packs, watched=WATCHED, **properties):
         self.watched = watched
         self.seen = []
+        self.reports = None
         self.clients = {}
         super().__init__(work, out, binary, packs, **({"view-distance": 5, "simulation-distance": 5,
                                                        "function-permission-level": 4} | properties))
@@ -40,6 +41,13 @@ class Probe(Functions):
 
         def reading(*args, **kwargs):
             packet, body = read(*args, **kwargs)
+            # A profile finishes on a tick boundary, even between a command
+            # and the marker for its reply or one of its stored results.
+            while (name == "Alice" and self.reports is not None and packet == "system_chat"
+                   and any(key in body for key in (b"commands.perf.stopped", b"commands.perf.reportSaved",
+                                                  b"commands.perf.reportFailed"))):
+                self.reports.append(body[:-1])
+                packet, body = read(*args, **kwargs)
             other = name != "Alice" and packet == "system_chat" and any(key in body for key in OURS)
             if packet in self.watched or other:
                 self.seen.append((name, packet, body.hex()))
@@ -91,8 +99,11 @@ class Probe(Functions):
                 sockets[ready]._read_packet()
 
     def ask(self, line):
+        self.reports = []
         self.value(line)
         self.sent()
+        self.heard("heard", self.reports)
+        self.reports = None
 
     def number(self, line):
         """A command's result, which the recording doesn't mention."""
@@ -278,11 +289,12 @@ SCENES = {
         "cow_fire": one("cow") + " Fire", "cow_speed": one("cow") + " active_effects[0].duration",
         "cloud_age": one("cloud") + " Age", "rocket_life": one("rocket") + " Life",
     }),
-    # Alice is put on these after the first tick.
+    # Mount before resetting the play clock so every ridden tick is counted.
     "ridden": ([
         "summon minecart 5.5 -50 5.5 {Tags:[cart]}",
         "summon pig 5.5 -50 9.5 {Age:-1000,Tags:[free]}",
         'summon pig 9.5 -60 5.5 {Age:-1000,NoAI:1b,Tags:[pig]}',
+        "ride Alice mount @e[tag=cart,limit=1]",
     ], {
         "cart_y": one("cart") + " Pos[1]", "free_age": one("free") + " Age", "pig_age": one("pig") + " Age",
         "alice_y": "entity Alice Pos[1]",
@@ -290,12 +302,14 @@ SCENES = {
     "shared": ([
         'summon camel 5.5 -50 5.5 {Tags:[camel],Age:-100,InLove:300,Passengers:[{id:"minecraft:pig",Age:-1000,Tags:[pig]}]}',
         'summon minecart 9.5 -50 5.5 {Tags:[cart],Passengers:[{id:"minecraft:pig",Age:-1000,Tags:[other]}]}',
+        "ride Alice mount @e[tag=camel,limit=1]",
     ], {
         "camel_y": one("camel") + " Pos[1]", "camel_age": one("camel") + " Age", "pig_age": one("pig") + " Age",
         "pig_y": one("pig") + " Pos[1]", "cart_y": one("cart") + " Pos[1]", "other_age": one("other") + " Age",
     }),
     "stacked": ([
         'summon minecart 5.5 -50 5.5 {Tags:[cart],Passengers:[{id:"minecraft:pig",Age:-1000,Tags:[pig]}]}',
+        "ride Alice mount @e[tag=pig,limit=1]",
     ], {
         "cart_y": one("cart") + " Pos[1]", "pig_age": one("pig") + " Age", "pig_y": one("pig") + " Pos[1]",
     }),
@@ -418,8 +432,6 @@ def frozen(p):
         p.do("function probe:clear")
         p.idle(1)
         p.do(f"function probe:{name}")
-        if name in ("ridden", "shared", "stacked"):
-            p.do("ride Alice mount @e[tag={},limit=1]".format({"ridden": "cart", "shared": "camel", "stacked": "pig"}[name]))
         sample(p, name)
         p.idle(1.5)
         sample(p, name)
