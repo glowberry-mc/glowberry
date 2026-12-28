@@ -110,7 +110,8 @@ pub(super) fn component_shape(name: &str) -> Result<Shape, DecodeError> {
         | "container_loot" => Nbt,
         "enchantment_glint_override" => Bool,
         "use_effects" => record!(Bool, Bool, Float),
-        "minimum_attack_charge" | "potion_duration_scale" => Float,
+        "minimum_attack_charge" => FloatRange(0., 1.),
+        "potion_duration_scale" => Float,
         "item_model" | "tooltip_style" | "note_block_sound" => Identifier,
         "damage_type" => Registry("minecraft:damage_type"),
         "rarity"
@@ -158,7 +159,14 @@ pub(super) fn component_shape(name: &str) -> Result<Shape, DecodeError> {
             Bool,
         ),
         "weapon" => record!(VarInt, Float),
-        "attack_range" => record!(Float, Float, Float, Float, Float, Float),
+        "attack_range" => record!(
+            FloatRange(0., 64.),
+            FloatRange(0., 64.),
+            FloatRange(0., 64.),
+            FloatRange(0., 64.),
+            FloatRange(0., 1.),
+            FloatRange(0., 2.),
+        ),
         "enchantable" => Range(1, i32::MAX),
         "equippable" => record!(
             VarInt,

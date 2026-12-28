@@ -2289,6 +2289,24 @@ mod tests {
     }
 
     #[test]
+    fn weapon_component_limits_match_vanilla() {
+        let valid = "stick[attack_range={max_reach:64,hitbox_margin:1,mob_factor:2},minimum_attack_charge=1,piercing_weapon={},damage_type=magic]";
+        assert!(parse_item_stack(&mut Cursor::new(valid, 0)).is_ok());
+        for item in [
+            "stick[attack_range={max_reach:65}]",
+            "stick[attack_range={min_creative_reach:-1}]",
+            "stick[attack_range={hitbox_margin:2}]",
+            "stick[attack_range={mob_factor:3}]",
+            "stick[minimum_attack_charge=1.01]",
+        ] {
+            assert!(
+                parse_item_stack(&mut Cursor::new(item, 0)).is_err(),
+                "{item}"
+            );
+        }
+    }
+
+    #[test]
     fn item_stack_parser_handles_components_removals_and_errors() {
         let mut cursor = Cursor::new("diamond_sword[minecraft:damage=5,unbreakable={}]", 0);
         let sword = parse_item_stack(&mut cursor).ok().unwrap();
