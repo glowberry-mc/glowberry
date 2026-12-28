@@ -309,7 +309,7 @@ fn find_fabric_jars(dir: &Path) -> Result<Vec<PathBuf>, String> {
         let archive = zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", jar.display()))?;
         // Only inspect the central directory. A compressed manifest does not
         // require linking a second ZIP decompressor into the server.
-        if !archive.file_names().any(|name| name == "fabric.mod.json") {
+        if archive.index_for_name("fabric.mod.json").is_none() {
             return Err(format!(
                 "{} has no fabric.mod.json. Only Fabric jars are supported.",
                 jar.display()
