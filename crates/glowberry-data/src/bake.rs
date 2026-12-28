@@ -327,6 +327,7 @@ struct TestEntry {
     id: Str,
     structure: Str,
     environment: Str,
+    settings: Str,
     dimension: Str,
     function: Str,
     setup: u32,
@@ -360,14 +361,18 @@ fn bake_tests(source: &dyn Source, out: &mut Writer) -> Result<Span<TestEntry>, 
         let environment = full(field("environment")?)?;
         let path = resource_path("test_environment", &environment);
         let settings = source.json(&path)?;
-        if resolve(settings["type"].as_str().unwrap_or_default(), &path)? != "minecraft:all_of"
-            || !settings["definitions"]
-                .as_array()
-                .is_some_and(Vec::is_empty)
+        // Interpret the environment only when someone asks to run its tests.
+        let settings = if matches!(
+            settings["type"].as_str(),
+            Some("all_of" | "minecraft:all_of")
+        ) && settings["definitions"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
         {
-            tracing::warn!(test = %file.id, %path, "skipping test with unsupported environment");
-            continue;
-        }
+            String::new()
+        } else {
+            settings.to_string()
+        };
         let function = match full(field("type")?)?.as_str() {
             "minecraft:block_based" => String::new(),
             "minecraft:function" => full(field("function")?)?,
@@ -391,6 +396,7 @@ fn bake_tests(source: &dyn Source, out: &mut Writer) -> Result<Span<TestEntry>, 
             id: out.str(&file.id),
             structure: out.str(&full(field("structure")?)?),
             environment: out.str(&environment),
+            settings: out.str(&settings),
             dimension: out.str(&full(
                 test["dimension"].as_str().unwrap_or("minecraft:overworld"),
             )?),
@@ -412,6 +418,7 @@ pub struct TestInfo {
     pub required: bool,
     pub structure: &'static str,
     pub environment: &'static str,
+    pub settings: &'static str,
     pub dimension: &'static str,
     pub function: Option<&'static str>,
 }
@@ -432,6 +439,7 @@ pub fn game_tests() -> impl Iterator<Item = TestInfo> {
             required: test.required != 0,
             structure: view.str(test.structure),
             environment: view.str(test.environment),
+            settings: view.str(test.settings),
             dimension: view.str(test.dimension),
             function: (!function.is_empty()).then_some(function),
         }

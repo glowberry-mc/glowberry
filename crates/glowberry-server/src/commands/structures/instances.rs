@@ -2,6 +2,7 @@
 //! File and chunk reads go through the same stages as structure blocks.
 
 mod command;
+mod environment;
 mod runner;
 
 pub(in crate::game::commands) use command::register;
@@ -124,7 +125,10 @@ pub(in crate::game) fn edit(game: &mut Game, index: usize, edit: InstanceEdit) {
         }
         Run => {
             let test = info.expect("registered test");
-            let work = runner::Request::editor(pos, *block).prepare(game, test);
+            let work = match runner::Request::editor(pos, *block).prepare(game, vec![test]) {
+                Ok(work) => work,
+                Err(e) => return e.send(game, sender, ""),
+            };
             return later::begin(game, source, Job::Structures(work));
         }
         _ => return,

@@ -159,15 +159,11 @@ fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
     let origin = world::sender_block_pos(game, source);
     check_area(game, Area::new(origin, origin))?;
     let first = origin.offset([0, 0, 3]);
-    let mut selected = None;
+    let mut selected = Vec::new();
     if let Some(raw) = name(ctx, "tests") {
         let pattern = normalise_id(raw);
-        let mut tests = glowberry_data::game_tests().filter(|test| matches_id(&pattern, test.id));
-        selected = tests.next();
-        if tests.next().is_some() {
-            return Err(CommandError::new("Select one test definition at a time."));
-        }
-        if selected.is_none() {
+        selected.extend(glowberry_data::game_tests().filter(|test| matches_id(&pattern, test.id)));
+        if selected.is_empty() {
             return Err(CommandError::with_args(
                 "argument.resource_selector.not_found",
                 [pattern.into_owned().into(), REGISTRY.into()],
@@ -176,7 +172,7 @@ fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
         }
     }
     if has("locate") {
-        return locate_tests(game, source, ctx, origin, selected.unwrap());
+        return locate_tests(game, source, ctx, origin, &selected);
     }
     let player =
         authorised(game, source).ok_or_else(|| CommandError::new("commands.generic.permission"))?;
@@ -198,7 +194,7 @@ fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
         ..Request::default()
     };
     let rotation = Rotation::ALL[number(ctx, "rotationSteps", 0) as usize];
-    if selected.is_none() {
+    if selected.is_empty() {
         let aimed = has("runthat") || has("resetthat") || has("clearthat") || has("pos");
         let closest = has("runclosest") || has("resetclosest");
         let radius = if has("clearall") {
@@ -264,13 +260,10 @@ fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
             if required && !test.required {
                 continue;
             }
-            if selected.is_some_and(|previous| previous.id != test.id) {
-                return Err(CommandError::new("Run one test definition at a time."));
-            }
-            selected = Some(test);
+            selected.push(test);
             request.existing.push((pos, b));
         }
-        if selected.is_none() {
+        if selected.is_empty() {
             if reset {
                 return Err(CommandError::new(EMPTY));
             }
@@ -288,7 +281,7 @@ fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
         let copies = if request.verify {
             COPIES
         } else if has("runfailed") {
-            request.existing.len()
+            1
         } else {
             number(ctx, "amount", 1).max(0) as usize
         };
@@ -297,7 +290,7 @@ fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
             ctx.result.set(Some(0));
             return Ok(());
         }
-        if copies > COPIES {
+        if copies.saturating_mul(selected.len()) > COPIES {
             return Err(CommandError::new("Too many tests in this batch."));
         }
         let columns =
@@ -310,7 +303,7 @@ fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
         };
         request.existing.clear();
     }
-    let work = request.prepare(game, selected.expect("selected a test"));
+    let work = request.prepare(game, selected)?;
     later::start(game, source, ctx, Job::Structures(work))
 }
 
@@ -360,12 +353,15 @@ fn locate_tests(
     source: Sender,
     ctx: &Context<'_>,
     origin: BlockPos,
-    test: TestInfo,
+    tests: &[TestInfo],
 ) -> Result<(), CommandError> {
     source.reply(game, Text::translate("commands.test.locate.started", []));
     let mut count = 0;
     for (pos, block) in nearby(game, origin, 200)? {
-        if block.test.as_deref() != Some(test.id) {
+        if !tests
+            .iter()
+            .any(|test| block.test.as_deref() == Some(test.id))
+        {
             continue;
         }
         let BlockPos { x, y, z } = pos;

@@ -208,7 +208,7 @@ pub(in crate::game) fn run_scheduled(game: &mut Game) {
 
 /// Runs a function or tag for the server itself, at the world spawn. A
 /// missing one says nothing. `event` is kept for as long as any of it waits.
-fn call(game: &mut Game, name: &str, event: Option<&Arc<Event>>) {
+pub(super) fn call(game: &mut Game, name: &str, event: Option<&Arc<Event>>) {
     let Ok(called) = resolve(game, name) else {
         return;
     };
