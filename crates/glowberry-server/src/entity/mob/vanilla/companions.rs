@@ -207,16 +207,23 @@ static CAT_TYPE: MobType = MobType {
     food: Some(tags::item::CAT_FOOD),
     breeding: Some(breed(0.3, 0.35, 0.175)),
     appearance: Some(Variant {
+        component: "minecraft:cat/variant",
         registry: "minecraft:cat_variant",
         default: "minecraft:black",
     }),
     voice: Some(Variant {
+        component: "minecraft:cat/sound_variant",
         registry: "minecraft:cat_sound_variant",
         default: "minecraft:classic",
     }),
     sounds: &sounds!("cat", BLOCK),
     hooks: MobHooks {
         land_stroll: LandStroll::Climb,
+        item_components: &[MobComponent(
+            "minecraft:cat/collar",
+            "CollarColor",
+            |mob, value| mob.state[1] = value as u8 & 15,
+        )],
         item_use: Some(ItemUse::Companion(Companion::Cat)),
         prey: Some(|prey, world| {
             prey.type_id.name() == rabbit::NAME || turtle::is_easy_prey(prey, world)
@@ -287,10 +294,12 @@ static WOLF_TYPE: MobType = MobType {
     food: Some(tags::item::WOLF_FOOD),
     breeding: Some(breed(0.3, 0.425, 0.34)),
     appearance: Some(Variant {
+        component: "minecraft:wolf/variant",
         registry: "minecraft:wolf_variant",
         default: "minecraft:pale",
     }),
     voice: Some(Variant {
+        component: "minecraft:wolf/sound_variant",
         registry: "minecraft:wolf_sound_variant",
         default: "minecraft:classic",
     }),
@@ -312,6 +321,11 @@ static WOLF_TYPE: MobType = MobType {
             MobSound::Step if mob.age < 0 => "minecraft:entity.baby_wolf.step",
             _ => mob.ty.sounds.get(action),
         }),
+        item_components: &[MobComponent(
+            "minecraft:wolf/collar",
+            "CollarColor",
+            |mob, value| mob.state[1] = value as u8 & 15,
+        )],
         item_use: Some(ItemUse::Companion(Companion::Wolf)),
         after_move: Some(crate::game::Game::dry_wolf),
         tame_prey: Some(skeleton_prey),
@@ -350,6 +364,11 @@ static PARROT_TYPE: MobType = MobType {
     hooks: MobHooks {
         land_stroll: LandStroll::Level,
         comfort: Some(Comfort::Home(glowberry_data::block::GRASS_BLOCK)),
+        item_components: &[MobComponent(
+            "minecraft:parrot/variant",
+            "Variant",
+            |mob, value| mob.variant = value.clamp(0, 4) as u8,
+        )],
         item_use: Some(ItemUse::Companion(Companion::Parrot)),
         treetops: true,
         no_young: true,

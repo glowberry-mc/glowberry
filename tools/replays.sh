@@ -190,6 +190,7 @@ mob attributes GLOWBERRY_MOB_BASES mob_bases_match_vanilla
 mob utility GLOWBERRY_UTILITY_TRACE utility_matches_vanilla
 mob placement-clicks GLOWBERRY_PLACEMENT_CLICKS placement_clicks_match_vanilla
 mob egg-use GLOWBERRY_EGG_USE egg_use_matches_vanilla
+mob egg-components GLOWBERRY_EGG_COMPONENTS egg_components_match_vanilla
 mob paintings GLOWBERRY_PAINTING_TRACE paintings_match_vanilla
 mob wither GLOWBERRY_WITHER_TRACE wither_matches_vanilla
 mob wither-fight GLOWBERRY_WITHER_FIGHT 'wither_fight_matches_vanilla wither_idle_matches_vanilla'

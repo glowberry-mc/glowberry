@@ -210,7 +210,11 @@ pub(super) static SHULKER: MobType = MobType {
             read_attributes,
             write_attributes,
         }),
-        egg_colour: Some("minecraft:shulker/color"),
+        item_components: &[MobComponent(
+            "minecraft:shulker/color",
+            "Color",
+            |mob, value| mob.state[2] = value as u8 & 15,
+        )],
         holds_station: true,
         fire_immune: true,
         pushable: false,

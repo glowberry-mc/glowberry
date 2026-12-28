@@ -301,6 +301,11 @@ pub(super) static FOX: MobType = MobType {
         flees_from: Some(tags::damage_type::PANIC_CAUSES),
         panic_ticks: 40,
         natural_litter: Some(member),
+        item_components: &[MobComponent(
+            "minecraft:fox/variant",
+            "Type",
+            |mob, value| mob.variant = u8::from(value == 1) * SNOW,
+        )],
         generated_litter: Some(member),
         equipment_pickup: EquipmentPickup::By(crate::game::Game::fox_takes),
         raised: Some(trust),

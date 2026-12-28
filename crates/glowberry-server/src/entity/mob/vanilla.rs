@@ -290,10 +290,12 @@ const PIG: MobType = MobType {
     tracking_range: 160.0,
     descent_scale: None,
     appearance: Some(Variant {
+        component: "minecraft:pig/variant",
         registry: "minecraft:pig_variant",
         default: "minecraft:temperate",
     }),
     voice: Some(Variant {
+        component: "minecraft:pig/sound_variant",
         registry: "minecraft:pig_sound_variant",
         default: "minecraft:classic",
     }),
@@ -347,10 +349,12 @@ pub(crate) const COW: MobType = MobType {
     tracking_range: 160.0,
     descent_scale: None,
     appearance: Some(Variant {
+        component: "minecraft:cow/variant",
         registry: "minecraft:cow_variant",
         default: "minecraft:temperate",
     }),
     voice: Some(Variant {
+        component: "minecraft:cow/sound_variant",
         registry: "minecraft:cow_sound_variant",
         default: "minecraft:classic",
     }),
@@ -413,6 +417,11 @@ static SHEEP: MobType = MobType {
             use glowberry_protocol::packets::play::SHEEP_WOOL;
             values.push((SHEEP_WOOL, EntityData::Byte(mob.state[0])));
         }),
+        item_components: &[MobComponent(
+            "minecraft:sheep/color",
+            "Color",
+            |mob, value| mob.state[0] = (mob.state[0] & SHEARED) | (value as u8 & COLOUR),
+        )],
         read_field: Some(read_sheep),
         write_fields: Some(write_sheep),
         shearing_table: Some("minecraft:shearing/sheep"),
@@ -463,10 +472,12 @@ static CHICKEN: MobType = MobType {
     tracking_range: 160.0,
     descent_scale: Some(0.6),
     appearance: Some(Variant {
+        component: "minecraft:chicken/variant",
         registry: "minecraft:chicken_variant",
         default: "minecraft:temperate",
     }),
     voice: Some(Variant {
+        component: "minecraft:chicken/sound_variant",
         registry: "minecraft:chicken_sound_variant",
         default: "minecraft:classic",
     }),

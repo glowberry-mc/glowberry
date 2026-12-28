@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     block_entity::BlockEntityData,
-    game::commands::{probe_item, probe_tag},
+    game::commands::{self, probe_item, probe_tag},
     game::entity_chunks::tests::{TestWorld, join_probe, load, open_game},
 };
 use glowberry_protocol::packets::block::{BlockHit, UseItem, UseItemOn};
@@ -572,7 +572,7 @@ fn egg_use_matches_vanilla() {
         );
         samples += 1;
     }
-    assert_eq!(samples, 5);
+    assert_eq!(samples, 10);
     let (_, feeding) = trace.split_once("feed ").unwrap();
     assert_eq!(wild_wolves(), format!("feed {feeding}"));
 }
@@ -710,5 +710,159 @@ fn trial_egg_replaces_both_pools_and_spends_the_offhand() {
             .compound("entity")
             .unwrap();
         assert_eq!(entity.str("id"), Some("minecraft:cow"));
+    }
+}
+
+#[test]
+fn egg_colour_survives_a_tick_and_respects_explicit_data() {
+    let (_dir, mut game) = fixture();
+    let pos = BlockPos::new(8, 80, 8);
+    game.world.set_block(pos, blocks::STONE);
+    for (item, expected) in [
+        ("sheep_spawn_egg[sheep/color=red]", 14),
+        (
+            "pig_spawn_egg[sheep/color=red,entity_data={id:'minecraft:sheep',Sheared:1b}]",
+            30,
+        ),
+        (
+            "sheep_spawn_egg[sheep/color=red,entity_data={id:'minecraft:sheep',Color:3b}]",
+            3,
+        ),
+    ] {
+        game.entities.remove_where(|_, _| true);
+        assert!(game.apply_egg(&probe_item(item), pos, Some(Direction::Up), blocks::STONE));
+        let slot = game.entities.at(0);
+        game.tick();
+        assert_eq!(game.entities.mob(slot).state[0], expected, "{item}");
+    }
+}
+
+#[test]
+fn egg_components_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_EGG_COMPONENTS") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    assert!(!trace.is_empty());
+    let (_dir, mut game) = fixture();
+    game.set_game_mode(0, GameMode::Survival);
+    let pos = BlockPos::new(8, 80, 8);
+    for line in trace.lines() {
+        let mut fields = line.split_whitespace();
+        let mode = fields.next().unwrap();
+        let item = fields.next().unwrap();
+        let field = fields.next().unwrap();
+        game.entities.remove_where(|_, _| true);
+        game.players[0].position = [8.5, 81., 6.];
+        game.world.set_block(pos, blocks::STONE);
+        if mode == "summon" {
+            commands::console(
+                &mut game,
+                "summon sheep 8 81 8 {components:{'minecraft:sheep/color':'red'}}",
+            );
+            let tag = game
+                .entities
+                .snapshot(game.entities.at(0))
+                .unwrap()
+                .into_nbt()
+                .unwrap();
+            let (_, expected) = fields.next().unwrap().split_once('=').unwrap();
+            assert_eq!(
+                tag.get(field),
+                probe_tag(&format!("{{v:{expected}}}")).get("v"),
+                "{line}"
+            );
+            continue;
+        }
+        game.players[0]
+            .inventory
+            .set_slot(crate::inventory::HOTBAR.start, ItemStack::EMPTY);
+        let result = commands::probe_run(
+            &mut game,
+            &format!("item replace entity @a weapon.mainhand with {item}"),
+        );
+        if mode == "invalid" {
+            assert_eq!(fields.next(), Some("rejected"), "{line}");
+            assert!(result.is_empty(), "{line}");
+            continue;
+        }
+        assert_eq!(result, [Some(1)], "{line}");
+        let egg = game.players[0].inventory.main_hand().clone();
+        let mut adult = None;
+        match mode {
+            "baby" | "baby-data" => {
+                let kind = egg_data(&egg).unwrap().0;
+                let slot = game
+                    .summon(kind.name(), [8.5, 81., 8.5], Compound::new())
+                    .unwrap();
+                adult = Some(slot);
+                let id = game.entities.mob(slot).id;
+                game.players[0].tracking.insert(id);
+                game.interact_mob(0, id, Hand::Main);
+                game.close_open_container(0, false);
+            }
+            "dispense" | "dispense-data" => assert!(
+                game.dispenser_target(pos, crate::block::dispenser::Target::Spawn, &egg),
+                "{line}"
+            ),
+            "spawner" => {
+                commands::console(&mut game, "setblock 8 80 8 spawner");
+                game.use_egg(0, Hand::Main, pos, Some(Direction::Up));
+                let tag = game
+                    .world
+                    .ticker_nbt(pos, crate::block_entity::TickerKind::Spawner)
+                    .unwrap();
+                assert_eq!(
+                    tag.compound("SpawnData").unwrap().compound("entity"),
+                    Some(&probe_tag(fields.next().unwrap())),
+                    "{line}"
+                );
+            }
+            "hand" | "wrong" | "data" => game.use_egg(0, Hand::Main, pos, Some(Direction::Up)),
+            _ => panic!("{line}"),
+        }
+        for slot in game.entities.all_slots().filter(|s| Some(*s) != adult) {
+            let (kind, expected) = fields
+                .next()
+                .unwrap_or_else(|| panic!("{line}"))
+                .split_once('=')
+                .unwrap();
+            assert_eq!(
+                game.entities.mob(slot).type_id.name(),
+                format!("minecraft:{kind}"),
+                "{line}"
+            );
+            let tag = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+            let actual = if field == "VillagerData" {
+                tag.compound(field).unwrap().get("type")
+            } else {
+                tag.get(field)
+            };
+            // The other markings and colours are independent random rolls.
+            let mask = match kind {
+                "horse" if !matches!(mode, "data" | "dispense-data") => 255,
+                "tropical_fish" if item.contains("entity_data") => -1,
+                "tropical_fish" if item.contains("/base_color") => 255 << 16,
+                "tropical_fish" if item.contains("/pattern_color") => 255 << 24,
+                "tropical_fish" => 65535,
+                _ => -1,
+            };
+            if mask != -1 {
+                assert_eq!(
+                    actual.unwrap().as_int().unwrap() & mask,
+                    expected.parse::<i32>().unwrap() & mask,
+                    "{line}"
+                );
+            } else if expected == "null" {
+                assert_eq!(actual, None, "{line}");
+            } else {
+                assert_eq!(
+                    actual,
+                    probe_tag(&format!("{{v:{expected}}}")).get("v"),
+                    "{line}"
+                );
+            }
+        }
+        assert_eq!(fields.next(), None, "{line}");
     }
 }

@@ -102,6 +102,15 @@ pub(super) static RABBIT: MobType = MobType {
             mob.state[1] & !HOP_WAIT != 0
         }),
         spring: Some(0.2_f32 as f64),
+        item_components: &[MobComponent(
+            "minecraft:rabbit/variant",
+            "RabbitType",
+            |mob, value| {
+                if matches!(value, 0..=5 | 99) {
+                    mob.variant = value as u8;
+                }
+            },
+        )],
         generated_litter: Some(litter),
         natural_litter: Some(litter),
         adjacent_visits: true,

@@ -9,7 +9,7 @@ use glowberry_nbt::Tag;
 use std::sync::Arc;
 
 pub(in crate::game) fn egg_data(stack: &ItemStack) -> Option<(EntityTypeId, Compound)> {
-    let (kind, mut data) = match enchanting::component(stack, "minecraft:entity_data") {
+    match enchanting::component(stack, "minecraft:entity_data") {
         Some(Some(Component::EntityData(entity))) => Some((
             EntityTypeId(entity.kind.try_into().ok()?),
             entity.data.as_compound().clone(),
@@ -22,25 +22,7 @@ pub(in crate::game) fn egg_data(stack: &ItemStack) -> Option<(EntityTypeId, Comp
             ))
         }
         _ => None,
-    }?;
-    if let Some(patch) = stack.patch() {
-        for (ty, value) in patch.added() {
-            let Some((mob, field @ ("variant" | "sound_variant"))) = ty.name().rsplit_once('/')
-            else {
-                continue;
-            };
-            if mob == kind.name()
-                && let Component::Other(glowberry_protocol::item::ComponentValue::VarInt(id)) =
-                    value
-                && let Some(registry) =
-                    glowberry_data::SyncedRegistry::get(&format!("{mob}_{field}"))
-                && let Some(&name) = registry.entries.get(*id as usize)
-            {
-                data.insert(field, name);
-            }
-        }
     }
-    Some((kind, data))
 }
 
 pub(in crate::game) fn name(stack: &ItemStack) -> Option<&Tag> {
@@ -146,6 +128,7 @@ impl Game {
                 {
                     return false;
                 }
+                child.apply_components(held, None);
                 if let Some(text) = name(held) {
                     rename(&mut child, text, false);
                 }
@@ -285,12 +268,6 @@ impl Game {
         mut data: Compound,
         at: [f64; 3],
     ) -> Option<Slot> {
-        if let Some(key) = ty.hooks().egg_colour
-            && let Some(Some(Component::Other(ComponentValue::VarInt(colour)))) =
-                enchanting::component(held, key)
-        {
-            data.insert("Color", *colour as i8);
-        }
         let named = data.contains("CustomName");
         let yaw = self.rng.next_f32() * 360. - 180.;
         let slot = if data.is_empty() {
@@ -303,6 +280,15 @@ impl Game {
             }
             self.summon(ty.id().name(), at, data).ok()?
         };
+        if held.patch().is_some() {
+            let overrides = match enchanting::component(held, "minecraft:entity_data") {
+                Some(Some(Component::EntityData(entity))) => Some(entity.data.as_compound()),
+                _ => None,
+            };
+            self.entities
+                .mob_mut(slot)
+                .apply_components(held, overrides);
+        }
         if !named && let Some(text) = name(held) {
             rename(self.entities.mob_mut(slot), text, false);
         }

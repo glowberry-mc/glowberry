@@ -41,6 +41,11 @@ pub(super) const VILLAGER: MobType = MobType {
         alert: true,
         route_range: 48.,
         experience: Some(|_, _| 0),
+        item_components: &[MobComponent(
+            "minecraft:villager/variant",
+            "VillagerData",
+            |mob, value| mob.villager_mut().unwrap().inherit_kind(value as u8),
+        )],
         data: Some(|| Box::new(Villager::new())),
         pickup_on_spawn: true,
         equipment_pickup: EquipmentPickup::None,

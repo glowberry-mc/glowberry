@@ -462,6 +462,7 @@ pub(super) static NAUTILUS: MobType = MobType {
     navigation: &aquatic::OPEN_SEA,
     food: Some(tags::item::NAUTILUS_FOOD),
     appearance: Some(Variant {
+        component: "minecraft:zombie_nautilus/variant",
         registry: "minecraft:zombie_nautilus_variant",
         default: "minecraft:temperate",
     }),
@@ -650,6 +651,11 @@ pub(super) const ZOMBIE_VILLAGER: MobType = MobType {
     translation: "entity.minecraft.zombie_villager",
     sounds: &sounds!("zombie_villager"),
     hooks: MobHooks {
+        item_components: &[MobComponent(
+            "minecraft:villager/variant",
+            "VillagerData",
+            |mob, value| mob.voice = value as u8,
+        )],
         water_conversion: None,
         read_field: Some(|mob, key, value| match key {
             "VillagerData" => {

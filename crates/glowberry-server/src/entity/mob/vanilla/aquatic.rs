@@ -483,6 +483,40 @@ pub const fn definition(
         hooks: MobHooks {
             comfort: Some(Comfort::Anywhere),
             swimmer: Some(kind),
+            item_components: match kind.appearance {
+                Colour => &[MobComponent(
+                    "minecraft:axolotl/variant",
+                    "Variant",
+                    |mob, value| mob.variant = value.clamp(0, 4) as u8,
+                )],
+                Size => &[MobComponent(
+                    "minecraft:salmon/size",
+                    "type",
+                    |mob, value| mob.state[1] = value.clamp(0, 2) as u8,
+                )],
+                Pattern => &[
+                    MobComponent(
+                        "minecraft:tropical_fish/pattern",
+                        "Variant",
+                        |mob, value| {
+                            if matches!(value & 255, 0 | 1) && (0..6).contains(&(value >> 8)) {
+                                mob.state[1..3].copy_from_slice(&(value as u16).to_le_bytes());
+                            }
+                        },
+                    ),
+                    MobComponent(
+                        "minecraft:tropical_fish/base_color",
+                        "Variant",
+                        |mob, value| mob.state[3] = value as u8 & 15,
+                    ),
+                    MobComponent(
+                        "minecraft:tropical_fish/pattern_color",
+                        "Variant",
+                        |mob, value| mob.state[4] = value as u8 & 15,
+                    ),
+                ],
+                _ => &[],
+            },
             // Idle shoals cover about three blocks in the 100 tick pool plots.
             stroll_speed: if kind.school.is_some() {
                 Some(0.9)
