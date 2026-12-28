@@ -4,10 +4,9 @@ use glowberry_protocol::{
     item::ItemStack,
     packets::{
         block::BlockPos,
-        play::{self, AttributeModifier, UpdateAttributes},
+        play::{self, AttributeModifier},
     },
 };
-use smallvec::SmallVec;
 
 use super::{Game, Player, effects::Living};
 use crate::{
@@ -19,14 +18,6 @@ use crate::{
 
 /// The widest ring of ice a pack's enchantment can leave.
 const MAX_FROST: f32 = 16.;
-
-const ATTRIBUTES: [(&str, u8, f64); 5] = [
-    ("minecraft:mining_efficiency", MAIN, 0.0),
-    ("minecraft:submerged_mining_speed", HEAD, 0.2),
-    ("minecraft:oxygen_bonus", HEAD, 0.0),
-    ("minecraft:water_movement_efficiency", FEET, 0.0),
-    ("minecraft:sneaking_speed", enchantments::LEGS, 0.3),
-];
 
 impl Player {
     pub(super) fn location_modifiers(
@@ -49,64 +40,6 @@ impl Player {
         })
     }
 
-    fn set_location_groups(&mut self, groups: u8, replaced: bool) {
-        if self.location_groups == groups && (!replaced || groups == 0) {
-            return;
-        }
-        self.location_groups = groups;
-        if let Some(body) = self.attribute_packet("minecraft:movement_speed") {
-            self.send_bytes(body);
-        }
-        let modifiers: SmallVec<[_; 2]> = self
-            .location_modifiers("minecraft:movement_efficiency")
-            .collect();
-        let id = StaticRegistry::get("minecraft:attribute")
-            .unwrap()
-            .id_of("minecraft:movement_efficiency")
-            .unwrap();
-        self.send(&UpdateAttributes {
-            entity_id: self.entity_id,
-            attributes: &[(id as i32, 0., &modifiers)],
-        });
-    }
-
-    /// Compare with the equipment snapshot already kept for other viewers.
-    pub(super) fn sync_enchantment_attributes(
-        &self,
-        slot: u8,
-        previous: &ItemStack,
-        stack: &ItemStack,
-    ) {
-        if enchantments::list(previous, false) == enchantments::list(stack, false) {
-            return;
-        }
-        let registry = StaticRegistry::get("minecraft:attribute").expect("vanilla attributes");
-        for (name, mask, base) in ATTRIBUTES {
-            if mask != 1 << slot {
-                continue;
-            }
-            let entries = enchantments::attributes(stack, mask, name);
-            if entries == enchantments::attributes(previous, mask, name) {
-                continue;
-            }
-            let modifiers: SmallVec<[_; 2]> = entries
-                .into_iter()
-                .map(|(id, operation, amount)| AttributeModifier {
-                    id,
-                    amount,
-                    operation: i32::from(operation),
-                })
-                .collect();
-            let id = registry.id_of(name).expect("vanilla attribute") as i32;
-            self.send(&UpdateAttributes {
-                entity_id: self.entity_id,
-                attributes: &[(id, base, &modifiers)],
-            });
-        }
-    }
-}
-
-impl Player {
     pub(super) fn enchantment_context(&self, world: &crate::world::World) -> enchantments::Context {
         let event = enchantments::Event {
             ground: self.on_ground,
@@ -193,12 +126,24 @@ impl Living {
 }
 
 impl Game {
+    fn set_location_groups(&mut self, index: usize, groups: u8, replaced: bool) {
+        let player = &mut self.players[index];
+        if player.location_groups == groups && (!replaced || groups == 0) {
+            return;
+        }
+        player.location_groups = groups;
+        let mut changed = super::attributes::AttributeSet::default();
+        changed.insert("minecraft:movement_speed");
+        changed.insert("minecraft:movement_efficiency");
+        self.send_player_attributes(index, changed);
+    }
+
     pub(super) fn tick_boots(&mut self, index: usize, changed: bool) {
         let player = &mut self.players[index];
         let replaced = std::mem::take(&mut player.boots_changed);
         let boots = player.inventory.slot(8);
         if enchantments::list(boots, false).is_empty() {
-            player.set_location_groups(0, replaced);
+            self.set_location_groups(index, 0, replaced);
             return;
         }
         let movement = player.known_movement;
@@ -348,7 +293,7 @@ impl Game {
         }
         if changed || replaced {
             match wearer {
-                Living::Player(index) => self.players[index].set_location_groups(next, replaced),
+                Living::Player(index) => self.set_location_groups(index, next, replaced),
                 Living::Mob(slot) => {
                     self.entities
                         .mob_mut(slot)

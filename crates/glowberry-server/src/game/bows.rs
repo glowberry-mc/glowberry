@@ -942,7 +942,7 @@ impl Game {
         let raised = raised.map(|hand| u8::from(hand == Hand::Off));
         let player = &mut self.players[index];
         let mut equipment = smallvec::SmallVec::<[_; 6]>::new();
-        let mut retuned = smallvec::SmallVec::<[bytes::Bytes; 1]>::new();
+        let mut retuned = super::attributes::AttributeSet::default();
         let mut swapped = false;
         for (slot, stack) in player.equipment() {
             let previous = &player.sent_equipment[usize::from(slot)];
@@ -955,8 +955,7 @@ impl Game {
                 if slot == 2 {
                     player.boots_changed = true;
                 }
-                player.sync_enchantment_attributes(slot, previous, &stack);
-                retuned.extend(player.gear_changed(usize::from(slot)));
+                player.gear_changed(usize::from(slot), &stack, &mut retuned);
                 player.statistics.scores_changed = true;
                 player.sent_equipment[usize::from(slot)] = stack.clone();
                 player.beacon.ranges = None;
@@ -985,10 +984,11 @@ impl Game {
             })
         });
         for observer in self.players.iter().filter(|p| p.peers.contains(&entity_id)) {
-            for body in swap.iter().chain(&gear).chain(&retuned) {
+            for body in swap.iter().chain(&gear) {
                 observer.send_bytes(body.clone());
             }
         }
+        self.send_player_attributes(index, retuned);
     }
 
     pub(super) fn sync_player_use(&mut self, index: usize) {

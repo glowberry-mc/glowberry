@@ -610,6 +610,8 @@ pub(crate) struct Player {
     draw: Option<bows::Draw>,
     bobber: Option<std::num::NonZeroI32>,
     sent_equipment: [ItemStack; 6],
+    // Pairing also sends the base of a previously equipped attribute.
+    paired_attributes: attributes::AttributeSet,
     location_groups: u8,
     age: u32,
     boots_changed: bool,
@@ -1452,6 +1454,7 @@ impl Game {
             draw: None,
             bobber: None,
             sent_equipment: [ItemStack::EMPTY; 6],
+            paired_attributes: Default::default(),
             location_groups: 0,
             age: 0,
             boots_changed: true,

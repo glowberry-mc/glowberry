@@ -280,6 +280,12 @@ impl Game {
             self.sync_player_use(index);
         }
         self.broadcast(&play::PlayerInfoGameMode(&[(uuid, mode)]));
+        if previous == GameMode::Creative || mode == GameMode::Creative {
+            let mut changed = super::attributes::AttributeSet::default();
+            changed.insert("minecraft:block_interaction_range");
+            changed.insert("minecraft:entity_interaction_range");
+            self.send_player_attributes(index, changed);
+        }
         if previous == GameMode::Spectator || mode == GameMode::Spectator {
             self.sleep_progress(was_sleeping);
         }

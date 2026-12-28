@@ -461,3 +461,54 @@ fn a_new_observer_never_sees_where_a_teleport_began() {
     game.players[0].controls.vehicle = 0;
     game.shutdown();
 }
+
+#[test]
+fn equipment_attributes_reach_the_wearer_and_observer_once() {
+    use glowberry_data::packets::play::clientbound::UPDATE_ATTRIBUTES;
+    let (_dir, mut game, mut alice) = joined_game();
+    let mut bob = join_reader(&mut game, 2, "bob");
+    for player in &mut game.players {
+        player.position = [0., 64., 0.];
+        player.chunks.sent.insert(ChunkPos { x: 0, z: 0 });
+    }
+    game.sync_peers();
+    let id = game.players[1].entity_id;
+    let read = |rx: &mut OutboundReceiver| {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|body| {
+                let mut r = Reader::new(&body);
+                if r.varint().unwrap() != UPDATE_ATTRIBUTES || r.varint().unwrap() != id {
+                    return None;
+                }
+                assert_eq!(r.varint().unwrap(), 1);
+                let attribute = r.varint().unwrap();
+                let _base = r.f64().unwrap();
+                let count = r.varint().unwrap();
+                Some((attribute, count))
+            })
+            .collect::<Vec<_>>()
+    };
+    read(&mut alice);
+    read(&mut bob);
+    // Protocol ids and modifier counts observed in the attribute_wear plot.
+    for (what, expected) in [
+        ("weapon.mainhand with iron_sword", vec![(5, 1)]),
+        ("weapon.mainhand with diamond_sword", vec![(5, 1)]),
+        ("weapon.mainhand with air", vec![(5, 0)]),
+        ("armor.feet with diamond_boots", vec![(1, 1), (2, 1)]),
+        ("armor.feet with air", vec![(1, 0), (2, 0)]),
+    ] {
+        commands::console(&mut game, &format!("item replace entity bob {what}"));
+        game.tick_player_use(1);
+        game.tick_player_use(1);
+        assert_eq!(read(&mut alice), expected, "observer of {what}");
+        assert_eq!(read(&mut bob), expected, "wearer of {what}");
+    }
+    game.unpair_player(1);
+    game.sync_peers();
+    let paired = read(&mut alice);
+    for entry in [(5, 0), (1, 0), (2, 0)] {
+        assert_eq!(paired.iter().filter(|&&item| item == entry).count(), 1);
+    }
+    game.shutdown();
+}
