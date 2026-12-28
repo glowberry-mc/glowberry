@@ -306,6 +306,11 @@ fn replay(mode: &str) {
                 replay.run(row[1]);
                 player.finish();
                 let replay = player.open.as_mut().unwrap();
+                if let Some(count) = row[1].strip_prefix("tick step ") {
+                    for _ in 0..count.parse::<usize>().unwrap() {
+                        replay.tick();
+                    }
+                }
                 // Part of the way through an item. Vanilla stood still for the
                 // reload that comes next, and Glowberry goes on.
                 if row[1].contains("furnace{") {
@@ -649,6 +654,7 @@ macro_rules! modes {
 }
 
 modes! {
+    support_updates_match_vanilla: "support",
     block_and_fluid_tags_match_vanilla: "blocks",
     pack_tags_match_vanilla: "tags",
     reloads_match_vanilla: "reload",

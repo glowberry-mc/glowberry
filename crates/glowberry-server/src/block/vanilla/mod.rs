@@ -123,7 +123,7 @@ impl Rules {
                     rules.register_landing(block, LandingRule::Powder);
                 }
                 "slime_block" => rules.register_landing(block, LandingRule::Slime),
-                _ if glowberry_data::tags::block::BEDS.contains(block.0) => {
+                _ if rules.behaviour(block.default_state()).family == Family::Bed => {
                     rules.register_landing(block, LandingRule::Bed)
                 }
                 _ => {}

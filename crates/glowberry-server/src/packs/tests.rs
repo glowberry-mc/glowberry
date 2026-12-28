@@ -420,6 +420,18 @@ fn generation_tags_and_filters_refuse_an_existing_world() {
         ("block/features_cannot_replace", "tags/block"),
         ("block/oak_logs", "tags/block/logs"),
         ("fluid/water", "tags/fluid"),
+        ("block/blocks_motion", "tags/block/blocks_fluid_flow"),
+        (
+            "block/blocks_motion_in_heightmap",
+            "tags/block/blocks_motion_in_heightmap",
+        ),
+        (
+            "block/blocks_motion_in_heightmap_no_leaves",
+            "tags/block/blocks_motion_in_heightmap_no_leaves",
+        ),
+        ("block/replaceable", "tags/block/replaceable"),
+        ("block/causes_suffocation", "tags/block/causes_suffocation"),
+        ("block/campfires", "tags/block/campfires"),
     ] {
         let file = format!("data/minecraft/tags/{tag}.json");
         server.pack(root, &[(&file, r#"{"replace": true, "values": []}"#)]);

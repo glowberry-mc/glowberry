@@ -673,10 +673,18 @@ fn gen_tags(out: &mut String, data_root: &Path, ids: &IdMaps) {
             });
         }
     }
-    out.push_str("#[cfg(not(target_arch = \"wasm32\"))] const WORLDGEN_BLOCK_TAGS: &[TagKey] = &[");
+    out.push_str("#[cfg(not(target_arch = \"wasm32\"))] const WORLDGEN_TAGS: &[TagKey] = &[");
     for name in referenced {
-        if raw["minecraft:block"].contains_key(&name) {
-            writeln!(out, "{},", tag_key("minecraft:block", &name)).unwrap();
+        let name = name.trim_start_matches('#');
+        let name = if name.contains(':') {
+            name.to_owned()
+        } else {
+            format!("minecraft:{name}")
+        };
+        for registry in ["minecraft:block", "minecraft:fluid"] {
+            if raw[registry].contains_key(&name) {
+                writeln!(out, "{},", tag_key(registry, &name)).unwrap();
+            }
         }
     }
     out.push_str("];\n");

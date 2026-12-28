@@ -318,13 +318,22 @@ fn cached_ground_and_tool_rules_follow_the_pack() {
     let mut replay = open();
     let terrain = crate::entity::physics::tests::Grid::floor(block::STONE, 79);
     let pick = ItemId::from_name("iron_pickaxe").unwrap().tool().unwrap();
-    let check = |replay: &mut Replay, stock| {
+    let check = |replay: &mut Replay, stock: bool| {
         assert_eq!(
             replay
                 .game
                 .pathfinder
                 .firm_footing(&terrain, BlockPos::new(0, 80, 0)),
             stock
+        );
+        assert_eq!(block::RAIL.allows_spawn_inside(), !stock);
+        assert_eq!(block::AIR.allows_spawn_inside(), stock);
+        assert!(!block::DETECTOR_RAIL.allows_spawn_inside());
+        assert!(
+            !block::RAIL
+                .with(glowberry_data::property::WATERLOGGED, true)
+                .unwrap()
+                .allows_spawn_inside()
         );
         assert_eq!(pick.can_harvest(block::STONE.block()), stock);
         assert_eq!(pick.mining_speed(block::DIRT.block()) == 1., stock);
@@ -346,6 +355,11 @@ fn cached_ground_and_tool_rules_follow_the_pack() {
             format!(r#"{{"values":["{member}"]}}"#),
         )
     });
+    let mut files = Vec::from(files);
+    files.push((
+        "data/minecraft/tags/block/prevent_mob_spawning_inside.json".into(),
+        r#"{"replace":true,"values":["air"]}"#.into(),
+    ));
     put(&world(&replay), "p", &files);
     run(&mut replay, "reload");
     check(&mut replay, false);

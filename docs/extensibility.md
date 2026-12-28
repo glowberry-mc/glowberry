@@ -441,6 +441,7 @@ A pack cannot add blocks, items or entity types. Glowberry reports pack content 
 | Listed [decoration and structure files](#decoration-and-structures) | Validated at startup |
 | Other `worldgen/**`, vanilla dimensions or types, a `minecraft:` structure template | Error. Vanilla terrain generated into such a world leaves permanent seams |
 | Worldgen or dimension tags, and changes to the resolved members or order of block and fluid tags read by generation workers | Error naming the protected resource |
+| Block tags used by fixed state flags, listed below | Error naming the protected resource |
 | Any other tag, including vanilla block and fluid tags | Applied, with `replace`, nested and optional entries |
 | A world whose `enabled_features` is more than `minecraft:vanilla` | Error |
 | A filter that might hide world generation resources | Error. Broad patterns are treated conservatively |
@@ -469,6 +470,18 @@ An error stops the world opening at startup and fails a `/reload`. The refusal a
 **Wire.** The known pack offer stays `minecraft:core`. The client numbers a registry's entries in the order they arrive, so appended entries get the ids Glowberry uses and stock ids are unchanged. An entry goes without contents only when it is baked, not overridden, and the client echoed the offer exactly. A vanilla server would sort pack entries in among its own; the client doesn't depend on that, and matching it would end copy encoding of chunks.
 
 A player who was configured before a reload and joins after it is sent the new tags on joining. Generation jobs carry on through a swap. The loader checks their block and fluid tags after resolving nested references and filters. For example, changing `#minecraft:oak_logs` can change the protected block tag `#minecraft:logs`. Both `#minecraft:water` and `#minecraft:lava` are protected fluid tags. Registry entries load at startup. A reload that changes them asks for a restart. A new tag referring to an entry that is not loaded yet can prevent the reload. A tag needed by an existing entry stays available empty if its pack is disabled.
+
+Several block tags also affect facts extracted before a server starts. The same checks apply to edits at startup, on reload and when turning packs on or off.
+
+| Block tag | Effect |
+| --- | --- |
+| `blocks_motion`, `blocks_motion_in_heightmap`, `blocks_motion_in_heightmap_no_leaves`, `leaves` | Protected. Movement flags and chunk heightmaps must agree with generation. This also covers changes through `blocks_motion_no_leaves` |
+| `replaceable` | Protected. Features use the fixed replacement predicate. Changing the tag alone did not change that predicate in the 26.4 extractor |
+| `causes_suffocation` | Protected. The extracted result depends on the state as well as membership |
+| `fire`, `campfires`, `default_immune_to` | Protected. The extracted spawn space check includes fire hazards, whether a campfire is lit and immunity |
+| `prevent_mob_spawning_inside` | Live. Removing rails lets mobs spawn in dry rails unless they supply a redstone signal |
+
+A block added to `beds` keeps its usual landing behaviour. A change to that tag can still be refused if it changes a protected heightmap tag.
 
 Packs can add or replace chat types, damage types, enchantments, armour trim materials and patterns, banner patterns, jukebox songs, instruments, painting variants, dialogs and animal variants and sounds. Only the data image is baked again. Missing entries stay in saved items and mobs. Paintings with a missing variant stay saved until the pack returns. World generation picks animal variants by biome without testing structures or moon brightness. Stock wolves and cats keep their default voice.
 

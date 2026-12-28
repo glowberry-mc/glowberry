@@ -81,9 +81,11 @@ fn schedule_start<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: 
 }
 
 fn can_occupy(state: BlockState) -> bool {
-    (state == block::WATER || drag(state).is_some())
-        && glowberry_data::tags::fluid::BUBBLE_COLUMN_CAN_OCCUPY
-            .contains(state.data().fluid.kind().0)
+    // Existing bubbles still carry a base change through the whole column
+    // when a reload has stopped new bubbles forming in water.
+    drag(state).is_some()
+        || state == block::WATER
+            && glowberry_data::tags::fluid::BUBBLE_COLUMN_CAN_OCCUPY.contains(FluidId::WATER.0)
 }
 
 fn rebuild<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {

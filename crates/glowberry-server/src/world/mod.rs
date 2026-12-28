@@ -851,6 +851,7 @@ impl World {
         }
         if !tables.is_current() {
             tables.install();
+            crate::entity::mob::navigation::reset_surfaces();
             crate::memory::trim();
         }
         let (mut level, made) = match saved {
