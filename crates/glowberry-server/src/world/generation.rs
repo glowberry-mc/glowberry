@@ -2170,7 +2170,7 @@ struct CarvedTerrain<'a, 'b> {
 
 impl Carvable for CarvedTerrain<'_, '_> {
     fn block(&self, x: i32, y: i32, z: i32) -> u16 {
-        self.chunk.block(x, y, z)
+        self.carving.block(self.chunk, x, y, z)
     }
 
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: u16) {

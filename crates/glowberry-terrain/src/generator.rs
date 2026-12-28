@@ -85,8 +85,11 @@ impl Chunk {
     }
 
     pub fn mark_fluid_update(&mut self, x: i32, y: i32, z: i32) {
-        self.fluid_updates
-            .push(((y - self.min_y) as u32) << 8 | (z as u32 & 15) << 4 | (x as u32 & 15));
+        self.fluid_updates.push(self.index(x, y, z));
+    }
+
+    fn index(&self, x: i32, y: i32, z: i32) -> u32 {
+        ((y - self.min_y) as u32) << 8 | (z as u32 & 15) << 4 | (x as u32 & 15)
     }
 
     /// The block state at chunk-local `x` and `z` and absolute `y`.
@@ -1394,7 +1397,7 @@ impl Generator {
             scratch.biomes = Some(biomes);
             return Chunk::new(sections, fluid_updates);
         }
-        self.surface(
+        let surface_fluids = self.surface(
             &mut sections,
             &heights,
             &mut biomes,
@@ -1405,6 +1408,7 @@ impl Generator {
         let mut chunk = Chunk::new(sections, fluid_updates);
         let mut carving = Carving {
             heights,
+            surface_fluids,
             surface: Surface::new(
                 self,
                 &mut biomes,
@@ -1648,7 +1652,8 @@ impl Generator {
         chunk_biomes: &BiomeSet,
         [chunk_x, chunk_z]: [i32; 2],
         lattices: &Lattices,
-    ) {
+    ) -> Vec<u32> {
+        let mut surface_fluids = Vec::new();
         let block_biomes: [BlockBiomes; SECTIONS] = std::array::from_fn(|i| {
             std::mem::replace(&mut sections[i].block_biomes, BlockBiomes::Uniform(0))
         });
@@ -1730,7 +1735,12 @@ impl Generator {
                 for lx in 0..16 {
                     let x = base_x + lx as i32;
                     let index = lz * 16 + lx;
-                    let mut column = SectionColumn::new(sections, lx, lz, default_block);
+                    let mut column = SectionColumn {
+                        sections,
+                        index,
+                        blocks: &blocks,
+                        surface_fluids: &mut surface_fluids,
+                    };
                     world.start_column(x, z);
                     let mut height = heights[index];
                     let biome = world.biome(x, height, z);
@@ -1799,6 +1809,8 @@ impl Generator {
         for (section, biomes) in sections.iter_mut().zip(block_biomes) {
             section.block_biomes = biomes;
         }
+        surface_fluids.sort_unstable();
+        surface_fluids
     }
 
     /// What the material rules know of the column at `x`, `z`.
@@ -2157,20 +2169,11 @@ fn run_below_bands(
 struct SectionColumn<'a> {
     sections: &'a mut [Section],
     index: usize,
-    /// What lies outside the world, so a search down stops there.
-    outside: State,
+    blocks: &'a RuleBlocks,
+    surface_fluids: &'a mut Vec<u32>,
 }
 
-impl<'a> SectionColumn<'a> {
-    #[inline(always)]
-    fn new(sections: &'a mut [Section], lx: usize, lz: usize, outside: State) -> Self {
-        Self {
-            sections,
-            index: lz * 16 + lx,
-            outside,
-        }
-    }
-
+impl SectionColumn<'_> {
     #[inline(always)]
     fn slot(&self, y: i32) -> Option<(usize, usize)> {
         let i = usize::try_from(y - MIN_Y)
@@ -2183,14 +2186,19 @@ impl<'a> SectionColumn<'a> {
 impl ColumnBlocks for SectionColumn<'_> {
     #[inline(always)]
     fn get(&self, y: i32) -> State {
-        self.slot(y)
-            .map_or(self.outside, |(s, i)| self.sections[s].blocks[i])
+        self.slot(y).map_or(self.blocks.default_block, |(s, i)| {
+            self.sections[s].blocks[i]
+        })
     }
 
     #[inline(always)]
     fn set(&mut self, y: i32, state: State) {
         if let Some((s, i)) = self.slot(y) {
-            self.sections[s].blocks[i] = state;
+            let old = &mut self.sections[s].blocks[i];
+            if self.blocks.fluids.contains(&state) && *old == self.blocks.default_block {
+                self.surface_fluids.push((s * 4096 + i) as u32);
+            }
+            *old = state;
         }
     }
 }
@@ -2199,11 +2207,29 @@ impl ColumnBlocks for SectionColumn<'_> {
 /// [`Generator::generate_carved`].
 pub struct Carving<'a> {
     heights: [i32; 256],
+    surface_fluids: Vec<u32>,
     aquifer: AquiferSampler<'a>,
     surface: Surface<'a>,
 }
 
 impl Carving<'_> {
+    /// Carvers see the original solid cover where a surface rule made a pool.
+    /// Only a cut through that cover exposes a new floor to the air above.
+    pub fn block(&self, chunk: &Chunk, x: i32, y: i32, z: i32) -> State {
+        let state = chunk.block(x, y, z);
+        let blocks = &self.surface.generator.blocks;
+        if (state == blocks.default_fluid || state == blocks.lava)
+            && self
+                .surface_fluids
+                .binary_search(&chunk.index(x, y, z))
+                .is_ok()
+        {
+            blocks.default_block
+        } else {
+            state
+        }
+    }
+
     /// What a carved-out block at `x`, `y`, `z` in the chunk holds: what
     /// the aquifer puts where the density is zero, or `None` where it keeps
     /// the block solid. The second value marks fluid due a generation update.

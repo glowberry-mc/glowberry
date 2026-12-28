@@ -423,6 +423,14 @@ The terrain probe runs the worldgen harness before decoration and the preset pro
 
 The second script checks a checkerboard crossing zero, a three-way depth selection and a pack changing coal size, exposure, placement range and swamp hut set weights. It leaves structures enabled. A fourth case uses a swamp with a candidate at the origin and checks the hut start, including its pieces. Both scripts replay each level’s recorded decoration order over a seven by seven square and compare blocks, biomes and heightmaps in the inner five by five. The Java probe leaves the outer ring unprocessed for cross-border shape updates. For a second replay use a fresh Glowberry output folder so the server cannot load the first run's chunks.
 
+The `huts` case also checks eight submerged grass blocks. At (2, 59, -19)
+the noise terrain is stone up to y 62. The surface rule puts water at
+y 62 and dirt below. Carving leaves grass at y 59 under three water
+sources. Decoration in chunk (0, -1) replaces the lowest source with
+seagrass. The grass survives the shape pass. At (4, 58, 26) the cut
+reaches the pool surface and exposes grass. One block east it stops
+below the surface and leaves dirt.
+
 The replay compares the saved species and positions of initial animal groups in the fixed plains, checkerboard and climate worlds. UUIDs and individual traits vary. For the quart coordinates and climate tie sequence used by the biome source tests, use a fresh folder.
 
 ```sh
