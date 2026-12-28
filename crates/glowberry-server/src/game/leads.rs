@@ -595,15 +595,16 @@ impl Game {
                             velocity: [0.; 3],
                         })
                     });
-                    player.out.bundle(std::slice::from_ref(body), &[]);
+                    let mut links = SmallVec::<[_; 2]>::new();
                     for &entity in &knot.mobs {
                         if player.tracking.contains(&entity) {
-                            player.send(&play::SetEntityLink {
+                            links.push(encode(&play::SetEntityLink {
                                 entity,
                                 holder: knot.id,
-                            });
+                            }));
                         }
                     }
+                    player.out.bundle(std::slice::from_ref(body), &links);
                 }
             }
         }
