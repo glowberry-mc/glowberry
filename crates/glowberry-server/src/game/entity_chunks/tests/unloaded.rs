@@ -1546,7 +1546,7 @@ fn rejoining_before_retry_restores_the_mount_and_supersedes_the_failed_save() {
 }
 
 #[test]
-fn mount_crash_while_the_new_dimension_cannot_write() {
+fn mount_crash_recovery_after_the_new_dimension_cannot_write() {
     let dir = world("mount-crossing");
     let mut game = prepared(&dir, Dimension::Nether);
     pig(&mut game, 1, HERE);
@@ -1566,11 +1566,296 @@ fn mount_crash_while_the_new_dimension_cannot_write() {
     game.enter(Dimension::Overworld);
     game.leave(1, None);
     drain(&mut game);
-    assert_eq!(mount_on_disk(&dir, player), Some(1));
+    assert_eq!(mount_on_disk(&dir, player), None);
+    assert_eq!(nether.outstanding()[2], 1);
     assert!(on_disk(&dir).is_empty());
     nether.fail(Failures::default());
     drain(&mut game);
     assert_eq!(on_disk(&dir), [(Dimension::Nether, FAR, 1)]);
     assert_eq!(mount_on_disk(&dir, player), None);
     game.shutdown();
+}
+
+fn board(game: &mut Game, player: usize, pig: u128) {
+    let slot = game.entities.find_mob_by_uuid(pig).unwrap();
+    game.board_player(player, game.entities.identity(slot).0);
+    assert_ne!(game.players[player].controls.vehicle, 0);
+}
+
+#[test]
+fn mount_crash_a_rotation_leaves_one_copy_in_each_file() {
+    for dimension in [Dimension::Overworld, Dimension::Nether] {
+        let dir = world("mount-rotation");
+        let mut game = prepared(&dir, dimension);
+        let _packets = std::array::from_fn::<_, 3, _>(|_| join_probe(&mut game, HERE));
+        if dimension == Dimension::Nether {
+            for _ in 0..3 {
+                game.change_dimension(0, dimension, HERE, None, false);
+                game.enter(Dimension::Overworld);
+            }
+        }
+        game.enter(dimension);
+        for i in 0..3 {
+            pig(&mut game, i + 1, HERE);
+            board(&mut game, i as usize, (i + 1) as u128);
+        }
+        game.save_and_flush();
+        for i in 0..3 {
+            game.dismount(i);
+        }
+        for i in 0..3 {
+            board(&mut game, i, (i as u128 + 1) % 3 + 1);
+        }
+        game.save_and_flush();
+        for (i, player) in game.players.iter().enumerate() {
+            assert_eq!(
+                mount_on_disk(&dir, player.uuid),
+                Some((i as u32 + 1) % 3 + 1)
+            );
+        }
+        assert!(on_disk(&dir).is_empty());
+        assert_eq!(game.world.homes().outstanding(), [0; 3]);
+        if dimension == Dimension::Nether {
+            game.dismount(0);
+            game.save();
+            for conn in 1..=3 {
+                game.leave(conn, None);
+            }
+            game.enter(dimension);
+            game.unload_chunks();
+            drain(&mut game);
+            game.enter(Dimension::Overworld);
+            game.close_dimensions_empty_for(0);
+            assert!(!game.is_open(dimension));
+            assert_eq!(on_disk(&dir), [(dimension, FAR, 2)]);
+        }
+        game.shutdown();
+    }
+}
+
+#[test]
+fn mount_crash_rejoin_reads_the_newest_file_while_a_nether_handover_waits() {
+    let dir = world("mount-wait");
+    let mut game = prepared(&dir, Dimension::Nether);
+    let _packets = join_probe(&mut game, HERE);
+    let player = game.players[0].uuid;
+    pig(&mut game, 1, HERE);
+    board(&mut game, 0, 1);
+    game.save_and_flush();
+    game.dismount(0);
+    cross(&mut game, 1, Dimension::Nether, HERE);
+    let resume = game.world.pause_io();
+    game.unload_chunks();
+    assert!(game.entities.is_empty());
+    game.enter(Dimension::Overworld);
+    game.leave(1, None);
+    game.world.load_player(1, player.as_u128());
+    game.world.flush_save().recv().unwrap();
+    game.world.tick();
+    let read = game.world.players_read().pop().unwrap();
+    assert!(
+        !read
+            .data
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .data
+            .contains("RootVehicle")
+    );
+    assert_eq!(mount_on_disk(&dir, player), Some(1));
+    let (out, _rx) = crate::net::play_channel();
+    game.join(
+        crate::game::Joining {
+            conn: 1,
+            ip: std::net::Ipv4Addr::LOCALHOST.into(),
+            uuid: player,
+            name: "Rider".into(),
+            properties: Vec::new(),
+            client: Default::default(),
+            out,
+        },
+        read.data,
+    );
+    pig(&mut game, 2, HERE);
+    board(&mut game, 0, 2);
+    game.save();
+    game.world.flush_save().recv().unwrap();
+    assert_eq!(mount_on_disk(&dir, player), Some(1));
+    drop(resume);
+    drain(&mut game);
+    assert_eq!(mount_on_disk(&dir, player), Some(2));
+    assert_eq!(on_disk(&dir), [(Dimension::Nether, FAR, 1)]);
+    game.close_dimensions_empty_for(0);
+    assert!(!game.is_open(Dimension::Nether));
+    game.shutdown();
+    assert_eq!(mount_on_disk(&dir, player), Some(2));
+}
+
+/// Every completed player or chunk write is a possible kill. The two
+/// players swap seats freely, including between the unload and its write.
+#[test]
+fn mount_crash_no_saved_pig_disappears_between_writes() {
+    #[derive(Clone, Copy, Debug)]
+    enum Move {
+        Mount(usize),
+        Dismount,
+        Swap,
+        Die,
+        Logout,
+        Rejoin,
+        Unload,
+        Save,
+    }
+    use Move::*;
+    crate::checks::compare(
+        1..5,
+        |rng| {
+            (0..60)
+                .map(|_| {
+                    let action = match rng.below(9) {
+                        0 | 1 => Mount(rng.below(3) as usize),
+                        2 => Dismount,
+                        3 => Swap,
+                        4 => Die,
+                        5 => Logout,
+                        6 => Rejoin,
+                        7 => Unload,
+                        _ => Save,
+                    };
+                    (rng.below(2) as usize, action)
+                })
+                .collect()
+        },
+        |_| vec![],
+        |steps| {
+            let dir = world("mount-order");
+            let mut game = open_game(&dir.0);
+            let mut readers = [join_probe(&mut game, HERE), join_probe(&mut game, HERE)];
+            let owners = [game.players[0].uuid, game.players[1].uuid];
+            for i in 1..=3 {
+                pig(&mut game, i, HERE);
+            }
+            board(&mut game, 0, 1);
+            board(&mut game, 1, 2);
+            game.save_and_flush();
+            let mut alive = vec![1, 2, 3];
+            let path = dir.0.clone();
+            let kills = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let record = kills.clone();
+            game.world.homes().observe_writes(move || {
+                let mut ids = stored_in(&overworld_folder(&path), FAR);
+                for uuid in owners {
+                    let file = glowberry_anvil::PlayerData::read(&path, uuid.as_u128())
+                        .unwrap()
+                        .unwrap();
+                    ids.extend(
+                        crate::world::entity_storage::player_entities(&file)
+                            .into_iter()
+                            .map(|id| id as u32),
+                    );
+                }
+                record.lock().unwrap().push(ids);
+            });
+            for &(index, action) in steps {
+                let ids = live(&game);
+                let rider =
+                    |game: &Game, id| game.players.iter().position(|p| p.controls.vehicle == id);
+                match action {
+                    Mount(pick) if index < game.players.len() && !ids.is_empty() => {
+                        let uuid = ids[pick % ids.len()] as u128;
+                        let slot = game.entities.find_mob_by_uuid(uuid).unwrap();
+                        if rider(&game, game.entities.identity(slot).0).is_none() {
+                            game.dismount(index);
+                            board(&mut game, index, uuid);
+                        }
+                    }
+                    Dismount if index < game.players.len() => game.dismount(index),
+                    Swap if game.players.len() == 2 => {
+                        let seats = [
+                            game.players[0].controls.vehicle,
+                            game.players[1].controls.vehicle,
+                        ];
+                        game.dismount(0);
+                        game.dismount(1);
+                        for (i, seat) in seats.into_iter().enumerate() {
+                            if seat != 0 {
+                                game.board_player(1 - i, seat);
+                            }
+                        }
+                    }
+                    Die if !ids.is_empty() => {
+                        let uuid = ids[index % ids.len()];
+                        let slot = game.entities.find_mob_by_uuid(uuid.into()).unwrap();
+                        if let Some(i) = rider(&game, game.entities.identity(slot).0) {
+                            game.dismount(i);
+                        }
+                        remove(&mut game, uuid.into());
+                        alive.retain(|&id| id != uuid);
+                    }
+                    Logout if game.players.len() == 2 => game.leave(2, None),
+                    Rejoin if game.players.len() == 1 => {
+                        drain(&mut game);
+                        let (out, rx) = crate::net::play_channel();
+                        readers[1] = rx;
+                        let uuid = owners[1];
+                        let data =
+                            glowberry_anvil::PlayerData::read(&dir.0, uuid.as_u128()).unwrap();
+                        game.join(
+                            crate::game::Joining {
+                                conn: 2,
+                                ip: std::net::Ipv4Addr::LOCALHOST.into(),
+                                uuid,
+                                name: "Rider".into(),
+                                properties: Vec::new(),
+                                client: Default::default(),
+                                out,
+                            },
+                            Ok(data),
+                        );
+                    }
+                    Unload => game.unload_chunks(),
+                    Save => game.save(),
+                    _ => (),
+                }
+                for disk in std::mem::take(&mut *kills.lock().unwrap()) {
+                    assert!(
+                        alive.iter().all(|id| disk.contains(id)),
+                        "{alive:?} missing from {disk:?}"
+                    );
+                }
+            }
+            let expected: Vec<_> = game
+                .players
+                .iter()
+                .map(|p| {
+                    (
+                        p.uuid,
+                        game.entities
+                            .by_id(p.controls.vehicle)
+                            .map(|s| game.entities.identity(s).1 as u32),
+                    )
+                })
+                .collect();
+            game.shutdown();
+            for disk in kills.lock().unwrap().iter() {
+                assert!(
+                    alive.iter().all(|id| disk.contains(id)),
+                    "{alive:?} missing from {disk:?}"
+                );
+            }
+            for (uuid, mount) in expected {
+                assert_eq!(mount_on_disk(&dir, uuid), mount);
+            }
+            let mut disk = stored(&dir, FAR);
+            disk.extend(
+                owners
+                    .into_iter()
+                    .filter_map(|uuid| mount_on_disk(&dir, uuid)),
+            );
+            disk.sort_unstable();
+            assert_eq!(disk, alive);
+            Ok(())
+        },
+    );
 }

@@ -255,7 +255,7 @@ fn a_pearl_saves_one_dismounted_rider_on_logout_then_kill() {
 }
 
 #[test]
-fn a_pearl_keeps_its_saved_rider_if_the_chunk_write_fails() {
+fn a_pearl_releases_its_rider_even_if_the_chunk_needs_a_retry() {
     use crate::world::entity_homes::Failures;
 
     let mut replay = ridden_pearl();
@@ -265,8 +265,18 @@ fn a_pearl_keeps_its_saved_rider_if_the_chunk_write_fails() {
     });
     replay.leave("Bob");
     replay.game.flush_dimensions();
-    let mut restored = after_kill(&replay);
-    assert!(restored.test(PEARL_RIDER));
+    let file = glowberry_anvil::PlayerData::read(replay.dir.path(), 2)
+        .unwrap()
+        .unwrap();
+    let pearl = file.data.list("ender_pearls").unwrap()[0]
+        .as_compound()
+        .unwrap();
+    assert!(!pearl.contains("Passengers"));
+    assert_eq!(replay.game.world.homes().outstanding()[2], 1);
+    replay.game.world.homes().fail(Failures::default());
+    let writes = watch_mount(&replay);
+    check_mount(&mut replay, writes);
+    assert_eq!(replay.game.world.homes().outstanding(), [0; 3]);
 }
 
 #[test]
@@ -305,7 +315,7 @@ fn a_pearl_owner_write_failure_leaves_the_mount_with_its_rider() {
 }
 
 #[test]
-fn a_pearl_keeps_the_mount_if_its_players_file_cannot_be_written() {
+fn a_pearl_riders_spare_survives_a_kill_if_the_new_player_file_fails() {
     let mut replay = ridden_pearl();
     replay.ride(Some("r"));
     let file = replay.dir.path().join(format!(
@@ -316,7 +326,8 @@ fn a_pearl_keeps_the_mount_if_its_players_file_cannot_be_written() {
     replay.leave("Bob");
     replay.game.flush_dimensions();
     let mut restored = after_kill(&replay);
-    assert!(restored.test(PEARL_RIDER));
+    assert!(!restored.test(PEARL_RIDER));
+    assert!(mount(&mut restored, "r", "v"));
 }
 
 #[test]
@@ -1151,11 +1162,14 @@ fn mount_crash_after_changing_riders() {
     replay.run("ride Bob mount @e[tag=r,limit=1]");
     assert!(replay.test("if data entity Bob RootVehicle.Entity"));
     replay.leave("Alice");
-    check_mount(&mut replay, writes);
+    replay.game.flush_dimensions();
+    after_kill(&replay);
     let saved = glowberry_anvil::PlayerData::read(replay.dir.path(), 2)
         .unwrap()
         .unwrap();
     assert!(saved.data.contains("RootVehicle"));
+    replay.game.save_and_flush();
+    check_mount(&mut replay, writes);
 }
 
 #[test]
@@ -1184,4 +1198,46 @@ fn swapping_mounts_does_not_leave_both_player_files_waiting() {
         crate::entity::saved::read_uuid(horse, "UUID"),
         Some(replay.game.entities.identity(replay.tagged("r")).1)
     );
+}
+
+#[test]
+fn mount_crash_a_dead_horse_cannot_hold_up_the_previous_riders_inventory() {
+    let mut replay = saved_horse();
+    replay.run("summon horse 6 -50 4 {NoAI:1b,Tame:1b,Tags:[second]}");
+    replay.run("ride Bob mount @e[tag=second,limit=1]");
+    replay.game.save_and_flush();
+    replay.ride(None);
+    replay.run("ride Bob dismount");
+    replay.run("ride Bob mount @e[tag=r,limit=1]");
+    replay.run("give Alice diamond 3");
+    replay.leave("Alice");
+    replay.run("kill @e[tag=r]");
+    replay.game.shutdown();
+    let saved = glowberry_anvil::PlayerData::read(replay.dir.path(), 1)
+        .unwrap()
+        .unwrap();
+    assert!(!saved.data.contains("RootVehicle"));
+    assert!(saved.inventory().any(
+        |(_, item)| item.str("id") == Some("minecraft:diamond") && item.int("count") == Some(3)
+    ));
+}
+
+#[test]
+fn mount_crash_swap_then_logout_while_io_is_paused() {
+    let mut replay = saved_horse();
+    replay.run("summon horse 6 -50 4 {NoAI:1b,Tame:1b,Tags:[second]}");
+    replay.run("ride Bob mount @e[tag=second,limit=1]");
+    replay.game.save_and_flush();
+    replay.ride(None);
+    replay.run("ride Bob dismount");
+    replay.ride(Some("second"));
+    replay.run("ride Bob mount @e[tag=r,limit=1]");
+    let writes = watch_mount(&replay);
+    let resume = replay.game.world.pause_io();
+    replay.leave("Bob");
+    replay.game.save();
+    drop(resume);
+    replay.game.save_and_flush();
+    check_mount(&mut replay, writes);
+    assert_eq!(replay.game.world.homes().outstanding(), [0; 3]);
 }
