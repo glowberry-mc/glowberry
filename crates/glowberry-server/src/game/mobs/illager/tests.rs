@@ -819,6 +819,11 @@ fn illusions_match_vanilla() {
             } else {
                 Living::Mob(golem)
             };
+            game.players[0].game_mode = if matches!(target, Living::Player(_)) {
+                GameMode::Survival
+            } else {
+                GameMode::Spectator
+            };
             let id = target.id(&game);
             let mob = game.entities.mob_mut(caster);
             mob.goal_target = id;
