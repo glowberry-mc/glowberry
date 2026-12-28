@@ -1,4 +1,5 @@
 //! Only send fields we can validate. A malformed inline dialog disconnects the client.
+mod predicates;
 use super::*;
 use glowberry_nbt::Compound;
 use glowberry_protocol::item::ComponentType;
@@ -405,29 +406,8 @@ fn predicate(value: &mut Tag) -> Checked<()> {
     if let Some(exact) = fields.get_mut("components") {
         *exact = components(exact)?.into();
     }
-    // The saved codec carries partial predicates as opaque NBT. Only
-    // forward those we can parse and re-encode in their entirety.
     if let Some(partial) = fields.get_mut("predicates") {
-        let predicates = partial.as_compound_mut().ok_or("Invalid predicates")?;
-        for (name, value) in predicates.iter_mut() {
-            if normalise_id(name) != "minecraft:custom_data" {
-                return Err("Unsupported component predicate".into());
-            }
-            if let Some(raw) = value.as_str() {
-                let mut reader = Cursor::new(raw, 0);
-                snbt::parse_compound(&mut reader).map_err(|_| "Invalid custom data")?;
-                reader.skip_whitespace();
-                if !reader.rest().is_empty() {
-                    return Err("Trailing custom data".into());
-                }
-            } else if value.as_compound().is_some() {
-                *value = snbt::write(value, 32_000)
-                    .ok_or("Custom data too large")?
-                    .into();
-            } else {
-                return Err("Invalid custom data".into());
-            }
-        }
+        *partial = predicates::encode(partial)?;
     }
     Ok(())
 }

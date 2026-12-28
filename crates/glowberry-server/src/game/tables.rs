@@ -17,6 +17,9 @@ mod environment;
 mod functions;
 mod item;
 pub(crate) use item::check as check_item_predicate;
+pub(crate) fn check_attributes(tag: &glowberry_nbt::Tag) -> Result<(), String> {
+    decode::Names::read("minecraft:attribute", tag).map(drop)
+}
 mod numbers;
 mod slots;
 pub(crate) mod trades;
