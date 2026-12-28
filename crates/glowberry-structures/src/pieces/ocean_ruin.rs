@@ -152,13 +152,14 @@ fn open(state: BlockState) -> bool {
 /// The height a ruin whose first block is at `origin` stands at, given the
 /// ground under the box it reaches across to `far`.
 fn ground(world: &impl World, origin: [i32; 3], far: [i32; 2]) -> i32 {
+    let bottom = world.bounds().min_y + 1;
     let top = origin[1] - 1;
     let reach = Bounds::spanning(origin, [far[0], origin[1], far[1]]);
     let (mut lowest, mut deep) = (top, 0);
     for z in reach.min[2]..=reach.max[2] {
         for x in reach.min[0]..=reach.max[0] {
             let mut y = top;
-            while open(world.block(x, y, z)) && y > MIN_SEARCH {
+            while open(world.block(x, y, z)) && y > bottom {
                 y -= 1;
             }
             lowest = lowest.min(y);
@@ -171,9 +172,6 @@ fn ground(world: &impl World, origin: [i32; 3], far: [i32; 2]) -> i32 {
         origin[1]
     }
 }
-
-/// The lowest a ruin looks for its ground.
-const MIN_SEARCH: i32 = -63;
 
 /// Places the part of one piece inside `clip`.
 pub fn place(

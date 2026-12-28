@@ -52,6 +52,13 @@ biomes. Save the results as `starts/end_<seed>.txt`. The placement group
 `end_` covers towers, ships, loot and shulkers on Normal and Peaceful.
 Use `draws` for the order of branch choices, including rejected bridges.
 
+For the floor under a structure, use seed 42 and chunk 0,0 with
+`PROBE_DIMENSION=the_end`. Run `place` with `all` chunks, using
+`air / 0..1 0..1 : stone*90` for both ocean ruins and
+`air / 0..15 0..15 : stone*65` for the mansion. A ruin spanning the drop
+can sink to y 2. A mansion’s supports end at y 1. Over pure void, a ruin
+with no ground at its origin starts at y 0 instead.
+
 ```sh
 mkdir -p "$ref/starts" "$ref/place"
 PROBE_DIMENSION=the_end tools/structure-probe/run.sh starts 42 -256 -256 255 255 all pieces | sed 's/^.*\[STDOUT\]: //' > "$ref/starts/end_42.txt"
