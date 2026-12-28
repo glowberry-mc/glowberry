@@ -267,3 +267,43 @@ fn reload_replaces_commands_only_after_a_successful_load() {
     run(&mut game, 0, "second");
     assert_eq!(game.players[0].position[0], 23.5);
 }
+
+#[test]
+fn empty_client_updates_need_no_memory_and_failed_visits_refuse_writes() {
+    use glowberry_mod_api::{ClientAction, ClientEvent};
+    for observes in [false, true] {
+        let dir = scratch();
+        let callback = if observes {
+            r#"(memory (export "memory") 1)
+               (func (export "glowberry_client_buffer") (result i32) i32.const 0)
+               (func (export "on_client") (param i32 i32 i32 i32)
+                   local.get 0 call $switch i32.eqz if unreachable end)"#
+        } else {
+            ""
+        };
+        let wat = format!(
+            r#"(module
+            (import "glowberry" "client_update" (func $update (param i32 i32 i32 i32 i32 i32) (result i32)))
+            (func (export "glowberry_abi") (result i32) i32.const 1)
+            (func $switch (param i32) (result i32)
+                local.get 0 i32.const 6 i32.const 0 i32.const 0 i32.const 0 i32.const 0 call $update)
+            (func (export "glowberry_command") (param i32 i32)
+                local.get 0 call $switch if unreachable end)
+            {callback})"#
+        );
+        install_test_module(&dir.0, "visit", &wat);
+        let mut host = Host::load(&dir.0).unwrap();
+        let dispatch = host.command(0, 1, 0);
+        let [Action::Client(id, ClientAction::Reconfigure)] = dispatch.actions[..] else {
+            panic!("switch refused");
+        };
+        if observes {
+            let event = ClientEvent::Cookie {
+                key: "test:key",
+                value: None,
+            };
+            let reply = host.reply(id, 1, false, event);
+            assert!(!reply.unloaded && reply.actions.is_empty());
+        }
+    }
+}

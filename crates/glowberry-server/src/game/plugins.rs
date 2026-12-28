@@ -176,7 +176,7 @@ impl Game {
         event: glowberry_mod_api::ClientEvent<'_>,
     ) {
         if let Some(host) = self.plugins.as_mut()
-            && host.reply(id, entity, event).unloaded
+            && host.reply(id, entity, false, event).unloaded
         {
             self.sync_plugins();
         }
@@ -189,7 +189,7 @@ impl Game {
         event: glowberry_mod_api::ClientEvent<'_>,
     ) {
         if let Some(host) = self.plugins.as_mut() {
-            let result = host.reply(id, self.players[source].entity_id, event);
+            let result = host.reply(id, self.players[source].entity_id, true, event);
             self.finish_plugin_event(source, result);
         }
     }
