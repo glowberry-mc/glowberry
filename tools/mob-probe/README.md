@@ -2641,17 +2641,18 @@ The other matrices record whole sequences in order. The snow golems in
 the landing plots have zero movement speed so they cannot wander away and
 place more snow after landing.
 
-Every event is compared but those in `UNCHECKED` in the test, each with the
-place it still differs. Damage and death still depend on when hunger, sunlight
-or drowning take health, and on whether an egg thrown into lava hatches.
-The focused event test checks the order of damage from projectiles and blasts.
-The probe only hears what happens within eight blocks of its ears, between
-y 80 and 96, so the replay leaves out the rest. `GAPS` lists tries that come out
-differently for a reason that has nothing to do with events, and leaves them
-out.
-`GLOWBERRY_EVENT_FAULTS` names a file for the differences that fail the test. It
-also gets those of the matrices that are only in unchecked events, marked
-`aside:`. It says nothing of the gaps.
+The replay compares all event kinds. The ears only hear events within eight
+blocks between y 80 and 96. `GAPS` lists tries which still differ and why.
+`GLOWBERRY_EVENT_FAULTS` names a file for the differences that fail the test.
+
+Each event plot starts with ten food points, five saturation and no exhaustion.
+In `damage`, hunger takes the first point of health on tick 139 and the next
+on tick 219. A burning arrow hits on tick 2 and the fire hurts on ticks 22
+and 42. A burning pig takes damage before it moves. When a burn and a harder
+landing coincide, both are heard, then `hit_ground`. A fatal landing sends
+`entity_damage`, `entity_die`, then `hit_ground`. Timed movement runs at
+night because the sun sets an exposed zombie alight at random. The daylight
+plot checks which events that produces.
 
 An empty dispenser or dropper sends `block_activate`. So does a lever
 switched on or a button pressed by a wind charge, with no source in either

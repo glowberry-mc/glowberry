@@ -1378,11 +1378,6 @@ impl MobHooks {
 }
 
 impl MobType {
-    /// The game checks rain and daylight for these mobs before movement.
-    pub fn fire_before_motion(&self) -> bool {
-        self.hostile.is_some() || self.hooks.sunshade.is_some()
-    }
-
     fn attribute_base(&self, key: Attribute) -> Option<f64> {
         self.attributes
             .iter()
@@ -1820,7 +1815,6 @@ pub enum Hazard {
     Stalagmite,
     Drown,
     DryOut,
-    Fire,
     Lava,
     Void,
 }
@@ -2728,11 +2722,6 @@ impl Mob {
         result.splash = self.wade_in(around.water().is_some());
         let fluid = self.medium(&around);
         let wet = fluid == Some(TravelFluid::Water);
-        // A burn comes before the damage cooldown counts down for the tick.
-        let cooling = self.flags.0 / MobFlags::DAMAGE_TICK == 10;
-        if !self.ty.fire_before_motion() && self.tick_fire(wet) && !cooling {
-            result.damage = Some((Hazard::Fire, 1.0));
-        }
         if around.lava().is_some() && self.health > 0.0 && !self.ty.hooks.fire_immune {
             self.ignite(15 * 20);
             result.damage = Some((Hazard::Lava, 4.0));
@@ -3284,7 +3273,8 @@ impl Mob {
         if self.fire <= 0 {
             return false;
         }
-        let damage = !wet && self.fire % 20 == 0;
+        // A burn already due lands before water puts it out, even on first contact.
+        let damage = self.fire % 20 == 0;
         self.fire = if wet { 0 } else { self.fire - 1 };
         self.sync.dirty |= self.fire == 0;
         damage

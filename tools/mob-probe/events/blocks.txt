@@ -67,8 +67,12 @@ each beehive[honey_level=5] carved_pumpkin | plot ; chance ; Bob at 0.5 80 0.5 ;
 each beehive[honey_level=5] water_cauldron[level=3] | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 80 8 $ ; cmd setblock 8 80 9 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:glass_bottle"}]} ; tick 2 ; cmd setblock 8 81 9 redstone_block ; tick 8
 each copper_block waxed_copper_block oxidized_copper | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 80 8 $ ; cmd setblock 8 80 9 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:honeycomb"}]} ; tick 2 ; cmd setblock 8 81 9 redstone_block ; tick 8
 each respawn_anchor respawn_anchor[charges=4] | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd setblock 8 80 8 $ ; cmd setblock 8 80 9 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:glowstone"}]} ; tick 2 ; cmd setblock 8 81 9 redstone_block ; tick 8
-# Machines that shear, brush, bottle and compost.
+# Machines that shear, brush, bottle and compost. Keep the bogged out of the sun.
+plot
+cmd time set 18000
 each sheep{NoAI:1b} mooshroom{NoAI:1b} snow_golem{NoAI:1b} bogged{NoAI:1b} copper_golem{NoAI:1b} pig{NoAI:1b,equipment:{saddle:{id:saddle}}} wolf{NoAI:1b,Owner:[I;0,0,0,1],equipment:{body:{id:wolf_armor}}} happy_ghast{NoAI:1b,equipment:{body:{id:white_harness}}} sulfur_cube{NoAI:1b,equipment:{body:{id:stone}}} | plot ; chance ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; put $ 8.5 80 7.5 ; cmd setblock 8 80 8 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:shears"}]} ; tick 3 ; cmd setblock 8 81 8 redstone_block ; tick 8
+plot
+cmd time set 6000
 plot
 chance
 Bob at 0.5 80 0.5
@@ -274,6 +278,12 @@ cmd fill 8 80 8 8 80 8 stone
 cmd setblock 8 80 8 jukebox
 cmd setblock 8 80 8 jukebox[has_record=true]
 cmd setblock 8 80 8 air strict
+# Replace the two randomly scattered drops with stationary targets for the blast.
+plot
+Bob at 0.5 80 0.5
+Alice at 8.5 80 5.5
+put item{Item:{id:jukebox},NoGravity:1b} 7.5 81 8.5
+put item{Item:{id:jukebox},NoGravity:1b} 9.5 81 8.5
 cmd setblock 8 80 8 jukebox[has_record=true]{RecordItem:{id:"minecraft:music_disc_11",count:1}}
 tick 3
 cmd summon tnt 8.5 81 8.5 {fuse:1}

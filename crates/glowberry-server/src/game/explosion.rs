@@ -260,8 +260,33 @@ impl Game {
         // Snapshot before damage can spawn fresh drops and orbs in these sections.
         self.entities
             .visit_sections(&area, |slot| victims.push(slot));
+        // Merge players into the section walk, as for a boxed selector.
+        // Keep the initial order, but resolve each victim again after earlier hits.
+        let section = |pos: [f64; 3]| {
+            let [x, y, z] = pos.map(|v| (v.floor() as i32) >> 4);
+            [x, z, y]
+        };
+        let mut players = SmallVec::<[_; 4]>::new();
+        for (index, player) in self.players.iter().enumerate() {
+            if player.game_mode != GameMode::Spectator
+                && !player.vitals.is_dead()
+                && !blast
+                    .source
+                    .is_some_and(|source| source.entity_id == player.entity_id)
+                && blast.distance(player.position) <= 1.0
+            {
+                players.push((section(player.position), index, player.conn));
+            }
+        }
+        players.sort_unstable();
+        let mut players = players.into_iter().peekable();
         for slot in victims.drain(..) {
-            let (id, _, pos) = self.entities.identity(slot);
+            let (id, _, mut pos) = self.entities.identity(slot);
+            let at = section(pos);
+            while let Some((_, _, conn)) = players.next_if(|&(key, _, _)| key <= at) {
+                self.blast_player(conn, blast, kind, attacker);
+                pos = self.entities.identity(slot).2;
+            }
             if blast.source.is_some_and(|source| id == source.entity_id)
                 || blast.distance(pos) > 1.0
             {
@@ -431,66 +456,77 @@ impl Game {
                 _ => {}
             }
         }
+        for (_, _, conn) in players {
+            self.blast_player(conn, blast, kind, attacker);
+        }
         if !wind {
             self.blast_parts(blast, &area, kind, attacker);
         }
-        for index in 0..self.players.len() {
-            let player = &self.players[index];
-            if player.game_mode == GameMode::Spectator
-                || player.vitals.is_dead()
-                || blast
-                    .source
-                    .is_some_and(|source| source.entity_id == player.entity_id)
-                || blast.distance(player.position) > 1.0
-            {
-                continue;
-            }
-            let resistance = player.tuned(EXPLOSION_RESISTANCE, || {
-                let worn = crate::inventory::ARMOUR.map(|slot| {
-                    crate::enchantments::attribute_value(
-                        player.inventory.slot(slot),
-                        crate::enchantments::armour_mask(slot),
-                        EXPLOSION_RESISTANCE,
-                        0.0,
-                    )
-                });
-                worn.into_iter().sum()
+    }
+
+    fn blast_player(
+        &mut self,
+        conn: super::ConnId,
+        blast: &Explosion,
+        kind: DamageKind,
+        attacker: Option<(i32, [f64; 3])>,
+    ) {
+        let Some(index) = self.players.iter().position(|p| p.conn == conn) else {
+            return;
+        };
+        let player = &self.players[index];
+        if player.vitals.is_dead()
+            || player.game_mode == GameMode::Spectator
+            || blast.distance(player.position) > 1.0
+        {
+            return;
+        }
+        let wind = blast.is_wind();
+        let resistance = player.tuned(EXPLOSION_RESISTANCE, || {
+            let worn = crate::inventory::ARMOUR.map(|slot| {
+                crate::enchantments::attribute_value(
+                    player.inventory.slot(slot),
+                    crate::enchantments::armour_mask(slot),
+                    EXPLOSION_RESISTANCE,
+                    0.0,
+                )
             });
-            let eye_height = player.actor().eye_position()[1] - player.position[1];
-            let impact = blast.impact(
-                &self.world,
-                player.position,
-                eye_height,
-                player.hitbox(),
-                resistance,
+            worn.into_iter().sum()
+        });
+        let eye_height = player.actor().eye_position()[1] - player.position[1];
+        let impact = blast.impact(
+            &self.world,
+            player.position,
+            eye_height,
+            player.hitbox(),
+            resistance,
+        );
+        let can_be_pushed = player.game_mode != GameMode::Creative || !player.flying;
+        if wind {
+            if matches!(blast.interaction, Interaction::Wind)
+                && can_be_pushed
+                && impact.impulse != [0.0; 3]
+            {
+                self.players[index].wind_origin =
+                    Some(super::survival::WindOrigin::Charge(player.position[1]));
+                self.players[index].wind_grace = 40;
+            }
+        } else {
+            let [x, _, z] = player.position;
+            self.hurt_with_source(
+                index,
+                kind,
+                impact.damage,
+                HitSource {
+                    cause: attacker,
+                    direct: blast.source.map(|s| s.entity_id),
+                    direction: Some([x - blast.centre[0], z - blast.centre[2]]),
+                    ..HitSource::default()
+                },
             );
-            let can_be_pushed = player.game_mode != GameMode::Creative || !player.flying;
-            if wind {
-                if matches!(blast.interaction, Interaction::Wind)
-                    && can_be_pushed
-                    && impact.impulse != [0.0; 3]
-                {
-                    self.players[index].wind_origin =
-                        Some(super::survival::WindOrigin::Charge(player.position[1]));
-                    self.players[index].wind_grace = 40;
-                }
-            } else {
-                let [x, _, z] = player.position;
-                self.hurt_with_source(
-                    index,
-                    kind,
-                    impact.damage,
-                    HitSource {
-                        cause: attacker,
-                        direct: blast.source.map(|s| s.entity_id),
-                        direction: Some([x - blast.centre[0], z - blast.centre[2]]),
-                        ..HitSource::default()
-                    },
-                );
-            }
-            if can_be_pushed {
-                self.players[index].add_motion(impact.impulse);
-            }
+        }
+        if can_be_pushed && let Some(player) = self.players.iter_mut().find(|p| p.conn == conn) {
+            player.add_motion(impact.impulse);
         }
     }
 

@@ -635,7 +635,8 @@ impl Game {
             return;
         }
         let mob = self.entities.mob(slot);
-        if mob.ty.fire_before_motion() {
+        // Burns use the position and damage cooldown from before the move.
+        if mob.fire > 0 || mob.ty.hostile.is_some() || mob.ty.hooks.sunshade.is_some() {
             if mob.health > 0.0
                 && let Some(before_tick) = mob.ty.hooks.before_tick
             {
@@ -899,7 +900,6 @@ impl Game {
                 Hazard::Stalagmite => "minecraft:stalagmite",
                 Hazard::Drown => "minecraft:drown",
                 Hazard::DryOut => "minecraft:dry_out",
-                Hazard::Fire => "minecraft:on_fire",
                 Hazard::Lava => "minecraft:lava",
                 Hazard::Void => "minecraft:out_of_world",
             };

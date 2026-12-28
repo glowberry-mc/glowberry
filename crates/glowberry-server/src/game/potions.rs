@@ -75,6 +75,7 @@ impl Game {
     pub(super) fn shatter_potion(&mut self, slot: Slot, kind: Thrown, impact: Impact) {
         let ball = self.entities.fireball_mut(slot);
         ball.removed = true;
+        let margin = ball.hit_margin();
         let (pos, owner, id, bounds, stack) = (
             ball.pos,
             ball.owner,
@@ -138,6 +139,11 @@ impl Game {
         if water {
             self.douse_stands(&area, pos);
         }
+        // Flight widens the box used for the dose, but not the search area.
+        let splash_bounds = Aabb {
+            min: bounds.min.map(|v| v - margin),
+            max: bounds.max.map(|v| v + margin),
+        };
         for (target, feet, hitbox) in self.living_targets(area) {
             if water {
                 // Water measures to the entity position, even on a direct hit.
@@ -168,7 +174,7 @@ impl Game {
             let power = if matches!(impact, Impact::Direct(hit) if hit == target) {
                 1.0
             } else {
-                strength(bounds, hitbox)
+                strength(splash_bounds, hitbox)
             };
             if power <= 0.0 {
                 continue;

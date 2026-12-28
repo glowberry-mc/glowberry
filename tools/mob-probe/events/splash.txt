@@ -1,0 +1,2 @@
+affected
+each 5.0 5.5 6.0 6.5 7.0 7.5 8.0 | plot ; Bob at 0.5 80 0.5 ; Alice at 8.5 80 3.5 ; cmd effect give Alice resistance 1000 4 ; put villager{NoAI:1b} 8.5 80 8.5 ; cmd summon splash_potion 8.5 81.5 $ {Motion:[0.0,0.15,-0.5],Item:{id:"minecraft:splash_potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:poison"}}}} ; tick 9 ; tick 50

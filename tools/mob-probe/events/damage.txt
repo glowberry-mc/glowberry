@@ -1,0 +1,47 @@
+# Starvation, burns and the order of landing, damage and death.
+affected
+plot
+Bob at 0.5 80 0.5
+cmd effect give Alice hunger 4 200
+tick 230
+plot
+Bob at 0.5 80 0.5
+cmd attribute Alice knockback_resistance base set 1
+cmd summon arrow 8.5 81 7.5 {Motion:[0.0,0.0,-1.0],Fire:100s}
+tick 46
+cmd attribute Alice knockback_resistance base set 0
+plot
+Bob at 0.5 80 0.5
+cmd time set 18000
+cmd gamerule mob_drops false
+put pig{attributes:[{id:movement_speed,base:0}],Fire:200s,Health:2f,Motion:[0.4,0.0,0.0]} 8.5 80 8.5
+tick 42
+plot
+Bob at 0.5 80 0.5
+put zombie{NoAI:1b,Fire:200s,Health:2f} 8.5 80 8.5
+tick 42
+plot
+Bob at 0.5 80 0.5
+put pig{attributes:[{id:movement_speed,base:0}],Health:1f} 8.5 85 8.5
+tick 35
+plot
+Bob at 0.5 80 0.5
+put pig{attributes:[{id:movement_speed,base:0}],Fire:192s} 8.5 85 8.5
+tick 22
+plot
+Bob at 0.5 80 0.5
+# A bee that cannot surface.
+chance
+Alice at 0.5 80 0.5
+cmd fill 6 80 6 10 84 10 water
+cmd fill 6 85 6 10 85 10 stone
+put bee{Health:1f} 8.5 81 8.5
+tick 40
+plot
+Bob at 0.5 80 0.5
+cmd time set 6000
+chance
+put zombie{NoAI:1b,Health:1f} 8.5 80 8.5
+tick 200
+plot
+cmd gamerule mob_drops true
