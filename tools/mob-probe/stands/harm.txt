@@ -1,12 +1,12 @@
 # Damage from things other than a punch.
 plot damage types
-each arrow bad_respawn_point cactus campfire cramming dragon_breath drown dry_out ender_pearl explosion fall falling_anvil falling_block falling_stalactite fireball fireworks fly_into_wall freeze generic generic_kill hot_floor in_fire in_wall indirect_magic lava lightning_bolt mace_smash magic mob_attack mob_attack_no_aggro mob_projectile on_fire out_of_world outside_border player_attack player_explosion sonic_boom spear spit stalagmite starve sting sweet_berry_bush thorns thrown trident unattributed_fireball wind_charge wither wither_skull | cmd kill @e[type=!player] ; cmd summon armor_stand 8.5 80 8.5 ; tick 2 ; cmd damage @e[type=armor_stand,limit=1] 3 minecraft:$ ; tick 1
+each arrow bad_respawn_point cactus campfire cramming dragon_breath drown dry_out ender_pearl explosion fall falling_anvil falling_block falling_stalactite fireball fireworks fly_into_wall freeze generic generic_kill hot_floor in_fire in_wall indirect_magic lava lightning_bolt mace_smash magic mob_attack mob_attack_no_aggro mob_projectile on_fire out_of_world outside_border player_attack player_explosion sonic_boom spear spit stalagmite starve sting sweet_berry_bush thorns thrown trident unattributed_fireball wind_charge wither wither_skull | sweep ; cmd summon armor_stand 8.5 80 8.5 ; tick 2 ; cmd damage @e[type=armor_stand,limit=1] 3 minecraft:$ ; tick 1
 plot damage by Alice
-each arrow cactus explosion player_explosion fall fireball in_fire indirect_magic mace_smash magic mob_attack mob_projectile on_fire player_attack spear thorns thrown trident wind_charge | cmd kill @e[type=!player] ; cmd summon armor_stand 8.5 80 8.5 ; tick 2 ; cmd damage @e[type=armor_stand,limit=1] 3 minecraft:$ by Alice ; tick 1 ; cmd damage @e[type=armor_stand,limit=1] 3 minecraft:$ by Alice ; tick 1
+each arrow cactus explosion player_explosion fall fireball in_fire indirect_magic mace_smash magic mob_attack mob_projectile on_fire player_attack spear thorns thrown trident wind_charge | sweep ; cmd summon armor_stand 8.5 80 8.5 ; tick 2 ; cmd damage @e[type=armor_stand,limit=1] 3 minecraft:$ by Alice ; tick 1 ; cmd damage @e[type=armor_stand,limit=1] 3 minecraft:$ by Alice ; tick 1
 plot invulnerable
-each player_attack arrow explosion out_of_world generic_kill in_fire on_fire lava | cmd kill @e[type=!player] ; cmd summon armor_stand 8.5 80 8.5 {Invulnerable:1b} ; tick 2 ; cmd damage @e[type=armor_stand,limit=1] 3 minecraft:$ ; tick 1
+each player_attack arrow explosion out_of_world generic_kill in_fire on_fire lava | sweep ; cmd summon armor_stand 8.5 80 8.5 {Invulnerable:1b} ; tick 2 ; cmd damage @e[type=armor_stand,limit=1] 3 minecraft:$ ; tick 1
 plot marker
-each player_attack arrow explosion out_of_world generic_kill in_fire on_fire | cmd kill @e[type=!player] ; cmd summon armor_stand 8.5 80 8.5 {Marker:1b} ; tick 2 ; cmd damage @e[type=armor_stand,limit=1] 3 minecraft:$ ; tick 1
+each player_attack arrow explosion out_of_world generic_kill in_fire on_fire | sweep ; cmd summon armor_stand 8.5 80 8.5 {Marker:1b} ; tick 2 ; cmd damage @e[type=armor_stand,limit=1] 3 minecraft:$ ; tick 1
 plot burning down
 cmd summon armor_stand 8.5 80 8.5 {equipment:{head:{id:"minecraft:iron_helmet",count:1}}}
 tick 2
@@ -32,17 +32,17 @@ cmd setblock 9 79 8 sand
 cmd setblock 9 80 8 cactus
 cmd summon armor_stand 8.7 80 8.5
 tick 5
-cmd kill @e[type=!player]
+sweep
 cmd setblock 9 80 8 air
 cmd setblock 8 79 8 magma_block
 cmd summon armor_stand 8.5 80 8.5
 tick 5
-cmd kill @e[type=!player]
+sweep
 cmd setblock 8 79 8 stone
 cmd setblock 8 80 8 campfire
 cmd summon armor_stand 8.5 80.5 8.5
 tick 30
-cmd kill @e[type=!player]
+sweep
 cmd setblock 8 80 8 sweet_berry_bush[age=3]
 cmd summon armor_stand 8.5 80 8.5
 tick 5
@@ -54,7 +54,16 @@ tick 20
 plot projectiles
 cmd gamemode creative Alice
 cmd gamemode creative Bob
-each arrow spectral_arrow trident snowball small_fireball wind_charge ender_pearl llama_spit fireball splash_potion experience_bottle shulker_bullet dragon_fireball wither_skull breeze_wind_charge firework_rocket | cmd kill @e[type=!player] ; cmd fill 0 80 0 15 84 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd fill 5 78 5 11 79 11 stone ; cmd summon armor_stand 8.5 80 8.5 ; tick 2 ; cmd summon $ 6.5 81 8.5 {Motion:[1.0,0.0,0.0]} ; tick 6
+each arrow spectral_arrow trident snowball small_fireball wind_charge ender_pearl llama_spit fireball splash_potion shulker_bullet dragon_fireball wither_skull breeze_wind_charge firework_rocket | sweep ; cmd fill 0 80 0 15 84 15 air ; cmd fill 0 79 0 15 79 15 stone ; cmd fill 5 78 5 11 79 11 stone ; cmd summon armor_stand 8.5 80 8.5 ; tick 2 ; cmd summon $ 6.5 81 8.5 {Motion:[1.0,0.0,0.0]} ; tick 6 ; cmd execute as @e[type=trident] run tp @s 9.5 80 8.5
+plot experience bottle
+cmd summon armor_stand 8.5 80 8.5
+tick 2
+cmd summon experience_bottle 6.5 81 8.5 {Motion:[1.0,0.0,0.0]}
+tick 6
+# Collect the random number of orbs before killing the stand.
+cmd execute as @e[type=experience_orb] run tp @s 8.5 80 5.5
+tick 16
+sweep
 cmd gamemode survival Alice
 cmd gamemode survival Bob
 plot burning arrow
@@ -68,7 +77,7 @@ tick 2
 cmd summon arrow 6.5 81 8.5 {Motion:[1.0,0.0,0.0]}
 tick 6
 plot arrow at small, marker and invulnerable
-each Small Marker Invulnerable Invisible | cmd kill @e[type=!player] ; cmd summon armor_stand 8.5 80 8.5 {$:1b} ; tick 2 ; cmd summon arrow 6.5 80.5 8.5 {Motion:[1.0,0.05,0.0]} ; tick 6
+each Small Marker Invulnerable Invisible | sweep ; cmd summon armor_stand 8.5 80 8.5 {$:1b} ; tick 2 ; cmd summon arrow 6.5 80.5 8.5 {Motion:[1.0,0.05,0.0]} ; tick 6
 plot blasts
 cmd gamemode creative Alice
 cmd gamemode creative Bob

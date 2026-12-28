@@ -18,69 +18,69 @@ plot shared cell
 cmd item replace entity Alice weapon.mainhand with armor_stand 16
 cmd summon item 8.5 80 8.5 {Item:{id:stone,count:1},PickupDelay:32767s}
 Alice use 8 79 8 up 0.5 1 0.5
-cmd kill @e[type=!player]
+sweep
 tick 21
-cmd kill @e[type=!player]
+sweep
 tick 1
 cmd summon pig 8.5 80 8.5 {NoAI:1b}
 Alice use 8 79 8 up 0.5 1 0.5
-cmd kill @e[type=!player]
+sweep
 tick 21
-cmd kill @e[type=!player]
+sweep
 tick 1
 cmd summon pig 9.15 80 8.5 {NoAI:1b}
 Alice use 8 79 8 up 0.5 1 0.5
-cmd kill @e[type=!player]
+sweep
 tick 21
-cmd kill @e[type=!player]
+sweep
 tick 1
 cmd summon pig 9.25 80 8.5 {NoAI:1b}
 Alice use 8 79 8 up 0.5 1 0.5
-cmd kill @e[type=!player]
+sweep
 tick 21
-cmd kill @e[type=!player]
+sweep
 tick 1
 cmd summon arrow 8.5 80 8.5 {NoGravity:1b}
 Alice use 8 79 8 up 0.5 1 0.5
-cmd kill @e[type=!player]
+sweep
 tick 21
-cmd kill @e[type=!player]
+sweep
 tick 1
 cmd summon armor_stand 8.5 80 8.5 {Marker:1b}
 Alice use 8 79 8 up 0.5 1 0.5
-cmd kill @e[type=!player]
+sweep
 tick 21
-cmd kill @e[type=!player]
+sweep
 tick 1
 cmd summon armor_stand 8.5 80 8.5 {Small:1b}
 Alice use 8 79 8 up 0.5 1 0.5
-cmd kill @e[type=!player]
+sweep
 tick 21
-cmd kill @e[type=!player]
+sweep
 tick 1
 cmd summon experience_orb 8.5 80 8.5
 Alice use 8 79 8 up 0.5 1 0.5
-cmd kill @e[type=!player]
+sweep
 tick 21
-cmd kill @e[type=!player]
+sweep
 tick 1
 cmd summon minecart 8.5 80 8.5
 Alice use 8 79 8 up 0.5 1 0.5
-cmd kill @e[type=!player]
+sweep
 tick 21
-cmd kill @e[type=!player]
+sweep
 tick 1
 cmd summon oak_boat 8.5 80 8.5
 Alice use 8 79 8 up 0.5 1 0.5
-cmd kill @e[type=!player]
+sweep
 tick 21
-cmd kill @e[type=!player]
+sweep
 tick 1
 cmd summon item_frame 8 80 8 {Facing:1b,block_pos:[I;8,80,8]}
 Alice use 8 79 8 up 0.5 1 0.5
-cmd kill @e[type=!player]
+sweep
 tick 21
-cmd kill @e[type=!player]
+sweep
 tick 1
 Bob at 8.5 80 8.5
 Alice use 8 79 8 up 0.5 1 0.5

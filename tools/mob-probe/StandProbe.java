@@ -100,6 +100,13 @@ final class StandProbe {
     }
 
     static void record(String line) throws Exception {
+        // Compare the deaths of loose drops at fixed positions, regardless of their scatter.
+        if (line.equals("sweep")) {
+            record("cmd execute as @e[type=item] run tp @s 6.5 80 8.5");
+            record("cmd execute as @e[type=experience_orb] run tp @s 7.5 80 8.5");
+            record("cmd kill @e[type=!player]");
+            return;
+        }
         out.println("> " + line);
         if (affected) out.println("T " + now);
         step(line);
