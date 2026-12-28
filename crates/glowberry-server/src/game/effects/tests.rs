@@ -252,7 +252,7 @@ fn effects_match_vanilla() {
                     glowberry_data::EntityTypeId::from_name(row[2]).unwrap()
                 };
                 assert_eq!(
-                    visible_range(player, 1., observer),
+                    visible_range(player, 16., observer) / 16.,
                     row[3].parse::<f64>().unwrap(),
                     "{line}"
                 );
@@ -264,8 +264,7 @@ fn effects_match_vanilla() {
                     game.add_effect(PLAYER, dose("minecraft:invisibility", 100, 0));
                 }
                 let range =
-                    crate::game::mobs::hostile::visible_range(&game.players[0], 16., zombie)
-                        .max(2.);
+                    crate::game::mobs::hostile::visible_range(&game.players[0], 16., zombie);
                 assert_eq!(
                     range >= row[2].parse::<f64>().unwrap(),
                     row[3] == "true",
@@ -342,6 +341,90 @@ fn effects_match_vanilla() {
     }
     assert_eq!(checked, EffectId::registry().entries.len() * 2);
     assert_eq!(modifiers, glowberry_data::EFFECT_MODIFIERS.len());
+}
+
+#[test]
+fn component_limits_match_vanilla() {
+    use crate::game::{
+        commands::{probe_item, probe_run},
+        mobs::hostile::visible_range,
+    };
+    use glowberry_protocol::item::StackCodec;
+    let Ok(path) = std::env::var("GLOWBERRY_EFFECT_TRACE") else {
+        return;
+    };
+    let (_dir, mut game, _rx) = fixture();
+    for line in std::fs::read_to_string(path).unwrap().lines() {
+        let row = line.split_whitespace().collect::<Vec<_>>();
+        match row.as_slice() {
+            ["accept", item, ok] => {
+                let command = format!("item replace entity @a armor.head with {item}");
+                assert_eq!(
+                    probe_run(&mut game, &command) == [Some(1)],
+                    *ok == "true",
+                    "{line}"
+                );
+            }
+            ["creative", hex, ok] => {
+                let bytes = (0..hex.len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                    .collect::<Vec<_>>();
+                let stack = ItemStack::decode(&mut Reader::new(&bytes), StackCodec::Untrusted);
+                assert_eq!(stack.is_ok(), *ok == "true", "{line}");
+            }
+            ["range", item, mob, distances @ ..] => {
+                let player = &mut game.players[0];
+                player
+                    .inventory
+                    .set_slot(crate::inventory::ARMOUR.start, probe_item(item));
+                let observer = glowberry_data::EntityTypeId::from_name(mob).unwrap();
+                let reach = visible_range(player, 16., observer);
+                for check in distances {
+                    let (distance, seen) = check.split_once(':').unwrap();
+                    assert_eq!(
+                        reach >= distance.parse::<f64>().unwrap(),
+                        seen == "true",
+                        "{line}"
+                    );
+                }
+            }
+            ["instant", protect, item, values @ ..] => {
+                let (_dir, mut subject, _rx) = fixture();
+                let player = &mut subject.players[0];
+                player.vitals.health = 10.;
+                player.vitals.food = 10;
+                player.vitals.saturation = 0.;
+                let stack = probe_item(item);
+                if *protect == "true" {
+                    player
+                        .inventory
+                        .set_slot(crate::inventory::HOTBAR.start, stack);
+                    subject.hurt(0, DamageKind::Generic, 10.);
+                } else {
+                    subject.take_effect(PLAYER, &stack);
+                }
+                for (tick, sample) in values.chunks_exact(4).enumerate() {
+                    if tick > 0 {
+                        subject.tick_player_effects(0);
+                    }
+                    let player = &subject.players[0];
+                    let v = &player.vitals;
+                    assert_eq!(
+                        [
+                            v.health,
+                            v.food as f32,
+                            v.saturation,
+                            player.effects.iter().count() as f32
+                        ],
+                        std::array::from_fn(|i| sample[i].parse::<f32>().unwrap()),
+                        "{line} tick {tick}"
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 #[test]

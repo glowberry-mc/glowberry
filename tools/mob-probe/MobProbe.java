@@ -2967,6 +2967,99 @@ public final class MobProbe {
             player.doTick();
         }
         world.getServer().getPlayerList().remove(player);
+        componentLimits(world);
+    }
+
+    static void componentLimits(ServerLevel world) {
+        var server = world.getServer();
+        var player = new CombatClient().join(world, "Limits");
+        player.setPos(5, 100, 5);
+        var source = server.createCommandSourceStack().withLevel(world).withEntity(player).withSuppressedOutput();
+        var targeting = net.minecraft.world.entity.ai.targeting.TargetingConditions.forCombat().range(16).ignoreLineOfSight();
+        String patch = "[mob_visibility={targeting_entity_types:['zombie','shulker'],visibility:";
+        for (String value : List.of("-1f", "0f", "1f", "1.5f", "10f", "10.000001f", "1000f",
+                "NaNf", "Infinityf", "1e100d", "-1e100d")) {
+            String item = "iron_helmet" + patch + value + "}]";
+            player.setItemSlot(EquipmentSlot.HEAD, ItemStack.EMPTY);
+            server.getCommands().performPrefixedCommand(source, "item replace entity @s armor.head with " + item);
+            var stack = player.getItemBySlot(EquipmentSlot.HEAD);
+            dump.printf("accept %s %b%n", item, !stack.isEmpty());
+            if (value.equals("-1f")) {
+                String boots = "iron_boots" + patch + value + "}]";
+                server.getCommands().performPrefixedCommand(source, "item replace entity @s armor.feet with " + boots);
+                dump.printf("accept %s %b%n", boots, !player.getItemBySlot(EquipmentSlot.FEET).isEmpty());
+            }
+            if (stack.isEmpty()) continue;
+            if (value.equals("1f")) creativeVisibility(world, stack);
+            for (var type : List.of(EntityTypes.ZOMBIE, EntityTypes.SHULKER)) {
+                var observer = type.create(world, EntitySpawnReason.COMMAND);
+                dump.printf("range %s %s", item, BuiltInRegistries.ENTITY_TYPE.getKey(type));
+                for (int distance : List.of(1, 2, 3, 16, 17, 24, 25, 160, 161)) {
+                    observer.setPos(5 + distance, 100, 5);
+                    // A shulker snaps to the block centre.
+                    player.setPos(observer.getX() - distance, observer.getY(), observer.getZ());
+                    dump.printf(" %d:%s", distance, targeting.test(world, observer, player));
+                }
+                dump.println();
+            }
+        }
+        server.getPlayerList().remove(player);
+        instantActions(world);
+    }
+
+    static void creativeVisibility(ServerLevel world, ItemStack stack) {
+        var codec = net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket.STREAM_CODEC;
+        for (float scale : new float[]{-1, 0, 1, 1.5f, 10, Math.nextUp(10f), 1000,
+                Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY}) {
+            var buf = new RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), world.registryAccess());
+            try {
+                codec.encode(buf, new net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket(5, stack));
+                if (buf.getFloat(buf.writerIndex() - 4) != 1f) throw new AssertionError();
+                buf.setFloat(buf.writerIndex() - 4, scale);
+                String bytes = io.netty.buffer.ByteBufUtil.hexDump(buf, 2, buf.writerIndex() - 2);
+                boolean ok = true;
+                try {
+                    codec.decode(buf);
+                } catch (io.netty.handler.codec.DecoderException rejected) {
+                    ok = false;
+                }
+                dump.printf("creative %s %b%n", bytes, ok);
+            } finally {
+                buf.release();
+            }
+        }
+    }
+
+    static void instantActions(ServerLevel world) {
+        var server = world.getServer();
+        var source = server.createCommandSourceStack().withLevel(world).withSuppressedOutput();
+        for (boolean protect : List.of(false, true)) {
+            for (String effect : List.of("instant_health", "instant_damage", "saturation")) {
+                var doses = protect && effect.equals("instant_damage")
+                    ? List.of("", ",duration:1", ",duration:1,amplifier:2") : List.of("", ",duration:1");
+                for (String dose : doses) {
+                    var subject = new CombatClient().join(world, "Instant");
+                    subject.setPos(5, 100, 5);
+                    subject.setHealth(10);
+                    var food = subject.getFoodData();
+                    food.setFoodLevel(10);
+                    food.setSaturation(0);
+                    var key = protect ? "death_protection={death_effects" : "consumable={on_consume_effects";
+                    var item = "stick[" + key + ":[{type:'apply_effects',effects:[{id:'" + effect + "'" + dose + "}]}]}]";
+                    server.getCommands().performPrefixedCommand(source.withEntity(subject), "item replace entity @s weapon.mainhand with " + item);
+                    if (subject.getMainHandItem().isEmpty()) throw new AssertionError(item);
+                    if (protect) subject.hurtServer(world, world.damageSources().generic(), 10);
+                    else subject.getMainHandItem().finishUsingItem(world, subject);
+                    dump.printf("instant %s %s", protect, item);
+                    for (int tick = 0; tick <= 1; tick++) {
+                        if (tick > 0) subject.doTick();
+                        dump.printf(" %s %d %s %d", subject.getHealth(), food.getFoodLevel(), food.getSaturationLevel(), subject.getActiveEffects().size());
+                    }
+                    dump.println();
+                    server.getPlayerList().remove(subject);
+                }
+            }
+        }
     }
 
     static void effectReactions(ServerLevel world) throws Exception {

@@ -16,6 +16,7 @@ pub(super) enum Shape {
     Int,
     Long,
     Float,
+    FloatRange(f32, f32),
     Double,
     String(usize),
     Identifier,
@@ -257,7 +258,7 @@ pub(super) fn component_shape(name: &str) -> Result<Shape, DecodeError> {
         "break_sound" => SOUND,
         "compostable" => RESOLVABLE_INT,
         "cooking_fuel" | "brewing_fuel" => record!(RESOLVABLE_INT, RESOLVABLE_FLOAT),
-        "mob_visibility" => record!(ENTITY_TYPES, Float),
+        "mob_visibility" => record!(ENTITY_TYPES, FloatRange(0., 10.)),
         "villager/variant" => Registry("minecraft:villager_type"),
         "wolf/variant" => Registry("minecraft:wolf_variant"),
         "wolf/sound_variant" => Registry("minecraft:wolf_sound_variant"),
@@ -305,6 +306,13 @@ impl Shape {
             Int => Value::Int(i32::from_be_bytes(r.array()?)),
             Long => Value::Long(r.i64()?),
             Float => Value::Float(r.f32()?.to_bits()),
+            FloatRange(min, max) => {
+                let value = r.f32()?;
+                if !(min..=max).contains(&value) {
+                    return Err(DecodeError::Invalid("component float outside range"));
+                }
+                Value::Float(value.to_bits())
+            }
             Double => Value::Double(r.f64()?.to_bits()),
             String(max) => Value::String(r.string(max)?.into()),
             Identifier => Value::String(r.identifier()?.into()),

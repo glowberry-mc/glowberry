@@ -117,7 +117,7 @@ fn target(game: &Game, slot: Slot) -> Option<(i32, u128, [f64; 3])> {
                 }
                 hostile::visible_range(p, mob.follow_range(), mob.type_id)
             };
-            distance_squared(p.position, mob.pos) < range * range
+            distance_squared(p.position, mob.pos) <= range * range
                 && hostile::sees(mob, p.actor().eye_position(), &game.world)
         })
         .min_by(|a, b| {

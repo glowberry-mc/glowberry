@@ -1184,7 +1184,11 @@ health, absorption and speed, air at eye depth, mining speed, luck and
 zombie targeting at five distances. The head rows compare seven observer
 types against default gear, removals and command patches, including an
 entity tag and equipment in the wrong slot. The layer rows combine a
-zombie head with patched boots or a held stick. Health Boost is refreshed, covered
+zombie head with patched boots or a held stick. The limit cases compare
+command and creative slot acceptance, then measure zombie and shulker
+targeting with a base range of 16. The instant rows sample health, food,
+saturation and active effect count on consumption or death protection
+and again after one tick, including lethal magic damage. Health Boost is refreshed, covered
 by two shorter doses, saved and loaded. The replay rejoins with the
 saved player, checks the effect packets as each dose expires and drinks
 milk. The final plots check immunity, damage and the tick when the
