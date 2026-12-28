@@ -781,16 +781,19 @@ impl World {
     #[cfg(not(target_arch = "wasm32"))]
     fn open_with_packs(config: &Config, mobs: MobRegistry, mods: &Path) -> Result<Self, String> {
         Self::open_with_content(config, mobs, mods, |files| {
-            let Some(overlay) = files else { return Ok(()) };
+            let Some(crate::content::Overlay {
+                files: overlay,
+                images,
+            }) = files
+            else {
+                return Ok(());
+            };
             let dir = std::env::var_os("GLOWBERRY_DATA_DIR")
                 .ok_or("registry packs need the server's content loader or GLOWBERRY_DATA_DIR")?;
             let base =
                 glowberry_bake::DirSource::new(Path::new(&dir)).map_err(|e| e.to_string())?;
-            glowberry_bake::open_memory(
-                crate::content::pack_images(),
-                &glowberry_bake::LayeredSource { base, overlay },
-            )
-            .map_err(|e| e.to_string())
+            glowberry_bake::open_memory(images, &glowberry_bake::LayeredSource { base, overlay })
+                .map_err(|e| e.to_string())
         })
     }
 
@@ -800,7 +803,7 @@ impl World {
         config: &Config,
         mobs: MobRegistry,
         mods: &Path,
-        open: impl FnOnce(Option<glowberry_bake::MemorySource>) -> Result<(), String>,
+        open: impl FnOnce(Option<crate::content::Overlay>) -> Result<(), String>,
     ) -> Result<Self, String> {
         let mobs = Arc::new(mobs);
         let dir = &config.world;

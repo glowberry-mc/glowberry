@@ -366,10 +366,15 @@ impl Registries {
     /// Opens the data image with the entries, given what bakes it.
     pub fn open(
         &mut self,
-        bake: impl FnOnce(Option<MemorySource>) -> Result<(), String>,
+        bake: impl FnOnce(Option<crate::content::Overlay>) -> Result<(), String>,
     ) -> Result<(), String> {
         self.extend()?;
-        bake(self.files.take()).map_err(|error| self.blame(&error))
+        bake(
+            self.files
+                .take()
+                .map(|files| crate::content::Overlay::new(files, self.packs.keys())),
+        )
+        .map_err(|error| self.blame(&error))
     }
 
     /// Names the pack whose file an error is about.

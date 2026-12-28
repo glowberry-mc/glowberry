@@ -25,7 +25,7 @@ mod fingerprint;
 pub fn run(
     config: &Config,
     args: impl Iterator<Item = String>,
-    open: impl FnOnce(Option<glowberry_bake::MemorySource>) -> Result<(), String>,
+    open: impl FnOnce(Option<crate::content::Overlay>) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut args: Vec<_> = args.collect();
     let usage = "usage: glowberry pregen <min-x> <min-z> <max-x> <max-z> [--reverse | --decoration-order FILE] [--dimension ID]";

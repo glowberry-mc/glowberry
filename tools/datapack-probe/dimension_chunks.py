@@ -61,7 +61,8 @@ def generate(root, binary):
 
 
 def origin(root, name):
-    path = root / "server/world/dimensions/test" / name / "region/r.0.0.mca"
+    namespace, key = name.split(":", 1) if ":" in name else ("test", name)
+    path = root / "server/world/dimensions" / namespace / key / "region/r.0.0.mca"
     with path.open("rb") as region:
         sector = int.from_bytes(region.read(3), "big")
         assert sector >= 2, path

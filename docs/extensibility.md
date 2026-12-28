@@ -395,9 +395,27 @@ Pack dimensions never run a dragon fight. Explorer maps only search the overworl
 
 #### Pack biomes
 
-A pack can add or replace up to 48 `worldgen/biome` files. Start with a vanilla biome, keep its attributes and effects together and use a shipped combination of features and carvers. A replacement keeps the original biome's carver list. Change `temperature` between -2 and 2, `downfall` between 0 and 1 and `has_precipitation` as needed. Use the full biome id in a flat generator or a fixed overworld noise source. The built-in multi-noise presets keep their existing biome lists. Checkerboard sources and inline climate lists are unsupported.
+A pack can add or replace up to 48 `worldgen/biome` files. Start with a vanilla biome, keep its attributes and effects together and use a shipped sequence of features. You can insert named pack placements into the sequence. A new biome can name up to eight carvers. A replacement keeps the original biome's carver list. Change `temperature` between -2 and 2, `downfall` between 0 and 1 and `has_precipitation` as needed. Use the full biome id in a flat generator or a fixed overworld noise source. The built-in multi-noise presets keep their existing biome lists. Checkerboard sources and inline climate lists are unsupported.
 
 Restart to change biomes. New chunks can have seams where they meet existing terrain. If a biome disappears from a finished chunk, it behaves like plains until the pack returns. Glowberry saves the original palette even after block edits. Unfinished chunks that need a missing biome cannot finish until it returns.
+
+#### Decoration and structures
+
+Restart after editing generation files. The same definitions apply to extra dimensions, the overworld, the Nether and the End. Changes apply to new chunks and can leave permanent seams against saved chunks. Back up the world before changing packs.
+
+Use full resource ids. Glowberry accepts additions and replacements in these 26.4 registries under `worldgen/`.
+
+| Registry | Accepted definitions |
+| --- | --- |
+| `feature` | `no_op`, `simple_block` with a single `to_place.id` without a block entity, shipped ores, scattered ores and sequences of ores |
+| `placed_feature` | A pack feature with up to 16 modifiers or a shipped placement such as a checked tree. Custom modifiers are `in_square`, `biome`, `heightmap` with `WORLD_SURFACE_WG`, `rarity_filter` with chance 1 to 65536 and `count` with 1 to 256 attempts, at most 4096 combined |
+| `carver` | A shipped definition with probability from 0 to 1 |
+| `structure` | Shipped jungle temples, desert pyramids, swamp huts, igloos and shipwrecks. Shipwrecks may change `is_beached`. Replacements keep their type |
+| `structure_set` | One supported structure of weight 1 with `random_spread`, spacing 16 to 128, separation from zero to one less than spacing and nonnegative signed 32 bit salt. Concentric rings cannot be replaced |
+| `template_pool` | Up to 16 rigid feature elements naming pack placements with weights 1 to 16 and fallback `minecraft:empty`. Start pools cannot be replaced and the empty pool must stay empty |
+| `processor_list` | Up to eight `block_rot` processors with integrity from 0 to 1. Fossil processors cannot be replaced |
+
+Startup checks references across packs and shipped files before baking. Generation files together have a limit of 1024 files and 8 MiB, with up to 8 carvers, 16 structures, 16 sets, 48 biomes and 128 entries per other registry. JSON is limited to 32 levels and arrays to 512 entries. Dependency chains have at most 16 levels. Each root can expand to 65536 visits including repeated placements, with 524288 visits across pack roots. Cycles and conflicting feature orders stop startup.
 
 #### What a pack may change
 
@@ -407,6 +425,7 @@ A pack cannot add blocks, items or entity types. Glowberry reports pack content 
 | --- | --- |
 | Extra `dimension/**` and `dimension_type/**` outside `minecraft:` | [Loaded at startup](#pack-dimensions) |
 | `worldgen/biome/**` | [Validated at startup](#pack-biomes) |
+| Listed [decoration and structure files](#decoration-and-structures) | Validated at startup |
 | Other `worldgen/**`, vanilla dimensions or types, a `minecraft:` structure template | Error. Vanilla terrain generated into such a world leaves permanent seams |
 | Worldgen or dimension tags, and edits to vanilla block or fluid tags | Error, since generation reads some of them |
 | Any other tag, including new block and fluid tags | Applied, with `replace`, nested and optional entries |

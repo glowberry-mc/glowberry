@@ -343,3 +343,20 @@ generator names desert. Vanilla 26.4 writes plains into all eight sections
 and keeps plains after the pack returns. Glowberry preserves the saved
 names so that restoring the pack restores the biome. The two fixed sources
 use a copy of meadow and one with temperature -0.75.
+
+### Decoration and structures
+
+Use one fresh directory for both commands. The first runs vanilla and
+saves the decoration order. The second replays it with structures on.
+
+```sh
+python3 tools/datapack-probe/decoration.py /tmp/decor record
+python3 tools/datapack-probe/decoration.py /tmp/decor "$server"
+```
+
+Append the same level id to both commands to run just one case. The two
+extra levels (`test:fixed` and `test:custom`) and all three built-in levels
+each have one gold marker in the origin chunk. Compare every block, biome
+and heightmap in that chunk. The pack also changes carvers, structures,
+sets, pools and processors. A match here only covers placements that
+actually reach the origin.
