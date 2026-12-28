@@ -343,7 +343,7 @@ impl Entities {
                     (&mut live.payload, &old.payload, &new.payload)
                 {
                     take!(current, before, after; target, direction, remaining, course);
-                } else if old.payload != new.payload {
+                } else if old.payload != new.payload || live.holds_item() {
                     live.payload = new.payload;
                 }
                 merge(&mut live.extra, &old.extra, &new.extra);
