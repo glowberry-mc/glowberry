@@ -62,6 +62,7 @@ struct Graph<'a> {
 struct Budget {
     visits: usize,
     slots: usize,
+    interpolating: bool,
     active: Vec<String>,
 }
 
@@ -76,7 +77,7 @@ impl Graph<'_> {
             let next = self
                 .files
                 .get(path.as_str())
-                .filter(|_| id.contains(':'))
+                .filter(|_| id.split_once(':').is_some_and(|(ns, _)| !ns.contains('/')))
                 .ok_or_else(|| format!("expected a named pack density function, got {id}"))?;
             if budget.active.contains(&path) {
                 return Err(format!("cycle through {id}"));
@@ -111,13 +112,18 @@ impl Graph<'_> {
                         ));
                     }
                 }
+                if budget.interpolating {
+                    return Err("upscale: nested lattice".into());
+                }
                 budget.slots += 1;
                 if budget.slots > 16 {
                     return Err("upscale: over 16 lattice slots".into());
                 }
-                return self
-                    .density(&v["input"], budget, depth + 1)
-                    .map_err(|e| format!("input: {e}"));
+                budget.interpolating = true;
+                self.density(&v["input"], budget, depth + 1)
+                    .map_err(|e| format!("input: {e}"))?;
+                budget.interpolating = false;
+                return Ok(());
             }
             Some("minecraft:noise") => {
                 keys(v, &["type", "noise", "xz_scale", "y_scale"])?;
@@ -189,7 +195,8 @@ impl Graph<'_> {
         expected["sea_level"] = v["sea_level"].clone();
         expected["noise_router"]["final_density"] = root.clone();
         if v["material_rule"] != "minecraft:overworld" {
-            material(&v["material_rule"], 0, true).map_err(|e| format!("material_rule: {e}"))?;
+            material(&v["material_rule"], 0, true, &mut 64)
+                .map_err(|e| format!("material_rule: {e}"))?;
         }
         expected["material_rule"] = v["material_rule"].clone();
         let map = v.as_object().ok_or("settings: expected object")?;
@@ -202,7 +209,8 @@ impl Graph<'_> {
     }
 }
 
-fn material(v: &Value, depth: usize, fallback: bool) -> Result<(), String> {
+fn material(v: &Value, depth: usize, fallback: bool, left: &mut usize) -> Result<(), String> {
+    *left = left.checked_sub(1).ok_or("over 64 material rules")?;
     if depth > 4 {
         return Err("over four nested rules".into());
     }
@@ -229,7 +237,7 @@ fn material(v: &Value, depth: usize, fallback: bool) -> Result<(), String> {
                 .filter(|l| (1..=8).contains(&l.len()))
                 .ok_or("sequence: expected 1 to 8 rules")?;
             for (i, item) in list.iter().enumerate() {
-                material(item, depth + 1, fallback && i + 1 == list.len())
+                material(item, depth + 1, fallback && i + 1 == list.len(), left)
                     .map_err(|e| format!("sequence[{i}]: {e}"))?;
             }
         }
@@ -238,7 +246,8 @@ fn material(v: &Value, depth: usize, fallback: bool) -> Result<(), String> {
             if v["if_true"] != serde_json::json!({"type":"minecraft:above_preliminary_surface"}) {
                 return Err("if_true: expected above_preliminary_surface".into());
             }
-            material(&v["then_run"], depth + 1, false).map_err(|e| format!("then_run: {e}"))?;
+            material(&v["then_run"], depth + 1, false, left)
+                .map_err(|e| format!("then_run: {e}"))?;
         }
         _ => return Err("type: unsupported rule or missing fallback block".into()),
     }
@@ -270,7 +279,7 @@ pub(super) fn check<'a>(
         .map(|f| f.path)
         .collect();
     let stock = base.json(SETTINGS).map_err(|e| (first, e.to_string()))?;
-    for (&path, _) in files {
+    for &path in files.keys() {
         if kind(path) == Some("noise") {
             let (ns, name) = path[5..].split_once("/worldgen/noise/").unwrap();
             let id = format!("{ns}:{}", name.strip_suffix(".json").unwrap());
