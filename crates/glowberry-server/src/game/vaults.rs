@@ -264,13 +264,7 @@ impl Game {
             self.eject_upwards(pos, stack);
         }
         self.trial_event(EJECTED, pos, 0);
-        // A reload forgets the total. Vanilla still divides by -1 in that case.
-        let progress = if total == 1 {
-            1.
-        } else {
-            1. - left as f32 / (total as f32 - 1.)
-        };
-        self.vault_sound(pos, "eject_item", 0.8 + 0.4 * progress);
+        self.vault_sound(pos, "eject_item", ejection_pitch(total, left));
         self.changes.record(pos, true);
     }
 
@@ -393,4 +387,20 @@ impl Game {
         self.vault_sound(pos, "insert_item", 1.);
         self.set_vault(pos, state, VaultPhase::Unlocking);
     }
+}
+
+fn ejection_pitch(total: i32, left: i32) -> f32 {
+    // A reload forgets the total. Vanilla still divides by -1 in that case.
+    let progress = if total == 1 {
+        1.
+    } else {
+        1. - left as f32 / (total as f32 - 1.)
+    };
+    0.8 + 0.4 * progress
+}
+
+#[test]
+fn vault_pitch_handles_missing_and_extreme_saved_totals() {
+    assert_eq!(ejection_pitch(0, 3), 2.4);
+    assert_eq!(ejection_pitch(i32::MIN, 3), 1.2);
 }
