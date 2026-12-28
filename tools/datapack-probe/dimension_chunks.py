@@ -1,4 +1,4 @@
-"""Generate custom levels and compare their saved origin chunks with a recording."""
+"""Generate custom levels and compare their saved chunks with a recording."""
 from io import BytesIO
 import json
 import os
@@ -61,9 +61,14 @@ def generate(root, binary):
 
 
 def origin(root, name):
+    return chunk_at(root, name, 0, 0)
+
+
+def chunk_at(root, name, x, z):
     namespace, key = name.split(":", 1) if ":" in name else ("test", name)
-    path = root / "server/world/dimensions" / namespace / key / "region/r.0.0.mca"
+    path = root / "server/world/dimensions" / namespace / key / f"region/r.{x // 32}.{z // 32}.mca"
     with path.open("rb") as region:
+        region.seek(4 * ((x % 32) + 32 * (z % 32)))
         sector = int.from_bytes(region.read(3), "big")
         assert sector >= 2, path
         region.seek(sector * 4096)
@@ -83,6 +88,8 @@ def cells(chunk, key):
             continue
         container = section[key]
         palette = container["palette"]
+        # A property-free block may be a string or a wrapped string in a mixed palette.
+        palette = [p[""] if isinstance(p, dict) and p.keys() == {""} else p for p in palette]
         if len(palette) == 1:
             yield from [palette[0]] * 4096
             continue
@@ -91,6 +98,30 @@ def cells(chunk, key):
         for i in range(4096):
             word = container["data"][i // per]
             yield palette[(word >> (bits * (i % per))) & ((1 << bits) - 1)]
+
+
+def pack_square(root, binary, level, files, structures):
+    """Leave the outer ring for vanilla's post-processing pass."""
+    key = level.split(":")[1]
+    work = root / ("glowberry" if binary else "vanilla") / key / "server"
+    if (work / "world").exists():
+        raise FileExistsError(f"Use a fresh recording or replay directory: {work}")
+    pack(work / ("mods" if binary else "world/datapacks"), "test", files)
+    bounds = ["-3", "-3", "3", "3"]
+    enabled = str(structures).lower()
+    if not binary:
+        (work / "server.properties").write_text(f"level-seed=42\ngenerate-structures={enabled}\n")
+        (work / "eula.txt").write_text("eula=true\n")
+        subprocess.run([checkout / "tools/run-java.sh", checkout / "tools/worlddiff-probe/WorldDiffProbe.java",
+                        work, *bounds, level], check=True)
+    else:
+        ref = root / "vanilla" / key
+        env = dict(os.environ, GLOWBERRY_EULA="true", GLOWBERRY_WORLD="world", GLOWBERRY_SEED="42",
+                   GLOWBERRY_GENERATE_STRUCTURES=enabled, GLOWBERRY_CACHE=str(root / "cache"))
+        subprocess.run([binary, "pregen", *bounds, "--dimension", level,
+                        "--decoration-order", ref / "server/decoration-order.txt"], cwd=work, env=env, check=True)
+        assert compare(ref, work.parent, (level,), radius=2)
+    return work.parent
 
 
 def ordered(root, binary, names):
@@ -119,17 +150,20 @@ def ordered(root, binary, names):
         assert compare(vanilla.parent, server.parent, (name,))
 
 
-def compare(reference, actual, names=LEVELS):
+def compare(reference, actual, names=LEVELS, radius=0):
     equal = True
     for name in names:
-        a, b = origin(reference, name), origin(actual, name)
-        assert a["yPos"] == b["yPos"], name
-        for key in ("block_states", "biomes"):
-            different = sum(x != y for x, y in zip(cells(a, key), cells(b, key), strict=True))
-            equal &= different == 0
-            print(name, key, different, "different cells")
-        equal &= a["Heightmaps"] == b["Heightmaps"]
-        print(name, "heightmaps", "match" if a["Heightmaps"] == b["Heightmaps"] else "differ")
+        counts = {"block_states": 0, "biomes": 0, "heightmaps": 0}
+        for x in range(-radius, radius + 1):
+            for z in range(-radius, radius + 1):
+                a = chunk_at(reference, name, x, z)
+                b = chunk_at(actual, name, x, z)
+                assert a["yPos"] == b["yPos"], name
+                for key in ("block_states", "biomes"):
+                    counts[key] += sum(i != j for i, j in zip(cells(a, key), cells(b, key), strict=True))
+                counts["heightmaps"] += a["Heightmaps"] != b["Heightmaps"]
+        print(name, (radius * 2 + 1) ** 2, "chunks, differences", counts)
+        equal &= not any(counts.values())
     return equal
 
 

@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from dimension_chunks import checkout, compare, data, noise, pack
+from dimension_chunks import checkout, data, noise, pack, pack_square
 
 
 def definitions():
@@ -45,21 +45,7 @@ def run(root, binary):
         subprocess.run([checkout / "tools/preset-probe/run.sh", root / "preset", "spawns", "flat"],
                        env=env, check=True)
     for level in ("minecraft:overworld", "test:ridge"):
-        work = root / ("glowberry" if binary else "vanilla") / level.split(":")[1] / "server"
-        pack(work / ("mods" if binary else "world/datapacks"), "test", definitions())
-        bounds = ["-2", "-2", "2", "2"]
-        if not binary:
-            (work / "server.properties").write_text("level-seed=42\ngenerate-structures=false\n")
-            (work / "eula.txt").write_text("eula=true\n")
-            subprocess.run([checkout / "tools/run-java.sh", checkout / "tools/worlddiff-probe/WorldDiffProbe.java",
-                            work, *bounds, level], check=True)
-        else:
-            ref = root / "vanilla" / level.split(":")[1]
-            env = dict(os.environ, GLOWBERRY_EULA="true", GLOWBERRY_WORLD="world", GLOWBERRY_SEED="42",
-                       GLOWBERRY_GENERATE_STRUCTURES="false", GLOWBERRY_CACHE=str(root / "cache"))
-            subprocess.run([binary, "pregen", *bounds, "--dimension", level,
-                            "--decoration-order", ref / "server/decoration-order.txt"], cwd=work, env=env, check=True)
-            assert compare(ref, work.parent, (level,))
+        pack_square(root, binary, level, definitions(), structures=False)
 
 
 if __name__ == "__main__":
