@@ -38,17 +38,23 @@ fn across_packs_and_stock() {
 #[test]
 fn copied_placements_cannot_bypass_modifier_checks() {
     let base = crate::content::generation_source().unwrap();
-    for name in ["vines", "glowstone_extra", "delta"] {
+    for name in ["vines", "ore_gold", "glowstone_extra", "delta"] {
         let placement = base
             .json(&format!(
                 "data/minecraft/worldgen/placed_feature/{name}.json"
             ))
             .unwrap();
-        let path = format!("data/minecraft/worldgen/feature/{name}.json");
+        let path = resource_path("worldgen/feature", placement["feature"].as_str().unwrap());
         let files = BTreeMap::from([
             (path.as_str(), json!({"type":"minecraft:no_op"})),
             ("data/test/worldgen/placed_feature/copy.json", placement),
         ]);
+        // Vines use the supported absolute uniform range. The others
+        // require a trapezoid, a count provider or a layer traversal.
+        if name == "vines" {
+            check(&*base, &files).unwrap();
+            continue;
+        }
         let (file, why) = check(&*base, &files).unwrap_err();
         assert!(
             file.ends_with("copy.json") && why.contains("placement["),
@@ -354,4 +360,53 @@ fn pack_surface_matches_harness() {
         }
     }
     world.shutdown();
+}
+
+#[test]
+fn bound_ore_and_weighted_placements() {
+    let base = crate::content::generation_source().unwrap();
+    let mut ore = base
+        .json("data/minecraft/worldgen/feature/ore_coal.json")
+        .unwrap();
+    let stock = BTreeSet::from([schema::fixed_fields("feature", &ore)]);
+    ore["size"] = json!(65);
+    assert!(
+        schema::decode("feature", &ore, &stock)
+            .err()
+            .unwrap()
+            .contains("size")
+    );
+    let mut grid = base
+        .json("data/minecraft/worldgen/structure_set/swamp_huts.json")
+        .unwrap();
+    grid["structures"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"structure":"minecraft:jungle_pyramid","weight":0}));
+    assert!(
+        schema::decode("structure_set", &grid, &stock)
+            .err()
+            .unwrap()
+            .contains("structures[1].weight")
+    );
+    let placed = json!({"feature":"test:ore","placement":[{"type":"minecraft:height_range","height":{"type":"minecraft:uniform","min_inclusive":{"absolute":30},"max_inclusive":{"absolute":10}}}]});
+    assert!(
+        schema::decode("placed_feature", &placed, &stock)
+            .err()
+            .unwrap()
+            .contains("placement[0].height")
+    );
+}
+
+#[test]
+fn check_custom_sources_before_registry_install() {
+    let server = Server::new("source-before-registry");
+    let path = "data/test/dimension/invalid.json";
+    let level = json!({"type":"minecraft:the_nether","generator":{"type":"minecraft:noise","settings":"minecraft:overworld","biome_source":{"type":"minecraft:checkerboard","biomes":["minecraft:plains"]}}});
+    server.pack("world/datapacks/tiles", &[(path, &level.to_string())]);
+    let error = crate::world::World::open(&server.config()).err().unwrap();
+    for field in ["file/tiles", path, "type: minecraft:the_nether"] {
+        assert!(error.contains(field), "{error}")
+    }
+    assert!(!server.0.join("world/level.dat").exists());
 }

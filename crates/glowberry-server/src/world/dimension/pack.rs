@@ -350,6 +350,69 @@ fn check_path(world: &Path, id: &str) -> Result<String, String> {
     Ok(folder)
 }
 
+// Resolve pack-only inputs before installing the synced registry. A new
+// fixed biome has a name at this point, but no numeric id until registration.
+pub(crate) fn prepare(
+    files: &mut [File],
+    entries: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let mut count = 0;
+    for index in 0..files.len() {
+        let file = &files[index];
+        if file.is_type {
+            continue;
+        }
+        count += 1;
+        if count > SLOTS.len() {
+            return Err(format!("{}: over five extra dimensions", file.file));
+        }
+        if file.custom.is_none() && file.list.is_none() {
+            continue;
+        }
+        let kind = file.value["type"]
+            .as_str()
+            .ok_or_else(|| format!("{}: expected type id", file.file))?;
+        let compatible = match files.iter().find(|f| f.is_type && f.id == kind) {
+            Some(ty) => {
+                ty.value["min_y"] == OVERWORLD_TYPE.min_y
+                    && ty.value["height"] == OVERWORLD_TYPE.height
+                    && ty.value["has_skylight"] == OVERWORLD_TYPE.has_skylight
+            }
+            None => matches!(kind, "overworld" | "minecraft:overworld"),
+        };
+        if !compatible {
+            return Err(format!(
+                "{}: type: {kind} must have overworld height and skylight",
+                file.file
+            ));
+        }
+        let file = &mut files[index];
+        let spec = &mut file.value["generator"];
+        if file.custom.is_some() {
+            spec["settings"] = "minecraft:overworld".into();
+        }
+        if let Some(name) = file.list.as_ref().and_then(super::biomes::List::only) {
+            spec["biome_source"] = serde_json::json!({"type":"minecraft:fixed","biome":name});
+            file.list = None;
+        } else if file.list.is_some() {
+            spec["biome_source"] =
+                serde_json::json!({"type":"minecraft:multi_noise","preset":"minecraft:overworld"});
+        }
+        let mut check = spec.clone();
+        let source = &mut check["biome_source"];
+        if matches!(source["type"].as_str(), Some("fixed" | "minecraft:fixed"))
+            && let Some(id) = source["biome"].as_str()
+            && id.split_once(':').is_some_and(|(ns, _)| !ns.contains('/'))
+            && entries.contains_key(&glowberry_bake::resource_path("worldgen/biome", id))
+        {
+            source["biome"] = "minecraft:plains".into();
+        }
+        generator(&check, Kind::stock(Dimension::Overworld))
+            .map_err(|e| format!("{}: generator: {e}", file.file))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn register(mut files: Vec<File>, world: &Path) -> Result<Vec<Marker>, String> {
     if files.is_empty() && PACKS.get().is_none() {
         return Ok(Vec::new());
@@ -400,18 +463,7 @@ pub(crate) fn register(mut files: Vec<File>, world: &Path) -> Result<Vec<Marker>
             .map(Kind::stock)
             .or_else(|| types.get(name.as_str()).copied())
             .ok_or_else(|| fail(format!("unknown dimension type {name}")))?;
-        let mut spec = file.value["generator"].clone();
-        if file.custom.is_some() {
-            spec["settings"] = "minecraft:overworld".into();
-        }
-        if let Some(name) = file.list.as_ref().and_then(super::biomes::List::only) {
-            spec["biome_source"] = serde_json::json!({"type":"minecraft:fixed","biome":name});
-            file.list = None;
-        } else if file.list.is_some() {
-            spec["biome_source"] =
-                serde_json::json!({"type":"minecraft:multi_noise","preset":"minecraft:overworld"});
-        }
-        let (terrain, mut source) = generator(&spec, kind).map_err(fail)?;
+        let (terrain, mut source) = generator(&file.value["generator"], kind).map_err(fail)?;
         if (file.custom.is_some() || file.list.is_some())
             && let Source::Noise(preset) = source
         {
