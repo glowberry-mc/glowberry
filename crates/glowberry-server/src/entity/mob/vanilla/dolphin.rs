@@ -190,7 +190,7 @@ pub(super) static DOLPHIN: MobType = MobType {
         cluster_limit: 4,
         // Only as toys, which its own goal sees to.
         pickup_on_spawn: true,
-        equipment_pickup: EquipmentPickup::None,
+        equipment_pickup: EquipmentPickup::By(crate::game::Game::grab_toy),
         baby_dimensions: Some([0.585, 0.39, 0.09375]),
         item_use: Some(ItemUse::Game(crate::game::Game::feed_dolphin)),
         goal: Some(crate::game::Game::dolphin_goal),
