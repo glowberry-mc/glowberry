@@ -23,38 +23,6 @@ from the separate baby jockey roll. Finally it feeds two
 wild wolves and checks the pack after 150 ticks. Replay with
 `GLOWBERRY_EGG_USE` pointing at `mobs.txt`.
 
-### Egg components
-
-Run `tools/mob-probe/run.sh "$ref" egg-components` in a fresh directory.
-Replay with `GLOWBERRY_EGG_COMPONENTS="$ref/mobs.txt" cargo test -p glowberry-server --lib egg_components_match_vanilla`.
-The plot replaces the player's held item through the command parser and
-saves each mob before its first tick. The 26.4 component registry has
-30 paths containing a slash, all in the Minecraft namespace.
-
-| Component paths | Result on the matching mob |
-| --- | --- |
-| `axolotl/variant`, `parrot/variant`, `llama/variant` | Numeric `Variant`, including trader llamas |
-| `horse/variant` | Low byte of `Variant`, leaving the markings alone |
-| `fox/variant`, `mooshroom/variant` | `Type` |
-| `rabbit/variant` | `RabbitType`, including 99 for evil |
-| `salmon/size` | `type` |
-| `tropical_fish/pattern`, `tropical_fish/base_color`, `tropical_fish/pattern_color` | Low two bytes, third byte and high byte of `Variant` respectively |
-| `sheep/color`, `shulker/color` | `Color` |
-| `cat/collar`, `wolf/collar` | `CollarColor`, even when wild |
-| `cat/variant`, `chicken/variant`, `cow/variant`, `frog/variant`, `pig/variant`, `wolf/variant`, `zombie_nautilus/variant` | `variant` |
-| `cat/sound_variant`, `chicken/sound_variant`, `cow/sound_variant`, `pig/sound_variant`, `wolf/sound_variant` | `sound_variant` |
-| `villager/variant` | `VillagerData.type` on villagers and zombie villagers |
-| `painting/variant`, `cushion/color` | No matching egg. Tested on a creeper alongside every other component |
-
-A direct summon with `{components:{"minecraft:sheep/color":"red"}}` leaves a white sheep.
-Invalid names fail in the item command. A creeper ignores all of these
-components and a mooshroom ignores the two cow components. Hand and
-dispenser agree, including when `entity_data` supplies a conflicting
-field and wins. A spawner keeps only the id from the egg. On a matching
-adult that gives young, the baby takes the component and ignores the
-conflicting data. The replay checks the chosen part of a packed value
-and the whole field when the item fixes it.
-
 `frostbite` measures melee and Freezing, ice ball flight and impact,
 weapon preference, drops, conversion in water and powder snow, and path
 types around the ice blocks. `winter-review` checks ice ball gravity
@@ -2043,6 +2011,38 @@ mounted groups, while spiders and striders can still take riders.
 The [spawner plot](../spawn-probe/README.md#spawn-eggs) records the block
 entity separately. Run `tools/azbot/run-e2e.sh utility <server> <bot>` for
 the survival inventory and name metadata check.
+
+### Egg components
+
+Run `tools/mob-probe/run.sh "$ref" egg-components` in a fresh directory.
+Replay with `GLOWBERRY_EGG_COMPONENTS="$ref/mobs.txt" cargo test -p glowberry-server --lib egg_components_match_vanilla`.
+The plot replaces the player's held item through the command parser and
+saves each mob before its first tick. The 26.4 component registry has
+30 paths containing a slash, all in the Minecraft namespace.
+
+| Component paths | Result on the matching mob |
+| --- | --- |
+| `axolotl/variant`, `parrot/variant`, `llama/variant` | Numeric `Variant`, including trader llamas |
+| `horse/variant` | Low byte of `Variant`, leaving the markings alone |
+| `fox/variant`, `mooshroom/variant` | `Type` |
+| `rabbit/variant` | `RabbitType`, including 99 for evil |
+| `salmon/size` | `type` |
+| `tropical_fish/pattern`, `tropical_fish/base_color`, `tropical_fish/pattern_color` | Low two bytes, third byte and high byte of `Variant` respectively |
+| `sheep/color`, `shulker/color` | `Color` |
+| `cat/collar`, `wolf/collar` | `CollarColor`, even when wild |
+| `cat/variant`, `chicken/variant`, `cow/variant`, `frog/variant`, `pig/variant`, `wolf/variant`, `zombie_nautilus/variant` | `variant` |
+| `cat/sound_variant`, `chicken/sound_variant`, `cow/sound_variant`, `pig/sound_variant`, `wolf/sound_variant` | `sound_variant` |
+| `villager/variant` | `VillagerData.type` on villagers and zombie villagers |
+| `painting/variant`, `cushion/color` | No matching egg. Tested on a creeper alongside every other component |
+
+A direct summon with `{components:{"minecraft:sheep/color":"red"}}` leaves a white sheep.
+Invalid names fail in the item command. A creeper ignores all of these
+components and a mooshroom ignores the two cow components. Hand and
+dispenser agree, including when `entity_data` supplies a conflicting
+field and wins. A spawner keeps only the id from the egg. On a matching
+adult that gives young, the baby takes the component and ignores the
+conflicting data. The replay checks the chosen part of a packed value
+and the whole field when the item fixes it.
 
 ## Paintings
 
