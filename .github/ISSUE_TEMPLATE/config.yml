@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Question or idea
+    url: https://github.com/glowberry-mc/glowberry/discussions
+    about: Ask something, share what you're building or talk an idea through.
   - name: Security vulnerability
     url: https://github.com/glowberry-mc/glowberry/security/advisories/new
     about: Report it privately, never in a public issue.

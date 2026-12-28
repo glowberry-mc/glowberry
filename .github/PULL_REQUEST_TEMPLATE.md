@@ -1,5 +1,5 @@
 <!--
-Most pull requests aren't merged. Please open an issue and get a yes first,
+Thanks for helping. Please get a yes in an issue or Discussion before you start,
 and see CONTRIBUTING.md for the areas that can't take outside changes.
 -->
 
@@ -13,7 +13,7 @@ Fixes #
 
 ## Checklist
 
-- [ ] The linked issue was agreed before starting
+- [ ] Agreed in an issue or Discussion before starting
 - [ ] Doesn't touch lighting, world generation, fluids, features, structures, spawning or redstone
 - [ ] `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass
 - [ ] No code copied or translated from Mojang, and no GPL or AGPL sources consulted
