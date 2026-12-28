@@ -571,6 +571,13 @@ impl Benchmark {
                 "For help, type"
             }
         };
+        let stock_fabric = matches!(
+            server,
+            Server::Java {
+                fabric: Some(_),
+                ..
+            }
+        );
         let server_log = dir.join("server.log");
         let mut process = Process::logged(command, dir, &server_log)?;
         let started = Instant::now();
@@ -585,14 +592,7 @@ impl Benchmark {
                 {
                     return Err("Glowberry did not start a Tier 1 guest".into());
                 }
-                if matches!(
-                    server,
-                    Server::Java {
-                        fabric: Some(_),
-                        ..
-                    }
-                ) && !log.contains("with Fabric Loader")
-                {
+                if stock_fabric && !log.contains("with Fabric Loader") {
                     return Err("Fabric Loader did not start".into());
                 }
                 break;
@@ -607,6 +607,15 @@ impl Benchmark {
                 return Ok(Err(log_tail("server startup timed out", &log)));
             }
             pause()?;
+        }
+
+        // Fabric can print vanilla's ready line while mods are still starting.
+        // A connection at that point can close before the login handshake.
+        if stock_fabric && count > 0 {
+            let ready = Instant::now();
+            while ready.elapsed() < Duration::from_secs(3) {
+                pause()?;
+            }
         }
 
         for operator in &operators {
@@ -642,6 +651,15 @@ impl Benchmark {
             for (index, (bot, path, last_chunks)) in bots.iter_mut().enumerate() {
                 let log = fs::read_to_string(path)?;
                 if let Some(error) = workload_error(bot, &log)? {
+                    if stock_fabric
+                        && !log.contains("ram chunk")
+                        && error.contains("Disconnect(None)")
+                    {
+                        return Err(format!(
+                            "Fabric closed RamBot{index} before chunk delivery: {error}"
+                        )
+                        .into());
+                    }
                     return Ok(Err(format!("RamBot{index}: {error}")));
                 }
                 positioned &= log.contains("ram ready") && log.contains("ram view ready");
