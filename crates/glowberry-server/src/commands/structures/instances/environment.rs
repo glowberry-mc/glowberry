@@ -149,7 +149,14 @@ pub(super) fn finish(game: &mut Game, changes: &[Change]) {
             call(game, name);
         }
     }
+    let weather = (game.world.rain_level(), game.world.thunder_level());
     if let Some(settings) = game.world.end_test() {
+        if weather != (game.world.rain_level(), game.world.thunder_level()) {
+            game.apply_time_weather(crate::world::TimeWeatherStep {
+                raining_changed: Some(game.world.is_raining()),
+                ..Default::default()
+            });
+        }
         for (rule, value) in settings.rules {
             game.apply_game_rule(rule, value);
         }

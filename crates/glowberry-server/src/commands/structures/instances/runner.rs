@@ -102,7 +102,7 @@ impl Request {
             }
         }
         stop(game);
-        let stage = self.templates(tests, groups, Vec::new());
+        let stage = self.templates(tests, groups, Vec::new(), 16 << 20);
         let mut work = Work::new(stage);
         work.test = Some((game.test_generation, 1200));
         Ok(work)
@@ -113,14 +113,13 @@ impl Request {
         tests: Vec<TestInfo>,
         groups: Vec<Group>,
         mut models: Vec<(&'static str, Model)>,
+        mut remaining: usize,
     ) -> Stage {
-        let missing = |models: &[(&str, Model)]| {
-            tests
-                .iter()
-                .copied()
-                .find(|test| !models.iter().any(|(id, _)| *id == test.structure))
-        };
-        let test = missing(&models).expect("a selection needs a template");
+        let test = tests
+            .iter()
+            .copied()
+            .find(|test| !models.iter().any(|(id, _)| *id == test.structure))
+            .expect("a selection needs a template");
         find(test.structure, move |game, source, found| {
             if authorised(game, source).is_none() {
                 return Ok(ControlFlow::Break(0));
@@ -146,12 +145,19 @@ impl Request {
             if !fits_size(size) || size.contains(&0) {
                 return Err(too_large());
             }
+            if let Model::Saved(saved) = &model {
+                remaining = remaining.checked_sub(saved.weight()).ok_or_else(|| {
+                    CommandError::new("Too much structure data in this test batch.")
+                })?;
+            }
             models.push((test.structure, model));
             if tests
                 .iter()
                 .any(|test| !models.iter().any(|(id, _)| *id == test.structure))
             {
-                return Ok(ControlFlow::Continue(self.templates(tests, groups, models)));
+                return Ok(ControlFlow::Continue(
+                    self.templates(tests, groups, models, remaining),
+                ));
             }
             self.load(game, tests, groups, models)
         })
@@ -167,7 +173,6 @@ impl Request {
         let mut areas = Vec::new();
         let mut cells = 0;
         let ordered_names: Vec<_> = groups.iter().map(|g| g.name).collect();
-        let mut weight = 0usize;
         let mut add = |test: TestInfo, pos: BlockPos, mut block: Instance| {
             let index = models
                 .iter()
@@ -175,14 +180,6 @@ impl Request {
                 .expect("loaded template");
             let model = &models[index].1;
             let size = model.size();
-            if let Model::Saved(saved) = model {
-                weight = weight.saturating_add(saved.weight());
-                if weight > 16 << 20 {
-                    return Err(CommandError::new(
-                        "Too much structure data in this test batch.",
-                    ));
-                }
-            }
             block.test = Some(test.id.into());
             if !matches!(self.target, Target::Reset) {
                 block.size = size;
@@ -210,6 +207,7 @@ impl Request {
                 block,
                 plan,
                 signals: Vec::new(),
+                began: Instant::now(),
             };
             check_area(game, space)?;
             cells += space.volume();
@@ -327,7 +325,6 @@ impl Request {
                 failed: 0,
                 elapsed: 0,
                 age: 0,
-                began: Instant::now(),
             };
             batch.start(game);
             game.views_changed = true;
@@ -350,6 +347,7 @@ struct Site {
     block: Instance,
     plan: Layout,
     signals: Vec<BlockPos>,
+    began: Instant,
 }
 
 impl Layout {
@@ -511,7 +509,6 @@ pub(in crate::game) struct Batch {
     failed: usize,
     age: u32,
     elapsed: u32,
-    began: Instant,
 }
 
 impl Batch {
@@ -572,9 +569,6 @@ impl Batch {
         }
         self.age += 1;
         self.elapsed += 1;
-        if self.age == 1 {
-            self.began = Instant::now();
-        }
         let mut waiting = false;
         for site in &mut group.sites {
             if site.block.status == TestStatus::Finished {
@@ -584,6 +578,9 @@ impl Batch {
                 waiting = true;
                 continue;
             };
+            if tick == 0 {
+                site.began = Instant::now();
+            }
             let result = if self.elapsed >= TIME {
                 Some(Err(Text::plain("Test batch timed out")))
             } else {
@@ -598,7 +595,7 @@ impl Batch {
             };
             self.total += 1;
             let name = site.test.id;
-            let ms = self.began.elapsed().as_millis();
+            let ms = site.began.elapsed().as_millis();
             let (mut line, color, error) = match result {
                 Ok(()) => (
                     format!("{name} passed! ({ms}ms / {tick}gameticks)"),
@@ -922,7 +919,9 @@ mod tests {
             let _ = game.world.structures().save(test.structure, saved, UNKNOWN);
             console(&mut game, "fill 2 -59 3 4 -59 3 air");
             let block = game.world.instance(POS).unwrap().clone();
-            let work = Request::editor(POS, block).prepare(&mut game, test);
+            let work = Request::editor(POS, block)
+                .prepare(&mut game, vec![test])
+                .unwrap_or_else(|_| panic!("valid editor request"));
             let source = chain::Source::new(&game, Sender::Player(0));
             later::begin(&mut game, source, Job::Structures(work));
             ready(&mut game);
@@ -985,7 +984,9 @@ mod tests {
                     .remember(test.structure, capture.finish(), UNKNOWN);
             }
             let instance = game.world.instance(POS).unwrap().clone();
-            let work = Request::editor(POS, instance).prepare(&mut game, test);
+            let work = Request::editor(POS, instance)
+                .prepare(&mut game, vec![test])
+                .unwrap_or_else(|_| panic!("valid editor request"));
             let source = chain::Source::new(&game, Sender::Player(0));
             later::begin(&mut game, source, Job::Structures(work));
             ready(&mut game);
