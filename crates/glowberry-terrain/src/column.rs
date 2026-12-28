@@ -209,9 +209,13 @@ impl Column<'_> {
             }
             Node::Upscale { .. } => {
                 let handled = match mask {
-                    None => self
-                        .lattices
-                        .fill_column_all(graph, id, [self.x, self.z], start, out),
+                    None => self.lattices.fill_column_all::<false>(
+                        graph,
+                        id,
+                        [self.x, self.z],
+                        start,
+                        out,
+                    ),
                     Some(m) => {
                         self.lattices
                             .fill_column(graph, id, [self.x, self.z], start, out, m)
@@ -448,7 +452,7 @@ impl Column<'_> {
                         inner = next;
                     }
                     if matches!(graph.nodes[inner as usize], Node::Upscale { .. })
-                        && self.lattices.fill_column_all_squeezed(
+                        && self.lattices.fill_column_all::<true>(
                             graph,
                             inner,
                             [self.x, self.z],

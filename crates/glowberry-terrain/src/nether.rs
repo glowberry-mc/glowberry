@@ -514,17 +514,9 @@ impl World for Surface<'_> {
     }
 
     fn noise_2d(&mut self, id: u32, x: i32, z: i32) -> f32 {
-        let sample =
-            || self.nether.graph.noises[id as usize].sample(f64::from(x), 0.0, f64::from(z));
-        if self.column != [x, z] {
-            return sample();
-        }
-        if let Some(&(_, v)) = self.noises.iter().find(|n| n.0 == id) {
-            return v;
-        }
-        let v = sample();
-        self.noises.push((id, v));
-        v
+        self.nether
+            .graph
+            .column_noise(id, [x, z], self.column, &mut self.noises)
     }
 
     fn column_value(&mut self, id: NodeId, y: i32) -> f32 {

@@ -387,9 +387,9 @@ impl Lattices {
         Some(self.get_corner(graph, usize::from(slot), x, z, y))
     }
 
-    /// Interpolates every block in `out` when no mask is active and applies
+    /// Interpolates every block in `out` when no mask is active and optionally applies
     /// `Unary::Squeeze` in the same pass, using 8-lane AVX2 on x86_64.
-    pub(crate) fn fill_column_all_squeezed(
+    pub(crate) fn fill_column_all<const SQUEEZE: bool>(
         &self,
         graph: &Graph,
         id: NodeId,
@@ -440,9 +440,16 @@ impl Lattices {
             weighted(tz, weighted(tx, c00, c10), weighted(tx, c01, c11))
         };
 
+        let finish = |value| {
+            if SQUEEZE {
+                Unary::Squeeze.apply(value)
+            } else {
+                value
+            }
+        };
         if skip == 0 && out.len().is_multiple_of(8) {
             #[cfg(target_arch = "x86_64")]
-            if std::arch::is_x86_feature_detected!("avx2") {
+            if SQUEEZE && std::arch::is_x86_feature_detected!("avx2") {
                 // SAFETY: Runtime check above guarantees AVX2 support.
                 #[allow(unsafe_code)]
                 unsafe {
@@ -454,14 +461,14 @@ impl Lattices {
             for (k, blocks) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
                 let ceiling = layer_val(first_cell + k + 1);
                 let diff = ceiling - floor;
-                blocks[0] = Unary::Squeeze.apply(floor);
-                blocks[1] = Unary::Squeeze.apply(floor + 0.125 * diff);
-                blocks[2] = Unary::Squeeze.apply(floor + 0.25 * diff);
-                blocks[3] = Unary::Squeeze.apply(floor + 0.375 * diff);
-                blocks[4] = Unary::Squeeze.apply(floor + 0.5 * diff);
-                blocks[5] = Unary::Squeeze.apply(floor + 0.625 * diff);
-                blocks[6] = Unary::Squeeze.apply(floor + 0.75 * diff);
-                blocks[7] = Unary::Squeeze.apply(floor + 0.875 * diff);
+                blocks[0] = finish(floor);
+                blocks[1] = finish(floor + 0.125 * diff);
+                blocks[2] = finish(floor + 0.25 * diff);
+                blocks[3] = finish(floor + 0.375 * diff);
+                blocks[4] = finish(floor + 0.5 * diff);
+                blocks[5] = finish(floor + 0.625 * diff);
+                blocks[6] = finish(floor + 0.75 * diff);
+                blocks[7] = finish(floor + 0.875 * diff);
                 floor = ceiling;
             }
             return true;
@@ -476,7 +483,7 @@ impl Lattices {
             let ceiling = layer_val(cell + 1);
             let diff = ceiling - floor;
             for (i, value) in blocks.iter_mut().enumerate() {
-                *value = Unary::Squeeze.apply(floor + ((s + i) as f32 * 0.125) * diff);
+                *value = finish(floor + ((s + i) as f32 * 0.125) * diff);
             }
             floor = ceiling;
             rest = next_rest;
@@ -569,94 +576,6 @@ impl Lattices {
             }
         }
         Some(active)
-    }
-
-    /// Interpolates every block in `out` when no mask is active.
-    pub(crate) fn fill_column_all(
-        &self,
-        graph: &Graph,
-        id: NodeId,
-        [x, z]: [i32; 2],
-        start: usize,
-        out: &mut [f32],
-    ) -> bool {
-        let slot = self.plan.slots[id as usize];
-        if slot == Self::NONE {
-            return false;
-        }
-        let slot = usize::from(slot);
-        let (lx, lz) = (x - self.origin[0], z - self.origin[1]);
-        let (cx, cz) = ((lx / 4) as usize, (lz / 4) as usize);
-        let (tx, tz) = ((lx % 4) as f32 * 0.25, (lz % 4) as f32 * 0.25);
-        let layers = self.layers;
-        let base_col = slot * Self::COLS;
-        let col00 = base_col + cz * Self::XZ + cx;
-        let col10 = col00 + 1;
-        let col01 = col00 + Self::XZ;
-        let col11 = col01 + 1;
-        let off00 = col00 * layers;
-        let off10 = col10 * layers;
-        let off01 = col01 * layers;
-        let off11 = col11 * layers;
-
-        let first_cell = start / 8 - self.first_layer;
-        let skip = start % 8;
-        let last_cell = (start + out.len() - 1) / 8 - self.first_layer;
-        let needed_bits = ((1u64 << (last_cell - first_cell + 2)) - 1) << first_cell;
-        let ready = self.computed[col00].get()
-            & self.computed[col10].get()
-            & self.computed[col01].get()
-            & self.computed[col11].get();
-        if ready & needed_bits != needed_bits {
-            self.ensure_column_bits(graph, slot, cx, cz, needed_bits);
-            self.ensure_column_bits(graph, slot, cx + 1, cz, needed_bits);
-            self.ensure_column_bits(graph, slot, cx, cz + 1, needed_bits);
-            self.ensure_column_bits(graph, slot, cx + 1, cz + 1, needed_bits);
-        }
-
-        let values = &self.values;
-        let layer_val = |l: usize| {
-            let c00 = values[off00 + l].get();
-            let c10 = values[off10 + l].get();
-            let c01 = values[off01 + l].get();
-            let c11 = values[off11 + l].get();
-            weighted(tz, weighted(tx, c00, c10), weighted(tx, c01, c11))
-        };
-
-        let mut floor = layer_val(first_cell);
-        if skip == 0 && out.len().is_multiple_of(8) {
-            for (k, blocks) in out.as_chunks_mut::<8>().0.iter_mut().enumerate() {
-                let ceiling = layer_val(first_cell + k + 1);
-                let diff = ceiling - floor;
-                blocks[0] = floor;
-                blocks[1] = floor + 0.125 * diff;
-                blocks[2] = floor + 0.25 * diff;
-                blocks[3] = floor + 0.375 * diff;
-                blocks[4] = floor + 0.5 * diff;
-                blocks[5] = floor + 0.625 * diff;
-                blocks[6] = floor + 0.75 * diff;
-                blocks[7] = floor + 0.875 * diff;
-                floor = ceiling;
-            }
-            return true;
-        }
-        let mut cell = first_cell;
-        let mut s = skip;
-        let mut rest = out;
-        while !rest.is_empty() {
-            let take = (8 - s).min(rest.len());
-            let (blocks, next_rest) = rest.split_at_mut(take);
-            let ceiling = layer_val(cell + 1);
-            let diff = ceiling - floor;
-            for (i, value) in blocks.iter_mut().enumerate() {
-                *value = floor + ((s + i) as f32 * 0.125) * diff;
-            }
-            floor = ceiling;
-            rest = next_rest;
-            cell += 1;
-            s = 0;
-        }
-        true
     }
 
     /// Classifies blocks where an `Upscale` node falls outside `[min, max)` on
@@ -1754,6 +1673,26 @@ impl<'a> Builder<'a> {
 }
 
 impl Graph {
+    /// Only samples in the current surface column can reuse earlier values.
+    pub(crate) fn column_noise(
+        &self,
+        id: u32,
+        [x, z]: [i32; 2],
+        column: [i32; 2],
+        cache: &mut Vec<(u32, f32)>,
+    ) -> f32 {
+        let sample = || self.noises[id as usize].sample(f64::from(x), 0.0, f64::from(z));
+        if column != [x, z] {
+            return sample();
+        }
+        if let Some(&(_, value)) = cache.iter().find(|n| n.0 == id) {
+            return value;
+        }
+        let value = sample();
+        cache.push((id, value));
+        value
+    }
+
     fn node_axes(&self, node: &Node) -> u8 {
         let of = |id: &NodeId| self.axes[*id as usize];
         match node {
