@@ -492,8 +492,8 @@ impl Benchmark {
 
         // Even on flat terrain the destination chunk can arrive after the
         // teleport. Start high enough for it to load and land without damage.
-        let settings =
-            "gamemode=creative\ndifficulty=peaceful\nview-distance=10\nsimulation-distance=10\n";
+        // The default 60-second pause can suppress the first idle status line.
+        let settings = "gamemode=creative\ndifficulty=peaceful\nview-distance=10\nsimulation-distance=10\npause-when-empty-seconds=120\n";
         let mut command = Command::new("nice");
         command.args(["-n", "15"]);
         let ready = match server {
