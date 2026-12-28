@@ -1,4 +1,7 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use azalea::{
     BlockPos, SprintDirection, Vec3, WalkDirection,
@@ -68,12 +71,10 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         block(turf)? == Some(BlockKind::GrassBlock),
         "expected fresh flat ground"
     );
-    bot.write_command_packet("summon creeper 3.45 -60 0.5");
-    let first = wait_for_swell(bot).await?;
-    bot.set_direction(90.0, 0.0)?;
-    bot.walk(WalkDirection::Forward);
-    bot.wait_ticks(9).await;
-    bot.walk(WalkDirection::None);
+    let first = prime(bot, "summon creeper 3.45 -60 0.5").await?;
+    // Stay within blast range even when the client skips movement ticks.
+    bot.write_command_packet("tp @s -1.5 -60 0.5");
+    bot.write_command_packet("tick unfreeze");
     let received_blast =
         || SAW_EXPLOSION.load(Ordering::Relaxed) && SAW_KNOCKBACK.load(Ordering::Relaxed);
     for _ in 0..50 {
@@ -115,24 +116,28 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         }
         bot.wait_ticks(1).await;
     }
-    bot.write_command_packet("summon creeper 35.45 -60 0.5");
-    let id = wait_for_swell(bot).await?;
+    let id = prime(bot, "summon creeper 35.45 -60 0.5").await?;
     bot.set_direction(90.0, 0.0)?;
     bot.sprint(SprintDirection::Forward);
-    let mut defused = false;
-    for _ in 0..30 {
-        let creeper = bot
-            .entity_by_minecraft_id(id)?
-            .ok_or_else(|| eyre::eyre!("second creeper exploded before defusing"))?;
-        if bot.position()?.distance_to(creeper.position()?) > 7.0
-            && creeper.component::<SwellDir>()?.0 == -1
-        {
-            defused = true;
-            break;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut resumed = false;
+        loop {
+            let creeper = bot
+                .entity_by_minecraft_id(id)?
+                .ok_or_else(|| eyre::eyre!("second creeper exploded before defusing"))?;
+            if bot.position()?.distance_to(creeper.position()?) > 7.0 {
+                if !resumed {
+                    bot.write_command_packet("tick unfreeze");
+                    resumed = true;
+                } else if creeper.component::<SwellDir>()?.0 == -1 {
+                    return Ok::<_, eyre::Report>(());
+                }
+            }
+            bot.wait_ticks(1).await;
         }
-        bot.wait_ticks(1).await;
-    }
-    eyre::ensure!(defused, "second creeper kept swelling");
+    })
+    .await
+    .map_err(|_| eyre::eyre!("second creeper kept swelling or the sprint stalled"))??;
     bot.wait_ticks(35).await;
     bot.walk(WalkDirection::None);
     eyre::ensure!(
@@ -150,12 +155,20 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     Ok(())
 }
 
-async fn wait_for_swell(bot: &Client) -> eyre::Result<MinecraftEntityId> {
-    for _ in 0..100 {
+// A busy client can lose the whole fuse while handling a chunk batch.
+// Give each creeper time to prime, then hold the fuse until the player moves.
+async fn prime(bot: &Client, command: &str) -> eyre::Result<MinecraftEntityId> {
+    bot.write_command_packet("tick freeze");
+    bot.write_command_packet(command);
+    for tick in 0..150 {
         if let Some(creeper) = bot.nearest_entity_by::<(), With<Creeper>>(|_| true)?
             && creeper.component::<SwellDir>()?.0 == 1
         {
             return Ok(creeper.minecraft_id()?);
+        }
+        // Target acquisition is random. Advance in batches shorter than the fuse.
+        if tick % 12 == 0 {
+            bot.write_command_packet("tick step 10");
         }
         bot.wait_ticks(1).await;
     }

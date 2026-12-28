@@ -5,12 +5,15 @@ use azalea::{
     core::entity_id::MinecraftEntityId,
     ecs::query::With,
     entity::{
-        ActiveEffects,
-        metadata::{CaveSpider, Climbing, ExperienceOrb, Spider},
+        ActiveEffects, EntityDataValue,
+        metadata::{CaveSpider, ExperienceOrb, Spider},
     },
     prelude::*,
+    protocol::packets::game::ClientboundGamePacket,
     registry::builtin::MobEffect,
 };
+
+static CLIMBED: AtomicI32 = AtomicI32::new(0);
 
 pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
     match event {
@@ -20,6 +23,17 @@ pub async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
                 std::process::exit(1);
             }
             std::process::exit(0);
+        }
+        Event::Packet(packet) => {
+            // A whole climb can pass between two client ticks.
+            if let ClientboundGamePacket::SetEntityData(data) = &*packet
+                && data.packed_items.0.iter().any(|item| {
+                    item.index == 16
+                        && matches!(item.value, EntityDataValue::Byte(bits) if bits & 1 != 0)
+                })
+            {
+                CLIMBED.store(data.id.0, Ordering::Relaxed);
+            }
         }
         Event::Chat(message) => println!("[{}] chat: {}", bot.username(), message.message()),
         Event::Death(_) | Event::Disconnect(_) | Event::ConnectionFailed(_) => {
@@ -165,21 +179,28 @@ async fn climbing(bot: &Client) -> eyre::Result<()> {
         &format!("summon spider {} {floor} {}", x + 0.5, z + 6.5),
     )
     .await?;
-    let (mut climbed, mut highest) = (false, f64::MIN);
+    let id = spider.minecraft_id()?.0;
+    let mut highest = floor;
+    // At the bite the spider's 0.9-block body overlaps the player's feet.
+    // Damage and movement arrive independently, so remember both observations.
+    let health = bot.health()?;
     let mut bit = false;
+    let reach = floor + 3.0 - 0.9;
     for _ in 0..400 {
-        climbed |= spider.component::<Climbing>()?.0;
+        let climbed = CLIMBED.load(Ordering::Relaxed) == id;
         highest = highest.max(spider.position()?.y);
-        if bitten(bot, 1).await? {
-            bit = true;
+        bit |= bot.health()? < health;
+        if bit && climbed && highest >= reach {
             break;
         }
+        bot.wait_ticks(1).await;
     }
-    // The bite can land on the tick it pulls itself up.
-    highest = highest.max(spider.position()?.y);
-    eyre::ensure!(climbed, "the spider never climbed");
     eyre::ensure!(
-        highest >= floor + 2.0,
+        CLIMBED.load(Ordering::Relaxed) == id,
+        "the spider never climbed"
+    );
+    eyre::ensure!(
+        highest >= reach,
         "the spider only got {:.2} up the wall",
         highest - floor
     );
