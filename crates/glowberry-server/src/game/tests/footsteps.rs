@@ -1352,3 +1352,87 @@ fn tnt_riders_match_vanilla() {
         }
     }
 }
+
+#[test]
+fn simultaneous_impacts_match_vanilla() {
+    let Ok(path) = std::env::var("GLOWBERRY_IMPACTS") else {
+        return;
+    };
+    let mut replay = Replay::new(&[("near", [0.5, 100., 3.5])]);
+    let trace = std::fs::read_to_string(path).unwrap();
+    for case in trace.split("case ").skip(1) {
+        let (label, rows) = case.split_once('\n').unwrap();
+        let (block, height) = label.split_once(' ').unwrap();
+        let game = &mut replay.game;
+        game.entities.remove_where(|_, _| true);
+        console(game, "fill 0 100 0 0 112 0 air strict");
+        let slot = replay
+            .summon(&["cow", "0.5", height, "0.5", "{NoGravity:1b}"])
+            .unwrap();
+        let height = height.parse::<i32>().unwrap();
+        let game = &mut replay.game;
+        match block {
+            "air" => game.entities.mob_mut(slot).fire = 40,
+            "drown" => {
+                console(game, &format!("setblock 0 {} 0 water strict", 101 + height));
+                game.entities.mob_mut(slot).air = -19;
+            }
+            other => {
+                console(game, &format!("setblock 0 100 0 {other} strict"));
+            }
+        }
+        game.entities.mob_mut(slot).vel[1] = -f64::from(height + 1);
+        replay.listen();
+        let game = &mut replay.game;
+        for (turn, frame) in rows.split("health ").skip(1).enumerate() {
+            game.tick_mob(slot, 0);
+            let mob = game.entities.mob(slot);
+            let f: Vec<_> = frame.lines().next().unwrap().split_whitespace().collect();
+            assert_eq!(mob.health, f[0].parse::<f32>().unwrap(), "{label} {turn}");
+            assert_eq!(
+                mob.hurt_ticks,
+                f[1].parse::<u8>().unwrap(),
+                "{label} {turn}"
+            );
+            assert_eq!(mob.air, f[2].parse::<i16>().unwrap(), "{label} {turn}");
+            if turn != 0 {
+                continue;
+            }
+            let mut sounds = Vec::new();
+            let mut events = Vec::new();
+            for row in frame.lines() {
+                let f: Vec<_> = row.split_whitespace().collect();
+                match f[..] {
+                    ["sound", "near", name, source, _, y, _, volume, _] => sounds.push((
+                        name,
+                        source,
+                        y.parse::<f64>().unwrap(),
+                        volume.parse::<f32>().unwrap(),
+                    )),
+                    ["event", name, _, y, ..] => events.push((name, y.parse::<f64>().unwrap())),
+                    _ => {}
+                }
+            }
+            let mut heard = Vec::new();
+            while let Ok(body) = replay.ears[0].1.try_recv() {
+                if let Some((name, source, at, [volume, _])) = read_sound(&body) {
+                    heard.push((name.trim_start_matches("minecraft:"), source, at[1], volume));
+                }
+            }
+            assert_eq!(heard, sounds, "{label}");
+            let felt: Vec<_> = game
+                .world
+                .trace
+                .replace(Vec::new())
+                .unwrap()
+                .into_iter()
+                .filter_map(|event| match event {
+                    Traced::Heard(id, at) => Some((name_of(id), at[1])),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(felt, events, "{label}");
+        }
+    }
+    replay.game.world.shutdown();
+}

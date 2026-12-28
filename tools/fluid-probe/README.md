@@ -146,6 +146,9 @@ tools/run-java.sh tools/fluid-probe/StreamProbe.java "$work" all
 GLOWBERRY_STREAM_TRACE="$work/streams.txt" cargo test -p glowberry-server --lib streams_match_vanilla
 ```
 
+The [impact plots](../mob-probe/README.md#steps-and-falls) cover the damage
+and sound order when a mob crosses shallow lava and lands in the same turn.
+
 Recording one part at a time is quicker. Give each its own directory, then point
 `GLOWBERRY_STREAM_TRACE` at the folder that holds them.
 

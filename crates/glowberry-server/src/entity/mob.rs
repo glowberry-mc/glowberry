@@ -1897,10 +1897,6 @@ pub enum Pursuit {
 pub enum Hazard {
     Fall,
     Stalagmite,
-    Drown,
-    DryOut,
-    Lava,
-    Void,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1950,8 +1946,8 @@ pub struct MobTick {
     pub drop: Option<PendingDrop>,
     pub ambient: bool,
     pub tread: Option<Tread>,
-    /// How fast it was going as it went into water.
-    pub splash: Option<f32>,
+    /// Lava contact precedes and can coincide with a landing.
+    pub lava: bool,
     pub flop: bool,
     pub bounced: bool,
     pub landing: Option<crate::vitals::Landing>,
@@ -2670,7 +2666,7 @@ impl Mob {
     pub(crate) fn wade_in(&mut self, soaked: bool) -> Option<f32> {
         let enters = soaked && !self.nav_state.wet();
         self.nav_state.set_wet(soaked);
-        (enters && self.ticks > 1).then(|| stroke(self.vel))
+        (enters && self.ticks > 0).then(|| stroke(self.vel))
     }
 
     fn flown(&self) -> f32 {
@@ -2822,9 +2818,79 @@ impl Mob {
         false
     }
 
+    /// Air is sampled before travel. A drowning hit happens at the old
+    /// position, before the ordinary damage cooldown counts down.
+    pub fn breathe(&mut self, terrain: &dyn Terrain, around: &Immersion) -> Option<DamageKind> {
+        let [x, y, z] = self.pos;
+        let eye_height = self.dimensions()[2];
+        let wet = self.medium(around) == Some(TravelFluid::Water);
+        let mut damage = None;
+        let before_air = self.air;
+        let eye = [x, y + eye_height, z];
+        let swimmer = self.ty.hooks.swimmer;
+        if let Some(kind) = swimmer {
+            use vanilla::aquatic::Breath;
+            let breathes = match kind.breath {
+                Breath::Air => !physics::eyes_in_water(terrain, eye) || self.breathes_water(),
+                Breath::Water => wet || (kind.amphibious && terrain.rains_at(block_at(self.pos))),
+            };
+            if breathes {
+                self.air = kind.air;
+            } else if self.health > 0.0 && !(kind.amphibious && self.no_ai) {
+                self.air = self.air.saturating_sub(1);
+                if self.air <= -20 {
+                    self.air = 0;
+                    let hazard = if kind.amphibious {
+                        DamageKind::DryOut
+                    } else {
+                        DamageKind::Drown
+                    };
+                    damage = Some(hazard);
+                }
+            }
+        } else if wet
+            && !self.effects.breathes_underwater()
+            && physics::eyes_in_water(terrain, eye)
+            && crate::block::bubble::drag(terrain.block(block_at(eye))).is_none()
+            && !self.breathes_water()
+        {
+            if self.effects.level("minecraft:breath_of_the_nautilus") == 0 {
+                self.air = self.air.saturating_sub(1);
+            }
+            if self.air <= -20 {
+                self.air = 0;
+                damage = Some(DamageKind::Drown);
+            }
+        } else {
+            self.air = self.air.saturating_add(4).min(300);
+        }
+        if self.health <= 0. {
+            self.air = before_air;
+        }
+        self.sync.dirty |= self.air != before_air;
+
+        damage
+    }
+
+    #[cfg(test)]
     pub fn tick_motion(
         &mut self,
         terrain: &dyn Terrain,
+        target: Option<&Target>,
+        step: Option<navigation::Step>,
+        drive: Option<super::riding::Drive>,
+        rng: &mut Rng,
+    ) -> MobTick {
+        let around = Immersion::of(terrain, self.bbox());
+        self.wade_in(around.water().is_some());
+        self.breathe(terrain, &around);
+        self.travel(terrain, around, target, step, drive, rng)
+    }
+
+    pub fn travel(
+        &mut self,
+        terrain: &dyn Terrain,
+        around: Immersion,
         target: Option<&Target>,
         step: Option<navigation::Step>,
         drive: Option<super::riding::Drive>,
@@ -2842,58 +2908,13 @@ impl Mob {
 
         let [x, y, z] = self.pos;
         let eye_height = self.dimensions()[2];
-        let around = Immersion::of(terrain, self.bbox());
-        result.splash = self.wade_in(around.water().is_some());
         let fluid = self.medium(&around);
         let wet = fluid == Some(TravelFluid::Water);
         if around.lava().is_some() && self.health > 0.0 && !self.ty.hooks.fire_immune {
             self.ignite(15 * 20);
-            result.damage = Some((Hazard::Lava, 4.0));
+            result.lava = true;
         }
-        let before_air = self.air;
-        let eye = [x, y + eye_height, z];
         let swimmer = self.ty.hooks.swimmer;
-        if let Some(kind) = swimmer {
-            use vanilla::aquatic::Breath;
-            let breathes = match kind.breath {
-                Breath::Air => !physics::eyes_in_water(terrain, eye) || self.breathes_water(),
-                Breath::Water => wet || (kind.amphibious && terrain.rains_at(block_at(self.pos))),
-            };
-            if breathes {
-                self.air = kind.air;
-            } else if self.health > 0.0 && !(kind.amphibious && self.no_ai) {
-                self.air = self.air.saturating_sub(1);
-                if self.air <= -20 {
-                    self.air = 0;
-                    let hazard = if kind.amphibious {
-                        Hazard::DryOut
-                    } else {
-                        Hazard::Drown
-                    };
-                    result.damage = Some((hazard, 2.0));
-                }
-            }
-        } else if wet
-            && !self.effects.breathes_underwater()
-            && physics::eyes_in_water(terrain, eye)
-            && crate::block::bubble::drag(terrain.block(block_at(eye))).is_none()
-            && !self.breathes_water()
-        {
-            if self.effects.level("minecraft:breath_of_the_nautilus") == 0 {
-                self.air = self.air.saturating_sub(1);
-            }
-            if self.air <= -20 {
-                self.air = 0;
-                result.damage = Some((Hazard::Drown, 2.0));
-            }
-        } else {
-            self.air = self.air.saturating_add(4).min(300);
-        }
-        if self.health <= 0. {
-            self.air = before_air;
-        }
-        self.sync.dirty |= self.air != before_air;
-
         // Without AI a mob keeps its velocity but skips travel and gravity,
         // unless somebody drives it. A mounted bat still steers before
         // returning to its seat.
@@ -2930,15 +2951,12 @@ impl Mob {
             // shove, would move the mount again once somebody else steers it.
             self.vel = [0.; 3];
         }
-        if self.pos[1] < terrain.void() {
-            result.damage = Some((Hazard::Void, 4.));
-        }
         if skip_travel || reported {
             // Riders still age and take environmental damage. A mob rider is
             // seated after its own tick (so it pushes from its previous
             // position); a player rider is seated on the vehicle's turn or
             // moved by the controlling client.
-            if result.damage.is_none() {
+            if !result.lava && result.damage.is_none() {
                 self.advance_life(rng, &mut result);
             }
             return result;
@@ -3158,7 +3176,7 @@ impl Mob {
             && around.enters_lava(terrain, b, moved.delta, wanted)
         {
             self.ignite(15 * 20);
-            result.damage = Some((Hazard::Lava, 4.));
+            result.lava = true;
         }
         // Water breaks a fall as soon as the mob reaches it.
         let mut descent = moved.delta[1];
@@ -3358,7 +3376,7 @@ impl Mob {
         }
         result.rise_in_lava = was_in_lava && !on_lava;
         self.flutter();
-        if result.damage.is_none() {
+        if !result.lava && result.damage.is_none() {
             self.advance_life(rng, &mut result);
         }
         result

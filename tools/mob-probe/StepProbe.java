@@ -68,7 +68,7 @@ public final class StepProbe {
             walker = new Listener("Walker", 0.5, 100, 40.5);
             near = new Listener("Near", 0.5, 100, 3.5);
             far = new Listener("Far", 0.5, 100, 16.6);
-            if (List.of(args).contains("illusions")) {
+            if (List.of(args).contains("illusions") || List.of(args).contains("impacts")) {
                 far.player.setPos(3.5, 100, 0.5);
                 for (int i = 0; i < 5; i++) tick();
                 for (var client : List.of(near, far)) {
@@ -80,6 +80,7 @@ public final class StepProbe {
                 try (var file = new PrintWriter(Files.newBufferedWriter(Path.of(Path.of(script).getFileName().toString())))) {
                     out = file;
                     if (script.equals("illusions")) illusions();
+                    else if (script.equals("impacts")) impacts();
                     else play(Path.of(script));
                 }
             }
@@ -146,6 +147,32 @@ public final class StepProbe {
                     walker.player.hasEffect(blind) ? walker.player.getEffect(blind).getDuration() : 0);
                 heard.forEach(out::println);
                 hush();
+            }
+        }
+    }
+
+    static void impacts() throws Exception {
+        detailed = true;
+        for (String fluid : List.of("lava[level=7]", "fire", "water", "air", "drown")) {
+            for (int height : List.of(5, 10)) {
+                clean();
+                out.println("case " + fluid + " " + height);
+                RaidProbe.command("summon cow 0.5 " + (100 + height) + " 0.5 {NoGravity:1b}");
+                for (var e : world.getAllEntities()) if (e instanceof Mob) mover = e;
+                tick();
+                if (fluid.equals("drown")) {
+                    RaidProbe.command("setblock 0 " + (101 + height) + " 0 water strict");
+                    mover.setAirSupply(-19);
+                } else if (fluid.equals("air")) mover.setRemainingFireTicks(40);
+                else RaidProbe.command("setblock 0 100 0 " + fluid + " strict");
+                mover.setDeltaMovement(0, -height - 1, 0);
+                hush();
+                for (int i = 0; i < 2; i++) {
+                    tick();
+                    var mob = (Mob) mover;
+                    out.println("health " + mob.getHealth() + " " + mob.hurtTime + " " + mob.getAirSupply());
+                    report();
+                }
             }
         }
     }

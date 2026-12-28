@@ -231,6 +231,7 @@ plots happy-ghast-idle 'happy-ghasts happy-ghast-idle' GLOWBERRY_HAPPY_GHAST_IDL
 plots gear 'happy-ghasts gear' GLOWBERRY_GEAR_TRACE gear_matches_vanilla
 plots mount-jumps 'happy-ghasts mount-jumps' GLOWBERRY_MOUNT_JUMPS mount_jumps_match_vanilla
 plots piglins piglins GLOWBERRY_PIGLIN_TRACE piglins_match_vanilla
+add impacts 'tools/run-java.sh tools/mob-probe/StepProbe.java $D impacts' 'GLOWBERRY_IMPACTS=$D/impacts' simultaneous_impacts_match_vanilla
 add steps 'tools/mob-probe/run.sh $D steps' 'GLOWBERRY_STEP_TRACE=$D' 'tests::footsteps starting_weapons_match_vanilla'
 # Scripts, one recording for each file in a folder
 script() { add "$1" "tools/mob-probe/run.sh \$D script \$repo/tools/mob-probe/$1/*.txt" "$2=\$D" "$1_match_vanilla"; }

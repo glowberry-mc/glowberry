@@ -2726,6 +2726,18 @@ tools/mob-probe/run.sh "$ref" steps
 GLOWBERRY_STEP_TRACE="$ref" cargo test -p glowberry-server --lib tests::footsteps
 ```
 
+For simultaneous damage, the probe drops cows five and ten blocks in one
+turn. It records the damage packet, health, hurt timer, air, sounds and game
+events. Shallow lava and fire hit before the fall. A larger fall takes only
+the difference and emits a second damage event without a second hurt sound.
+Even a smaller fall makes both landing sounds. A burn already due and
+drowning hurt at the starting height. Water cancels the landing.
+
+```sh
+tools/run-java.sh tools/mob-probe/StepProbe.java "$ref" impacts
+GLOWBERRY_IMPACTS="$ref/impacts" cargo test -p glowberry-server --lib simultaneous_impacts_match_vanilla
+```
+
 Name scripts after `steps` to record only those, and set `GLOWBERRY_STEP_CASE`
 to replay only the cases with that text in their name. A stride grows by 0.6
 of the distance walked and a step falls each time it passes a whole number.
