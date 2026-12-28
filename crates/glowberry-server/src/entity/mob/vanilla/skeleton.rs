@@ -68,7 +68,7 @@ pub(super) const SKELETON: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("skeleton"),
     hooks: MobHooks {
-        land_stroll: true,
+        land_stroll: LandStroll::Climb,
         avoids: Some((6., |mob| {
             mob.ty.hooks.companion() == Some(companions::Companion::Wolf)
         })),

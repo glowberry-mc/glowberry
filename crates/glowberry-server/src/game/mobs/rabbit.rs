@@ -107,15 +107,11 @@ fn find_crop(world: &World, origin: BlockPos, ripe: BlockState) -> Option<BlockP
 
 impl Game {
     pub(crate) fn rabbit_goal(&mut self, slot: Slot, target: Option<Target>) -> Option<Target> {
-        let mob = self.entities.mob_mut(slot);
+        let mob = self.entities.mob(slot);
         if mob.no_ai || mob.health <= 0. || mob.vehicle != 0 {
             return None;
         }
-        let active = self.players.iter().any(|p| {
-            p.game_mode != GameMode::Spectator && distance_squared(p.position, mob.pos) < 32. * 32.
-        });
-        let can_stroll = vanilla::rabbit::tick_idle(mob, active);
-        let goal = self.rabbit_target(slot, target, can_stroll);
+        let goal = self.rabbit_target(slot, target, mob.idle_ticks() < 100);
         let mob = self.entities.mob_mut(slot);
         if delay(mob) > 0 {
             set_delay(mob, (delay(mob) - roll(&mut self.rng, 3) as i32).max(0));

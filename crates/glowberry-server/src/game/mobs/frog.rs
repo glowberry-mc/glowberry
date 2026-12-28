@@ -219,7 +219,8 @@ impl Game {
                 }
                 if self.rng.below(4) == 0 {
                     mob.reset_navigation();
-                    begin(mob, Act::Stroll, frog::SEARCH);
+                    // One goal update to pick a dry destination.
+                    begin(mob, Act::Stroll, 2);
                     return None;
                 }
                 begin(mob, Act::Croak, CROAK);

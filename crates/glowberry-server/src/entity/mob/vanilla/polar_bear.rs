@@ -73,6 +73,7 @@ pub(super) static POLAR_BEAR: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("polar_bear"),
     hooks: MobHooks {
+        land_stroll: LandStroll::Level,
         snarls: true,
         water_drag: 0.98,
         flees_from: Some(tags::damage_type::PANIC_ENVIRONMENTAL_CAUSES),

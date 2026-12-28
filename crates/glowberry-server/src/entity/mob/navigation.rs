@@ -12,7 +12,7 @@ use std::{
 use glowberry_protocol::packets::block::BlockPos;
 use smallvec::SmallVec;
 
-use super::{FlightGoal, Mob, Pursuit, Target, block_at};
+use super::{FlightGoal, LandStroll, Mob, Pursuit, Target, block_at};
 use crate::{
     entity::physics::{Terrain, TerrainChange, TerrainChanges},
     rng::Rng,
@@ -1161,24 +1161,31 @@ impl Mob {
             || self.ty.hooks.forced_stroll.is_some_and(|take| take(self))
         {
             true
-        } else if let Some(swimmer) = self.ty.hooks.swimmer {
+        } else if self.ty.hooks.land_stroll == LandStroll::Never
+            || self.ty.hooks.land_stroll.checks_idle() && self.idle_ticks() >= 100 && !shore
+        {
+            // Distant mobs finish a walk but stop picking fresh ones.
+            // The despawn clock advances three times as fast in bright light.
+            false
+        } else if let Some(swimmer) = self
+            .ty
+            .hooks
+            .swimmer
+            .filter(|_| !self.ty.hooks.land_stroll.checks_idle() || self.nav_state.wet())
+        {
             // A larva can also roll an ordinary stroll on its first tick.
             let settling = self.ticks == 0
                 && swimmer.early_stroll
                 && swimmer.amphibious
                 && self.travel_fluid(terrain) == Some(super::TravelFluid::Water);
             !settling && rng.below(swimmer.stroll) == 0
-        } else if self.ty.hooks.land_stroll && self.goals.hostile().idle_ticks >= 100 {
-            // Distant monsters finish a walk but stop picking fresh ones.
-            // The despawn clock advances three times as fast in bright light.
-            false
         } else {
-            rng.below(if self.ty.hooks.seeks_shore {
+            rng.below(if shore {
                 20
-            } else if self.ty.hooks.flight.is_some() {
+            } else if self.ty.hooks.flight.is_some() && !self.ty.hooks.land_stroll.checks_idle() {
                 10
             } else {
-                60
+                self.ty.hooks.stroll_interval
             }) == 0
         };
         if should_search {

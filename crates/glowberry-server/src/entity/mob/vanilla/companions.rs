@@ -188,6 +188,7 @@ static OCELOT_TYPE: MobType = MobType {
         ..Riding::ANIMAL
     },
     hooks: MobHooks {
+        land_stroll: LandStroll::Climb,
         item_use: Some(ItemUse::Companion(Companion::Ocelot)),
         comfort: Some(Comfort::Canopy),
         prey: Some(|prey, world| {
@@ -215,6 +216,7 @@ static CAT_TYPE: MobType = MobType {
     }),
     sounds: &sounds!("cat", BLOCK),
     hooks: MobHooks {
+        land_stroll: LandStroll::Climb,
         item_use: Some(ItemUse::Companion(Companion::Cat)),
         prey: Some(|prey, world| {
             prey.type_id.name() == rabbit::NAME || turtle::is_easy_prey(prey, world)
@@ -295,6 +297,7 @@ static WOLF_TYPE: MobType = MobType {
     sounds: &sounds!("wolf"),
     panic_speed: 0.,
     hooks: MobHooks {
+        land_stroll: LandStroll::Climb,
         voice_volume: 0.4,
         neutral: Some(NeutralAnger {
             may_anger_at: Some(|mob, uuid| owner(mob) != Some(uuid)),
@@ -345,6 +348,7 @@ static PARROT_TYPE: MobType = MobType {
     descent_scale: Some(0.6),
     navigation: &bee::flight::Air,
     hooks: MobHooks {
+        land_stroll: LandStroll::Level,
         comfort: Some(Comfort::Home(glowberry_data::block::GRASS_BLOCK)),
         item_use: Some(ItemUse::Companion(Companion::Parrot)),
         treetops: true,

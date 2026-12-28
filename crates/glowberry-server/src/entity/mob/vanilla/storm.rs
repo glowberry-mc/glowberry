@@ -19,6 +19,7 @@ pub(super) static MUSHROOM_COW: MobType = MobType {
         ..COW.breeding.unwrap()
     }),
     hooks: MobHooks {
+        land_stroll: LandStroll::Climb,
         comfort: Some(Comfort::Home(glowberry_data::block::MYCELIUM)),
         voice_volume: COW.hooks.voice_volume,
         item_use: Some(ItemUse::Farm(farm::mooshroom)),
@@ -93,6 +94,8 @@ pub(super) static WITCH_TYPE: MobType = MobType {
         ..MobSounds::BLOCK
     },
     hooks: MobHooks {
+        land_stroll: LandStroll::Climb,
+        always_bright: true,
         attack: Some(AttackGoal::Witch),
         summoned: Some(|mob, nbt, _, _| {
             if !nbt.contains("CanJoinRaid") {
@@ -146,6 +149,7 @@ pub(super) const SKELETON_HORSE: MobType = MobType {
         ..sounds!("skeleton_horse", OWN)
     },
     hooks: MobHooks {
+        land_stroll: LandStroll::Climb,
         comfort: Some(Comfort::Home(glowberry_data::block::GRASS_BLOCK)),
         cluster_limit: 6,
         water_drag: 0.96,

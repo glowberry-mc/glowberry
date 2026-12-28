@@ -266,7 +266,18 @@ impl Navigation for Water {
                     } else {
                         pos.y
                     };
-                    settle(view, BlockPos::new(pos.x, y, pos.z))
+                    let guess = BlockPos::new(pos.x, y, pos.z);
+                    // From land a guess can rise through the ground, but
+                    // only a pool can draw an unsupported guess down.
+                    settle(view, guess).filter(|at| {
+                        wet || open(view, *at)
+                            || open(view, BlockPos::new(at.x, at.y - 1, at.z))
+                            || view
+                                .terrain
+                                .block(BlockPos::new(pos.x, y - 1, pos.z))
+                                .data()
+                                .is_solid()
+                    })
                 } else {
                     Some(pos)
                 };

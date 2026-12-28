@@ -48,6 +48,17 @@ impl Game {
                 ..Despawn::MONSTER
             }
         } else {
+            if mob.ty.hooks.land_stroll.checks_idle() {
+                let near = self.players.iter().any(|p| {
+                    p.game_mode != GameMode::Spectator
+                        && distance_squared(p.position, mob.pos) < 32. * 32.
+                });
+                let idle = if near { 0 } else { mob.idle_ticks() };
+                let elapsed = u16::from(!mob.no_ai);
+                self.entities
+                    .mob_mut(slot)
+                    .set_idle_ticks(idle.saturating_add(elapsed));
+            }
             return false;
         };
         let keeps_villager = crate::entity::mob::vanilla::zombie::keeps_villager(mob);
@@ -59,9 +70,7 @@ impl Game {
         let peaceful = rules.in_peaceful && self.world.difficulty() == Difficulty::Peaceful;
         let mut discard = peaceful;
         let mut state = mob.goals.hostile();
-        if persistent {
-            state.idle_ticks = 0;
-        } else if !peaceful {
+        if !peaceful {
             let nearest = self
                 .players
                 .iter()
@@ -70,7 +79,8 @@ impl Game {
                 .min_by(f64::total_cmp);
             if let Some(distance) = nearest {
                 // An idle mob rolls even at the near boundary or beyond the hard limit.
-                let idle = state.idle_ticks > 600
+                let idle = !persistent
+                    && state.idle_ticks > 600
                     && self.rng.below(800) == 0
                     && !mob
                         .extra
@@ -79,8 +89,9 @@ impl Game {
                 if distance < rules.near * rules.near {
                     state.idle_ticks = 0;
                 }
-                discard = distance > rules.far * rules.far
-                    || (idle && distance > rules.near * rules.near);
+                discard = !persistent
+                    && (distance > rules.far * rules.far
+                        || (idle && distance > rules.near * rules.near));
             }
         }
         if discard {
@@ -88,11 +99,12 @@ impl Game {
             mob.death_ticks = 20;
         } else {
             // Above the brightness threshold, monsters idle two extra counts per tick.
-            let bright = mob.ty.hostile.is_some() && {
-                let [x, y, z] = mob.pos;
-                let eye = block_at([x, y + mob.dimensions()[2], z]);
-                self.world.local_brightness(eye, shade) >= 12
-            };
+            let bright = mob.ty.hooks.always_bright
+                || mob.ty.hostile.is_some() && {
+                    let [x, y, z] = mob.pos;
+                    let eye = block_at([x, y + mob.dimensions()[2], z]);
+                    self.world.local_brightness(eye, shade) >= 12
+                };
             let elapsed = u16::from(!mob.no_ai) + 2 * u16::from(bright);
             state.idle_ticks = state.idle_ticks.saturating_add(elapsed);
             mob.goals.set_hostile(state);

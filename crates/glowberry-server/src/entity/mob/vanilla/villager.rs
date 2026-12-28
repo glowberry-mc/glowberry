@@ -36,6 +36,8 @@ pub(super) const VILLAGER: MobType = MobType {
         ..MobSounds::BLOCK
     },
     hooks: MobHooks {
+        land_stroll: LandStroll::Roam,
+        stroll_interval: 20,
         alert: true,
         route_range: 48.,
         experience: Some(|_, _| 0),

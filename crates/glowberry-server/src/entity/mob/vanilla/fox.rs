@@ -117,23 +117,13 @@ pub fn set_patience(mob: &mut Mob, ticks: u8) {
     mob.goals.0[2] = ticks;
 }
 
-/// Counts the ticks since it had company. It stops strolling after 100.
-pub fn lonely(mob: &mut Mob, company: bool) {
-    let ticks = &mut mob.goals.0[3];
-    *ticks = if company { 0 } else { ticks.saturating_add(1) };
-}
-
-pub fn strolls(mob: &Mob) -> bool {
-    mob.goals.0[3] < 100
-}
-
 /// Goal updates left of looking at a player.
 pub fn glance(mob: &Mob) -> u8 {
-    mob.goals.0[4]
+    mob.goals.0[3]
 }
 
 pub fn set_glance(mob: &mut Mob, updates: u8) {
-    mob.goals.0[4] = updates;
+    mob.goals.0[3] = updates;
 }
 
 /// How many more ways it looks before it gets up.
@@ -301,6 +291,7 @@ pub(super) static FOX: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("fox", BLOCK),
     hooks: MobHooks {
+        land_stroll: LandStroll::Climb,
         pickup_on_spawn: true,
         snarls: true,
         untempted: true,

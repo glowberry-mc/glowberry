@@ -982,6 +982,13 @@ impl Navigation for Ground {
         };
         let vertical = if panic { 4 } else { 7 };
         let avoid_water = !panic && (wet || rng.next_f32() >= 0.001);
+        let ordinary = mob.ty.hooks.land_stroll != LandStroll::Other && !panic && !wet;
+        let level = mob.ty.hooks.land_stroll == LandStroll::Level || !avoid_water;
+        let home = match mob.ty.hooks.comfort {
+            Some(crate::entity::mob::Comfort::Home(block)) => Some(block),
+            None if mob.ty.breeding.is_some() => Some(block::GRASS_BLOCK),
+            _ => None,
+        };
         let mut grass = Destinations::new();
         let mut other = Destinations::new();
         for _ in water.len()..10 {
@@ -991,15 +998,33 @@ impl Navigation for Ground {
                 rng.between(-vertical, vertical) as i32,
                 rng.between(-horizontal, horizontal) as i32,
             );
-            if mob.ty.hooks.land_stroll && avoid_water && !wet {
+            if ordinary {
+                if mob.ty.hooks.lava_walker && physics::is_lava(view.terrain.block(at)) {
+                    if let Some(lava) = self.random_point(view, mob, at, false)
+                        && lava != start
+                    {
+                        return smallvec::smallvec![lava];
+                    }
+                    continue;
+                }
                 // A guess inside the floor can lead up to its surface. A
                 // guess in mid-air cannot lead down to a platform below.
-                if let Some(at) = self.surfaces(view, at)
-                    && at != start
-                    && at.y.abs_diff(start.y) <= vertical as u32
+                let Some(surface) = self.surfaces(view, at) else {
+                    continue;
+                };
+                if (level && surface != at)
+                    || surface == start
+                    || surface.y.abs_diff(start.y) > vertical as u32
                 {
-                    other.push(at);
-                    break;
+                    continue;
+                }
+                if home.is_none_or(|block| {
+                    view.terrain.block(shift(surface, 0, -1, 0)).block() == block.block()
+                }) {
+                    return smallvec::smallvec![surface];
+                }
+                if other.is_empty() {
+                    other.push(surface);
                 }
                 continue;
             }

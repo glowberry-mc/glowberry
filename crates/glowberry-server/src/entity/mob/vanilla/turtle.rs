@@ -228,6 +228,7 @@ pub(super) static TURTLE: MobType = MobType {
         ..MobSounds::OWN
     },
     hooks: MobHooks {
+        land_stroll: LandStroll::Level,
         swimmer: Some(&SHELL),
         holds_station: true,
         beach: true,

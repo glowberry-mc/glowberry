@@ -380,7 +380,10 @@ impl Game {
         mob.goal_target = nearest
             .filter(|_| active)
             .map_or(0, |i| self.players[i].entity_id);
-        if watched || !active {
+        if !active {
+            return None;
+        }
+        if watched {
             mob.reset_navigation();
             mob.vel[0] = 0.;
             mob.vel[2] = 0.;
