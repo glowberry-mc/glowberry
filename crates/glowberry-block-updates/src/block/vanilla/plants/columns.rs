@@ -22,9 +22,10 @@ impl<W: Host> Behaviour<W> {
             ground.block() == state.block()
                 || tag!(SUPPORTS_SUGAR_CANE, ground)
                     && HORIZONTAL.into_iter().any(|dir| {
-                        let side = relative(base, dir);
-                        level.is_water(side)
-                            || tag!(SUPPORTS_SUGAR_CANE_ADJACENTLY, level.block(side))
+                        let side = level.block(relative(base, dir));
+                        glowberry_data::tags::fluid::SUPPORTS_SUGAR_CANE_ADJACENTLY
+                            .contains(side.data().fluid.kind().0)
+                            || tag!(SUPPORTS_SUGAR_CANE_ADJACENTLY, side)
                     })
         },
         schedule_neighbour_ticks: schedule_unsupported,

@@ -70,6 +70,7 @@ fn direction_from<W: Host>(rules: &W::Rules, below: BlockState) -> Option<bool> 
 
 fn schedule_start<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     if state == block::WATER
+        && can_occupy(state)
         && level
             .rules
             .bubble_base(level.block(relative(pos, Direction::Down)))
@@ -80,12 +81,16 @@ fn schedule_start<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: 
 }
 
 fn can_occupy(state: BlockState) -> bool {
-    state == block::WATER || drag(state).is_some()
+    (state == block::WATER || drag(state).is_some())
+        && glowberry_data::tags::fluid::BUBBLE_COLUMN_CAN_OCCUPY
+            .contains(state.data().fluid.kind().0)
 }
 
 fn rebuild<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let direction = direction_from::<W>(level.rules, level.block(relative(pos, Direction::Down)));
-    let replacement = direction.map_or(block::WATER, column);
+    let replacement = direction
+        .filter(|_| can_occupy(state))
+        .map_or(block::WATER, column);
     if state != replacement {
         level.set_block(pos, replacement, flags::SEND);
     }

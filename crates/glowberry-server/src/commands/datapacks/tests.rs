@@ -308,6 +308,52 @@ fn a_broken_pack_changes_nothing_and_says_why() {
     replay.game.shutdown();
 }
 
+#[test]
+fn cached_ground_and_tool_rules_follow_the_pack() {
+    use glowberry_data::block;
+    use glowberry_protocol::packets::block::BlockPos;
+    if !alone() {
+        return;
+    }
+    let mut replay = open();
+    let terrain = crate::entity::physics::tests::Grid::floor(block::STONE, 79);
+    let pick = ItemId::from_name("iron_pickaxe").unwrap().tool().unwrap();
+    let check = |replay: &mut Replay, stock| {
+        assert_eq!(
+            replay
+                .game
+                .pathfinder
+                .firm_footing(&terrain, BlockPos::new(0, 80, 0)),
+            stock
+        );
+        assert_eq!(pick.can_harvest(block::STONE.block()), stock);
+        assert_eq!(pick.mining_speed(block::DIRT.block()) == 1., stock);
+        assert_eq!(
+            replay.game.rules.bubble_base(block::STONE),
+            if stock { None } else { Some(false) }
+        );
+    };
+    check(&mut replay, true);
+    let files = [
+        ("pathfinding/damaging", "stone"),
+        ("needs_diamond_tool", "stone"),
+        ("mineable/pickaxe", "dirt"),
+        ("enables_bubble_column_push_up", "stone"),
+    ]
+    .map(|(name, member)| {
+        (
+            format!("data/minecraft/tags/block/{name}.json"),
+            format!(r#"{{"values":["{member}"]}}"#),
+        )
+    });
+    put(&world(&replay), "p", &files);
+    run(&mut replay, "reload");
+    check(&mut replay, false);
+    run(&mut replay, r#"datapack disable "file/p""#);
+    check(&mut replay, true);
+    replay.game.shutdown();
+}
+
 /// Which archetype has an item is looked up in the tags each time, so a
 /// cube goes by the ones in use when it settles into a new block.
 #[test]

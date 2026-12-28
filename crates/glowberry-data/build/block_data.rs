@@ -155,7 +155,6 @@ pub fn generate(
     out_dir: &Path,
     report: &Value,
     registries: &Value,
-    block_tags: &BTreeMap<String, Vec<u32>>,
 ) {
     println!("cargo:rerun-if-changed={}", path.display());
     let file = fs::File::open(path).unwrap_or_else(|error| {
@@ -390,7 +389,7 @@ pub fn generate(
         assert_eq!(usize::from(item.id), id);
         assert_eq!(items[&item.name]["protocol_id"], id);
         assert!(item.block == -1 || (0..data.blocks.len() as i32).contains(&item.block));
-        let defaults = item_defaults(components_dir, &item.name, blocks, block_tags, &mut tools);
+        let defaults = item_defaults(components_dir, &item.name, blocks, &mut tools);
         let parts = &defaults.components;
         if let Some(tag) = parts
             .get("minecraft:damage_resistant")
@@ -559,6 +558,7 @@ struct ToolTables {
 }
 
 enum GeneratedToolBlocks {
+    Tag(String),
     Single(u16),
     Set(usize),
 }
@@ -622,6 +622,7 @@ impl ToolTables {
             out.push_str("ToolData { rules: &[");
             for rule in tool.rules {
                 let blocks = match rule.blocks {
+                    GeneratedToolBlocks::Tag(key) => format!("ToolBlocks::Tag({key})"),
                     GeneratedToolBlocks::Single(id) => format!("ToolBlocks::Single(BlockId({id}))"),
                     GeneratedToolBlocks::Set(set_id) => {
                         format!("ToolBlocks::List(TOOL_BLOCK_SET_{set_id})")
@@ -664,7 +665,6 @@ fn item_defaults(
     dir: &Path,
     name: &str,
     blocks: &serde_json::Map<String, Value>,
-    block_tags: &BTreeMap<String, Vec<u32>>,
     tools: &mut ToolTables,
 ) -> ItemDefaults {
     let report = super::item_report(dir, name);
@@ -706,13 +706,7 @@ fn item_defaults(
             let blocks_spec = match &rule["blocks"] {
                 Value::String(spec) => {
                     if let Some(tag) = spec.strip_prefix('#') {
-                        let ids = block_tags
-                            .get(tag)
-                            .unwrap_or_else(|| panic!("{name}: missing block tag {tag}"))
-                            .iter()
-                            .map(|&id| u16::try_from(id).unwrap())
-                            .collect();
-                        tools.intern_blocks(ids)
+                        GeneratedToolBlocks::Tag(super::tag_key("minecraft:block", tag))
                     } else {
                         let id = blocks
                             .get(spec)

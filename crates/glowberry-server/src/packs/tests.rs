@@ -418,6 +418,8 @@ fn generation_tags_and_filters_refuse_an_existing_world() {
             "tags/worldgen/biome",
         ),
         ("block/features_cannot_replace", "tags/block"),
+        ("block/oak_logs", "tags/block/logs"),
+        ("fluid/water", "tags/fluid"),
     ] {
         let file = format!("data/minecraft/tags/{tag}.json");
         server.pack(root, &[(&file, r#"{"replace": true, "values": []}"#)]);

@@ -19,8 +19,11 @@ impl Game {
                 player.progress.renumber();
             }
             self.tick_listeners = None;
+            crate::entity::mob::navigation::reset_surfaces();
+            self.pathfinder.reset_cells();
             self.world.refresh_recipes();
             for parked in &mut self.parked {
+                parked.pathfinder.reset_cells();
                 parked.world.refresh_recipes();
             }
         }

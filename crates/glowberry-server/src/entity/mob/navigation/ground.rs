@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::cell::{OnceCell, RefCell};
 
 use glowberry_data::{Aabb, BLOCK_STATE_COUNT, BlockState, TagKey, block, property, tags};
 
@@ -199,7 +199,7 @@ impl Cache {
         if self.cells.is_empty() {
             // Initialise the surface table so every subsequent surface edit
             // in this dimension is classified and tracked for this cache.
-            let _ = surfaces();
+            with_surfaces(|_| ());
             self.cells = vec![Cell::EMPTY; CACHE_SIZE].into_boxed_slice();
             self.revision = revision;
             return;
@@ -372,12 +372,21 @@ impl View<'_> {
     }
 }
 
-/// Every block state's surface, worked out on first use. A search reads
-/// thousands of blocks, and a state's surface takes several tag lookups.
-static SURFACES: OnceLock<Box<[Surface]>> = OnceLock::new();
+thread_local! {
+    // Only the game thread navigates. Keep one lazy table across dimensions
+    // and release it when that thread swaps the tags.
+    static SURFACES: RefCell<OnceCell<Box<[Surface]>>> = const { RefCell::new(OnceCell::new()) };
+}
 
-fn surfaces() -> &'static [Surface] {
-    SURFACES.get_or_init(|| per_state(BLOCK_STATE_COUNT, work_out))
+fn with_surfaces<T>(read: impl FnOnce(&[Surface]) -> T) -> T {
+    SURFACES.with_borrow(|cell| read(cell.get_or_init(|| per_state(BLOCK_STATE_COUNT, work_out))))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn reset_surfaces() {
+    SURFACES.with_borrow_mut(|cell| {
+        cell.take();
+    });
 }
 
 /// Whether `old` and `new` classify as different ground pathfinding surfaces.
@@ -385,10 +394,10 @@ fn surfaces() -> &'static [Surface] {
 /// Returns `false` until the first search builds the table, so worlds without
 /// navigating mobs pay no heap for it.
 pub fn surface_changed(old: BlockState, new: BlockState) -> bool {
-    let Some(table) = SURFACES.get() else {
-        return false;
-    };
-    table[usize::from(old.0)] != table[usize::from(new.0)]
+    SURFACES.with_borrow(|cell| {
+        cell.get()
+            .is_some_and(|table| table[usize::from(old.0)] != table[usize::from(new.0)])
+    })
 }
 
 /// One entry per state id below `count`. The count is a `u32` because the
@@ -402,7 +411,7 @@ fn per_state<T>(count: u32, f: impl FnMut(BlockState) -> T) -> Box<[T]> {
 }
 
 fn classify(state: BlockState) -> Surface {
-    surfaces()[usize::from(state.0)]
+    with_surfaces(|table| table[usize::from(state.0)])
 }
 
 fn work_out(state: BlockState) -> Surface {

@@ -436,7 +436,9 @@ impl<W: Host> Behaviour<W> {
     pub const LILY_PAD: Self = Behaviour {
         supported: |level, pos, _| {
             let base = relative(pos, Direction::Down);
-            (level.is_water_source(base) || tag!(SUPPORTS_LILY_PAD, level.block(base)))
+            let support = level.block(base);
+            (tags::fluid::SUPPORTS_LILY_PAD.contains(support.data().fluid.kind().0)
+                || tag!(SUPPORTS_LILY_PAD, support))
                 && level.block(pos).data().fluid.is_empty()
         },
         reshape: reshape_unsupported,
@@ -448,7 +450,9 @@ impl<W: Host> Behaviour<W> {
     pub const FROGSPAWN: Self = Behaviour {
         supported: |level, pos, _| {
             let base = relative(pos, Direction::Down);
-            (level.is_water(base) || tag!(SUPPORTS_FROGSPAWN, level.block(base)))
+            let support = level.block(base);
+            (tags::fluid::SUPPORTS_FROGSPAWN.contains(support.data().fluid.kind().0)
+                || tag!(SUPPORTS_FROGSPAWN, support))
                 && level.block(pos).data().fluid.is_empty()
         },
         reshape: reshape_unsupported,
