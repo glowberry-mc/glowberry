@@ -984,3 +984,54 @@ fn idle_trial_blocks_leave_their_chunk_clean() {
     );
     game.shutdown();
 }
+
+#[test]
+fn empty_trials_wait_while_spawning_is_disabled() {
+    use TrialPhase::*;
+    let (_dir, mut replay) = open_replay();
+    let game = &mut replay.game;
+    console(game, "gamerule spawn_mobs false");
+    game.world.tick_at(5743);
+    for (x, phase) in [
+        "waiting_for_players",
+        "active",
+        "waiting_for_reward_ejection",
+        "ejecting_reward",
+        "cooldown",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        console(
+            game,
+            &format!("setblock {x} 160 8 trial_spawner[trial_spawner_state={phase}]"),
+        );
+    }
+    let phase = |game: &Game, x| {
+        game.world
+            .block(BlockPos::new(x, 160, 8))
+            .get(TRIAL_SPAWNER_STATE)
+            .unwrap()
+    };
+    for tick in 1..=18 {
+        game.tick();
+        for x in [0, 1, 4] {
+            assert_eq!(phase(game, x), WaitingForPlayers);
+        }
+        // The empty reward queue closes at game time 5760.
+        let expected = match tick {
+            1..=16 => EjectingReward,
+            17 => Cooldown,
+            _ => WaitingForPlayers,
+        };
+        for x in [2, 3] {
+            assert_eq!(phase(game, x), expected, "tick {tick}");
+        }
+    }
+    console(game, "gamerule spawn_mobs true");
+    game.tick();
+    for x in 0..5 {
+        assert_eq!(phase(game, x), Inactive);
+    }
+    replay.game.shutdown();
+}
