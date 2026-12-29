@@ -474,10 +474,11 @@ impl Prop {
         self.look = (look != Look::DEFAULT).then(|| Box::new(look));
     }
 
-    /// Only an interaction takes up any room.
+    /// Interactions and knots take up room.
     pub fn bounds(&self) -> Aabb {
         let [x, y, z] = self.pos;
         let (half, height) = match self.kind {
+            Kind::Knot { .. } => (0.1875, 0.5),
             Kind::Interaction { width, height, .. } => {
                 (f64::from(width.abs()) * 0.5, f64::from(height.max(0.0)))
             }

@@ -60,6 +60,14 @@ pub(super) fn pairing(prop: &Prop) -> SmallVec<[Bytes; 3]> {
         velocity: prop.velocity(),
     })];
     packets.extend(metadata(prop, |_, plain| !plain));
+    if prop.is_knot() {
+        // A new tracker gets the block anchor and then the knot's ground flag.
+        packets.push(encode(&play::MoveEntityPos {
+            entity_id: prop.id,
+            delta: play::PositionDelta::Linear([0; 3]),
+            on_ground: prop.is(flag::GROUNDED),
+        }));
+    }
     packets
 }
 
@@ -149,7 +157,7 @@ impl Game {
         player.last_attack = Some(self.ticks);
         let pos = player.position;
         let heard = match &mut prop.kind {
-            Kind::Knot { .. } => return self.break_knot(id),
+            Kind::Knot { .. } => return self.use_knot(index, id, true),
             Kind::Interaction {
                 response, clicks, ..
             } => {
@@ -178,6 +186,9 @@ impl Game {
         let Some(slot) = self.entities.by_id(id).filter(|s| s.pool() == PROPS) else {
             return false;
         };
+        if self.entities.is_knot(slot) {
+            return self.use_knot(index, id, false);
+        }
         let now = self.world.game_time();
         let player = &self.players[index];
         let prop = self.entities.prop_mut(slot);
