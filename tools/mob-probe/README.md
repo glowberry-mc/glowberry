@@ -800,6 +800,13 @@ then health, fire and velocity for each target in that order. The last
 column gives the motion sent to Bob. The 11 tick swing still sweeps.
 The 9 tick swing and the critical hit do not.
 
+The `hit-motion` plot records stored motion and packets immediately
+before and after each hit and for four more ticks. It supplies still,
+running and airborne motion for a sword hit, sweep, mace smash, arrow,
+blast and Thorns. The replay checks the primary sword and mace victims
+through landing. The other rows show which hits retain their impulse.
+The `sweeps` replay checks the primary packet and stored motion separately.
+
 ## Player fields
 
 The `player-fields` replay saves the whole player compound at rest,
