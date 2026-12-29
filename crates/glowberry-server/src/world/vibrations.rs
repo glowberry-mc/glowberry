@@ -1062,7 +1062,7 @@ impl World {
         let state = self.block(pos);
         if freq != 0 && state.get(SCULK_SENSOR_PHASE) == Some(SculkListeningPhase::Inactive) {
             let before = self.blame(flight.cause);
-            let mut level = BlockWorld::new(self, rules, changes).with_entities(view);
+            let mut level = BlockWorld::new(self, rules, changes).with_entities(view.for_blocks());
             level.activate_sensor(pos, state, distance, freq);
             listened.effects = level.effects;
             self.blame(before);

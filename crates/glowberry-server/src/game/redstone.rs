@@ -6,6 +6,8 @@ mod targets;
 #[cfg(test)]
 pub(super) mod tests;
 
+use std::cell::Cell;
+
 use glowberry_data::{Aabb, property::Direction};
 use glowberry_protocol::{item::ItemStack, packets::block::BlockPos};
 use smallvec::SmallVec;
@@ -31,6 +33,23 @@ pub(super) use glowberry_block_updates::block::interact::builder;
 pub struct Present<'a> {
     pub entities: &'a Entities,
     pub(super) players: &'a [Player],
+}
+
+type LastCount = Cell<Option<(Aabb, Felt, u32)>>;
+
+/// Only the standing pass borrows a slot for repeated occupancy queries.
+pub struct Occupants<'a> {
+    pub(crate) present: Present<'a>,
+    last: Option<&'a LastCount>,
+}
+
+impl<'a> Present<'a> {
+    pub(crate) fn for_blocks(self) -> Occupants<'a> {
+        Occupants {
+            present: self,
+            last: None,
+        }
+    }
 }
 
 pub(super) struct ShotPermissions {
@@ -153,6 +172,35 @@ impl EntityView for Present<'_> {
     }
 }
 
+impl EntityView for Occupants<'_> {
+    fn cart_signal(&self, area: &Aabb) -> Option<u8> {
+        self.present.cart_signal(area)
+    }
+
+    fn frame_signal(&self, at: BlockPos, face: Direction) -> Option<u8> {
+        self.present.frame_signal(at, face)
+    }
+
+    fn player_near(&self, pos: BlockPos, radius: i32) -> bool {
+        self.present.player_near(pos, radius)
+    }
+
+    fn count_in(&self, area: &Aabb, felt: Felt) -> u32 {
+        let Some(last) = self.last else {
+            return self.present.count_in(area, felt);
+        };
+        if let Some((bounds, criterion, count)) = last.get()
+            && criterion == felt
+            && bounds == *area
+        {
+            return count;
+        }
+        let count = self.present.count_in(area, felt);
+        last.set(Some((*area, felt, count)));
+        count
+    }
+}
+
 impl super::Game {
     /// Presses the idle pressure plates that players and entities stand in,
     /// and the slack tripwire they touch.
@@ -167,7 +215,14 @@ impl super::Game {
             entities: &self.entities,
             players: &self.players,
         };
-        let mut level = blocks!(self);
+        // Bodies stay put throughout this pass. Each still runs its own standing
+        // hooks, but a pile on one idle plate only needs one occupancy scan.
+        let last = Cell::new(None);
+        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes)
+            .with_entities(Occupants {
+                present: view,
+                last: Some(&last),
+            });
         let listening = level.world_mut().is_some_and(|world| world.listening());
         let players = view
             .players

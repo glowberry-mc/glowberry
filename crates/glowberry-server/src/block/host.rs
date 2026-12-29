@@ -217,7 +217,7 @@ impl BlockEntities for World {
         &self,
         pos: BlockPos,
         state: BlockState,
-        entities: Option<&crate::game::Present<'_>>,
+        entities: Option<&crate::game::Occupants<'_>>,
     ) -> u8 {
         let world = self;
         if state
@@ -270,7 +270,7 @@ impl BlockEntities for World {
             for half in std::iter::once(first).chain(second) {
                 let above = relative(half, Direction::Up);
                 if is_chest_blocked_by(self.block(above))
-                    || entities.is_some_and(|view| sitting_cat(view.entities, above))
+                    || entities.is_some_and(|view| sitting_cat(view.present.entities, above))
                 {
                     return 0;
                 }
@@ -325,7 +325,7 @@ impl Host for World {
             self.blame(before);
         }
     }
-    type Entities<'a> = crate::game::Present<'a>;
+    type Entities<'a> = crate::game::Occupants<'a>;
     type Rules = Rules;
     type Random = crate::rng::Rng;
     type BlockRandom = glowberry_terrain::random::Legacy;

@@ -776,7 +776,7 @@ impl Game {
         let saved = loot::saved_block(world, pos);
         let block_entity = world.remove_block_entity(pos);
         let mut level = BlockWorld::new(world, rules, changes)
-            .with_entities(super::Present { entities, players });
+            .with_entities(super::Present { entities, players }.for_blocks());
         let broke = block::player_break(&mut level, &actor, pos, predicted);
         let effects = std::mem::take(&mut level.effects);
         drop(level);

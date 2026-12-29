@@ -1927,6 +1927,62 @@ fn plates_press_under_bodies_across_chunk_borders() {
 }
 
 #[test]
+fn stacked_items_run_each_standing_hook_on_an_idle_plate() {
+    use crate::block::{Behaviour, Felt, Rules};
+    use glowberry_data::{Aabb, block};
+
+    static PLATE: Behaviour = Behaviour {
+        stood_on: Some(|level, pos, _, height| {
+            // Repeat the stone plate's query, then change one input at a time.
+            let mut area = Aabb {
+                min: [0.0625, -60., 0.0625],
+                max: [0.9375, -59.75, 0.9375],
+            };
+            let living = level.entities_in(&area, Felt::Living);
+            assert_eq!(level.entities_in(&area, Felt::Arrows), 0);
+            assert_eq!(level.entities_in(&area, Felt::Anything), living + 2);
+            // The upper stack just touches the top of this shorter box.
+            area.max[1] = -59.875;
+            assert_eq!(level.entities_in(&area, Felt::Anything), living + 1);
+            level.level_event(None, 1000, pos, (height * 8.) as i32);
+        }),
+        ..Behaviour::PLATE
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let mut rules = Rules::vanilla();
+    rules.register(block::STONE_PRESSURE_PLATE.block(), &PLATE);
+    game.rules = rules.into();
+    game.world.block_rules = game.rules.clone();
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let _packets = join_probe(&mut game, [4.5, -60., 0.5]);
+    let pos = BlockPos::new(0, -60, 0);
+    game.world.set_block(pos, block::STONE_PRESSURE_PLATE);
+    for (index, y) in [-59.875, -60.].into_iter().enumerate() {
+        let stack = ItemStack::new(ItemId::from_name("stone").unwrap(), 64, None);
+        game.spawn_item([0.5, y, 0.5], [0.; 3], stack, 10, None);
+        let slot = game.entities.at(index);
+        game.entities.item_mut(slot).on_ground = true;
+    }
+    game.world.trace = Some(Vec::new());
+    game.step_on_plates();
+    assert_eq!(game.world.block(pos), block::STONE_PRESSURE_PLATE);
+    let trace = game.world.trace.take().unwrap();
+    let heights = trace.iter().filter_map(|entry| match entry {
+        Traced::Level(event) => Some(event.data),
+        _ => None,
+    });
+    assert_eq!(heights.collect::<Vec<_>>(), [1, 0]);
+
+    game.players[0].position = [0.5, -60., 0.5];
+    game.step_on_plates();
+    assert_eq!(
+        game.world.block(pos),
+        state("stone_pressure_plate[powered=true]")
+    );
+}
+
+#[test]
 fn generated_blocks_run_registered_standing_hooks() {
     use crate::block::{Behaviour, Rules};
     use glowberry_data::block;
