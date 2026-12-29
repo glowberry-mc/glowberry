@@ -8,6 +8,11 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.SharedConstants;
+import net.minecraft.util.debug.DebugSubscriptions;
+import net.minecraft.util.debug.ServerDebugSubscribers;
+import net.minecraft.world.flag.FeatureFlags;
+import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.redstone.Orientation;
 import net.minecraft.commands.arguments.blocks.BlockStateParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -33,6 +38,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.packs.repository.ServerPacksSource;
+import net.minecraft.server.packs.repository.PackRepository;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -97,6 +103,18 @@ public final class RedstoneProbe {
             } catch (Exception failure) {
                 throw new RuntimeException(failure);
             }
+        }
+
+        public static void neighbour(Object position, Object source, Object direction) {
+            if (out == null || !inside((BlockPos) position)) return;
+            line("n " + at((BlockPos) position) + " " + BuiltInRegistries.BLOCK.getKey((Block) source)
+                + " " + (direction == null ? "-" : ((Orientation) direction).getIndex()));
+        }
+
+        public static void debug(Object position, Object type, Object direction) {
+            if (out == null || type != DebugSubscriptions.REDSTONE_WIRE_ORIENTATIONS) return;
+            line("orientation " + at((BlockPos) position) + " "
+                + (direction == null ? "-" : ((Orientation) direction).getIndex()));
         }
 
         public static void ticker(Object object) {
@@ -204,6 +222,13 @@ public final class RedstoneProbe {
         Bootstrap.bootStrap();
         var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("redstone");
         var packs = ServerPacksSource.createPackRepository(storage);
+        if (args[0].equals("wires")) {
+            var available = packs;
+            available.reload();
+            packs = new PackRepository(sink -> available.getAvailablePacks().stream()
+                .filter(pack -> pack.getId().equals("vanilla") || pack.getId().equals("redstone_experiments"))
+                .forEach(sink));
+        }
         var server = GameTestServer.create(Thread.currentThread(), storage, packs, Optional.empty(), false, 1);
         // Initialise the normal game-test world, then step its overworld ourselves.
         // The game-test runner would otherwise stop the server when its tests end.
@@ -211,6 +236,48 @@ public final class RedstoneProbe {
         initialise.setAccessible(true);
         initialise.invoke(server);
         var world = server.overworld();
+        if (args[0].equals("wires")) {
+            var data = server.getWorldData();
+            // The test world can start with trade rebalance even with a filtered repository.
+            var before = FeatureFlags.VANILLA_SET;
+            var experiment = packs.getPack("redstone_experiments");
+            data.setDataConfiguration(WorldDataConfiguration.DEFAULT.expandFeatures(experiment.getRequestedFeatures()));
+            var after = world.enabledFeatures();
+            if (!after.contains(FeatureFlags.REDSTONE_EXPERIMENTS) || FeatureFlags.REGISTRY.toNames(after).size() != 2)
+                throw new AssertionError("wire flags");
+            var subscription = DebugSubscriptions.REDSTONE_WIRE_ORIENTATIONS;
+            var subscribers = ServerDebugSubscribers.class.getDeclaredField("enabledSubscriptions");
+            subscribers.setAccessible(true);
+            var enabled = (java.util.Map<net.minecraft.util.debug.DebugSubscription<?>, List<ServerPlayer>>)
+                subscribers.get(server.debugSubscribers());
+            enabled.put(subscription, List.of(visitor(world)));
+            world.debugSynchronizers().tick(server.debugSubscribers());
+            if (!world.debugSynchronizers().hasAnySubscriberFor(subscription))
+                throw new AssertionError("wire subscription");
+            try (var facts = new java.io.PrintWriter("features.txt")) {
+                facts.println(FeatureFlags.REGISTRY.toNames(after));
+                facts.println("expiry " + subscription.expireAfterTicks());
+                for (var item : BuiltInRegistries.ITEM)
+                    if (item.isEnabled(before) != item.isEnabled(after)) facts.println("item " + item);
+                for (var state : Block.BLOCK_STATE_REGISTRY)
+                    if (state.getBlock().isEnabled(before) != state.getBlock().isEnabled(after))
+                        facts.println("state " + state);
+                var rules = new GameRules(before).availableRules().toList();
+                new GameRules(after).availableRules().filter(rule -> !rules.contains(rule))
+                    .forEach(rule -> facts.println("rule " + rule));
+                var bytes = io.netty.buffer.Unpooled.buffer();
+                try {
+                    for (int i = 0; i < 48; i++) {
+                        var o = Orientation.fromIndex(i);
+                        Orientation.STREAM_CODEC.encode(bytes.clear(), o);
+                        facts.println(i + " " + io.netty.buffer.ByteBufUtil.hexDump(bytes)
+                            + " " + o + " " + o.getDirections());
+                    }
+                } finally {
+                    bytes.release();
+                }
+            }
+        }
         world.getGameRules().set(GameRules.RANDOM_TICK_SPEED, 0, server);
         Recorder.world = world;
         var circuits = layouts(Path.of(args[1]));

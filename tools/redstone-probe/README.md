@@ -29,6 +29,51 @@ trace recorded from it, to run a few cases, and `GLOWBERRY_REDSTONE_ACTUAL` to a
 scratch file to keep Glowberry's trace for a diff. Keep traces and test worlds outside the
 repository.
 
+## Experimental wire
+
+The `wires` mode selects the built-in redstone experiment in the game-test
+world and checks the active flags. It records neighbour calls and debug
+updates that the ordinary replay does not consume. Use separate working
+directories. Each layout needs its own space because the world keeps the
+previous layout's blocks.
+
+```sh
+ref=$(mktemp -d)
+python3 tools/redstone-probe/wires.py > "$ref/wires.txt"
+tools/redstone-probe/run.sh wires "$ref/one" "$ref/wires.txt"
+tools/redstone-probe/run.sh wires "$ref/two" "$ref/wires.txt"
+```
+
+Each directory contains `vanilla.txt` with two extra kinds of row.
+
+* `n position source orientation` records a neighbour callback at the
+  destination, including the source block id. A dash means no orientation.
+* `orientation position index` records the debug value submitted for a block.
+  A dash means a clear. The probe supplies a subscriber without a socket.
+  It observes submission to the synchroniser, before packet delivery.
+
+`features.txt` lists flags, debug expiry in ticks, any newly enabled rules
+or changes to item or block availability, then orientation indices, encoded
+bytes, axes and direction order. The experiment has no extra data files.
+
+Compare the two arms of each fork on ticks 2 and 9. With an eastward input
+the north arm changes first, then the south arm at the same distance.
+Rotate the input and the order rotates with it. In `star_*` the source
+above the centre leaves four possible orders. Count the first orientation
+of each pulse separately for rising and falling power.
+
+```sh
+awk '/^star_/ && $3 == "orientation" && last != $1 FS $2 {
+    last = $1 FS $2
+    print ($2 % 2 ? "rise" : "fall"), $5
+}' "$ref/one/vanilla.txt" | sort | uniq -c
+```
+
+Keep the callback rows even where the wire writes agree. At tick 11 in
+`raised_east`, removing the support starts separate updates on the arms.
+At tick 9 in `bypass_east`, reconnecting the wire produces shape and power
+writes at the same position and debug values can follow neighbour calls.
+
 ## Container comparators
 
 Run `tools/replays.sh record "$ref" redstone-containers` and
