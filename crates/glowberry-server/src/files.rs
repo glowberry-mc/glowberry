@@ -29,7 +29,16 @@ pub fn replace(path: &Path, bytes: &[u8], preserve: bool) -> io::Result<()> {
         }
     }
     check_writable(&target)?;
-    let mut temp = tempfile::NamedTempFile::new_in(target.parent().unwrap_or(Path::new(".")))?;
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = tempfile::Builder::new();
+    // A new file gets the usual mode for its user, not a private one.
+    #[cfg(unix)]
+    let shared = std::os::unix::fs::PermissionsExt::from_mode(0o666);
+    #[cfg(unix)]
+    if !target.exists() {
+        builder.permissions(shared);
+    }
+    let mut temp = builder.tempfile_in(target.parent().unwrap_or(Path::new(".")))?;
     temp.write_all(bytes)?;
     // A replacement for an unreadable list must itself be readable on restart.
     // Leave the original permissions on its backup and use the private temp mode.
