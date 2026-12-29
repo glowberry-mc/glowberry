@@ -811,6 +811,7 @@ mod tests {
         write(
             "data/p/test_environment/a.json",
             r#"{"type":"all_of","definitions":[
+            {"type":"timeline_attributes","timelines":["day"]},
             {"type":"clock_time","clock":"overworld","time":7000},
             {"type":"game_rules","rules":{"random_tick_speed":13}},
             {"type":"weather","weather":"thunder"},
@@ -832,7 +833,7 @@ mod tests {
         );
         write(
             "data/p/test_environment/unsupported.json",
-            r#"{"type":"all_of","definitions":[{"type":"timeline_attributes","timelines":[]}]}"#,
+            r#"{"type":"all_of","definitions":[{"type":"timeline_attributes","timelines":["p:missing"]}]}"#,
         );
         for stage in ["setup", "teardown"] {
             for action in ["stop", "replace"] {
@@ -897,6 +898,10 @@ mod tests {
         execute(game, 0, "test run p:run*");
         ready(game);
         assert_eq!(game.world.clock(clock).total_ticks, 7000);
+        execute(game, 0, "time set 18000");
+        assert_eq!(game.world.sky_level(), 4. * (4. / 15.));
+        game.world.settle_sky();
+        assert_eq!(game.world.sky_darken(), 13);
         assert_eq!(game.world.difficulty(), Difficulty::Hard);
         assert_eq!(
             game.world
@@ -931,6 +936,7 @@ mod tests {
         assert!(!WeatherData::read(path).unwrap().unwrap().raining);
         execute(game, 0, "test stop");
         assert_eq!(game.world.clock(clock).total_ticks, 1200);
+        assert_eq!(game.world.extra_days(), 0);
         assert_eq!(game.world.difficulty(), Difficulty::Easy);
         assert!(game.world.command_storage("p:s").unwrap().contains("done"));
         execute(game, 0, "test run p:run*");
@@ -940,6 +946,7 @@ mod tests {
         }
         assert_eq!(game.world.difficulty(), Difficulty::Normal);
         assert_eq!(game.world.clock(clock).total_ticks, 1200);
+        assert_eq!(game.world.extra_days(), 0);
         for _ in 0..12 {
             game.tick_game_tests(false);
         }

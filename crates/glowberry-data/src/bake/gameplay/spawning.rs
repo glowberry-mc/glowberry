@@ -426,6 +426,7 @@ pub fn environment_colour(
     dimension: usize,
     biome: Option<u16>,
     time: i64,
+    extra_days: usize,
 ) -> Option<[f32; 4]> {
     static DATA: OnceLock<glowberry_bake::View<Span<Palette>>> = OnceLock::new();
     let data = DATA.get_or_init(|| crate::bake::section(|root| root.spawning.colours));
@@ -453,7 +454,13 @@ pub fn environment_colour(
     let fraction = ((time + 24000 - start) % 24000) as f32 / ((end + 24000 - start) % 24000) as f32;
     let (a, b) = (channels(a), channels(b));
     Some(std::array::from_fn(|i| {
-        base[i] * (a[i] + (b[i] - a[i]) * fraction)
+        let factor = a[i] + (b[i] - a[i]) * fraction;
+        let value = base[i] * factor;
+        if name == "minecraft:visual/sunrise_sunset_color" {
+            value
+        } else {
+            (0..extra_days).fold(value, |v, _| v * factor)
+        }
     }))
 }
 

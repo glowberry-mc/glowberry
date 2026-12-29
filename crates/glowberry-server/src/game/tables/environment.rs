@@ -13,7 +13,7 @@ use super::{
     },
 };
 use crate::{
-    game::spawning::daylight,
+    world::timelines::daylight,
     world::{Dimension, chunk::ChunkPos, sky},
 };
 
@@ -78,7 +78,7 @@ fn light(scene: &Scene<'_>) -> f32 {
     match scene.world.dimension().environment() {
         Dimension::Nether => 4.,
         Dimension::End => 15.,
-        _ => 15. * daylight(day(scene), spawns::overworld_sky_light()),
+        _ => scene.world.sky_level(),
     }
 }
 
@@ -131,7 +131,8 @@ pub(super) fn number(key: &str) -> Decoded<Sample<f32>> {
         "visual/water_fog_start_distance" => |_| -8.,
         "visual/sky_light_factor" => |s| {
             if overworld(s) {
-                daylight(day(s), spawns::sky_light_factor())
+                let factor = daylight(day(s), spawns::sky_light_factor());
+                (0..s.world.extra_days()).fold(factor, |value, _| value * factor)
             } else {
                 0.
             }
@@ -194,6 +195,7 @@ impl Check {
                     scene.world.dimension().environment() as usize,
                     biome(scene),
                     day(scene),
+                    scene.world.extra_days(),
                 ) == Some(*value)
             }
         }
@@ -219,15 +221,17 @@ pub(super) fn check(map: Map<'_>) -> Decoded<Check> {
             s.world.dimension().settings().snow_golem_melts
                 || climate(s).is_some_and(|c| c.melts_snow_golems)
         },
-        "gameplay/can_pillager_patrol_spawn" => |s| {
-            (!overworld(s) || s.world.day_time() >= spawns::patrol_start())
-                && climate(s).is_none_or(|c| c.patrols)
-        },
-        "audio/firefly_bush_sounds" | "gameplay/creaking_active" | "gameplay/eyeblossom_open" => {
-            |s| overworld(s) && crate::block::night_active(day(s))
+        "gameplay/can_pillager_patrol_spawn" => {
+            |s| s.world.patrol_allowed(climate(s).is_none_or(|c| c.patrols))
         }
-        "gameplay/bees_stay_in_hive" => |s| overworld(s) && (12542..23460).contains(&day(s)),
-        "gameplay/monsters_burn" => |s| overworld(s) && !(12542..23460).contains(&day(s)),
+        "audio/firefly_bush_sounds" => |s| overworld(s) && crate::block::night_active(day(s)),
+        "gameplay/creaking_active" => |s| s.world.creaking_active(),
+        "gameplay/eyeblossom_open" => |s| {
+            s.world
+                .eyeblossom_open(overworld(s) && crate::block::night_active(day(s)))
+        },
+        "gameplay/bees_stay_in_hive" => |s| s.world.bees_stay_in_hive(),
+        "gameplay/monsters_burn" => |s| overworld(s) && s.world.monsters_burn(),
         _ => {
             if let Ok(read) = number(key) {
                 let expected = double(value)? as f32;

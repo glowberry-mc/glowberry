@@ -439,7 +439,10 @@ impl Registries {
                     .map(|id| ("worldgen/biome", format!("{namespace}:{id}")));
             }
             // Game tests share the startup image but have no network ids.
-            if matches!(kind, "test_instance" | "test_environment" | "dimension") {
+            if matches!(
+                kind,
+                "test_instance" | "test_environment" | "timeline" | "dimension"
+            ) {
                 return None;
             }
             Some((kind, format!("{namespace}:{name}")))

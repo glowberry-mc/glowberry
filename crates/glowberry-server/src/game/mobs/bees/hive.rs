@@ -33,9 +33,7 @@ fn flight_blocked(world: &World, pos: BlockPos, hive: BlockState) -> bool {
 }
 
 pub(super) fn shelter(world: &World) -> bool {
-    world.rain_falling()
-        || (!world.dimension().has_fixed_time()
-            && (12542..23460).contains(&world.day_time().rem_euclid(24000)))
+    world.rain_falling() || world.bees_stay_in_hive()
 }
 
 enum Exit {

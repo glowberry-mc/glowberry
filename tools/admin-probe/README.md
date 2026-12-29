@@ -311,7 +311,11 @@ For tests that need a pack, record and run `pack-tests` to compare the four edit
 
 Run `python3 tools/admin-probe/test_environments.py "$ref/environments"` with a fresh directory. It accepts the Minecraft EULA for a temporary offline server. The probe runs a mixed selection twice, changes settings mid-test and records the effects of stopping, replacing, failing and saving a running test. The function hooks append to storage so their order survives the test.
 
-Vanilla 26.4 runs each environment separately, starting each at batch zero. The order repeated within one server but differed between recordings. Glowberry uses first appearance order. A frozen run applies setup immediately. Stopping, replacing or finishing the test restores the named settings, even after an operator edits them. Unrelated function changes survive unless teardown undoes them. Vanilla saved the active overrides when stopped mid-test. Glowberry keeps the original named values on disk throughout, including on a forced stop. It rejects `timeline_attributes` even inside `all_of` before starting the selection.
+Vanilla 26.4 runs each environment separately, starting each at batch zero. The order repeated within one server but differed between recordings. Glowberry uses first appearance order. A frozen run applies setup immediately. Stopping, replacing or finishing the test restores the named settings, even after an operator edits them. Unrelated function changes survive unless teardown undoes them. Vanilla saved the active overrides when stopped mid-test. Glowberry keeps the original named values on disk throughout, including on a forced stop.
+
+Record and replay `test-timelines` with `tools/replays.sh`. A test adds tracks to its dimension. At midnight another day track multiplies the sky light from 4 to about 1.07. Two entries in one list both apply, but two definitions in an `all_of` replace the list. After a restart the test no longer affects the sky. The replay waits for the batch to start before reading the stored command result, since Glowberry can wait for the template while frozen.
+
+Glowberry accepts the four stock timelines. Extra pack timelines can set sky light or multiply it, with linear or constant interpolation. They can also override monster burning, bee shelter, creaking activity, eyeblossom opening and patrol spawning. Other custom tracks are rejected before the batch starts.
 
 To check repeated rounds and hooks that stop or replace their own test, record and replay in fresh directories.
 

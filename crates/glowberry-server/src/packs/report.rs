@@ -209,8 +209,8 @@ impl Report {
                     report.registries.insert(format!("data/{path}"), bytes);
                     continue;
                 }
-                // These registries are not applied yet, but malformed entries
-                // and dangling clock references must still stop the start.
+                // Even entries outside the synced registries must have valid
+                // fields and clock references.
                 Kind::Element(kind @ ("decorated_pot_pattern" | "world_clock" | "timeline")) => {
                     let bytes = read(&path, MAX_RESOURCE, true)?;
                     let value: serde_json::Value = serde_json::from_slice(&bytes)
@@ -239,6 +239,12 @@ impl Report {
                                 format!("minecraft:{clock}")
                             };
                             report.timelines.insert(path.clone(), id);
+                            // Extra timelines can be referenced by game tests without
+                            // adding them to the client's synced clock registry.
+                            if !is_baked_resource(&path) {
+                                report.registries.insert(format!("data/{path}"), bytes);
+                                continue;
+                            }
                         }
                         _ => {
                             field("asset_id")?;

@@ -3,7 +3,6 @@
 use super::{Game, Mob, Slot, distance_squared};
 use crate::{
     entity::mob::{block_at, hostile::HostileState, vanilla::spider::LEAPING},
-    game::spawning::sky_darken,
     rng::Rng,
     world::World,
 };
@@ -12,12 +11,7 @@ use crate::{
 /// looking for trouble. A raw brightness of 12 is the first to reach half
 /// on the light curve, in both dimensions.
 pub(super) fn too_bright(world: &World, mob: &Mob) -> bool {
-    let rain = world.rain_level();
-    let shade = if world.dimension().has_fixed_time() {
-        world.sky_darken()
-    } else {
-        sky_darken(world.day_time(), rain, world.thunder_level() * rain)
-    };
+    let shade = world.live_shade();
     let [x, y, z] = mob.pos;
     world.local_brightness(block_at([x, y + mob.dimensions()[2], z]), shade) >= 12
 }

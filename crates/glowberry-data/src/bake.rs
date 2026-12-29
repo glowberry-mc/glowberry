@@ -139,6 +139,7 @@ pub struct DataRoot {
     voices: Section<voices::Root>,
     trial_spawners: Section<Span<TrialSpawner>>,
     tests: Section<Span<TestEntry>>,
+    test_timelines: Section<Span<[Str; 2]>>,
     archetypes: archetypes::Root,
     names: Section<Span<[Str; 2]>>,
 }
@@ -193,6 +194,19 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         out.try_section(|out| gameplay::villagers::bake_schedule(source, out))?;
     let spawning = gameplay::spawning::Sections::bake(source, &mut reader, out)?;
     let voices = out.try_section(|out| voices::bake(source, &mut reader, out))?;
+    let test_timelines = out.try_section(|out| {
+        let mut entries = Vec::new();
+        let stock = SyncedRegistry::get("minecraft:timeline").unwrap();
+        for file in source.resources("timeline")? {
+            if stock.id_of(&file.id).is_none() {
+                entries.push([
+                    out.str(&file.id),
+                    out.str(&source.json(&file.path)?.to_string()),
+                ]);
+            }
+        }
+        Ok(out.slice(&entries))
+    })?;
     let tests = out.try_section(|out| bake_tests(source, out))?;
     let trial_spawners = out.try_section(|out| bake_trial_spawners(source, out))?;
     let archetypes = out.try_section(|out| archetypes::bake(source, out))?;
@@ -239,6 +253,7 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         spawning,
         trial_spawners,
         tests,
+        test_timelines,
         archetypes,
         names,
     });
@@ -421,6 +436,15 @@ pub struct TestInfo {
     pub settings: &'static str,
     pub dimension: &'static str,
     pub function: Option<&'static str>,
+}
+
+/// Additional pack timelines, decoded only when a test requests one.
+pub fn test_timeline(id: &str) -> Option<&'static str> {
+    static TRACKS: OnceLock<View<Span<[Str; 2]>>> = OnceLock::new();
+    let view = *TRACKS.get_or_init(|| section(|root| root.test_timelines));
+    let entries = view.slice(*view);
+    let index = entries.binary_search_by_key(&id, |e| view.str(e[0])).ok()?;
+    Some(view.str(entries[index][1]))
 }
 
 pub fn test_info(id: &str) -> Option<TestInfo> {

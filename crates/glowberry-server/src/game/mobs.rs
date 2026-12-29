@@ -410,16 +410,7 @@ impl Game {
 
     /// The light the sky has lost, as mobs see it.
     fn mob_shade(&self) -> u8 {
-        let rain = self.world.rain_level();
-        if self.dimension().has_fixed_time() {
-            self.world.sky_darken()
-        } else {
-            super::spawning::sky_darken(
-                self.world.day_time(),
-                rain,
-                self.world.thunder_level() * rain,
-            )
-        }
+        self.world.live_shade()
     }
 
     pub(super) fn tick_entities(&mut self) {

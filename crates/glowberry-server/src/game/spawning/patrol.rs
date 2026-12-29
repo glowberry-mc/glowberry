@@ -27,7 +27,7 @@ impl Game {
             return;
         }
         self.spawning.patrol_delay = 12000 + self.rng.below(1200) as u16;
-        if self.world.day_time() < spawns::patrol_start()
+        if !self.world.patrol_allowed(true)
             || current_shade(&self.world) >= 4
             || self.rng.below(5) != 0
         {
@@ -66,7 +66,10 @@ impl Game {
             return;
         };
         let biome = self.world.biome([x, player.position[1].floor() as i32, z]);
-        if !glowberry_data::BiomeClimate::get(biome).is_some_and(|b| b.patrols) {
+        if !self
+            .world
+            .patrol_allowed(glowberry_data::BiomeClimate::get(biome).is_some_and(|b| b.patrols))
+        {
             return;
         }
         let count = self
