@@ -49,15 +49,6 @@ pub const RIPPLE_BUDGET: u32 = 512;
 /// default for `max-chained-neighbor-updates`.
 const MAX_CHAINED_UPDATES: u32 = 1_000_000;
 
-// Decide once per fan. A random frame belongs to the first callback,
-// which can run after other fans already queued in the same change.
-#[derive(Clone, Copy)]
-enum Fan {
-    Plain,
-    Draw,
-    Oriented(Frame),
-}
-
 /// One neighbour's turn to hear about a change.
 #[derive(Clone, Copy)]
 enum Update {
@@ -66,7 +57,7 @@ enum Update {
     Neighbours {
         pos: BlockPos,
         skip: Option<Direction>,
-        frame: Fan,
+        frame: Option<Frame>,
         next: u8,
         source: BlockId,
     },
@@ -840,11 +831,6 @@ impl<'a, W: Host> BlockWorld<'a, W> {
         frame: Option<Frame>,
     ) {
         let next = u8::from(Some(fluid::NOTIFY_ORDER[0]) == skip);
-        let frame = match frame {
-            Some(frame) => Fan::Oriented(frame),
-            None if self.rules.experimental => Fan::Draw,
-            None => Fan::Plain,
-        };
         self.queue(Update::Neighbours {
             pos,
             skip,
@@ -979,11 +965,16 @@ impl<'a, W: Host> BlockWorld<'a, W> {
             updates.dropped = Some(update.pos());
         }
         if !running {
-            self.run_updates();
+            // Select the walk once per chain. Plain worlds never rotate frames.
+            if self.rules.experimental {
+                self.run_updates::<true>();
+            } else {
+                self.run_updates::<false>();
+            }
         }
     }
 
-    fn run_updates(&mut self) {
+    fn run_updates<const ORIENTED: bool>(&mut self) {
         loop {
             let updates = &mut self.changes.updates;
             // The first one asked for runs first, so it goes on top.
@@ -995,7 +986,7 @@ impl<'a, W: Host> BlockWorld<'a, W> {
             }
             // The update on top steps until it finishes or causes others.
             while self.changes.updates.added.is_empty() {
-                if !self.step() {
+                if !self.step::<ORIENTED>() {
                     break;
                 }
             }
@@ -1005,7 +996,7 @@ impl<'a, W: Host> BlockWorld<'a, W> {
 
     /// Runs one step of the update on top of the stack, popping it once it
     /// has no more. Returns whether it stays.
-    fn step(&mut self) -> bool {
+    fn step<const ORIENTED: bool>(&mut self) -> bool {
         let top = self.changes.updates.stack.len() - 1;
         match self.changes.updates.stack[top] {
             Update::Neighbours {
@@ -1016,13 +1007,10 @@ impl<'a, W: Host> BlockWorld<'a, W> {
                 frame,
             } => {
                 let side = fluid::NOTIFY_ORDER[usize::from(next)];
-                let (frame, incoming) = match frame {
-                    Fan::Plain => (Fan::Plain, None),
-                    Fan::Draw => {
-                        let f = self.draw_frame(pos, source, Start::Around(skip));
-                        (Fan::Oriented(f), Some(f.turn(side)))
-                    }
-                    Fan::Oriented(f) => (frame, Some(f.turn(side))),
+                let frame = if ORIENTED {
+                    Some(frame.unwrap_or_else(|| self.draw_frame(pos, source, Start::Around(skip))))
+                } else {
+                    None
                 };
                 let mut following = next + 1;
                 if fluid::NOTIFY_ORDER.get(usize::from(following)).copied() == skip
@@ -1043,12 +1031,17 @@ impl<'a, W: Host> BlockWorld<'a, W> {
                     self.changes.updates.stack.pop();
                 }
                 let at = relative(pos, side);
-                self.neighbour_changed(at, source, incoming, self.block(at));
+                self.neighbour_changed::<ORIENTED>(
+                    at,
+                    source,
+                    frame.map(|f| f.turn(side)),
+                    self.block(at),
+                );
                 more
             }
             Update::Neighbour { pos, source, frame } => {
                 self.changes.updates.stack.pop();
-                self.neighbour_changed(pos, source, frame, self.block(pos));
+                self.neighbour_changed::<ORIENTED>(pos, source, frame, self.block(pos));
                 false
             }
             Update::Wire {
@@ -1058,7 +1051,7 @@ impl<'a, W: Host> BlockWorld<'a, W> {
                 state,
             } => {
                 self.changes.updates.stack.pop();
-                self.neighbour_changed(pos, source, Some(frame), state);
+                self.neighbour_changed::<ORIENTED>(pos, source, Some(frame), state);
                 false
             }
             Update::Shape {
@@ -1075,17 +1068,19 @@ impl<'a, W: Host> BlockWorld<'a, W> {
         }
     }
 
-    fn neighbour_changed(
+    fn neighbour_changed<const ORIENTED: bool>(
         &mut self,
         at: BlockPos,
         source: BlockId,
         frame: Option<Frame>,
         state: BlockState,
     ) {
-        self.incoming = frame;
+        if ORIENTED {
+            self.incoming = frame;
+        }
         if let Access::Live(world) = &mut self.world {
             world.debug_neighbour(at);
-            if self.rules.experimental {
+            if ORIENTED {
                 world.oriented_neighbour(at, source, frame);
             }
         }
