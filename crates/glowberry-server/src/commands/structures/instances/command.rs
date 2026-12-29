@@ -174,12 +174,12 @@ fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, Co
     if has("locate") {
         return locate_tests(game, source, ctx, origin, &selected);
     }
-    let player =
-        authorised(game, source).ok_or_else(|| CommandError::new("commands.generic.permission"))?;
     if has("stop") {
         runner::cancel(game);
         return Ok(1);
     }
+    let player =
+        authorised(game, source).ok_or_else(|| CommandError::new("commands.generic.permission"))?;
     if has("create") {
         return create(game, source, ctx, first);
     }

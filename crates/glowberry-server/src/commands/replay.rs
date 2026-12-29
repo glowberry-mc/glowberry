@@ -1036,3 +1036,11 @@ pub(super) fn changed_alike(ours: Option<&Tag>, theirs: Option<&Tag>) -> bool {
             !changed || named(&ours, entry).is_some()
         })
 }
+
+#[test]
+fn operator_can_stop_tests_in_survival() {
+    let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+    replay.join("Alice");
+    replay.arrive();
+    assert_eq!(replay.value("test stop").1, ["1", "1"]);
+}
