@@ -106,6 +106,7 @@ fn update_cooldown(
         return ticks;
     }
     let timer = match slot.pool() {
+        entity::CRYSTALS => &mut entities.crystal_mut(slot).saved.portal_cooldown,
         entity::ITEMS => &mut entities.item_mut(slot).saved.portal_cooldown,
         entity::ORBS => &mut entities.orb_mut(slot).saved.portal_cooldown,
         entity::CARTS => &mut entities.cart_mut(slot).cargo.saved.portal_cooldown,
@@ -199,6 +200,13 @@ impl Game {
         let timer = update_cooldown(&mut self.entities, slot, |t| t.saturating_sub(1));
         let Some(entry) = entry else { return false };
         let is_gateway = self.world.block(entry) == block::END_GATEWAY;
+        if is_gateway && slot.pool() == entity::SNOWBALLS {
+            let shot = self.entities.fireball(slot);
+            if shot.thrown() == Some(entity::projectile::Thrown::Spit) && shot.owner == 0 {
+                self.entities.discard(slot);
+                return true;
+            }
+        }
         if is_gateway
             && (self.entities.parent(slot).is_some()
                 || !self
@@ -243,7 +251,8 @@ impl Game {
         let source = ChunkPos::containing(x, z);
         let at_once = duration(&self.entities, slot) == 2
             && !(is_gateway && slot.pool() == entity::ROCKETS)
-            || slot.pool() == entity::FALLING_BLOCKS;
+            || slot.pool() == entity::FALLING_BLOCKS
+            || is_gateway && slot.pool() == entity::CRYSTALS;
         self.crossings.push(Crossing {
             id,
             from,
@@ -398,9 +407,13 @@ impl Game {
         false
     }
 
-    /// Takes a tree through a gateway, which keeps its speed.
+    /// An ownerless pearl arrives at rest, even when launched with momentum.
     fn leave_gateway(&mut self, root: Slot, target: [f64; 3]) {
-        let velocity = self.entities.velocity(root);
+        let velocity = if root.pool() == entity::PEARLS && self.entities.fireball(root).owner == 0 {
+            [0.; 3]
+        } else {
+            self.entities.velocity(root)
+        };
         self.entities.put(root, target);
         // An arrow can touch the gateway on its very first flight.
         // Its shot is heard at the exit, before it moves again.
