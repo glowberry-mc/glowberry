@@ -229,6 +229,7 @@ struct Stage {
     watch: Watch,
     /// The vehicle each player was riding when the last tick began.
     seated: [i32; 4],
+    pilots: [bool; 4],
     asked: Vec<String>,
     /// Weather of its own would get in the way.
     rain: f32,
@@ -244,6 +245,7 @@ impl Stage {
         let stage = Self {
             watch,
             seated: [0; 4],
+            pilots: [false; 4],
             asked: Vec::new(),
             rain: 0.,
             ridden: [None; 2],
@@ -260,6 +262,7 @@ impl Stage {
         self.rain = 0.;
         self.ridden = [None; 2];
         self.seated = [0; 4];
+        self.pilots = [false; 4];
     }
 
     fn act_all(&mut self, plot: &Plot, tick: i64) {
@@ -301,7 +304,7 @@ impl Stage {
         let n = |i: usize| f[i].parse::<f64>().unwrap();
         let index = || f[0].parse::<usize>().unwrap();
         match verb {
-            "fresh" | "tie" | "hear" | "pilot" | "traits" | "wet" | "seed" | "watch" | "lean" => {}
+            "fresh" | "tie" | "hear" | "traits" | "wet" | "seed" | "watch" | "lean" => {}
             // Nor `/data merge` or `/ride`.
             "cmd" if rest.starts_with("data merge entity ") => {
                 let Some(from) = rest.find('{') else { panic!() };
@@ -336,6 +339,7 @@ impl Stage {
                     }
                 }
             }
+            "pilot" => self.pilots[index()] = true,
             "keys" => {
                 let keys = f.get(1).copied().unwrap_or("");
                 let mask = "fblrjsp"
@@ -436,6 +440,11 @@ impl Stage {
             player.awaiting_teleport = None;
             if player.vitals.is_dead() {
                 continue;
+            }
+            // TrialProbe pilots run the mount physics locally even before
+            // the first key is pressed.
+            if self.pilots[index] {
+                player.controls.awaiting_drive = false;
             }
             let rides = player.controls.vehicle != 0;
             if self.seated[index] != 0 && !rides {

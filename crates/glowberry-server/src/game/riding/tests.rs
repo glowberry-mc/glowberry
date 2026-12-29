@@ -705,6 +705,30 @@ fn motion(game: &Game, id: i32) -> ([f64; 3], [f64; 3]) {
     }
 }
 
+#[test]
+fn taking_control_stops_a_fall_only_on_the_mounted_turn() {
+    let dir = world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, WEST);
+    let _rx = join_probe(&mut game, [5.5, -60., 4.5]);
+    let uuid = game.players[0].uuid;
+    let id = saddled(&mut game, "horse", uuid);
+    let slot = game.entities.by_id(id).unwrap();
+    let mob = game.entities.mob_mut(slot);
+    mob.pos[1] += 5.;
+    mob.vel = [0.16, -0.08, 0.];
+    let start = mob.pos;
+    game.climb_aboard(0, id);
+    game.dismount(0);
+    game.tick_dimension();
+    let (at, _) = motion(&game, id);
+    assert!(at[0] > start[0] && at[1] < start[1]);
+    game.climb_aboard(0, id);
+    game.tick_dimension();
+    assert_eq!(motion(&game, id), (at, [0.; 3]));
+    game.shutdown();
+}
+
 /// Every mount in the handover plots stayed exactly where its rider's client
 /// last put it: through a shove, a logout and a change of driver.
 #[test]
@@ -2083,14 +2107,19 @@ fn play_jumps(replay: &mut Replay, plot: &Plot) -> Vec<(f64, bool)> {
     clear_plot(replay, plot.site);
     let mut mount = 0;
     let mut path = Vec::new();
+    let mut pilot = false;
     for tick in 0..100 {
         for (_, verb, rest) in plot.actions.iter().filter(|(when, ..)| due(when, tick)) {
             let game = &mut replay.game;
             match verb.as_str() {
-                "fresh" | "lean" | "tie" | "pilot" => {}
+                "fresh" | "lean" | "tie" => {}
+                "pilot" => pilot = true,
                 "interact" => {
                     game.players[0].tracking.insert(mount);
                     game.interact_mob(0, mount, Hand::Main);
+                    if pilot {
+                        game.players[0].controls.awaiting_drive = false;
+                    }
                 }
                 "leap" => game.charge_jump(0, rest[2..].parse().unwrap()),
                 _ => replay.act(plot, verb, rest),

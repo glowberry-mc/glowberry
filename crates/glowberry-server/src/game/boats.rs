@@ -251,8 +251,8 @@ impl Game {
                 }
                 // Wait for the first steering input with client physics. Once
                 // rowing, releasing the keys lets the hull coast.
-                p.controls.rowing |= keys.0 & 15 != 0;
-                if p.controls.rowing {
+                p.controls.awaiting_drive &= keys.0 & 15 == 0;
+                if !p.controls.awaiting_drive {
                     Pilot::Keys(keys)
                 } else {
                     Pilot::Reported
