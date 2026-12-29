@@ -2412,3 +2412,50 @@ fn worn_matches_vanilla() {
     }
     assert_eq!(trace.lines().count(), 14);
 }
+
+#[test]
+fn worn_armour_waits_for_a_turn_but_breaks_at_once() {
+    let (_dir, mut game, _clients) = arena();
+    let slot = game
+        .summon(
+            "minecraft:zombie",
+            [8.5, 100., 8.5],
+            Compound::new().with("NoAI", true),
+        )
+        .unwrap();
+    game.tick();
+    let armour = |game: &Game| {
+        Living::Mob(slot)
+            .attribute(game, "minecraft:armor")
+            .unwrap()
+    };
+    let bare = armour(&game);
+    let gear = crate::game::commands::saved_compound(
+        "{id:'minecraft:diamond_chestplate',components:{'minecraft:enchantments':{'minecraft:fire_protection':4}}}",
+    )
+    .unwrap();
+    let gear = ItemStack::from_nbt(&gear).unwrap();
+    let burn = |game: &mut Game| {
+        let mob = game.entities.mob_mut(slot);
+        mob.fire = 0;
+        mob.ignite(21);
+        std::mem::take(&mut mob.fire)
+    };
+    game.entities
+        .mob_mut(slot)
+        .set_equipment("chest", &gear, None);
+    assert_eq!((armour(&game), burn(&mut game)), (bare, 21));
+    game.tick();
+    // Fire Protection IV leaves 8.4 ticks, which round up.
+    assert_eq!((armour(&game), burn(&mut game)), (bare + 8., 9));
+
+    // The helmet still waits when the chestplate breaks before the next turn.
+    game.entities
+        .mob_mut(slot)
+        .set_equipment("head", &item("iron_helmet"), None);
+    assert!(game.wear_mob_armour(slot, 4, "chest", 1000));
+    assert_eq!(armour(&game), bare);
+    game.tick();
+    assert_eq!(armour(&game), bare + 2.);
+    game.world.shutdown();
+}
