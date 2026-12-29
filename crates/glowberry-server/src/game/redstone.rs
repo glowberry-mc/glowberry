@@ -32,21 +32,17 @@ pub(super) use glowberry_block_updates::block::interact::builder;
 #[derive(Clone, Copy)]
 pub struct Present<'a> {
     pub entities: &'a Entities,
-    pub(super) players: &'a [Player],
+    players: &'a [Player],
+    last: Option<&'a LastCount>,
 }
 
 type LastCount = Cell<Option<(Aabb, Felt, u32)>>;
 
-/// Only the standing pass borrows a slot for repeated occupancy queries.
-pub struct Occupants<'a> {
-    pub(crate) present: Present<'a>,
-    last: Option<&'a LastCount>,
-}
-
 impl<'a> Present<'a> {
-    pub(crate) fn for_blocks(self) -> Occupants<'a> {
-        Occupants {
-            present: self,
+    pub(super) fn new(entities: &'a Entities, players: &'a [Player]) -> Self {
+        Self {
+            entities,
+            players,
             last: None,
         }
     }
@@ -159,44 +155,26 @@ impl EntityView for Present<'_> {
     }
 
     fn count_in(&self, area: &Aabb, felt: Felt) -> u32 {
-        if felt == Felt::Arrows {
-            return self.entities.count_in(area, felt);
-        }
-        let players = self
-            .players
-            .iter()
-            .filter(|player| player.game_mode != GameMode::Spectator)
-            .filter(|player| intersects(area, &player.hitbox()))
-            .count();
-        players as u32 + self.entities.count_in(area, felt)
-    }
-}
-
-impl EntityView for Occupants<'_> {
-    fn cart_signal(&self, area: &Aabb) -> Option<u8> {
-        self.present.cart_signal(area)
-    }
-
-    fn frame_signal(&self, at: BlockPos, face: Direction) -> Option<u8> {
-        self.present.frame_signal(at, face)
-    }
-
-    fn player_near(&self, pos: BlockPos, radius: i32) -> bool {
-        self.present.player_near(pos, radius)
-    }
-
-    fn count_in(&self, area: &Aabb, felt: Felt) -> u32 {
-        let Some(last) = self.last else {
-            return self.present.count_in(area, felt);
-        };
-        if let Some((bounds, criterion, count)) = last.get()
+        if let Some(last) = self.last
+            && let Some((bounds, criterion, count)) = last.get()
             && criterion == felt
             && bounds == *area
         {
             return count;
         }
-        let count = self.present.count_in(area, felt);
-        last.set(Some((*area, felt, count)));
+        let players = if felt == Felt::Arrows {
+            0
+        } else {
+            self.players
+                .iter()
+                .filter(|player| player.game_mode != GameMode::Spectator)
+                .filter(|player| intersects(area, &player.hitbox()))
+                .count()
+        };
+        let count = players as u32 + self.entities.count_in(area, felt);
+        if let Some(last) = self.last {
+            last.set(Some((*area, felt, count)));
+        }
         count
     }
 }
@@ -211,18 +189,16 @@ impl super::Game {
         }
         // In a frozen world only the players and what they are on.
         let still = self.pace.is_still().then(|| self.player_mounts());
+        // Bodies stay put until we apply the effects. Run each standing hook,
+        // but reuse identical occupancy counts within this pass.
+        let last = Cell::new(None);
         let view = Present {
             entities: &self.entities,
             players: &self.players,
+            last: Some(&last),
         };
-        // Bodies stay put throughout this pass. Each still runs its own standing
-        // hooks, but a pile on one idle plate only needs one occupancy scan.
-        let last = Cell::new(None);
-        let mut level = BlockWorld::new(&mut self.world, &self.rules, &mut self.changes)
-            .with_entities(Occupants {
-                present: view,
-                last: Some(&last),
-            });
+        let mut level =
+            BlockWorld::new(&mut self.world, &self.rules, &mut self.changes).with_entities(view);
         let listening = level.world_mut().is_some_and(|world| world.listening());
         let players = view
             .players

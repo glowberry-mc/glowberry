@@ -389,10 +389,7 @@ fn chest_boat_hopper_matches_vanilla() {
             if let Some(signal) = line.strip_prefix("signal ") {
                 game.entities.cargo_mut(slot).slots_mut()[0] =
                     ItemStack::new(ItemId::from_name("diamond").unwrap(), 64, None);
-                let view = Present {
-                    entities: &game.entities,
-                    players: &game.players,
-                };
+                let view = Present::new(&game.entities, &game.players);
                 let got = view
                     .cart_signal(&game.entities.boat(slot).bounds())
                     .unwrap_or(0);

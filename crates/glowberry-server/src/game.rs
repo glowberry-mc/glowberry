@@ -60,13 +60,7 @@ use crate::{
 macro_rules! blocks {
     ($game:expr) => {
         crate::block::BlockWorld::new(&mut $game.world, &$game.rules, &mut $game.changes)
-            .with_entities(
-                crate::game::Present {
-                    entities: &$game.entities,
-                    players: &$game.players,
-                }
-                .for_blocks(),
-            )
+            .with_entities(crate::game::Present::new(&$game.entities, &$game.players))
     };
 }
 
@@ -155,7 +149,7 @@ pub(crate) mod ray;
 mod recipes;
 mod redstone;
 mod reload;
-pub(crate) use redstone::{Occupants, Present};
+pub(crate) use redstone::Present;
 mod respawn;
 mod riding;
 mod shriekers;
@@ -3111,7 +3105,7 @@ impl Game {
             let obstacles = obstacles(players, entities, pos);
             let before = world.block(pos);
             let mut level = BlockWorld::new(world, rules, changes)
-                .with_entities(Present { entities, players }.for_blocks());
+                .with_entities(Present::new(entities, players));
             let result = block::use_item_on(&mut level, &actor, item, packet.hand, hit, &obstacles);
             if let UseResult::Placed(at) = result {
                 placed = Some(at);

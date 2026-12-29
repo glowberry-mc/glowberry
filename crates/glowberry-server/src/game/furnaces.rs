@@ -115,10 +115,7 @@ impl Game {
                 Some(InventoryTick::Beacon(tick)) => self.tick_beacon(pos, tick),
                 Some(InventoryTick::Conduit(tick)) => self.tick_conduit(pos, tick),
                 Some(InventoryTick::Sensor) => {
-                    let view = super::Present {
-                        entities: &self.entities,
-                        players: &self.players,
-                    };
+                    let view = super::Present::new(&self.entities, &self.players);
                     let listened =
                         self.world
                             .tick_sensor(index, pos, &self.rules, &mut self.changes, view);

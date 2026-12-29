@@ -355,13 +355,7 @@ fn fire_consumes_only_the_dry_slab() {
 fn a_dead_player_does_not_keep_fire_spreading() {
     use crate::block::EntityView;
     let (_dir, mut game) = plot(Dimension::Overworld, "plains", 8);
-    let near = |game: &Game| {
-        Present {
-            entities: &game.entities,
-            players: &game.players,
-        }
-        .player_near(P, 8)
-    };
+    let near = |game: &Game| Present::new(&game.entities, &game.players).player_near(P, 8);
     assert!(near(&game));
     game.players[0].vitals.health = 0.0;
     assert!(!near(&game));
