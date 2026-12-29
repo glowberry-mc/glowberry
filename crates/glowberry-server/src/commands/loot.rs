@@ -304,7 +304,11 @@ fn run(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<i32, CommandE
     let targets = if let Some(Argument::Entity(selector, _)) = c.get("targets") {
         let targets = selector.select_entities(game, source.origin(game));
         if targets.is_empty() {
-            return Err(CommandError::new("argument.entity.notfound.entity"));
+            return Err(CommandError::new(if c.has_literal("give") {
+                "argument.entity.notfound.player"
+            } else {
+                "argument.entity.notfound.entity"
+            }));
         }
         targets
             .into_iter()

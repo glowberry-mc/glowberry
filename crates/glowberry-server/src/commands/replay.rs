@@ -1038,6 +1038,34 @@ pub(super) fn changed_alike(ours: Option<&Tag>, theirs: Option<&Tag>) -> bool {
 }
 
 #[test]
+fn feedback_names_only_the_players_changed() {
+    let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+    for name in ["Alice", "Bob", "Cal"] {
+        replay.join(name);
+    }
+    replay.arrive();
+    replay.run("give @a stone 3");
+    for (command, key) in [
+        ("clear TARGET stone", "commands.clear.success.single"),
+        ("tag TARGET add test", "commands.tag.add.success.single"),
+        (
+            "recipe give TARGET stick",
+            "commands.recipe.give.success.single",
+        ),
+        (
+            "advancement grant TARGET only story/root",
+            "commands.advancement.grant.one.to.one.success",
+        ),
+    ] {
+        replay.run(&command.replace("TARGET", "Bob"));
+        let replies = replay.run(&command.replace("TARGET", "@a[name=!Alice]"));
+        let (actual, args) = translation_key(replies.last().unwrap()).unwrap();
+        assert_eq!(actual, key, "{command}");
+        assert_eq!(plain(unwrap_arg(args.last().unwrap())), "Cal");
+    }
+}
+
+#[test]
 fn operator_can_stop_tests_in_survival() {
     let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
     replay.join("Alice");

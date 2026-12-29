@@ -117,15 +117,20 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32,
     let (entries, criterion) = scope(context)?;
     let mut changed = 0;
     let mut target_name = None;
+    let mut affected = 0;
     for &conn in &targets {
         let Some(index) = game.locate(conn) else {
             continue;
         };
-        if targets.len() == 1 {
-            target_name = Some(display_name(game.world.board(), &game.players[index]));
-        }
+        let before = changed;
         for &i in &entries {
             changed += i32::from(game.change_advancement(index, i, criterion, grant));
+        }
+        if changed != before {
+            affected += 1;
+        }
+        if targets.len() == 1 || (changed != before && affected == 1) {
+            target_name = Some(display_name(game.world.board(), &game.players[index]));
         }
         game.flush_book(index);
         if grant && context.has_literal("everything") {
@@ -142,7 +147,15 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32,
     } else {
         (entries.len() as i32).into()
     });
-    args.push(target_name.map_or_else(|| (targets.len() as i32).into(), Into::into));
+    let count = if changed == 0 {
+        targets.len()
+    } else {
+        affected
+    };
+    args.push(match (count, target_name) {
+        (1, Some(name)) => name.into(),
+        _ => (count as i32).into(),
+    });
     macro_rules! keys {
         ($scope:literal) => {
             match (grant, changed != 0) {
@@ -153,7 +166,7 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32,
             }
         };
     }
-    let key = match (criterion.is_some(), entries.len() == 1, targets.len() == 1) {
+    let key = match (criterion.is_some(), entries.len() == 1, count == 1) {
         (true, _, true) => keys!("criterion.to.one"),
         (true, _, false) => keys!("criterion.to.many"),
         (_, true, true) => keys!("one.to.one"),
