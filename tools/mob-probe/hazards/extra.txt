@@ -1,0 +1,77 @@
+cmd gamemode creative @a
+each fire lava air | plot shot $ ; watch 12 80 8 12 80 8 ; cmd setblock 8 79 8 netherrack ; cmd setblock 8 80 8 $ ; cmd setblock 12 80 8 tnt ; put arrow{Motion:[1d,0d,0d],NoGravity:1b} 6.5 80.5 8.5 ; hazards 8
+each oak_boat minecart | plot ride $ ; watch 8 79 8 8 80 8 ; put $ 8.5 80 8.5 ; cmd ride Alice mount @e[type=$,limit=1] ; cmd setblock 8 80 8 fire ; hazards 8
+plot flow
+cmd setblock 9 80 8 lava
+put item{Item:{id:diamond,count:1},Motion:[0.45d,0d,0d]} 8.5 80 8.5
+hazards 8
+each air water | plot douse $ ; cmd setblock 8 80 8 fire ; put item{Item:{id:diamond,count:1}} 8.5 80 8.5 ; hazards 1 ; cmd setblock 8 80 8 $ ; hazards 22
+plot rain
+cmd weather rain
+tick 30
+put item{Item:{id:diamond,count:1},Fire:160s} 8.5 80 8.5
+hazards 5
+cmd weather clear
+tick 30
+each item{Item:{id:diamond,count:1},Invulnerable:1b} minecart{Invulnerable:1b} experience_orb{Invulnerable:1b} armor_stand{Invulnerable:1b} | plot immune $ ; cmd setblock 8 80 8 fire ; put $ 8.5 80 8.5 ; hazards 12
+plot rule
+watch 8 79 8 8 79 8
+put tnt{fuse:4} 8.5 80 8.5
+hazards 1
+cmd gamerule tnt_explodes false
+hazards 4
+cmd gamerule tnt_explodes true
+cmd gamemode survival Alice
+each true false | plot blast $ ; cmd gamerule block_drops $ ; put armor_stand{equipment:{head:{id:diamond_helmet,count:1}}} 8.5 80 8.5 ; hazards 2 ; cmd damage @e[type=armor_stand,limit=1] 10 minecraft:explosion ; hazards 2
+each true false | plot punch $ ; cmd gamerule block_drops $ ; put armor_stand{equipment:{head:{id:diamond_helmet,count:1}}} 8.5 80 8.5 ; hazards 2 ; Alice hit last ; hazards 1 ; Alice hit last ; hazards 2
+cmd gamerule block_drops true
+
+cmd gamemode creative @a
+plot powered
+watch 8 79 8 8 80 8
+cmd setblock 8 80 8 tnt
+cmd setblock 9 80 8 redstone_block
+hazards 3
+cmd gamerule tnt_explodes false
+hazards 80
+cmd gamerule tnt_explodes true
+plot repeated
+put item{Item:{id:diamond,count:1},Health:20s} 8.5 80 8.5
+cmd setblock 8 80 8 fire
+hazards 12
+plot crossing
+cmd setblock 8 80 8 fire
+put arrow{Motion:[4d,0d,0d],NoGravity:1b} 6.5 80.5 8.5
+hazards 2
+each oak_boat minecart | plot after $ ; put $ 8.5 80 8.5 ; cmd setblock 8 80 8 fire ; hazards 1 ; cmd setblock 8 80 8 air ; hazards 4
+plot high health lava
+put item{Item:{id:diamond,count:1},Health:60s} 8.5 80 8.5
+cmd setblock 8 80 8 lava
+hazards 12
+plot adjacent fire
+cmd fill 7 80 7 9 80 9 fire
+put oak_boat 8.5 80 8.5
+hazards 3
+plot adjacent item
+cmd fill 7 80 7 9 80 9 fire
+put item{Item:{id:diamond,count:1}} 8.0 80 8.0
+hazards 3
+plot invulnerable lava
+cmd setblock 8 80 8 lava
+put minecart{Invulnerable:1b} 8.5 80 8.5
+hazards 3
+each item{Item:{id:diamond,count:1}} experience_orb{Value:7} | plot basin $ ; cmd setblock 8 80 8 lava_cauldron ; put $ 8.5 80.35 8.5 ; hazards 3
+each item{Item:{id:diamond,count:1},Health:15s} experience_orb{Value:7,Health:15s} minecart{Invulnerable:1b} | plot strike $ ; put $ 8.5 80 8.5 ; put lightning_bolt 8.5 80 8.5 ; hazards 2
+plot current
+cmd fill 5 80 7 12 81 9 stone
+cmd fill 6 81 8 11 81 8 air
+cmd fill 10 80 8 11 80 8 lava
+cmd setblock 10 81 8 oak_wall_sign[facing=south]
+cmd setblock 6 81 8 water
+tick 24
+put item{Item:{id:diamond,count:1}} 7.5 81 8.5
+hazards 50
+plot fast item
+cmd setblock 8 80 8 fire
+put item{Item:{id:diamond,count:1},Motion:[3d,0d,0d]} 6.5 80 8.5
+hazards 2

@@ -2181,6 +2181,23 @@ repeats its steps for every word before the bar, in place of `$`. The
 replay reads the steps back from the recording. Set `GLOWBERRY_STAND_FAULTS`
 to a file for the full list of differences.
 
+The `hazards` replay uses the same two clients. Run
+`tools/replays.sh record "$ref" hazards` twice with separate directories,
+then `tools/replays.sh run "$ref" hazards` for each. Keep the scripts in
+order so the fire spread rule carries over. Each `hazards N` step adds a
+`D` row per live entity per tick, including loose stacks, and an `end`
+row even when nothing survives. Read health, fire ticks, position, motion,
+fall distance and item data after the entity type. Bob's packets distinguish
+a saved fire timer from flames a client can see.
+
+The replay follows the first subject through destruction, checks the
+initial drop order before scatter moves the stacks, and checks fire flag
+changes, entity events and hazard sounds. The short fuse of a TNT cart
+varies, so compare the priming event and sound on the first hit. Later
+lightning flashes vary too. The strike plots cover the first two ticks.
+The cactus overlaps the edge of an item without trapping it inside the
+solid part, which would push it away in a random direction.
+
 In the stand and display scripts, `sweep` gathers loose items and experience
 orbs at separate fixed positions before killing all non-players. A bouncing
 trident and a pushed pig are also moved after their motion has been recorded.
