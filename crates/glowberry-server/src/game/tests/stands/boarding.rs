@@ -197,6 +197,21 @@ fn a_rider_faces_the_horse_then_can_turn_it() {
 }
 
 #[test]
+fn tracking_sees_the_mount_push_before_the_player_push() {
+    let mut replay = setup();
+    plot(&mut replay);
+    step(&mut replay, "Alice at 8 80 8.5");
+    step(&mut replay, "cmd summon horse 8.5 80 8.5 {NoAI:1b}");
+    let slot = replay.game.entities.by_id(replay.entity("last")).unwrap();
+    step(&mut replay, "tick 1");
+    let mob = replay.game.entities.mob(slot);
+    let push = 0.5 * (f64::from(0.05_f32) / 0.5_f64.sqrt());
+    assert_eq!(mob.sync.velocity[0], push);
+    assert_eq!(mob.vel[0], push * 2.);
+    replay.game.shutdown();
+}
+
+#[test]
 fn boarding_matches_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_BOARDING_TRACE") else {
         return;

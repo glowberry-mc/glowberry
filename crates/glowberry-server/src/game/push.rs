@@ -50,6 +50,10 @@ fn mob_is_sleeping(mob: &Mob) -> bool {
     mob.ty.hooks.is_sleeping.is_some_and(|f| f(mob))
 }
 
+// The vehicle pushes on its own turn. Tracking sees that impulse before
+// the player's turn contributes the other half of the contact.
+pub(super) type PlayerPushes = SmallVec<[(i32, [f64; 2]); 4]>;
+
 impl Game {
     fn cramming_limit(&self) -> i32 {
         self.cramming_limit.unwrap_or_else(|| {
@@ -359,9 +363,36 @@ impl Game {
                     let m = self.entities.mob_mut(slot);
                     m.vel[0] += fx;
                     m.vel[2] += fz;
+                    m.sync.mark_urgent();
                 }
             }
         }
+    }
+
+    pub(super) fn apply_player_pushes(&mut self, pushes: PlayerPushes) {
+        for (id, [x, z]) in pushes {
+            let Some(slot) = self.entities.by_id(id) else {
+                continue;
+            };
+            if slot.pool() == BOATS {
+                let boat = self.entities.boat_mut(slot);
+                boat.velocity[0] -= x;
+                boat.velocity[2] -= z;
+                boat.sync.impulse = true;
+            } else {
+                let mob = self.entities.mob_mut(slot);
+                mob.vel[0] -= x;
+                mob.vel[2] -= z;
+                mob.sync.mark_urgent();
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn push_player_entities(&mut self, index: usize) {
+        let mut pushes = PlayerPushes::default();
+        self.collect_player_pushes(index, &mut pushes);
+        self.apply_player_pushes(pushes);
     }
 
     /// Runs entity pushing and `max_entity_cramming` for a player on their turn.
@@ -370,7 +401,7 @@ impl Game {
     /// simulates its own push locally and reports its resulting position.
     /// Sleeping players are not pushable by others, but still push and cram on
     /// their own turn.
-    pub(super) fn push_player_entities(&mut self, index: usize) {
+    pub(super) fn collect_player_pushes(&mut self, index: usize, pushes: &mut PlayerPushes) {
         let player = &self.players[index];
         if player.vitals.is_dead() || player.game_mode == GameMode::Spectator {
             return;
@@ -521,24 +552,12 @@ impl Game {
                         cart.sync.impulse = true;
                     }
                 }
-                BOATS => {
-                    let boat = self.entities.boat(other);
-                    let (boat_id, boat_pos) = (boat.id, boat.pos);
-                    if !self.has_passengers(boat_id)
-                        && let Some([fx, fz]) = push_delta(boat_pos, pos)
-                    {
-                        let boat = self.entities.boat_mut(other);
-                        boat.velocity[0] -= fx;
-                        boat.velocity[2] -= fz;
-                        boat.sync.impulse = true;
-                    }
-                }
                 _ => {
-                    let other_pos = self.entities.mob(other).pos;
-                    if let Some([fx, fz]) = push_delta(other_pos, pos) {
-                        let o = self.entities.mob_mut(other);
-                        o.vel[0] -= fx;
-                        o.vel[2] -= fz;
+                    let (id, _, at) = self.entities.identity(other);
+                    if (other.pool() != BOATS || !self.has_passengers(id))
+                        && let Some(delta) = push_delta(at, pos)
+                    {
+                        pushes.push((id, delta));
                     }
                 }
             }
