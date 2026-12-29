@@ -606,7 +606,7 @@ impl Structures {
         slots.order.push_back((key, ticket));
         shard
             .first_ticket
-            .store(slots.first_ticket(), Ordering::Relaxed);
+            .store(slots.first_ticket(), Ordering::Release);
         pieces > 0
             && self.total_pieces.fetch_add(pieces, Ordering::Relaxed) + pieces > CACHED_PIECES
     }
@@ -619,10 +619,12 @@ impl Structures {
             if self.total_pieces.load(Ordering::Relaxed) <= CACHED_PIECES {
                 break;
             }
+            // Seeing a newer hint must also expose the pieces already evicted
+            // from that shard when we recheck the total under another lock.
             let Some((ticket, shard)) = self
                 .shards
                 .iter()
-                .map(|shard| (shard.first_ticket.load(Ordering::Relaxed), shard))
+                .map(|shard| (shard.first_ticket.load(Ordering::Acquire), shard))
                 .filter(|&(ticket, _)| ticket != 0)
                 .min_by_key(|&(ticket, _)| ticket)
             else {
@@ -638,7 +640,7 @@ impl Structures {
                 slots.evict(index, &self.total_pieces);
                 shard
                     .first_ticket
-                    .store(slots.first_ticket(), Ordering::Relaxed);
+                    .store(slots.first_ticket(), Ordering::Release);
             }
         }
     }
