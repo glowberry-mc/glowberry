@@ -99,12 +99,7 @@ const DELIBERATE: [&str; 11] = [
 
 /// Tries that come out differently for a reason of their own, so what is heard
 /// does too: what was tried, what with (or anything) and why.
-const GAPS: [(&str, &str, &str); 4] = [
-    (
-        "put dolphin 8.5 83 8.5",
-        "",
-        "a dolphin hardly ever touches the bottom, where vanilla's steps now and then",
-    ),
+const GAPS: [(&str, &str, &str); 3] = [
     ("S minecraft:end_portal", "", "is closed unless asked for"),
     (
         "put ravager 8.5 85 8.5",

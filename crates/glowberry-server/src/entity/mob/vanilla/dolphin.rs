@@ -21,7 +21,7 @@ pub const COMPANY: u8 = 1 << 5;
 pub const BOAT: u8 = 1 << 6;
 /// Within reach, it races ahead of the bow.
 pub const AHEAD: u8 = 1 << 7;
-pub const STROLL: u32 = 10;
+pub const STROLL: u32 = 5;
 
 const AIR: i16 = 4800;
 /// Heads up for air below this.
@@ -29,7 +29,7 @@ const BREATHLESS: i16 = 140;
 const MOIST: i16 = 2400;
 const TURN: f32 = 10.;
 const PITCH: f32 = 5.;
-const THRUST: f64 = 0.0204;
+const THRUST: f64 = 0.02;
 /// A dolphin joining a swimmer gains 0.096 blocks per tick at base speed 1.2.
 const COMPANY_THRUST: f64 = 0.08;
 /// Extra lift on the way up for air.
@@ -88,6 +88,7 @@ fn swim(mob: &mut Mob, step: Option<Step>, wet: bool, _rng: &mut Rng) -> bool {
     }
     mob.vel[1] += BUOYANCY;
     let Some(step) = step else {
+        mob.pitch = approach_angle(mob.pitch, 0., PITCH);
         return false;
     };
     let [x, y, z]: [f64; 3] = std::array::from_fn(|i| step.point[i] - mob.pos[i]);
@@ -102,20 +103,25 @@ fn swim(mob: &mut Mob, step: Option<Step>, wet: bool, _rng: &mut Rng) -> bool {
     let pitch = -y.atan2(flat).to_degrees() as f32;
     mob.pitch = approach_angle(mob.pitch, pitch.clamp(-85., 85.), PITCH);
     let thrust = step.speed
-        * if has(mob, BOAT) {
-            // Cruise at 0.42 blocks per tick and ease off near the bow.
-            0.035 * (flat / 4.).min(1.)
-        } else if has(mob, COMPANY) && !breathless(mob) && !has(mob, FED) {
+        * if has(mob, COMPANY) && !breathless(mob) && !has(mob, FED) {
             COMPANY_THRUST
         } else {
             THRUST
         };
+    propel(mob, thrust);
+    if breathless(mob) {
+        mob.vel[1] += LIFT;
+    }
+    false
+}
+
+/// A stroke in the direction the dolphin is facing.
+pub fn propel(mob: &mut Mob, thrust: f64) {
     let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
     let (rise, level) = f64::from(-mob.pitch).to_radians().sin_cos();
     mob.vel[0] -= sin * level * thrust;
-    mob.vel[1] += rise * thrust + if breathless(mob) { LIFT } else { 0. };
+    mob.vel[1] += rise * thrust;
     mob.vel[2] += cos * level * thrust;
-    false
 }
 
 fn sound(mob: &Mob, action: MobSound) -> &'static str {
@@ -148,6 +154,7 @@ static POD: aquatic::Swimmer = aquatic::Swimmer {
     cluster: 4,
     tracking_range: 80.,
     stroll: STROLL,
+    stroll_reach: 1,
     spawn: Some(|column: &WaterColumn<'_>| {
         aquatic::open_water(column) && (-13..=0).contains(&column.relative_y)
     }),
@@ -174,12 +181,11 @@ pub(super) static DOLPHIN: MobType = MobType {
     panic_speed: 0.,
     initial_state: [0, 0, 0, MOIST.to_le_bytes()[0], MOIST.to_le_bytes()[1]],
     natural_spawn: Some(NaturalSpawn::Water(&POD)),
-    navigation: &aquatic::OPEN_SEA,
+    navigation: &aquatic::DIVING,
     riding: &Riding::ANIMAL,
     hooks: MobHooks {
         after_move: Some(crate::game::Game::dolphin_flop),
         young_chance: 0.1,
-        airborne_waypoint: Some(|mob, node| aquatic::nears(mob, node, 2.)),
         cluster_limit: 4,
         // Only as toys, which its own goal sees to.
         pickup_on_spawn: true,
