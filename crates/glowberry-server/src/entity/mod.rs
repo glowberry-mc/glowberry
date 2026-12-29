@@ -398,6 +398,11 @@ impl Entities {
         })
     }
 
+    /// The client creates a body's parts when it sees the body.
+    pub(crate) fn tracking_id(&self, id: i32) -> i32 {
+        self.by_part(id).map_or(id, |(_, n)| id - i32::from(n))
+    }
+
     /// A bounded selector reaches the parts through the owner's box.
     pub(crate) fn part_slots<'a>(
         &'a self,
@@ -1475,6 +1480,7 @@ impl Entities {
         if gone.is_empty() {
             return gone;
         }
+        let mut parts_gone = Vec::new();
         let mut pending = gone.iter().peekable();
         let mut kept = 0;
         for index in 0..self.order.len() {
@@ -1495,7 +1501,9 @@ impl Entities {
                 if let Some(parts) = self.mob(slot).ty.hooks.parts {
                     self.jointed.retain(|&(jointed, _)| jointed != id);
                     for n in 1..=parts.count() {
-                        let part = self.by_id.remove(&(id + i32::from(n))).unwrap();
+                        let part_id = id + i32::from(n);
+                        parts_gone.push(part_id);
+                        let part = self.by_id.remove(&part_id).unwrap();
                         if self.pass.is_some() {
                             self.discard(part);
                             self.gone.push(part);
@@ -1521,6 +1529,7 @@ impl Entities {
             pending.next();
         }
         self.order.truncate(kept);
+        gone.extend(parts_gone);
         self.prune_links(&mut gone);
         gone
     }

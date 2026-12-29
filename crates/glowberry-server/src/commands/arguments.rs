@@ -1140,7 +1140,9 @@ impl Query {
                     let dist = distance(pool.identity(slot).2);
                     let holder = || Uuid::from_u128(pool.identity(slot).1).to_string();
                     let passes = in_reach(dist)
-                        && near(pool.identity(slot).2)
+                        // Parts came from the owner's section and have no section of their own.
+                        && (near(pool.identity(slot).2)
+                            || slot.pool() == crate::entity::PROPS && pool.prop(slot).is_part())
                         && (self.types.is_empty() || matches_type(pool.description(slot).0))
                         && (self.tags.is_empty() || matches_tags(pool.saved_fields(slot).1))
                         && ((self.team.is_none() && self.scores.is_empty())

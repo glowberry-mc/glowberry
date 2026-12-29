@@ -268,7 +268,7 @@ impl Game {
         self.sync_seats();
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
-            if slot.pool() == PROPS && self.entities.prop(slot).is_marker() {
+            if slot.pool() == PROPS && self.entities.prop(slot).command_only() {
                 continue;
             }
             let (id, _, [x, _, z]) = self.entities.identity(slot);
@@ -376,7 +376,6 @@ impl Game {
             let riders: smallvec::SmallVec<[_; 2]> = self.entities.links.riders(id).collect();
             for rider in riders {
                 if let Some(slot) = self.entities.by_id(rider)
-                    && !(slot.pool() == PROPS && self.entities.prop(slot).is_marker())
                     && !self.entities.removed(slot)
                 {
                     self.pair_visible(slot, rider, percentage);
@@ -423,8 +422,10 @@ impl Game {
                     Default::default()
                 };
                 player.out.bundle(packets, &links);
-                if player.camera == Some(id) {
-                    player.send(&play::SetCamera(id));
+                if let Some(camera) = player.camera
+                    && entities.tracking_id(camera) == id
+                {
+                    player.send(&play::SetCamera(camera));
                 }
                 if slot.pool() == crate::entity::CARTS
                     && self.commands.permission(&self.shared, player.uuid) >= 2
@@ -533,7 +534,7 @@ fn tracking_range(entities: &Entities, slot: Slot) -> Option<f64> {
         CRYSTALS => 256.,
         CARTS | OMINOUS_ITEMS => 128.,
         FALLING_BLOCKS | FRAMES | PAINTINGS | CUSHIONS | BOATS | TNT | CLOUDS | STANDS => 160.,
-        PROPS if entities.prop(slot).is_marker() => return None,
+        PROPS if entities.prop(slot).command_only() => return None,
         PROPS if matches!(entities.prop(slot).kind, prop::Kind::Lightning { .. }) => 256.,
         PROPS => 160.,
         _ => entities.mob(slot).ty.tracking_range,

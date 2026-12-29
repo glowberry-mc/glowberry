@@ -68,7 +68,9 @@ impl Game {
             // A command may move the viewer beyond the chunks already sent.
             // In that case pairing sends the camera after the spawn packet.
             let viewer = &self.players[index];
-            if viewer.peers.contains(&id) || viewer.tracking.contains(&id) {
+            if viewer.peers.contains(&id)
+                || viewer.tracking.contains(&self.entities.tracking_id(id))
+            {
                 viewer.send(&play::SetCamera(id));
             }
         }

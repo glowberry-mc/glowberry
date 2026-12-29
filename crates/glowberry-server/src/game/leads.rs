@@ -603,8 +603,8 @@ impl Game {
 pub(super) fn knows(entities: &Entities, p: &Player, id: i32) -> bool {
     p.tracking.contains(&id)
         || match entities.by_id(id) {
-            // A marker is named to everyone, as nobody is ever shown one.
-            Some(slot) => slot.pool() == crate::entity::PROPS && entities.prop(slot).is_marker(),
+            // Some entities appear only as ids in links.
+            Some(slot) => slot.pool() == crate::entity::PROPS && entities.prop(slot).command_only(),
             None => id == 0 || id == p.entity_id || p.peers.contains(&id),
         }
 }
