@@ -90,7 +90,7 @@ impl Game {
             return target;
         }
         let clock = armadillo::pastime(mob);
-        let (target, clock) = self.mills_about(slot, target, clock);
+        let (target, clock) = self.mills_about(slot, target, clock, 7, 30);
         armadillo::set_pastime(self.entities.mob_mut(slot), clock);
         Some(target)
     }

@@ -355,7 +355,21 @@ fn rate_matches(expected: usize, count: usize, moved: usize, repeats: usize) -> 
 }
 
 #[test]
-fn idle_walks_match_vanilla() {
+fn idle_walks_match_vanilla_alone() {
+    idle_walks("alone");
+}
+
+#[test]
+fn idle_walks_match_vanilla_near() {
+    idle_walks("near");
+}
+
+#[test]
+fn idle_walks_match_vanilla_idle() {
+    idle_walks("idle");
+}
+
+fn idle_walks(condition: &str) {
     let Some(path) = std::env::var_os("GLOWBERRY_IDLE_WALKS") else {
         return;
     };
@@ -371,12 +385,17 @@ fn idle_walks_match_vanilla() {
     }
     let mut floor = 0;
     let mut differences = Vec::new();
-    for row in std::fs::read_to_string(path).unwrap().lines() {
+    for (index, row) in std::fs::read_to_string(path).unwrap().lines().enumerate() {
         let fields: Vec<_> = row.split_whitespace().collect();
         let ["walk", kind, depth, mode, count, early, late] = fields[..] else {
-            idle_control(&mut game, &fields);
+            if condition == "alone" {
+                idle_control(&mut game, &fields);
+            }
             continue;
         };
+        if mode != condition {
+            continue;
+        }
         let depth = depth.parse::<i32>().unwrap();
         if floor != depth {
             for x in -8..=24 {
@@ -408,7 +427,7 @@ fn idle_walks_match_vanilla() {
         };
         let mut moved = 0;
         let mut quick = 0;
-        game.rng = crate::rng::Rng::seeded(527);
+        game.rng = crate::rng::Rng::seeded(527 + index as u64);
         for _ in 0..repeats {
             game.entities.remove_where(|_, _| true);
             let slot = game
@@ -720,4 +739,47 @@ fn creakings_can_rest_before_their_first_walk_and_after_a_chase() {
     );
     // In two groups of 384 chases, 140 and 161 chose a route within 30 turns.
     assert!(rate_matches(301, 768, soon, 384));
+}
+fn first_idle_paths(kind: &str) -> Vec<usize> {
+    let (_dir, mut game) = arena();
+    game.players[0].game_mode = GameMode::Spectator;
+    let mut starts = Vec::new();
+    for seed in 1..=24 {
+        game.rng = crate::rng::Rng::seeded(seed);
+        let slot = game
+            .summon_command(kind, [8.5, 100., 8.5], Some(Compound::new()))
+            .unwrap();
+        game.entities.mob_mut(slot).on_ground = true;
+        for tick in 1..=45 {
+            game.world.tick();
+            game.tick_entities();
+            if game.entities.mob(slot).has_path() {
+                starts.push(tick);
+                break;
+            }
+        }
+        game.entities.remove_where(|_, _| true);
+    }
+    game.shutdown();
+    starts
+}
+
+#[test]
+fn idle_goats_take_time_to_set_off() {
+    let starts = first_idle_paths("minecraft:goat");
+    assert!(
+        starts.iter().all(|&t| t >= 6) && starts.iter().any(|&t| t > 10),
+        "{starts:?}"
+    );
+}
+
+#[test]
+fn a_villager_without_a_bed_rests_between_walk_attempts() {
+    let starts = first_idle_paths("minecraft:villager");
+    assert!(
+        starts.contains(&3)
+            && starts.iter().any(|&t| t > 20)
+            && starts.iter().all(|&t| !(6..=20).contains(&t)),
+        "{starts:?}"
+    );
 }

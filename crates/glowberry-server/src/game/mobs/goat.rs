@@ -130,7 +130,7 @@ impl Game {
     fn goat_idles(&mut self, slot: Slot, onlooker: Option<Target>) -> Option<Target> {
         let mob = self.entities.mob(slot);
         let clock = timer(mob) + if act(mob) == Act::Greet { MEETING } else { 0 };
-        let (target, clock) = self.mills_about(slot, onlooker, clock);
+        let (target, clock) = self.mills_about(slot, onlooker, clock, 4, 20);
         let mob = self.entities.mob_mut(slot);
         if clock > MEETING {
             begin(mob, Act::Greet, clock - MEETING);
@@ -181,7 +181,13 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         set_leap_rest(mob, rest as u16 + 1);
         mob.data = None;
-        begin(mob, Act::Idle, 0);
+        // After abandoning a jump it takes a few ticks to start a stroll.
+        let pause = if act(mob) == Act::Balk {
+            1 + self.rng.below(18) as u8
+        } else {
+            0
+        };
+        begin(mob, Act::Idle, pause);
     }
 
     fn pick_landing(&mut self, slot: Slot) -> Option<Leap> {

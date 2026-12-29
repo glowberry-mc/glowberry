@@ -6,7 +6,6 @@ use crate::entity::mob::{
     navigation::{Errand, Step},
 };
 
-const STROLL: [i64; 2] = [10, 7];
 /// A `Game::mills_about` clock above this counts down a walk up to somebody.
 pub(super) const MEETING: u8 = 100;
 
@@ -105,6 +104,8 @@ impl Game {
         slot: Slot,
         onlooker: Option<Target>,
         mut clock: u8,
+        height: i64,
+        rest: u8,
     ) -> (Target, u8) {
         let mob = self.entities.mob(slot);
         if clock > MEETING {
@@ -125,13 +126,13 @@ impl Game {
             let whims = if onlooker.is_some() { 3 } else { 2 };
             let whim = self.rng.below(whims);
             let idle = !self.entities.mob(slot).has_path();
-            let place = (whim == 0 && idle).then(|| self.stroll_place(slot, STROLL));
+            let place = (whim == 0 && idle).then(|| self.stroll_place(slot, [10, height]));
             if let Some(to) = place.flatten() {
                 self.sets_off(slot, to, Errand::Amble);
             } else if whim == 2 && idle {
                 clock = MEETING + 100;
             } else {
-                clock = 30 + self.rng.below(31) as u8;
+                clock = rest + self.rng.below(u32::from(rest) + 1) as u8;
             }
         }
         let mob = self.entities.mob(slot);
