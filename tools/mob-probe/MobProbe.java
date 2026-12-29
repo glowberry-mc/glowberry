@@ -2557,6 +2557,7 @@ public final class MobProbe {
                     case "copper-reach" -> copperReach(server.overworld());
                     case "walk-edges" -> walkEdges(server.overworld());
                     case "walk-surfaces" -> walkSurfaces(server.overworld());
+                    case "stroll-waits" -> strollWaits(server.overworld());
                     case "melee-waits" -> meleeWaits(server.overworld());
                     case "idle-walks" -> idleWalks(server.overworld(), args);
                     case "farm-animals" -> farmAnimals(server.overworld());
@@ -15335,4 +15336,38 @@ public final class MobProbe {
             NaturalSpawner.spawnMobsForChunkGeneration(proxy, origin.getWorldPosition().atY(world.getMaxY()), origin, observed);
         }
     }
+
+    @SuppressWarnings("unchecked")
+    static void strollWaits(ServerLevel world) throws Exception {
+        for (var rule : List.of(GameRules.SPAWN_MOBS, GameRules.ADVANCE_TIME, GameRules.MOB_GRIEFING))
+            world.getGameRules().set(rule, false, world.getServer());
+        cmd(world, "time set midnight");
+        forceArea(world, 1);
+        pushFloor(world, false);
+        var player = anchor(world, 0, 12.5, 100, 8.5, true);
+        tickN(world, 30);
+        for (String kind : List.of("silverfish", "hoglin", "zoglin")) {
+            var type = (net.minecraft.world.entity.EntityType<Mob>) BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(kind));
+            for (int seed = 0; seed < 256; seed++) {
+                clearArenaEntities(world, player);
+                player.setGameMode(GameType.SPECTATOR);
+                var mob = pushSpawn(world, type, 4.5, 100, 8.5, false, false, false, false, seed, 7002);
+                for (int t = 1; t <= 22; t++) {
+                    if (t == 7) {
+                        player.setGameMode(GameType.SURVIVAL);
+                        mob.hurtServer(world, world.damageSources().playerAttack(player), 1);
+                        mob.setDeltaMovement(Vec3.ZERO);
+                        mob.setOnGround(true);
+                    }
+                    world.tick(() -> true);
+                    var nav = mob.getNavigation();
+                    dump.printf("%s %d %d %b %s %.6f %.6f%n", kind, seed, t, mob.getTarget() != null,
+                        nav.isDone() ? "-" : nav.getTargetPos().toShortString().replace(" ", ""), mob.getX(), mob.getZ());
+                }
+                mob.discard();
+            }
+            dump.flush();
+        }
+    }
+
 }

@@ -429,7 +429,10 @@ impl Game {
             }
             // A breeze finishes its stroll. Finding prey on land does not
             // interrupt a walk to the bank either.
-            if mob.ty.hooks.attack != Some(AttackGoal::Gusts) && !mob.ty.hooks.seeks_shore {
+            if mob.ty.hooks.attack != Some(AttackGoal::Gusts)
+                && !mob.ty.hooks.seeks_shore
+                && !(mob.ty.hooks.stroll_requires_no_target && mob.strolling())
+            {
                 mob.reset_navigation();
             }
         }
