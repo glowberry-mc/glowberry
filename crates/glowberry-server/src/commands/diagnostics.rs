@@ -529,6 +529,100 @@ mod tests {
     }
 
     #[test]
+    fn entity_path_follows_the_chase() {
+        use glowberry_data::{debug_subscription, packets::play::clientbound};
+        use glowberry_protocol::Reader;
+
+        // Compare the route, cursor, tolerance and progress timer. The search
+        // queues and scores are scratch space in Glowberry.
+        let route = |body: &[u8]| {
+            let mut r = Reader::new(body);
+            r.varint().unwrap();
+            assert_eq!(r.varint().unwrap(), debug_subscription::ENTITY_PATHS);
+            assert!(r.bool().unwrap());
+            let header = r.bytes(13).unwrap().to_vec();
+            let mut nodes = Vec::new();
+            for _ in 0..r.varint().unwrap() {
+                nodes.push(r.bytes(22).unwrap().to_vec());
+                r.f32().unwrap();
+            }
+            for _ in 0..3 {
+                let count = r.varint().unwrap();
+                r.bytes(count as usize * 26).unwrap();
+            }
+            let tail = (r.f32().unwrap(), r.varint().unwrap());
+            assert_eq!(r.remaining(), 0);
+            (header, nodes, tail)
+        };
+        let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+        replay.join("Alice");
+        replay.arrive();
+        for command in [
+            "op Alice",
+            "difficulty normal",
+            "gamemode survival Alice",
+            "tp Alice 0 -60 0",
+            "time set midnight",
+            "gamerule spawn_mobs false",
+        ] {
+            replay.run(command);
+        }
+        replay.wait(0.5);
+        replay.game.subscribe_chart(
+            0,
+            play::DebugSubscriptions {
+                paths: true,
+                ..Default::default()
+            },
+        );
+        replay.run("kill @e[type=!player]");
+        replay.run("summon husk 9.5 -60 0.5 {NoAI:1b,PersistenceRequired:1b}");
+        replay.wait(0.5);
+        // Start the chase deterministically, without waiting for a targeting roll.
+        let game = &mut replay.game;
+        let slot = game
+            .entities
+            .mob_slots()
+            .find(|&s| game.entities.mob(s).pos[0] == 9.5)
+            .unwrap();
+        let mob = game.entities.mob_mut(slot);
+        assert!(game.players[0].tracking.contains(&mob.id));
+        mob.chase_melee(
+            &game.world,
+            &mut game.pathfinder,
+            [0.5, -60., 0.5],
+            true,
+            &mut game.rng,
+        );
+        assert!(mob.follow_path(&game.world, 1.).is_some());
+        replay.seen = Some(Vec::new());
+        game.send_debug_values();
+        replay.receive();
+        let actual = replay
+            .seen
+            .take()
+            .unwrap()
+            .into_iter()
+            .find_map(|(_, body)| {
+                let mut r = Reader::new(&body);
+                (r.varint().unwrap() == clientbound::DEBUG_ENTITY_VALUE)
+                    .then(|| route(r.bytes(r.remaining()).unwrap()))
+            })
+            .expect("a route to the player");
+        assert_eq!(actual.1.len(), 10);
+        assert_eq!(actual.2, (0.45, 100));
+        if let Some(root) = std::env::var_os("GLOWBERRY_ENTITY_PATH_TRACE") {
+            let rows = fs::read_to_string(std::path::Path::new(&root).join("values.tsv")).unwrap();
+            let first = rows
+                .lines()
+                .find_map(|line| line.split_once("\tdebug/entity_value\t"))
+                .unwrap();
+            assert_eq!(actual, route(&hex(first.1)));
+        }
+        replay.game.shutdown();
+    }
+
+    #[test]
     fn idle_bee_and_breeze_overlays_match_vanilla() {
         use glowberry_data::{debug_subscription, packets::play::clientbound};
         use glowberry_protocol::Reader;

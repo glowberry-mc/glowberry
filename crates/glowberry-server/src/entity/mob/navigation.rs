@@ -735,14 +735,18 @@ impl Mob {
 
     /// Whether it is near enough to a waypoint sideways.
     fn over_waypoint(&self, point: [f64; 3]) -> bool {
+        let tolerance = f64::from(self.waypoint_tolerance());
+        (self.pos[0] - point[0]).abs() < tolerance && (self.pos[2] - point[2]).abs() < tolerance
+    }
+
+    pub(crate) fn waypoint_tolerance(&self) -> f32 {
         // Both the width and the subtraction round before comparing positions.
         let width = self.dimensions()[0] as f32;
-        let tolerance = f64::from(if width > 0.75 {
+        if width > 0.75 {
             width / 2.0
         } else {
             0.75 - width / 2.0
-        });
-        (self.pos[0] - point[0]).abs() < tolerance && (self.pos[2] - point[2]).abs() < tolerance
+        }
     }
 
     /// A visit can start in mid-air, before a ground route is available.
@@ -758,6 +762,16 @@ impl Mob {
 
     pub fn path_target(&self) -> Option<BlockPos> {
         self.path.as_ref().map(|path| path.target)
+    }
+
+    pub(crate) fn debug_route(&self) -> Option<(&[i64], u16, BlockPos, u8)> {
+        let path = self.path.as_ref()?;
+        Some((
+            &path.nodes,
+            path.cursor,
+            path.target,
+            100 - path.progress_ticks,
+        ))
     }
 
     /// Every cell of its route, including those behind it, and the one it is
