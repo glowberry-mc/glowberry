@@ -11,6 +11,7 @@ fn contacts_match_vanilla() {
     let mut replay = Replay::new();
     let mut plot = "";
     let mut target = None;
+    let mut label = "e1";
     let mut ticks = 0;
     let mut faults = 0;
     let mut messages = 0;
@@ -30,7 +31,28 @@ fn contacts_match_vanilla() {
             watch = true;
             continue;
         }
-        if action == "edge" {
+        if action == "improved" {
+            replay.game.world.set_cart_experiment(true);
+        } else if action == "reload e1" {
+            let game = &mut replay.game;
+            let id = target.unwrap();
+            let slot = game.entities.by_id(id).unwrap();
+            let nbt = game
+                .entities
+                .snapshot(slot)
+                .unwrap()
+                .into_disk_nbt()
+                .unwrap();
+            let entry = StoredEntity::read_counting(
+                nbt,
+                game.world.mob_registry(),
+                &mut Default::default(),
+            )
+            .unwrap();
+            game.entities.remove_where(|_, s| s == slot);
+            game.restore_entity(entry, id);
+            label = "e2";
+        } else if action == "edge" {
             let all = &mut replay.game.entities;
             if let Some(slot) = target.and_then(|id| all.by_id(id)) {
                 let bounds = all.volume(slot);
@@ -55,13 +77,14 @@ fn contacts_match_vanilla() {
             target = replay.game.players[0].bobber.map(|v| v.get());
         } else if let Some(name) = action.strip_prefix("plot ") {
             plot = name;
+            label = "e1";
             watch = false;
             failed = false;
             // Uncontained sources must not inherit a scheduled fluid tick
             // from clearing a different column in the previous plot.
             if matches!(
                 name.split_whitespace().next(),
-                Some("lift" | "through" | "drift" | "hook")
+                Some("lift" | "through" | "drift" | "hook" | "launch")
             ) {
                 replay = Replay::new();
             }
@@ -149,19 +172,30 @@ fn contacts_match_vanilla() {
                     }
                 }
                 for client in &mut replay.clients {
-                    let prefix = format!("{} {number} motion e1 ", client.name);
+                    let prefix = format!("{} {number} motion {label} ", client.name);
                     let want: Vec<_> = tick
                         .iter()
                         .filter_map(|line| line.strip_prefix(&prefix).map(vector))
                         .collect();
                     let mut got = Vec::new();
+                    let mut particles = 0;
                     while let Ok(packet) = client.packets.try_recv() {
                         let mut reader = Reader::new(&packet);
-                        if reader.varint().unwrap() == clientbound::SET_ENTITY_MOTION
+                        let packet_id = reader.varint().unwrap();
+                        particles += usize::from(packet_id == clientbound::LEVEL_PARTICLES);
+                        if packet_id == clientbound::SET_ENTITY_MOTION
                             && Some(reader.varint().unwrap()) == target
                         {
                             got.push(reader.packed_vector().unwrap());
                         }
+                    }
+                    if matches!(
+                        plot,
+                        "hook rise" | "hook sink" | "reload arrow" | "reload snowball"
+                    ) {
+                        let start = format!("{} {number} particles ", client.name);
+                        let expected = tick.iter().filter(|line| line.starts_with(&start)).count();
+                        assert_eq!(particles, expected, "{plot} {start}");
                     }
                     messages += want.len();
                     for (a, b) in want.iter().zip(&got) {
@@ -184,7 +218,7 @@ fn contacts_match_vanilla() {
                 let expected = tick.iter().find_map(|line| {
                     let mut fields = line.strip_prefix("D ")?.split_whitespace();
                     fields.next()?;
-                    (fields.next()? == "e1").then_some(fields)
+                    (fields.next()? == label).then_some(fields)
                 });
                 let live = target
                     .and_then(|id| game.entities.by_id(id))
@@ -315,5 +349,98 @@ fn powder_landing_depends_on_the_distance_already_fallen() {
                 "from {height} at {y}"
             );
         }
+    }
+}
+
+#[test]
+fn edited_fall_distance_reaches_flying_bodies() {
+    let mut replay = Replay::new();
+    replay.step("plot");
+    replay.step("cmd summon arrow 8.5 85 8.5");
+    replay.step("cmd item replace entity Alice weapon.mainhand with fishing_rod");
+    replay.packet(
+        0,
+        play::Serverbound::UseItem(UseItem {
+            hand: Hand::Main,
+            sequence: 1,
+            yaw: 0.,
+            pitch: 0.,
+        }),
+    );
+    let game = &mut replay.game;
+    assert_eq!(game.entities.len(), 2);
+    for i in 0..2 {
+        let slot = game.entities.at(i);
+        let mut data = game.entities.snapshot_data(slot).unwrap();
+        data.insert("fall_distance", 3.5_f64);
+        game.entities
+            .rewrite(slot, data, game.world.mob_registry(), 0)
+            .unwrap();
+        game.entities.lift(slot, |_, fall| {
+            assert_eq!(*fall, 3.5);
+            *fall = 1.;
+        });
+        assert_eq!(
+            game.entities
+                .snapshot_data(slot)
+                .unwrap()
+                .double("fall_distance"),
+            Some(1.)
+        );
+    }
+}
+
+#[test]
+fn passenger_contact_is_private_to_disk_saves() {
+    use crate::entity::{physics::Snare, saved::EntityTree};
+    let mut replay = Replay::new();
+    replay.step("plot");
+    replay.step("cmd summon oak_boat 8.5 85 8.5");
+    replay.step("cmd summon armor_stand 8.5 85 8.5");
+    let all = &mut replay.game.entities;
+    let root = all.at(0);
+    let passenger = all.at(1);
+    all.boat_mut(root).snare = Snare::Web;
+    let tree = || {
+        StoredEntity::Tree(Box::new(EntityTree {
+            entity: all.snapshot_single(root).unwrap(),
+            passengers: vec![all.snapshot_tree(passenger).unwrap()],
+        }))
+    };
+    assert!(!tree().into_nbt().unwrap().contains("glowberry:snare"));
+    assert_eq!(
+        tree().into_disk_nbt().unwrap().byte("glowberry:snare"),
+        Some(1)
+    );
+}
+
+#[test]
+fn powder_at_head_height_does_not_cancel_a_web_at_the_feet() {
+    let mut replay = Replay::new();
+    replay.step("plot");
+    replay.step("cmd setblock 8 85 8 cobweb strict");
+    replay.step("cmd setblock 8 86 8 powder_snow strict");
+    replay.step("cmd summon armor_stand 8.5 85.25 8.5");
+    replay.game.tick();
+    replay.game.tick();
+    let all = &replay.game.entities;
+    assert!((all.identity(all.at(0)).2[1] - 85.24608).abs() < 1e-6);
+}
+
+#[test]
+fn a_grounded_drop_straddling_two_blocks_uses_the_higher_x_contact() {
+    let mut replay = Replay::new();
+    for (left, right, x) in [
+        ("cobweb", "powder_snow", 9.07646),
+        ("powder_snow", "cobweb", 9.05735),
+    ] {
+        replay.step("plot");
+        replay.step(&format!("cmd setblock 8 80 8 {left} strict"));
+        replay.step(&format!("cmd setblock 9 80 8 {right} strict"));
+        replay.step("cmd summon item 9.0 80 8.5 {Item:{id:diamond,count:1},Motion:[0.05d,0d,0d]}");
+        replay.game.tick();
+        replay.game.tick();
+        let all = &replay.game.entities;
+        assert!((all.item(all.at(0)).pos[0] - x).abs() < 1e-6, "{right}");
     }
 }
