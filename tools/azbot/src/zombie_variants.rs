@@ -1,12 +1,13 @@
 use super::{
     buckets::{select, wait_for, wait_for_spawn},
     ride::interact,
+    spider::summon_attacker,
 };
 use azalea::{
     ecs::query::With,
     entity::{
         ActiveEffects,
-        metadata::{Bogged, BoggedSheared, Trident},
+        metadata::{Bogged, BoggedSheared, Husk, Parched, Trident},
     },
     prelude::*,
     registry::builtin::MobEffect,
@@ -52,19 +53,23 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         bot.write_command_packet("tp @s 8.5 -60 8.5");
         bot.wait_ticks(15).await;
         // Summoning with data leaves out the usual weapon.
-        let (distance, gear) = match kind {
-            "husk" => (1, ""),
-            _ => (2, "equipment:{mainhand:{id:bow}},"),
+        let still = r#"attributes:[{id:"minecraft:movement_speed",base:0.0d}]"#;
+        let archer = format!("summon {kind} ~ ~ ~2 {{equipment:{{mainhand:{{id:bow}}}},{still}}}");
+        let mob = match effect {
+            MobEffect::Hunger => {
+                let husk = summon_attacker::<Husk>(bot, &format!("summon husk ~ ~ ~3 {{{still}}}"))
+                    .await?;
+                bot.write_command_packet("tp @e[type=husk,limit=1] 8.5 -60 9.5");
+                husk
+            }
+            MobEffect::Poison => summon_attacker::<Bogged>(bot, &archer).await?,
+            _ => summon_attacker::<Parched>(bot, &archer).await?,
         };
-        bot.write_command_packet(&format!(r#"summon {kind} ~ ~ ~{distance} {{{gear}attributes:[{{id:"minecraft:movement_speed",base:0.0d}}]}}"#));
         wait_for(bot, &format!("missing {kind} effect"), || {
             Ok(bot.component::<ActiveEffects>()?.get(effect).is_some())
         })
         .await?;
         if kind == "bogged" {
-            let mob = bot
-                .nearest_entity_by::<(), With<Bogged>>(|_| true)?
-                .ok_or_else(|| eyre::eyre!("missing bogged"))?;
             interact(bot, &mob)?;
             wait_for(bot, "bogged still has mushrooms", || {
                 Ok(mob.component::<BoggedSheared>()?.0)

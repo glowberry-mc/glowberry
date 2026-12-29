@@ -462,7 +462,7 @@ async fn return_visit(bot: &Client, wire: &Wire) -> eyre::Result<()> {
 async fn village_mobs(bot: &Client, wire: &Wire) -> eyre::Result<()> {
     use super::buckets::{select, wait_for};
     use azalea::entity::metadata::{
-        Converting, IronGolem, Item, ItemItem, SnowGolem, TraderLlama, WanderingTrader,
+        Converting, IronGolem, Item, ItemItem, SnowGolem, TraderLlama, WanderingTrader, Zombie,
         ZombieVillager,
     };
     for command in [
@@ -506,10 +506,15 @@ async fn village_mobs(bot: &Client, wire: &Wire) -> eyre::Result<()> {
         "give @s golden_apple",
         "gamemode creative",
         "summon villager 8.5 -60 10.5 {NoAI:1b,Health:1f,VillagerData:{profession:\"minecraft:farmer\",level:2,type:\"minecraft:plains\"}}",
-        "summon zombie 9.5 -60 10.5",
     ] {
         bot.write_command_packet(cmd);
     }
+    super::spider::summon_attacker::<Zombie>(
+        bot,
+        r#"summon zombie 11.5 -60 10.5 {attributes:[{id:"minecraft:movement_speed",base:0.0d}]}"#,
+    )
+    .await?;
+    bot.write_command_packet("tp @e[type=zombie,limit=1] 9.5 -60 10.5");
     wait_for(bot, "no infection", || {
         Ok(bot
             .nearest_entity_by::<(), With<ZombieVillager>>(|_| true)?
