@@ -334,7 +334,7 @@ fn spread_sideways<W: Host>(
 ) {
     let liquid = flow.liquid;
     let mut choices = [None; 4];
-    let mut shortest = u8::MAX;
+    let mut can_spread = false;
     for (index, side) in SIDES.into_iter().enumerate() {
         let at = relative(pos, side);
         let other = level.block(at);
@@ -348,9 +348,20 @@ fn spread_sideways<W: Host>(
         if next.data().is_air() {
             continue;
         }
-        let distance = distance_to_drop(level, at, other, flow, side.opposite(), 0);
-        shortest = shortest.min(distance);
-        choices[index] = Some((at, other, next, distance));
+        can_spread |= Liquid::of(other) != Some(liquid);
+        choices[index] = Some((at, other, next, u8::MAX));
+    }
+    // Existing flow can win the slope search and divert a spread, but
+    // when it's the only choice there's nothing to fill.
+    if !can_spread {
+        return;
+    }
+    let mut shortest = u8::MAX;
+    for (side, choice) in SIDES.into_iter().zip(&mut choices) {
+        if let Some((at, old, _, distance)) = choice {
+            *distance = distance_to_drop(level, *at, *old, flow, side.opposite(), 0);
+            shortest = shortest.min(*distance);
+        }
     }
     for (at, old, next, distance) in choices.into_iter().flatten() {
         if distance == shortest && level.block(at) == old && Liquid::of(old) != Some(liquid) {
