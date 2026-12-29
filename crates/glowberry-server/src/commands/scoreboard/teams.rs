@@ -51,11 +51,9 @@ fn members(game: &Game, names: &[String]) -> (&'static str, TranslationArg) {
     }
 }
 pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
-    let mut r = args(ctx);
-    let action = r.token();
+    let action = ctx.subcommand(1);
     if action == "leave" {
-        let mut names = r.holders(game, i)?;
-        r.end()?;
+        let mut names = ctx.holders(game, i, "members")?;
         names.retain(|name| leave(game, name));
         let (count, value) = members(game, &names);
         reply(
@@ -66,9 +64,8 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i3
         );
         return Ok(names.len() as i32);
     }
-    let key = r.token();
     let b = game.world.board();
-    if action == "list" && key.is_empty() {
+    if action == "list" && ctx.get("team").is_none() {
         list(
             game,
             i,
@@ -77,19 +74,15 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i3
         );
         return Ok(b.teams.len() as i32);
     }
-    if key.is_empty() {
-        return Err(syntax());
-    }
+    let key = ctx.word("team");
     let id = b.teams.iter().position(|t| t.name() == key);
     if action == "add" {
         if id.is_some() {
             return Err(CommandError::new("commands.team.add.duplicate"));
         }
-        let display = if r.rest().is_empty() {
-            Tag::string(key)
-        } else {
-            r.component()?
-        };
+        let display = ctx
+            .component("displayName")
+            .unwrap_or_else(|| Tag::string(key));
         let team = Team {
             data: Compound::new()
                 .with("Name", key)
@@ -113,7 +106,6 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i3
     let label = title(&team.data);
     let result = match action {
         "list" => {
-            r.end()?;
             let members: Vec<_> = b.members(id).collect();
             if members.is_empty() {
                 reply(game, i, "commands.team.list.members.empty", [label.into()])
@@ -137,7 +129,6 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i3
             return Ok(members.len() as i32);
         }
         "remove" => {
-            r.end()?;
             let board = game.world.board_mut();
             board.teams.remove(id);
             board.membership.retain(|_, team| {
@@ -154,7 +145,6 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i3
             game.world.board().teams.len() as i32
         }
         "empty" => {
-            r.end()?;
             let names: Vec<_> = b.members(id).map(str::to_owned).collect();
             if names.is_empty() {
                 return Err(CommandError::new("commands.team.empty.unchanged"));
@@ -175,12 +165,11 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i3
             names.len() as i32
         }
         "join" => {
-            let names = if r.rest().is_empty() {
+            let names = if ctx.get("members").is_none() {
                 vec![game.players[i.player()?].name.clone()]
             } else {
-                r.holders(game, i)?
+                ctx.holders(game, i, "members")?
             };
-            r.end()?;
             for name in &names {
                 leave(game, name);
                 game.world
@@ -199,13 +188,25 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i3
             names.len() as i32
         }
         "modify" => {
-            let option = r.token();
+            let option = ctx.subcommand(2);
             let (field, value, suffix) = match option {
-                "displayName" => ("DisplayName", r.component()?, "name.success"),
-                "prefix" => ("MemberNamePrefix", r.component()?, "prefix.success"),
-                "suffix" => ("MemberNameSuffix", r.component()?, "suffix.success"),
+                "displayName" => (
+                    "DisplayName",
+                    ctx.component(option).ok_or_else(syntax)?,
+                    "name.success",
+                ),
+                "prefix" => (
+                    "MemberNamePrefix",
+                    ctx.component(option).ok_or_else(syntax)?,
+                    "prefix.success",
+                ),
+                "suffix" => (
+                    "MemberNameSuffix",
+                    ctx.component(option).ok_or_else(syntax)?,
+                    "suffix.success",
+                ),
                 "friendlyFire" | "seeFriendlyInvisibles" => {
-                    let on = r.boolean()?;
+                    let on = ctx.boolean("allowed");
                     let fire = option == "friendlyFire";
                     let field = if fire {
                         "AllowFriendlyFire"
@@ -234,8 +235,11 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i3
                     )
                 }
                 _ => {
-                    let v = r.token();
-                    r.end()?;
+                    let v = if ctx.get("value").is_some() {
+                        ctx.word("value")
+                    } else {
+                        ctx.subcommand(3)
+                    };
                     let (field, suffix) = match option {
                         "color" if COLOURS.contains(&v) => ("TeamColor", "color.success"),
                         "color" if v == "reset" => ("TeamColor", "color.clear.success"),

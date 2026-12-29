@@ -401,6 +401,10 @@ is not. The probe compares their completion packets, error components and
 both callbacks from each command. A value of -999 means the store never
 ran. A successful command can return zero or a negative number.
 
+Use `command-spaces` to compare empty team and objective names, trailing
+spaces, stored results and the lists after each change. A small data pack
+adds a mixed-case advancement criterion for the completion packets.
+
 Run the same pair of commands with `command-fill-limits` to check oversized
 fills along an axis and diagonally. It swaps the view and simulation
 distances to distinguish their effects on the error at the far corner.

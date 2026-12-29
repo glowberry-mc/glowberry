@@ -24,19 +24,22 @@ pub(super) fn valid_criterion(key: &str) -> bool {
 }
 pub(super) fn scoreboard(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
     game.flush_scores();
-    let mut r = args(ctx);
-    match r.token() {
-        "objectives" => objectives(game, i, r),
-        "players" => players(game, i, r),
+    match ctx.subcommand(1) {
+        "objectives" => objectives(game, i, ctx),
+        "players" => players(game, i, ctx),
         _ => Err(syntax()),
     }
 }
-fn objectives(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
-    let action = r.token();
-    let key = r.token();
+fn objectives(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
+    let action = ctx.subcommand(2);
+    let key = match action {
+        "list" => "",
+        "setdisplay" => ctx.word("slot"),
+        _ => ctx.word("objective"),
+    };
     let b = game.world.board();
     match action {
-        "list" if key.is_empty() => {
+        "list" => {
             list(
                 game,
                 i,
@@ -51,12 +54,10 @@ fn objectives(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
                     "commands.scoreboard.objectives.add.duplicate",
                 ));
             }
-            let c = r.token();
-            let display = if r.rest().is_empty() {
-                Tag::string(key)
-            } else {
-                r.component()?
-            };
+            let c = ctx.word("criteria");
+            let display = ctx
+                .component("displayName")
+                .unwrap_or_else(|| Tag::string(key));
             let mut n = Compound::with_capacity(if c == "health" { 4 } else { 3 })
                 .with("Name", key)
                 .with("CriteriaName", c)
@@ -74,7 +75,6 @@ fn objectives(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
             game.watch_added(c);
         }
         "remove" => {
-            r.end()?;
             let id = objective(b, key)?;
             if b.visible(id) {
                 game.broadcast(&wire::Objective {
@@ -113,13 +113,8 @@ fn objectives(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
         "setdisplay" => {
             let slot =
                 slot(key).ok_or_else(|| error("argument.scoreboardDisplaySlot.invalid", key))?;
-            let name = r.token();
-            r.end()?;
-            let new = if name.is_empty() {
-                None
-            } else {
-                Some(objective(b, name)?)
-            };
+            let name = ctx.get("objective").map(|_| ctx.word("objective"));
+            let new = name.map(|name| objective(b, name)).transpose()?;
             let old = b.slots.str(key).and_then(|s| b.objective(s));
             if old == new {
                 return Err(CommandError::new(if new.is_none() {
@@ -130,7 +125,7 @@ fn objectives(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
             }
             let known = new.is_some_and(|id| b.visible(id));
             let b = game.world.board_mut();
-            if new.is_some() {
+            if let Some(name) = name {
                 b.slots.insert(key, name);
             } else {
                 b.slots.remove(key);
@@ -146,7 +141,7 @@ fn objectives(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
             }
             if let Some(id) = new {
                 if known {
-                    game.broadcast(&wire::Display(slot, name))
+                    game.broadcast(&wire::Display(slot, b.name(id)))
                 } else {
                     b.initial(id, |body| send(game, body))
                 }
@@ -170,17 +165,21 @@ fn objectives(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
         }
         "modify" => {
             let id = objective(b, key)?;
-            let (field, value, suffix) = match r.token() {
-                "displayname" => ("DisplayName", Some(r.component()?), "displayname"),
+            let (field, value, suffix) = match ctx.subcommand(3) {
+                "displayname" => (
+                    "DisplayName",
+                    Some(ctx.component("displayName").ok_or_else(syntax)?),
+                    "displayname",
+                ),
                 "rendertype" => {
-                    let kind = r.token();
+                    let kind = ctx.subcommand(4);
                     if !matches!(kind, "integer" | "hearts") {
                         return Err(syntax());
                     }
                     ("RenderType", Some(Tag::string(kind)), "rendertype")
                 }
                 "displayautoupdate" => {
-                    let on = r.boolean()?;
+                    let on = ctx.boolean("value");
                     (
                         "display_auto_update",
                         Some(Tag::from(on)),
@@ -192,7 +191,7 @@ fn objectives(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
                     )
                 }
                 "numberformat" => {
-                    let f = r.format_value()?;
+                    let f = ctx.format_value();
                     let set = f.is_some();
                     (
                         "format",
@@ -206,7 +205,6 @@ fn objectives(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
                 }
                 _ => return Err(syntax()),
             };
-            r.end()?;
             let obj = &mut game.world.board_mut().objectives[id];
             if let Some(value) = value {
                 obj.insert(field, value);
@@ -273,8 +271,7 @@ fn sync(game: &Game, name: &str, id: usize) {
 }
 pub(super) fn trigger(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
     let name = game.players[i.player()?].name.clone();
-    let mut r = args(ctx);
-    let key = r.token();
+    let key = ctx.word("objective");
     let b = game.world.board();
     let id = objective(b, key)?;
     if criterion(&b.objectives[id]) != "trigger" {
@@ -285,11 +282,11 @@ pub(super) fn trigger(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
         .filter(|s| s.enabled)
         .ok_or_else(|| CommandError::new("commands.trigger.failed.unprimed"))?;
     let mut values = vec![title(&b.objectives[id]).into()];
-    let action = r.token();
+    let action = ctx.subcommand(1);
     let value = match action {
         "" => score.value.wrapping_add(1),
         "add" | "set" => {
-            let n = r.integer(None)?;
+            let n = ctx.integer("value");
             values.push(n.into());
             if action == "set" {
                 n
@@ -333,10 +330,10 @@ fn operation(op: &str, a: i32, b: i32) -> ResultOf<i32> {
         _ => return Err(CommandError::new("arguments.operation.invalid")),
     })
 }
-fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
-    let action = r.token();
+fn players(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
+    let action = ctx.subcommand(2);
     let b = game.world.board();
-    if action == "list" && r.rest().is_empty() {
+    if action == "list" && ctx.get("target").is_none() {
         list(
             game,
             i,
@@ -345,8 +342,16 @@ fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
         );
         return Ok(b.holders.len() as i32);
     }
-    let display = if action == "display" { r.token() } else { "" };
-    let names = r.holders(game, i)?;
+    let display = ctx.subcommand(3);
+    let names = ctx.holders(
+        game,
+        i,
+        if matches!(action, "get" | "list") {
+            "target"
+        } else {
+            "targets"
+        },
+    )?;
     let targets = names.len() as i32;
     let single = names.len() == 1;
     let count = if single { "single" } else { "multiple" };
@@ -356,7 +361,6 @@ fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
         (names.len() as i32).into()
     };
     if action == "list" {
-        r.end()?;
         if !single {
             return Err(syntax());
         }
@@ -385,14 +389,11 @@ fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
         );
         return Ok(0);
     }
-    let key = r.token();
     if action == "reset" {
-        r.end()?;
-        let id = if key.is_empty() {
-            None
-        } else {
-            Some(objective(b, key)?)
-        };
+        let id = ctx
+            .get("objective")
+            .map(|_| objective(b, ctx.word("objective")))
+            .transpose()?;
         let mut values = vec![];
         if let Some(id) = id {
             values.push(title(&b.objectives[id]).into())
@@ -413,7 +414,7 @@ fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
                 b.holders.remove(name.as_str());
                 game.broadcast(&wire::Reset(&name, None))
             } else if id.is_some_and(|id| b.visible(id)) {
-                game.broadcast(&wire::Reset(&name, Some(key)))
+                game.broadcast(&wire::Reset(&name, Some(ctx.word("objective"))))
             }
         }
         reply(
@@ -427,12 +428,16 @@ fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
         );
         return Ok(targets);
     }
+    let key = ctx.word(if action == "operation" {
+        "targetObjective"
+    } else {
+        "objective"
+    });
     let id = objective(b, key)?;
     let obj = &b.objectives[id];
     let label: TranslationArg = title(obj).into();
     let c = criterion(obj);
     if action == "get" && single {
-        r.end()?;
         let s = b.score(&names[0], id).ok_or_else(|| {
             CommandError::with_args(
                 "commands.scoreboard.players.get.null",
@@ -458,16 +463,8 @@ fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
         "display" => {
             total = targets;
             let (field, kind, value) = match display {
-                "name" => (
-                    "display",
-                    "name",
-                    if r.rest().is_empty() {
-                        None
-                    } else {
-                        Some(r.component()?)
-                    },
-                ),
-                "numberformat" => ("format", "numberFormat", r.format_value()?),
+                "name" => ("display", "name", ctx.component("name")),
+                "numberformat" => ("format", "numberFormat", ctx.format_value()),
                 _ => return Err(syntax()),
             };
             values = vec![who, label];
@@ -491,7 +488,6 @@ fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
             }
         }
         "enable" => {
-            r.end()?;
             if c != "trigger" {
                 return Err(CommandError::new(
                     "commands.scoreboard.players.enable.invalid",
@@ -512,10 +508,9 @@ fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
             }
         }
         "operation" => {
-            let op = r.token();
-            let sources = r.holders(game, i)?;
-            let other = objective(b, r.token())?;
-            r.end()?;
+            let op = ctx.word("operation");
+            let sources = ctx.holders(game, i, "source")?;
+            let other = objective(b, ctx.word("sourceObjective"))?;
             for name in names {
                 for source in &sources {
                     let b = game.world.board_mut();
@@ -537,7 +532,7 @@ fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
             }
         }
         "set" | "add" | "remove" => {
-            let amount = r.integer((action != "set").then_some(0))?;
+            let amount = ctx.integer("score");
             if action != "set" {
                 values.insert(0, amount.into())
             }

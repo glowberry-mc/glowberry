@@ -81,9 +81,6 @@ fn syntax() -> CommandError {
 fn error(key: &'static str, value: &str) -> CommandError {
     CommandError::with_args(key, [value.to_owned().into()], None)
 }
-fn args<'a>(ctx: &'a Context<'_>) -> Cursor<'a> {
-    Cursor::new(ctx.raw_args, 0)
-}
 fn send(game: &Game, body: Bytes) {
     for p in game.all_players() {
         p.send_bytes(body.clone());
@@ -194,80 +191,55 @@ pub(super) fn holder(game: &Game, target: arguments::Target) -> Option<String> {
             .map(|(_, _, e)| Uuid::from_u128(e.identity(slot).1).to_string()),
     }
 }
-impl<'a> Cursor<'a> {
-    fn token(&mut self) -> &'a str {
-        self.skip_whitespace();
-        let raw = self.rest().split_whitespace().next().unwrap_or_default();
-        self.pos += raw.len();
-        self.skip_whitespace();
-        raw
+impl Context<'_> {
+    // The parser records literals from the leaf back to the root.
+    fn subcommand(&self, depth: usize) -> &str {
+        self.literals
+            .iter()
+            .rev()
+            .nth(depth)
+            .copied()
+            .unwrap_or_default()
     }
-    fn end(&self) -> ResultOf {
-        if self.rest().trim().is_empty() {
-            Ok(())
-        } else {
-            Err(syntax())
+
+    fn component(&self, key: &str) -> Option<Tag> {
+        match self.get(key) {
+            Some(Argument::Component(value)) => Some(value.to_nbt()),
+            _ => None,
         }
     }
-    fn component(&mut self) -> ResultOf<Tag> {
-        self.skip_whitespace();
-        let value = arguments::parse_component(self)?.to_nbt();
-        self.end()?;
-        Ok(value)
-    }
-    fn holders(&mut self, game: &Game, i: Sender) -> ResultOf<Vec<String>> {
-        self.skip_whitespace();
-        let names = if self.peek() == Some('@') {
-            let selector = Selector::parse(self, true, false, false)?;
-            self.skip_whitespace();
-            selector
-                .select_entities(game, i.origin(game))
-                .into_iter()
-                .filter_map(|t| holder(game, t))
-                .collect()
-        } else {
-            match self.token() {
-                "" => return Err(syntax()),
-                "*" => game
-                    .world
-                    .board()
-                    .holders
-                    .keys()
-                    .map(ToString::to_string)
-                    .collect(),
-                name => vec![name.into()],
-            }
+
+    fn integer(&self, key: &str) -> i32 {
+        let Some(&Argument::Int(n)) = self.get(key) else {
+            unreachable!("missing {key}")
         };
-        if names.is_empty() {
-            return Err(CommandError::new("argument.scoreHolder.empty"));
-        }
-        Ok(names)
+        n
     }
-    fn integer(&mut self, min: Option<i32>) -> ResultOf<i32> {
-        let n = arguments::parse_int(self, min, None)?;
-        self.end()?;
-        Ok(n)
+
+    fn boolean(&self, key: &str) -> bool {
+        let Some(&Argument::Bool(value)) = self.get(key) else {
+            unreachable!("missing {key}")
+        };
+        value
     }
-    fn boolean(&mut self) -> ResultOf<bool> {
-        let value = self.token().parse().map_err(|_| syntax())?;
-        self.end()?;
-        Ok(value)
+
+    fn holders(&self, game: &Game, i: Sender, key: &str) -> ResultOf<Vec<String>> {
+        chain::holders(game, i, self, key)
+            .map_err(|_| CommandError::new("argument.scoreHolder.empty"))
     }
-    fn format_value(&mut self) -> ResultOf<Option<Tag>> {
-        let kind = self.token();
+
+    fn format_value(&self) -> Option<Tag> {
+        let kind = match *self.literals.first()? {
+            kind @ ("blank" | "fixed" | "styled") => kind,
+            _ => return None,
+        };
         let mut value = Compound::new().with("type", format!("minecraft:{kind}"));
-        match kind {
-            "" => return Ok(None),
-            "blank" => (),
-            "fixed" => {
-                value.insert("value", self.component()?);
-            }
-            "styled" => {
-                value.insert("style", snbt::parse_compound(self)?);
-            }
-            _ => return Err(syntax()),
+        if let Some(contents) = self.component("contents") {
+            value.insert("value", contents);
         }
-        self.end()?;
-        Ok(Some(Tag::compound(value)))
+        if let Some(Argument::NbtCompound(style)) = self.get("style") {
+            value.insert("style", style.clone());
+        }
+        Some(Tag::compound(value))
     }
 }

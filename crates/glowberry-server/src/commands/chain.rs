@@ -442,7 +442,12 @@ fn relations(game: &Game, id: i32, relation: &str) -> Vec<i32> {
     vec![]
 }
 
-fn holders(game: &Game, sender: Sender, ctx: &Context<'_>, key: &str) -> ResultOf<Vec<String>> {
+pub(super) fn holders(
+    game: &Game,
+    sender: Sender,
+    ctx: &Context<'_>,
+    key: &str,
+) -> ResultOf<Vec<String>> {
     let names = match ctx.get(key) {
         Some(Argument::String(s)) if s == "*" => game
             .world
