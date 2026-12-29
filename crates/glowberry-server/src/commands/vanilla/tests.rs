@@ -740,3 +740,26 @@ fn command_values_include_successful_zero_and_negative_results() {
         assert_eq!(probe_run(&mut game, line), [Some(expected)], "{line}");
     }
 }
+
+#[test]
+fn invalid_arguments_precede_execution_and_later_errors() {
+    let (_dir, mut game) = operator();
+    for (line, key) in [
+        ("summon unknown ~ ~ bad", "argument.resource.not_found"),
+        (
+            "scoreboard objectives add x fake extra",
+            "argument.criteria.invalid",
+        ),
+    ] {
+        let parsed = game.commands.dispatcher.parse(line, 0, 4);
+        assert_eq!(parsed.error(line).key, key);
+        assert!(
+            probe_run(
+                &mut game,
+                &format!("execute store result score x out run {line}")
+            )
+            .is_empty()
+        );
+    }
+    assert_eq!(probe_run(&mut game, "summon player"), [None]);
+}

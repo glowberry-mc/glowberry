@@ -20,6 +20,32 @@ pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(Builder::literal("tm").redirect(team));
 }
 
+const OPERATIONS: [&str; 9] = ["=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"];
+
+/// Bad arguments invalidate the whole line, before a store or a function can run.
+pub(super) fn validate(kind: CommandArgument, text: &str, start: usize, end: usize) -> ResultOf {
+    let (key, cursor) = match kind {
+        CommandArgument::Criteria if !scores::valid_criterion(text) => {
+            ("argument.criteria.invalid", start)
+        }
+        CommandArgument::Operation if !OPERATIONS.contains(&text) => {
+            return Err(CommandError::new("arguments.operation.invalid"));
+        }
+        CommandArgument::ScoreboardSlot if slot(text).is_none() => {
+            ("argument.scoreboardDisplaySlot.invalid", end)
+        }
+        CommandArgument::TeamColor if !COLOURS.contains(&text) && text != "reset" => {
+            ("argument.color.invalid", end)
+        }
+        _ => return Ok(()),
+    };
+    Err(CommandError::with_args(
+        key,
+        [text.to_owned().into()],
+        Some(cursor),
+    ))
+}
+
 fn syntax() -> CommandError {
     CommandError::new("command.unknown.argument")
 }

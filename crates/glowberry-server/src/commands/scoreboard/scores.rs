@@ -10,7 +10,7 @@ fn criterion(data: &Compound) -> &str {
 fn automatic(key: &str) -> bool {
     matches!(key, "health" | "food" | "air" | "armor" | "xp" | "level")
 }
-fn valid(key: &str) -> bool {
+pub(super) fn valid_criterion(key: &str) -> bool {
     automatic(key)
         || matches!(
             key,
@@ -52,9 +52,6 @@ fn objectives(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
                 ));
             }
             let c = r.token();
-            if !valid(c) {
-                return Err(error("argument.criteria.invalid", c));
-            }
             let display = if r.rest().is_empty() {
                 Tag::string(key)
             } else {
@@ -516,12 +513,6 @@ fn players(game: &mut Game, i: Sender, mut r: Cursor<'_>) -> ResultOf<i32> {
         }
         "operation" => {
             let op = r.token();
-            if !matches!(
-                op,
-                "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "<" | ">" | "><"
-            ) {
-                return Err(CommandError::new("arguments.operation.invalid"));
-            }
             let sources = r.holders(game, i)?;
             let other = objective(b, r.token())?;
             r.end()?;
