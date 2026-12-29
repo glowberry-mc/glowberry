@@ -310,11 +310,12 @@ impl Game {
     pub(super) fn tick_arrow(&mut self, slot: Slot) {
         let arrow = self.entities.arrow(slot);
         let (before, stuck) = (arrow.pos, arrow.in_ground);
-        let wet = self.advance_arrow(slot);
-        let crossing = self.tick_arrow_cauldron(slot, before);
-        let Some(wet) = wet else {
+        let Some((wet, end)) = self.prepare_arrow(slot) else {
+            self.arrow_contact(slot, before);
             return;
         };
+        let mut crossing = false;
+        while self.move_arrow_step(slot, before, end, &mut crossing) {}
         let arrow = self.entities.arrow(slot);
         if !crossing && !arrow.has_been_shot {
             self.shot_event(arrow.owner, arrow.pos);
@@ -346,7 +347,7 @@ impl Game {
         self.entities.refile(slot, before);
     }
 
-    fn advance_arrow(&mut self, slot: Slot) -> Option<bool> {
+    fn prepare_arrow(&mut self, slot: Slot) -> Option<(bool, [f64; 3])> {
         let arrow = self.entities.arrow(slot);
         let before = arrow.pos;
         if arrow.removed
@@ -451,20 +452,26 @@ impl Game {
                 FLIGHT.apply_drag(&mut arrow.velocity, true);
             }
         }
-        self.move_arrow(slot, before, end);
-        Some(wet)
-    }
-
-    fn move_arrow(&mut self, slot: Slot, before: [f64; 3], end: [f64; 3]) {
-        while self.move_arrow_step(slot, before, end) {}
+        Some((wet, end))
     }
 
     /// A piercing arrow can continue along this tick's remaining sweep.
-    fn move_arrow_step(&mut self, slot: Slot, before: [f64; 3], end: [f64; 3]) -> bool {
+    fn move_arrow_step(
+        &mut self,
+        slot: Slot,
+        before: [f64; 3],
+        end: [f64; 3],
+        crossing: &mut bool,
+    ) -> bool {
         let arrow = self.entities.arrow(slot);
         let origin = arrow.pos;
         let ray = Ray::between(origin, end);
-        let block = ray.collision_face(&self.world);
+        // A stationary arrow can touch a face without hitting it.
+        let block = if origin == end {
+            None
+        } else {
+            ray.collision_face(&self.world)
+        };
         let border = ray.border_exit(
             self.world.border().bounds(),
             block.map_or(1., |(.., time)| time),
@@ -589,9 +596,12 @@ impl Game {
         arrow.owner_id = owner_id;
         arrow.left_owner |= !skip_owner;
 
-        if let Some((target, time, _)) = hit {
-            arrow.pos = path.point(time);
-            self.press_in_flight(slot, before);
+        // Contact can light or douse the arrow before this very impact.
+        arrow.pos = hit.map_or(stop, |(_, time, _)| path.point(time));
+        self.press_in_flight(slot, before);
+        *crossing |= self.arrow_contact(slot, origin);
+
+        if let Some((target, _, _)) = hit {
             let at = self.entities.arrow(slot).pos;
             let event = glowberry_data::game_event::PROJECTILE_LAND;
             if let Target::Mob(mob, _) = target
@@ -610,22 +620,10 @@ impl Game {
             self.world.game_event(&self.rules, event, at, false, None);
             return flies_on;
         } else if border.is_some() {
-            arrow.pos = stop;
+            let arrow = self.entities.arrow_mut(slot);
             arrow.velocity = arrow.velocity.map(|v| -0.1 * v);
             arrow.changed = true;
-            self.press_in_flight(slot, before);
         } else if let Some((pos, face, _)) = block {
-            arrow.pos = stop;
-            self.press_in_flight(slot, before);
-            let arrow = self.entities.arrow_mut(slot);
-            if arrow.fire > 0 {
-                let owner = arrow.owner;
-                let bounds = arrow.hitbox();
-                if self.douse_shot(owner, bounds, before, stop) {
-                    self.entities.arrow_mut(slot).fire = 0;
-                    self.cauldron_extinguish_sound(stop, 6);
-                }
-            }
             let arrow = self.entities.arrow_mut(slot);
             let velocity_sign = |v: f64| if v == 0.0 { 0.0 } else { v.signum() };
             arrow.pos = std::array::from_fn(|axis| {
@@ -674,9 +672,6 @@ impl Game {
             if let Some(score) = score {
                 self.target_criteria(slot, stop, score);
             }
-        } else {
-            arrow.pos = end;
-            self.press_in_flight(slot, before);
         }
         false
     }

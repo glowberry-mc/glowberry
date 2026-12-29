@@ -9,6 +9,7 @@ fn hazard_sound(name: &str) -> bool {
         "entity.generic.burn"
             | "entity.generic.extinguish_fire"
             | "entity.tnt.primed"
+            | "entity.arrow.hit"
             | "entity.armor_stand.break"
     )
 }
@@ -305,4 +306,16 @@ fn a_cart_spills_its_cargo_and_a_crystal_blasts_on_contact() {
             .iter()
             .any(|e| matches!(e, Traced::Explosion([9.5, 80., 8.5], 6.)))
     );
+}
+
+#[test]
+fn an_arrow_can_cross_fire_and_prime_tnt_in_one_tick() {
+    let mut r = Replay::new();
+    r.step("plot");
+    r.step("cmd setblock 8 79 8 netherrack");
+    r.step("cmd setblock 8 80 8 fire");
+    r.step("cmd setblock 9 80 8 tnt");
+    r.step("cmd summon arrow 6.5 80.5 8.5 {Motion:[3d,0d,0d],NoGravity:1b}");
+    r.step("tick 1");
+    assert!(r.game.entities.all_slots().any(|slot| slot.pool() == TNT));
 }
