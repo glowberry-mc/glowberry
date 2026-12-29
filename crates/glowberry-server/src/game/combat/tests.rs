@@ -2261,3 +2261,154 @@ fn armour_timing_matches_vanilla() {
     }
     game.world.shutdown();
 }
+
+#[test]
+fn worn_matches_vanilla() {
+    use crate::{block::dispenser::Target, entity::mob::vanilla::companions, game::commands};
+    use glowberry_protocol::packets::block::BlockPos;
+    let Some(path) = std::env::var_os("GLOWBERRY_WORN") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game, _clients) = arena();
+    commands::console(&mut game, "time set midnight");
+    commands::console(&mut game, "fill 4 99 4 14 99 14 stone");
+    let pos = [8.5, 100., 8.5];
+    let mut rows = trace.lines();
+    let check = |game: &mut Game, slot, name: &str, row: &str| {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let mob = game.entities.mob(slot);
+        assert_eq!(
+            i32::from(!mob.equipment(name).is_empty()),
+            fields[1].parse::<i32>().unwrap(),
+            "{row}"
+        );
+        if name == "chest" {
+            assert_eq!(mob.health, fields[2].parse::<f32>().unwrap(), "{row}");
+        }
+        for value in &fields[fields.len() - 2..] {
+            assert_eq!(
+                Living::Mob(slot).attribute(game, "minecraft:armor"),
+                value.parse().ok(),
+                "{row}"
+            );
+            game.tick();
+        }
+    };
+    for (kind, gear) in [("horse", "diamond_horse_armor"), ("wolf", "wolf_armor")] {
+        let slot = game
+            .summon(
+                &format!("minecraft:{kind}"),
+                pos,
+                Compound::new().with("Tame", true).with("NoAI", true),
+            )
+            .unwrap();
+        if kind == "wolf" {
+            companions::tame(game.entities.mob_mut(slot), game.players[0].uuid);
+        }
+        let id = game.entities.mob(slot).id;
+        game.tick();
+        game.tick();
+        for held in [gear, "shears"] {
+            game.players[0].tracking.insert(id);
+            game.players[0].position = [8.5, 100., 6.];
+            game.players[0].inventory.set_slot(36, item(held));
+            game.interact_mob(0, id, Hand::Main);
+            check(&mut game, slot, "body", rows.next().unwrap());
+        }
+        game.entities.remove_where(|_, _| true);
+    }
+    let wolf = game.summon("minecraft:wolf", pos, Compound::new()).unwrap();
+    let pet = game.entities.mob_mut(wolf);
+    companions::tame(pet, game.players[0].uuid);
+    let armour = item("wolf_armor");
+    let remaining = i32::from(armour.item().max_damage().unwrap()) - 1;
+    let damage = glowberry_protocol::item::ComponentType::from_name("minecraft:damage").unwrap();
+    pet.equip_loot(
+        "body",
+        &armour.with_component(
+            damage,
+            Some(glowberry_protocol::item::Component::Integer(remaining)),
+        ),
+    );
+    game.tick();
+    assert!(game.damage_mob(wolf, 2., "minecraft:generic", None, 0, false));
+    check(&mut game, wolf, "body", rows.next().unwrap());
+    game.entities.remove_where(|_, _| true);
+    while let Some(row) = rows.next() {
+        let mode = row.split_whitespace().next().unwrap();
+        let mut data = Compound::new()
+            .with("CanPickUpLoot", true)
+            .with("NoAI", true);
+        let chest = item("diamond_chestplate").to_nbt(|_| {}).unwrap();
+        if matches!(mode, "break" | "mixed-break" | "wall" | "fire") {
+            data.insert("equipment", Compound::new().with("chest", chest.clone()));
+        }
+        if mode == "fire" {
+            data.insert("Fire", 40i16);
+        }
+        let slot = game.summon("minecraft:zombie", pos, data).unwrap();
+        if !matches!(mode, "wall" | "fire" | "enchants") {
+            game.tick();
+            game.tick();
+        }
+        if matches!(mode, "mixed" | "mixed-break") {
+            commands::console(
+                &mut game,
+                "item replace entity @e[type=zombie,limit=1] armor.head with iron_helmet",
+            );
+        }
+        match mode {
+            "dispense" | "mixed" => {
+                assert!(game.dispenser_target(
+                    BlockPos::new(8, 100, 8),
+                    Target::Equip,
+                    &item("diamond_chestplate")
+                ));
+            }
+            "pickup" => {
+                game.summon("minecraft:item", pos, Compound::new().with("Item", chest))
+                    .unwrap();
+                game.tick();
+            }
+            "break" | "mixed-break" => assert!(game.wear_mob_armour(slot, 4, "chest", 1000)),
+            "fire" => game.tick(),
+            "wall" => {
+                commands::console(&mut game, "setblock 8 101 8 stone");
+                game.tick();
+                commands::console(&mut game, "setblock 8 101 8 air");
+            }
+            "enchants" => {
+                let gear = commands::saved_compound("{id:'minecraft:diamond_chestplate',components:{'minecraft:enchantments':{'minecraft:fire_protection':4,'minecraft:blast_protection':4}}}").unwrap();
+                game.entities.mob_mut(slot).set_equipment(
+                    "chest",
+                    &ItemStack::from_nbt(&gear).unwrap(),
+                    None,
+                );
+                for line in [row, rows.next().unwrap()] {
+                    let fields: Vec<_> = line.split_whitespace().collect();
+                    let mob = game.entities.mob_mut(slot);
+                    for (ticks, expected) in [200, 21, 22, 23].into_iter().zip(&fields[1..5]) {
+                        mob.fire = 0;
+                        mob.ignite(ticks);
+                        assert_eq!(mob.fire, expected.parse::<i16>().unwrap(), "{line}");
+                    }
+                    mob.fire = 0;
+                    assert!(
+                        (mob.enchanted_attribute("minecraft:explosion_knockback_resistance", 0.)
+                            - fields[5].parse::<f64>().unwrap())
+                        .abs()
+                            < 1e-6,
+                        "{line}"
+                    );
+                    game.tick();
+                }
+                break;
+            }
+            _ => panic!("{row}"),
+        }
+        check(&mut game, slot, "chest", row);
+        game.entities.remove_where(|_, _| true);
+    }
+    assert_eq!(trace.lines().count(), 14);
+}

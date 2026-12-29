@@ -3462,22 +3462,22 @@ impl Mob {
         damage
     }
 
+    pub(crate) fn enchanted_attribute(&self, name: &str, base: f64) -> f64 {
+        let bonus = self
+            .attribute_gear()
+            .map(|(slot, _, stack)| {
+                crate::enchantments::attribute_value(&stack, 1 << slot, name, base) - base
+            })
+            .sum::<f64>();
+        self.attribute(name, base) + bonus
+    }
+
     pub fn ignite(&mut self, ticks: i16) {
         if self.ty.hooks.fire_immune {
             return;
         }
-        let reduction = self
-            .equipped()
-            .map(|(slot, _, stack)| {
-                crate::enchantments::attribute_value(
-                    &stack,
-                    1 << slot,
-                    "minecraft:burning_time",
-                    1.0,
-                ) - 1.0
-            })
-            .sum::<f64>();
-        let duration = (f64::from(ticks) * (1.0 + reduction).max(0.0)) as i16;
+        let scale = self.enchanted_attribute("minecraft:burning_time", 1.);
+        let duration = (f64::from(ticks) * scale.max(0.)).ceil() as i16;
         self.sync.dirty |= self.fire <= 0 && duration > 0;
         self.fire = self.fire.max(duration);
     }

@@ -653,6 +653,7 @@ pub(super) const ZOMBIE_VILLAGER: MobType = MobType {
     translation: "entity.minecraft.zombie_villager",
     sounds: &sounds!("zombie_villager"),
     hooks: MobHooks {
+        tidy: super::villager::VILLAGER.hooks.tidy,
         item_components: &[MobComponent(
             "minecraft:villager/variant",
             "VillagerData",

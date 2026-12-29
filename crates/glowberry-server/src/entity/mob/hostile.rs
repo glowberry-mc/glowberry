@@ -268,6 +268,13 @@ impl Mob {
             .insert("PersistenceRequired", true);
     }
 
+    fn defer_gear(&mut self) {
+        if self.ticks != 0 && self.effects.previous_gear().is_none() {
+            self.effects
+                .remember_gear(self.extra.as_deref().and_then(|n| n.compound("equipment")));
+        }
+    }
+
     pub(crate) fn set_equipment(
         &mut self,
         name: &str,
@@ -285,6 +292,7 @@ impl Mob {
         let Some(stack) = stack.to_nbt(|_| {}) else {
             return;
         };
+        self.defer_gear();
         if name == "feet" {
             self.sync.flags |= super::MobSync::BOOTS_CHANGED;
         }
@@ -311,6 +319,7 @@ impl Mob {
 
     /// Remove a slot and its drop chance together, as when a player takes the gear.
     pub(crate) fn unequip(&mut self, name: &str) {
+        self.defer_gear();
         let slot = EQUIPMENT
             .iter()
             .position(|&key| key == name)
@@ -439,6 +448,7 @@ impl Mob {
                 .iter()
                 .position(|&key| key == slot)
                 .expect("equipment slot");
+            self.effects.break_gear(slot);
             self.strip([index as u8]);
             return true;
         }

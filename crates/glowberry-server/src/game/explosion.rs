@@ -397,18 +397,7 @@ impl Game {
                     if mob.death_ticks >= 20 {
                         continue;
                     }
-                    let resistance = mob.attribute(EXPLOSION_RESISTANCE, 0.0)
-                        + mob
-                            .equipped()
-                            .map(|(slot, _, stack)| {
-                                crate::enchantments::attribute_value(
-                                    &stack,
-                                    1 << slot,
-                                    EXPLOSION_RESISTANCE,
-                                    0.0,
-                                )
-                            })
-                            .sum::<f64>();
+                    let resistance = mob.enchanted_attribute(EXPLOSION_RESISTANCE, 0.);
                     let impact = blast.impact(
                         &self.world,
                         pos,
