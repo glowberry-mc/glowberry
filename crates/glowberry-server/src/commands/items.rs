@@ -82,7 +82,9 @@ fn clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, 
         Some(&Argument::Int(limit)) => Some(limit),
         _ => None,
     };
-    let mut names = Vec::new();
+    let mut selected = 0;
+    let mut affected = 0;
+    let mut single = None;
     let mut total = 0i32;
     for target in targets {
         let Target::Player(conn) = target else {
@@ -92,13 +94,24 @@ fn clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, 
             continue;
         };
         let matches = |stack: &ItemStack| test.is_none_or(|test| test.matches(stack));
-        total = total.saturating_add(take(player, matches, limit));
-        names.push(Holder::Player(conn).name(game));
+        let taken = take(player, matches, limit);
+        selected += 1;
+        if taken > 0 {
+            total = total.saturating_add(taken);
+            affected += 1;
+        }
+        if selected == 1 || taken > 0 {
+            single = Some(conn);
+        }
     }
-    let count = names.len() as i32;
-    let (ending, who, failed) = match names.pop() {
+    let count: i32 = if affected == 0 { selected } else { affected };
+    let (ending, who, failed) = match single {
         None => return Err(CommandError::new("argument.entity.notfound.player")),
-        Some(name) if names.is_empty() => ("single", name.into(), "clear.failed.single"),
+        Some(conn) if count == 1 => (
+            "single",
+            Holder::Player(conn).name(game).into(),
+            "clear.failed.single",
+        ),
         Some(_) => ("multiple", count.into(), "clear.failed.multiple"),
     };
     if total == 0 {

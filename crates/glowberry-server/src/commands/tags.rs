@@ -70,13 +70,8 @@ fn tag(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<i32, Comman
     if targets.is_empty() {
         return Err(CommandError::new("argument.entity.notfound.entity"));
     }
-    let single = targets.len() == 1;
-    let who: TranslationArg = if single {
-        target_name(game, targets[0]).unwrap().into()
-    } else {
-        (targets.len() as i32).into()
-    };
-    let number = if single { "single" } else { "multiple" };
+    let mut single = targets[0];
+    let selected = targets.len() as i32;
     let home = game.dimension();
     let add = ctx.has_literal("add");
     let mut changed = 0;
@@ -107,13 +102,22 @@ fn tag(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<i32, Comman
         };
         if let Some(data) = fields {
             if let Some(name) = name {
-                changed += i32::from(update(data, name, add));
+                if update(data, name, add) {
+                    changed += 1;
+                    single = target;
+                }
             } else {
                 found.extend(tags(Some(data)).map(str::to_owned));
             }
         }
     }
     game.enter(home);
+    let count = if name.is_some() { changed } else { selected };
+    let (number, who): (_, TranslationArg) = if count == 1 {
+        ("single", target_name(game, single).unwrap().into())
+    } else {
+        ("multiple", count.into())
+    };
     if let Some(name) = name {
         if changed == 0 {
             return Err(CommandError::new(if add {

@@ -67,7 +67,7 @@ fn change(
     let Some(Argument::Entity(selector, _)) = context.get("targets") else {
         unreachable!("recipe needs targets");
     };
-    let targets = selector.select(game, source);
+    let mut targets = selector.select(game, source);
     if targets.is_empty() {
         return Err(CommandError::new("argument.entity.notfound.player"));
     }
@@ -77,7 +77,8 @@ fn change(
         None => (0..learnable_recipe_count()).collect(),
     };
     let mut changed = 0;
-    for &index in &targets {
+    targets.retain(|&index| {
+        let before = changed;
         let Player { inventory, out, .. } = &mut game.players[index];
         let book: &mut RecipeBook = inventory.recipe_book_mut();
         if giving {
@@ -88,7 +89,8 @@ fn change(
             changed += removed.len();
             RecipeBook::send_removed(&removed, &mut Player::sink(out));
         }
-    }
+        changed != before
+    });
     let [failed, single, multiple] = if giving {
         [
             "commands.recipe.give.failed",

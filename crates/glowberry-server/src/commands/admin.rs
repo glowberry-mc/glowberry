@@ -284,6 +284,14 @@ fn deop(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, C
     Ok(count)
 }
 
+fn ban_reason(reason: String) -> TranslationArg {
+    if reason == crate::admin::DEFAULT_BAN_REASON {
+        Text::translate("multiplayer.disconnect.banned.reason.default", []).into()
+    } else {
+        reason.into()
+    }
+}
+
 fn ban(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let targets = resolve_profiles(game, source, context)?;
     let reason = context.get("reason").map(|arg| match arg {
@@ -314,7 +322,7 @@ fn ban(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, Co
     for entry in banned {
         let message = Text::translate(
             "commands.ban.success",
-            [entry.name.into(), entry.reason.into()],
+            [entry.name.into(), ban_reason(entry.reason)],
         );
         feedback_from(game, source, &sender, message);
         let conn = game
@@ -368,7 +376,7 @@ fn ban_ip(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32,
         &sender,
         Text::translate(
             "commands.banip.success",
-            [entry.ip.clone().into(), entry.reason.into()],
+            [entry.ip.clone().into(), ban_reason(entry.reason)],
         ),
     );
 
@@ -489,7 +497,7 @@ fn show_banlist(game: &Game, source: Sender, include_players: bool, include_ips:
             game,
             Text::translate(
                 "commands.banlist.entry",
-                [target.into(), by.into(), reason.into()],
+                [target.into(), by.into(), ban_reason(reason)],
             ),
         );
     }
