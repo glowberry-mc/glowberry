@@ -97,30 +97,38 @@ impl Game {
         if speed <= 0 {
             return;
         }
-        let Some(chunk) = self.world.loaded(pos) else {
+        let mut loaded = self.world.loaded(pos);
+        let Some(chunk) = loaded else {
             return;
         };
         let min_y = chunk.min_y();
         let mut sections = chunk.random_block_sections();
         while sections != 0 {
-            let y = min_y + 16 * sections.trailing_zeros() as i32;
+            let section = sections.trailing_zeros() as usize;
+            let y = min_y + 16 * section as i32;
             sections &= sections - 1;
             for _ in 0..speed {
-                let offset = self.rng.next_u64() as i32;
+                // The low twelve bits are already in section storage order.
+                let offset = self.rng.next_u64() as i32 & 0xfff;
+                let Some(state) = loaded.and_then(|c| c.random_tick_at(section, offset as usize))
+                else {
+                    continue;
+                };
                 let at = BlockPos::new(
                     16 * pos.x + (offset & 15),
-                    y + (offset >> 8 & 15),
+                    y + (offset >> 8),
                     16 * pos.z + (offset >> 4 & 15),
                 );
-                let state = self.world.block(at);
                 if crate::block::portal::is_portal(state) {
                     self.tick_portal_spawn(at);
-                } else if state.data().takes_random_ticks() {
+                } else {
                     let mut level = blocks!(self);
                     (self.rules.behaviour(state).random_tick)(&mut level, at, state, &mut self.rng);
                     let effects = level.effects;
                     self.apply_effects(effects);
                 }
+                // Either callback can change the very next sampled group.
+                loaded = self.world.loaded(pos);
             }
         }
     }
@@ -230,6 +238,69 @@ mod tests {
         game::entity_chunks::tests::{TestWorld, join_probe, open_game},
         rng::Rng,
     };
+
+    #[test]
+    fn tick_groups_match_world_reads_through_portal_rolls_and_growth() {
+        use glowberry_data::property::AGE;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = open_game(dir.path());
+        game.world
+            .set_difficulty(glowberry_anvil::Difficulty::Normal);
+        let chunk = ChunkPos { x: -2, z: 3 };
+        let portal = BlockPos::new(-31, -45, 55);
+        let cane = BlockPos::new(-18, 70, 50);
+        let mut run = |seed, speed, plain: bool| {
+            game.world.add_test_chunk(chunk, 0);
+            // Air below the portal prevents a spawn. The new cane tip can
+            // itself be sampled in a previously empty group on this turn.
+            game.world.set_block(portal, block::NETHER_PORTAL);
+            game.world.set_block(cane.offset([0, -1, 0]), block::DIRT);
+            game.world.set_block(cane.offset([1, -1, 0]), block::WATER);
+            game.world
+                .set_block(cane, block::SUGAR_CANE.with(AGE, 15).unwrap());
+            game.rng = Rng::seeded(seed);
+            if plain {
+                game.tick_precipitation(chunk, speed);
+                for y in [portal.y & !15, cane.y & !15] {
+                    let origin = BlockPos::new(chunk.x * 16, y, chunk.z * 16);
+                    for _ in 0..speed {
+                        let bits = game.rng.next_u64() as i32;
+                        let at = origin.offset([bits & 15, bits >> 8 & 15, bits >> 4 & 15]);
+                        let state = game.world.block(at);
+                        if crate::block::portal::is_portal(state) {
+                            game.tick_portal_spawn(at);
+                        } else if state.data().takes_random_ticks() {
+                            let mut level = blocks!(game);
+                            (game.rules.behaviour(state).random_tick)(
+                                &mut level,
+                                at,
+                                state,
+                                &mut game.rng,
+                            );
+                            let effects = level.effects;
+                            game.apply_effects(effects);
+                        }
+                    }
+                }
+            } else {
+                game.random_tick_chunk(chunk, speed);
+            }
+            let column = [0, 1, 2].map(|dy| game.world.block(cane.offset([0, dy, 0])));
+            (column, game.rng.next_u64())
+        };
+        crate::checks::compare(
+            0..4,
+            |rng| vec![(rng.next_u64(), 3), (rng.next_u64(), 32_768)],
+            |_| Vec::new(),
+            |cases| {
+                for &(seed, speed) in cases {
+                    assert_eq!(run(seed, speed, false), run(seed, speed, true));
+                }
+                Ok(())
+            },
+        );
+    }
 
     /// Where a player stands, in chunks and blocks past one, and whether it
     /// only watches.

@@ -13,6 +13,16 @@ use glowberry_protocol::{WriteExt, codec::varint_len};
 /// Entries in a section.
 const ENTRIES: usize = 4096;
 
+// Fit the mask beside bits and compacted in the last word of Packed.
+#[cfg(target_pointer_width = "64")]
+type TickGroups = u32;
+#[cfg(target_pointer_width = "32")]
+type TickGroups = u16;
+
+fn tick_group(index: usize) -> TickGroups {
+    1 << (index / (ENTRIES / TickGroups::BITS as usize))
+}
+
 /// Bits per block once the palette is dropped and entries are global state ids.
 const GLOBAL_BITS: u8 = ceil_log2(BLOCK_STATE_COUNT as usize);
 /// The widest local palette, past which vanilla switches to global ids.
@@ -39,6 +49,9 @@ pub trait Entry: Copy + Eq {
     fn id_count() -> usize;
     fn id(self) -> u16;
     fn from_id(id: u16) -> Self;
+    fn random_tick_target(self) -> bool {
+        false
+    }
 }
 
 impl Entry for BlockState {
@@ -60,6 +73,10 @@ impl Entry for BlockState {
 
     fn from_id(id: u16) -> Self {
         BlockState(id)
+    }
+
+    fn random_tick_target(self) -> bool {
+        self.data().takes_random_ticks() || crate::block::portal::is_portal(self)
     }
 }
 
@@ -503,6 +520,7 @@ impl<T: Entry> Container<T> {
         Some(Self::Packed(Box::new(Packed {
             bits,
             compacted,
+            tick_groups: TickGroups::MAX,
             palette,
             words,
         })))
@@ -535,19 +553,40 @@ pub struct Packed<T> {
     /// True when `palette` is already in first-appearance order with no unused
     /// entries, so saving can borrow `palette` and `words` without scanning.
     compacted: bool,
+    /// A clear bit rules out every target in that group. Unknown groups
+    /// (including worker imports) and groups with removed targets stay set.
+    tick_groups: TickGroups,
     /// Indexed by the stored values. Empty once the entries are global ids.
     palette: Vec<T>,
     words: Box<[u64]>,
 }
 
+const _: () = assert!(size_of::<Packed<BlockState>>() == 6 * size_of::<usize>());
+
 impl<T: Entry> Packed<T> {
-    fn new(bits: u8, palette: Vec<T>) -> Self {
+    fn new(bits: u8, palette: Vec<T>, tick_groups: TickGroups) -> Self {
         let per_word = 64 / bits as usize;
         Self {
             bits,
             compacted: false,
+            tick_groups,
             palette,
             words: vec![0; ENTRIES.div_ceil(per_word)].into_boxed_slice(),
+        }
+    }
+
+    fn from_uniform(palette: Vec<T>) -> Self {
+        let groups = if palette[0].random_tick_target() {
+            TickGroups::MAX
+        } else {
+            0
+        };
+        Self::new(bits_for::<T>(2), palette, groups)
+    }
+
+    fn note_write(&mut self, index: usize, entry: T) {
+        if entry.random_tick_target() {
+            self.tick_groups |= tick_group(index);
         }
     }
 
@@ -635,7 +674,7 @@ impl<T: Entry> Packed<T> {
         } else {
             self.palette.clone()
         };
-        let mut next = Packed::new(bits, palette);
+        let mut next = Packed::new(bits, palette, self.tick_groups);
         for i in 0..ENTRIES {
             let value = if global {
                 u64::from(self.get(i).id())
@@ -674,7 +713,7 @@ impl<T: Entry> Container<T> {
         let packed = match self {
             Self::Uniform(old) if *old == entry => return entry,
             Self::Uniform(old) => {
-                *self = Self::Packed(Box::new(Packed::new(bits_for::<T>(2), vec![*old])));
+                *self = Self::Packed(Box::new(Packed::from_uniform(vec![*old])));
                 let Self::Packed(packed) = self else {
                     unreachable!()
                 };
@@ -694,6 +733,7 @@ impl<T: Entry> Container<T> {
             return old;
         }
         packed.compacted = false;
+        packed.note_write(index, entry);
         let value = packed.value_for(entry);
         if packed.bits == bits {
             let mask = ((1u64 << bits) - 1) << shift;
@@ -765,11 +805,12 @@ impl<T: Entry> Container<T> {
                 if next == old {
                     return true;
                 }
-                let mut packed = Box::new(Packed::new(bits_for::<T>(2), vec![old, next]));
+                let mut packed = Box::new(Packed::from_uniform(vec![old, next]));
                 while sec_mask != 0 {
                     let ly = sec_mask.trailing_zeros() as usize;
                     sec_mask &= sec_mask - 1;
                     packed.set_raw((ly << 8) | col_xz, 1);
+                    packed.note_write((ly << 8) | col_xz, next);
                     on_change(ly, old, next);
                 }
                 *self = Self::Packed(packed);
@@ -786,8 +827,9 @@ impl<T: Entry> Container<T> {
                 if next == old {
                     continue;
                 }
-                let mut packed = Box::new(Packed::new(bits_for::<T>(2), vec![old, next]));
+                let mut packed = Box::new(Packed::from_uniform(vec![old, next]));
                 packed.set_raw((ly << 8) | col_xz, 1);
+                packed.note_write((ly << 8) | col_xz, next);
                 on_change(ly, old, next);
                 *self = Self::Packed(packed);
                 if sec_mask != 0 {
@@ -823,6 +865,7 @@ impl<T: Entry> Container<T> {
                 continue;
             }
             packed.compacted = false;
+            packed.note_write(idx, next);
             let value = match cached {
                 Some((state, v)) if state == next => v,
                 _ => {
@@ -1022,6 +1065,7 @@ impl<T: Entry> Container<T> {
             Packed {
                 bits,
                 compacted: false,
+                tick_groups: TickGroups::MAX,
                 palette: Vec::new(),
                 words: pack(entries.iter().map(|entry| entry.id()), bits),
             }
@@ -1029,6 +1073,7 @@ impl<T: Entry> Container<T> {
             Packed {
                 bits,
                 compacted: true,
+                tick_groups: TickGroups::MAX,
                 palette,
                 words: pack_slice(&indices, bits),
             }
@@ -1051,6 +1096,7 @@ impl<T: Entry> Container<T> {
             return Ok(Self::Packed(Box::new(Packed {
                 bits,
                 compacted: false,
+                tick_groups: TickGroups::MAX,
                 palette,
                 words,
             })));
@@ -1060,6 +1106,7 @@ impl<T: Entry> Container<T> {
         Ok(Self::Packed(Box::new(Packed {
             bits,
             compacted: false,
+            tick_groups: TickGroups::MAX,
             palette: Vec::new(),
             words: pack(ids, bits),
         })))
@@ -1377,6 +1424,30 @@ impl<T: Entry> Container<T> {
 }
 
 impl Blocks {
+    /// Only mixed sections with targets need an extra pass when built or loaded.
+    pub(super) fn index_random_ticks(&mut self, active: bool) {
+        let mut groups = 0;
+        if active && matches!(self, Self::Packed(_)) {
+            self.for_each_nonzero(
+                |state| u8::from(state.random_tick_target()),
+                |index, _| groups |= tick_group(index),
+            );
+        }
+        if let Self::Packed(packed) = self {
+            packed.tick_groups = groups;
+        }
+    }
+
+    #[inline]
+    pub(super) fn random_tick_at(&self, index: usize) -> Option<BlockState> {
+        let state = match self {
+            Self::Uniform(state) => *state,
+            Self::Packed(packed) if packed.tick_groups & tick_group(index) == 0 => return None,
+            Self::Packed(packed) => packed.get(index),
+        };
+        state.random_tick_target().then_some(state)
+    }
+
     /// Packs a whole section of state ids and counts its non-air, fluid and
     /// randomly ticking blocks in one pass, avoiding a temporary heap vector
     /// and a second unpack pass.
@@ -1492,6 +1563,7 @@ impl Blocks {
                 Self::Packed(Box::new(Packed {
                     bits: BlockState::MIN_BITS,
                     compacted: true,
+                    tick_groups: TickGroups::MAX,
                     palette,
                     words: words4.to_vec().into_boxed_slice(),
                 })),
@@ -1556,6 +1628,7 @@ impl Blocks {
             Packed {
                 bits,
                 compacted: false,
+                tick_groups: TickGroups::MAX,
                 palette: Vec::new(),
                 words: pack_slice(states, bits),
             }
@@ -1563,6 +1636,7 @@ impl Blocks {
             Packed {
                 bits,
                 compacted: true,
+                tick_groups: TickGroups::MAX,
                 palette,
                 words: pack_slice(&indices, bits),
             }
@@ -1660,6 +1734,7 @@ pub fn section_index(x: usize, y: usize, z: usize) -> usize {
 #[cfg(test)]
 mod tests {
     mod random;
+    mod tick_groups;
 
     use super::*;
 

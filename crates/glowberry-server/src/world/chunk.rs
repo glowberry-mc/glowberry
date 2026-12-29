@@ -72,11 +72,14 @@ impl Section {
                 }
             });
         section
+            .blocks
+            .index_random_ticks(section.random_blocks != 0 || section.portals != 0);
+        section
     }
 
     /// A generated section, from its block states and its block biomes.
     pub fn from_terrain(states: &[u16; 4096], biomes: &glowberry_terrain::BlockBiomes) -> Self {
-        let (blocks, non_air, fluids, random_blocks) = Blocks::from_states_counted(states);
+        let (mut blocks, non_air, fluids, random_blocks) = Blocks::from_states_counted(states);
         let biomes = match biomes {
             glowberry_terrain::BlockBiomes::Uniform(biome) => Biomes::Uniform(*biome),
             glowberry_terrain::BlockBiomes::Mixed(biomes) => Biomes::from_entries(biomes),
@@ -86,6 +89,7 @@ impl Section {
         } else {
             0
         };
+        blocks.index_random_ticks(random_blocks != 0 || portals != 0);
         Self {
             blocks,
             biomes,
@@ -591,6 +595,11 @@ impl Chunk {
             .fold(0, |mask, (index, section)| {
                 mask | (u32::from(section.has_random_blocks()) << index)
             })
+    }
+
+    #[inline]
+    pub(crate) fn random_tick_at(&self, section: usize, index: usize) -> Option<BlockState> {
+        self.sections[section].blocks.random_tick_at(index)
     }
 
     /// Sets a block from chunk-local x and z (0 to 15) and a world y.
