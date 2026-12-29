@@ -4,7 +4,7 @@ use bytes::{BufMut, BytesMut};
 use glowberry_data::{BlockState, block, packets::play::clientbound};
 use glowberry_light::{ChunkLight, Height, LitChunk};
 use glowberry_protocol::{
-    Clientbound, WriteExt, packets::block::BlockPos, packets::play::LightData,
+    Clientbound, WriteExt, codec::varint_len, packets::block::BlockPos, packets::play::LightData,
 };
 
 use crate::block_entity::{self, BlockEntity, BlockEntityData, LocalPos, TickerKind};
@@ -197,13 +197,17 @@ fn heightmap_matches(state: BlockState) -> [bool; 4] {
 pub struct Heightmap(pub [u64; HEIGHTMAP_WORDS]);
 
 impl Heightmap {
+    fn packing(sections: usize) -> (usize, usize) {
+        let bits = (sections * 16).ilog2() as usize + 1;
+        (bits, 64 / bits)
+    }
+
     /// The ordinary dimensions can send the resident words unchanged.
     pub(super) fn packed<T>(&self, sections: usize, write: impl FnOnce(&[u64]) -> T) -> T {
         if sections >= 16 {
             return write(&self.0);
         }
-        let bits = (sections * 16).ilog2() as usize + 1;
-        let per = 64 / bits;
+        let (bits, per) = Self::packing(sections);
         let mut words = [0; 32];
         for i in 0..256 {
             words[i / per] |= u64::from(self.get(i % 16, i / 16)) << (bits * (i % per));
@@ -1246,6 +1250,35 @@ impl Clientbound for ChunkPacket<'_> {
 
     fn write(&self, out: &mut BytesMut) {
         let chunk = self.chunk;
+        let light = chunk
+            .light
+            .packet_data([chunk.light.height().light_mask(); 2]);
+        let sections_len: usize = chunk
+            .sections
+            .iter()
+            .map(|section| 4 + section.blocks.wire_len() + section.biomes.wire_len())
+            .sum();
+
+        // Only block entities have variable NBT to encode before we know
+        // the packet size. Most chunks just send a zero count.
+        let mut entities = BytesMut::new();
+        let entities: &[u8] = if chunk.block_entities.is_empty() {
+            &[0]
+        } else {
+            block_entity::write_chunk_block_entities(&chunk.block_entities, &mut entities);
+            &entities
+        };
+        // The heightmap count, type ids and word counts are one byte each.
+        let (_, per_word) = Heightmap::packing(chunk.sections.len());
+        let header_len = 8 + 1 + CLIENT_HEIGHTMAPS.len() * (2 + 8 * 256usize.div_ceil(per_word));
+        let packet_len = header_len
+            + varint_len(sections_len as i32)
+            + sections_len
+            + entities.len()
+            + light.wire_len();
+        let start = out.len();
+        out.reserve(packet_len);
+
         out.put_i32(self.pos.x);
         out.put_i32(self.pos.z);
 
@@ -1258,23 +1291,17 @@ impl Clientbound for ChunkPacket<'_> {
             });
         }
 
-        let mut sections = BytesMut::new();
+        out.put_varint(sections_len as i32);
         for section in &chunk.sections {
-            sections.put_u16(section.non_air);
-            sections.put_u16(section.fluids);
-            section.blocks.write(&mut sections);
+            out.put_u16(section.non_air);
+            out.put_u16(section.fluids);
+            section.blocks.write(out);
             // 26.4: Finished sections send one biome per block.
-            section.biomes.write(&mut sections);
+            section.biomes.write(out);
         }
-        out.put_varint(sections.len() as i32);
-        out.put_slice(&sections);
-
-        block_entity::write_chunk_block_entities(&chunk.block_entities, out);
-
-        chunk
-            .light
-            .packet_data([chunk.light.height().light_mask(); 2])
-            .write_light(out);
+        out.put_slice(entities);
+        light.write_light(out);
+        debug_assert_eq!(out.len() - start, packet_len);
     }
 }
 
@@ -1283,6 +1310,44 @@ mod tests {
     use glowberry_data::block;
 
     use super::*;
+
+    #[test]
+    fn chunk_packet_matches_buffered_sections() {
+        // One, two and three byte section lengths, including a global palette.
+        for sizes in [&[1usize][..], &[17], &[1, 2, 128, 256, 257]] {
+            let mut chunk = Chunk::empty_in(Height::new(0, sizes.len()));
+            if sizes.len() > 1 {
+                let pos = LocalPos::from_block(BlockPos::new(0, 0, 0)).unwrap();
+                chunk.set_block_entity(pos, BlockEntityData::EndPortal);
+            }
+            let mut sections = BytesMut::new();
+            for (section, &size) in chunk.sections.iter_mut().zip(sizes) {
+                let blocks = std::array::from_fn(|i| BlockState(16384 - (i % size) as u16));
+                let biomes = std::array::from_fn(|i| (i % size.min(5)) as u16);
+                *section =
+                    Section::new(Blocks::from_entries(&blocks), Biomes::from_entries(&biomes));
+                sections.put_u16(section.non_air);
+                sections.put_u16(section.fluids);
+                section.blocks.write(&mut sections);
+                section.biomes.write(&mut sections);
+            }
+            let mut expected = BytesMut::new();
+            expected.put_varint(sections.len() as i32);
+            expected.put_slice(&sections);
+            block_entity::write_chunk_block_entities(&chunk.block_entities, &mut expected);
+            expected.put_bytes(0, 6);
+
+            let packet = ChunkPacket {
+                pos: ChunkPos { x: 0, z: 0 },
+                chunk: &chunk,
+            };
+            let mut actual = BytesMut::new();
+            packet.write(&mut actual);
+            let map_bytes = chunk.heightmaps[0].packed(sizes.len(), size_of_val);
+            let header = 9 + CLIENT_HEIGHTMAPS.len() * (2 + map_bytes);
+            assert_eq!(&actual[header..], &expected[..]);
+        }
+    }
 
     #[test]
     fn column_writes_match_single_blocks_across_section_and_palette_boundaries() {

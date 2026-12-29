@@ -8,7 +8,7 @@
 
 use bytes::{BufMut, BytesMut};
 use glowberry_data::{BLOCK_STATE_COUNT, BlockState, SyncedRegistry};
-use glowberry_protocol::WriteExt;
+use glowberry_protocol::{WriteExt, codec::varint_len};
 
 /// Entries in a section.
 const ENTRIES: usize = 4096;
@@ -1333,6 +1333,25 @@ impl<T: Entry> Container<T> {
         let mut words = [0u64; 512];
         let len = pack_slice_into(&indices, bits, &mut words);
         f(&palette, Some(&words[..len]))
+    }
+
+    /// Size of the network form without scanning the packed words.
+    pub(super) fn wire_len(&self) -> usize {
+        match self {
+            Self::Uniform(entry) => 1 + varint_len(i32::from(entry.id())),
+            Self::Packed(packed) => {
+                let len = 1 + size_of_val(&packed.words[..]);
+                if packed.is_global() {
+                    return len;
+                }
+                len + varint_len(packed.palette.len() as i32)
+                    + packed
+                        .palette
+                        .iter()
+                        .map(|entry| varint_len(i32::from(entry.id())))
+                        .sum::<usize>()
+            }
+        }
     }
 
     /// The network form: bits per entry, palette, then the packed words.
