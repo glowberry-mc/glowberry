@@ -79,3 +79,7 @@ wear at three levels. Each row gives the level, seed, decisions below
 0.5 (1 for yes) and final wear. Reseeding and finding the next float
 counts even the draw on the empty group. The replay finds equivalent
 decisions in Glowberry's stream and checks the next draw as well as wear.
+
+Use `enchantment-actions` for [the bow fixture](actions.json). Each row
+records the bow's damage, fire ticks after three nested ignition actions
+and wear after checking the bow's damage component.
