@@ -25,7 +25,8 @@ def step(server, ticks):
 
 
 def credit(server, rows):
-    for i, kind in enumerate("wolf cat parrot horse donkey mule llama nautilus zombie_nautilus wild offline".split()):
+    kinds = "wolf cat parrot horse donkey mule llama nautilus zombie_nautilus wild offline".split()
+    for i, kind in enumerate(kinds):
         animal = "wolf" if kind in ("wild", "offline") else kind
         owner = "[I;1,2,3,4]" if kind == "offline" else ALICE
         fields = "" if kind == "wild" else f",Owner:{owner},Tame:1b"
@@ -35,11 +36,27 @@ def credit(server, rows):
         rows[kind] = server.number("execute if entity @e[type=experience_orb]") > 0
         server.do("kill @e[type=experience_orb]")
     assert rows["wolf"] and not rows["wild"], rows
-    for i in (0, 10, 9):
+    for kind in ("wolf", "wild", "offline"):
+        i = kinds.index(kind)
         server.do("kill @e[type=item]")
         server.do(f'summon breeze 2 20 0 {{Tags:["rod{i}"],NoAI:1b}}')
         server.do(f"damage @e[tag=rod{i},limit=1] 1000 mob_attack by @e[tag=killer{i},limit=1]")
-        rows[f"rods/{i}"] = server.number('execute if entity @e[type=item,nbt={Item:{id:"minecraft:breeze_rod"}}]') > 0
+        rows[f"rods/{kind}"] = server.number('execute if entity @e[type=item,nbt={Item:{id:"minecraft:breeze_rod"}}]') > 0
+
+
+def expiry(server, rows):
+    server.do("kill @e[type=!player]")
+    step(server, 22)
+    server.do("kill @e[type=experience_orb]")
+    server.do(f'summon wolf 0 20 0 {{Owner:{ALICE},NoAI:1b,Tags:["helper"]}}')
+    for tick in (99, 100):
+        server.do(f'summon zombie 5 20 0 {{Tags:["timer{tick}"],NoAI:1b}}')
+        server.do(f"damage @e[tag=timer{tick},limit=1] 1 mob_attack by @e[tag=helper,limit=1]")
+    for tick, elapsed in ((99, 99), (100, 1)):
+        step(server, elapsed)
+        server.do(f"damage @e[tag=timer{tick},limit=1] 1000 generic")
+        rows[f"credit/{tick}"] = server.number("execute if entity @e[type=experience_orb]") > 0
+        server.do("kill @e[type=experience_orb]")
 
 
 def feed(server, rows):
@@ -98,20 +115,29 @@ def travel(server, rows):
     server.do("tp @s 0 30 0")
     server.do("kill @e[type=!player]")
     step(server, 22)
-    for i, kind in enumerate(("cow", "item", "armor_stand", "minecart", "snowball", "oak_boat")):
-        x = i * 5
-        server.do(f"setblock {x} 20 0 end_gateway{{ExactTeleport:1b,exit_portal:[I;{x},40,0]}}")
-        extra = ',Item:{id:"minecraft:diamond",count:1},Motion:[0d,0d,0d]' if kind == "item" else ""
-        server.do(f'summon {kind} {x+.5} 20.4 .5 {{Tags:["gate{i}"],NoAI:1b{extra}}}')
-    for kind in ("area_effect_cloud", "eye_of_ender"):
-        server.do(f'summon {kind} 0 -134 0 {{Duration:1000,WaitTime:0}}')
+    server.do("kill @e[type=item]")
+    server.do("kill @e[type=experience_orb]")
+    travellers = ("cow", "item", "armor_stand", "minecart", "snowball", "oak_boat",
+                  "arrow", "trident", "spectral_arrow", "tnt", "experience_orb")
+    for i, kind in enumerate(travellers):
+        x = i * 5 - 25
+        server.do(f"setblock {x} 20 12 end_gateway{{ExactTeleport:1b,exit_portal:[I;{x},40,12]}}")
+        extra = {
+            "item": ',Item:{id:"minecraft:diamond",count:1},Motion:[0d,0d,0d]',
+            "tnt": ",fuse:300",
+            "experience_orb": ",Value:7",
+        }.get(kind, "")
+        server.do(f'summon {kind} {x+.5} 20.4 12.5 {{Tags:["gate{i}"],NoAI:1b{extra}}}')
+    falling = ("area_effect_cloud", "eye_of_ender", "evoker_fangs", "item_frame", "glow_item_frame", "painting")
+    for i, kind in enumerate(falling):
+        server.do(f'summon {kind} {i * 4} -134 0 {{Duration:1000,WaitTime:0}}')
         assert server.number(f"execute if entity @e[type={kind}]")
     for tick in (1, 2, 3):
         step(server, 1)
-        for i in range(6):
-            rows[f"gateway/{i}/{tick}"] = server.number(f"data get entity @e[tag=gate{i},limit=1] Pos[1] 1000")
+        for i, kind in enumerate(travellers):
+            rows[f"gateway/{kind}/{tick}"] = server.number(f"data get entity @e[tag=gate{i},limit=1] Pos[1] 1000")
         if tick == 1:
-            for kind in ("area_effect_cloud", "eye_of_ender"):
+            for kind in falling:
                 rows[f"void/{kind}"] = server.number(f"execute if entity @e[type={kind}]")
 
 
@@ -148,6 +174,7 @@ def run(folder, binary):
                 server.do(command)
             step(server, 22)
             credit(server, rows)
+            expiry(server, rows)
             feed(server, rows)
             travel(server, rows)
             heads(server, rows)
