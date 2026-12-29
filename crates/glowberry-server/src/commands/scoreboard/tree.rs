@@ -296,9 +296,7 @@ pub(in crate::game::commands) fn suggest(
         Arg::Objective => (0..b.objectives.len()).for_each(|id| add(b.name(id))),
         Arg::Team => b.teams.iter().for_each(|team| add(team.name())),
         Arg::TeamColor => COLOURS.into_iter().for_each(add),
-        Arg::Operation => ["=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"]
-            .into_iter()
-            .for_each(add),
+        Arg::Operation => OPERATIONS.into_iter().for_each(add),
         Arg::ScoreboardSlot => {
             ["list", "sidebar", "below_name"]
                 .into_iter()

@@ -1758,7 +1758,9 @@ fn parse_arg<'a>(
             if text.is_empty() {
                 return Err(CommandError::at("parsing.string.expected", reader.pos));
             }
+            let start = reader.pos;
             reader.pos += text.len();
+            scoreboard::validate(kind, text, start, reader.pos)?;
             Argument::String(Cow::Borrowed(text))
         }
         CommandArgument::Uuid => {
@@ -1840,7 +1842,8 @@ fn parse_arg<'a>(
             Argument::String(key)
         }
         CommandArgument::Resource(
-            registry @ ("minecraft:world_clock"
+            registry @ ("minecraft:entity_type"
+            | "minecraft:world_clock"
             | "minecraft:timeline"
             | "minecraft:attribute"
             | "minecraft:damage_type"

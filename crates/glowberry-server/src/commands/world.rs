@@ -275,13 +275,13 @@ fn setworldspawn(
         game,
         source,
         Text::translate(
-            "commands.setworldspawn.success.new",
+            "commands.setworldspawn.success",
             [
                 pos.x.into(),
                 pos.y.into(),
                 pos.z.into(),
-                format!("{yaw}").into(),
-                format!("{pitch}").into(),
+                yaw.into(),
+                pitch.into(),
                 OVERWORLD.to_owned().into(),
             ],
         ),
@@ -328,26 +328,26 @@ fn spawnpoint(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<
     let response = if targets.len() == 1 {
         let who = display_name(game.world.board(), &game.players[targets[0]]);
         Text::translate(
-            "commands.spawnpoint.success.single.new",
+            "commands.spawnpoint.success.single",
             [
                 pos.x.into(),
                 pos.y.into(),
                 pos.z.into(),
-                format!("{yaw}").into(),
-                format!("{pitch}").into(),
+                yaw.into(),
+                pitch.into(),
                 dimension.to_owned().into(),
                 who.into(),
             ],
         )
     } else {
         Text::translate(
-            "commands.spawnpoint.success.multiple.new",
+            "commands.spawnpoint.success.multiple",
             [
                 pos.x.into(),
                 pos.y.into(),
                 pos.z.into(),
-                format!("{yaw}").into(),
-                format!("{pitch}").into(),
+                yaw.into(),
+                pitch.into(),
                 dimension.to_owned().into(),
                 (targets.len() as i32).into(),
             ],

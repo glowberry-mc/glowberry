@@ -61,9 +61,9 @@ pub(super) fn spawn(
     let Some(Argument::String(kind)) = context.get("entity") else {
         unreachable!("summon needs an entity type");
     };
-    let kind = game
-        .summonable_name(kind)
-        .ok_or_else(|| CommandError::new("commands.summon.failed"))?;
+    let kind = game.summonable_name(kind).ok_or_else(|| {
+        CommandError::with_args("entity.not_summonable", [kind.to_string().into()], None)
+    })?;
     const LIMITS: [f64; 3] = [30_000_000.0, 20_000_000.0, 30_000_000.0];
     if pos
         .iter()
