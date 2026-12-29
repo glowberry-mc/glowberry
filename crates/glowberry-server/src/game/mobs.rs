@@ -1664,6 +1664,12 @@ impl Game {
                     let points = loot::mob_experience(mob, &mut self.rng);
                     self.spawn_experience(pos, points);
                 }
+                if let Some((id, _)) = attack.cause
+                    && let Some(killer) = self.entities.by_id(id).filter(|s| s.is_mob())
+                    && let Some(drop) = self.entities.mob(killer).ty.hooks.kill_drop
+                {
+                    drop(self, killer, slot, kind);
+                }
             }
             let killer = attack.cause.map(|(id, _)| id).or_else(|| {
                 // Effects run before the victim's clock advances. A difference

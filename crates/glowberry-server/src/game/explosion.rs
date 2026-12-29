@@ -230,6 +230,37 @@ impl Game {
         self.explosion = scratch;
     }
 
+    pub(crate) fn creeper_head(&mut self, killer: Slot, victim: Slot, kind: DamageKind) {
+        use crate::entity::mob::vanilla::creeper;
+
+        if !creeper::can_take_head(self.entities.mob(killer)) {
+            return;
+        }
+        let mob = self.entities.mob(victim);
+        let pos = mob.pos;
+        let stacks = loot::entity_roll(
+            &mut self.world,
+            "minecraft:charged_creeper/root",
+            mob,
+            Stage::when(|| {
+                let cast = Cast::around(&self.players, &self.entities);
+                let by = Some(Who::Slot(&self.entities, killer));
+                Stage::new(Cast {
+                    attacker: by,
+                    direct: by,
+                    damage: Some(kind),
+                    ..cast.by(Who::Slot(&self.entities, victim))
+                })
+            }),
+        );
+        if !stacks.is_empty() {
+            creeper::took_head(self.entities.mob_mut(killer));
+            for stack in stacks {
+                self.mob_drop(pos, stack);
+            }
+        }
+    }
+
     fn blast_entities(&mut self, blast: &Explosion, affect_items: bool, victims: &mut Vec<Slot>) {
         if blast.power < 1.0e-5 {
             return;
@@ -243,14 +274,6 @@ impl Game {
         } else {
             DamageKind::Explosion
         };
-        let mut head = cause
-            .and_then(|id| self.entities.by_id(id))
-            .filter(|s| s.is_mob())
-            .is_some_and(|s| crate::entity::mob::vanilla::creeper::charged(self.entities.mob(s)))
-            && self
-                .world
-                .game_rules()
-                .get_bool("minecraft:mob_drops", true);
         let attacker = cause.map(|id| (id, blast.centre));
         let reach = f64::from(blast.power * 2.0) + 1.0;
         let area = Aabb {
@@ -408,7 +431,6 @@ impl Game {
                         mob.bbox(),
                         resistance,
                     );
-                    let alive = mob.health > 0.;
                     if !wind {
                         self.damage_mob(
                             slot,
@@ -418,28 +440,6 @@ impl Game {
                             0,
                             false,
                         );
-                    }
-                    let victim = self.entities.mob(slot);
-                    if head && alive && victim.health <= 0. {
-                        let stacks = loot::entity_roll(
-                            &mut self.world,
-                            "minecraft:charged_creeper/root",
-                            victim,
-                            Stage::when(|| {
-                                let cast = Cast::around(&self.players, &self.entities);
-                                let by = attacker.and_then(|(id, _)| cast.find(id));
-                                Stage::new(Cast {
-                                    attacker: by,
-                                    direct: by,
-                                    damage: Some(kind),
-                                    ..cast.by(Who::Slot(&self.entities, slot))
-                                })
-                            }),
-                        );
-                        head = stacks.is_empty();
-                        for stack in stacks {
-                            self.mob_drop(pos, stack);
-                        }
                     }
                     let mob = self.entities.mob_mut(slot);
                     push(&mut mob.vel, impact.impulse);
@@ -1648,6 +1648,42 @@ mod tests {
             game.world.shutdown();
         }
         assert_eq!(checked, 31);
+    }
+
+    #[test]
+    fn commands_share_one_head_per_charged_creeper() {
+        use crate::game::{
+            commands::console,
+            entity_chunks::tests::{TestWorld, load, open_game},
+        };
+        use crate::world::chunk::ChunkPos;
+
+        let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let mut game = open_game(&dir.0);
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        game.world
+            .set_difficulty(glowberry_anvil::Difficulty::Normal);
+        console(&mut game, "summon creeper 8 80 8 {powered:1b,NoAI:1b}");
+        for kind in ["cow", "zombie", "skeleton"] {
+            console(&mut game, &format!("summon {kind} 10 80 8 {{NoAI:1b}}"));
+            console(
+                &mut game,
+                &format!(
+                    "damage @e[type={kind},limit=1] 1000 explosion by @e[type=creeper,limit=1]"
+                ),
+            );
+            game.world.tick();
+            game.tick_entities();
+        }
+        let heads: Vec<_> = game
+            .entities
+            .all_slots()
+            .filter(|s| s.pool() == ITEMS)
+            .map(|s| game.entities.item(s).stack.item().name())
+            .filter(|name| name.ends_with("_head") || name.ends_with("_skull"))
+            .collect();
+        assert_eq!(heads, ["minecraft:zombie_head"]);
+        game.world.shutdown();
     }
 
     #[test]

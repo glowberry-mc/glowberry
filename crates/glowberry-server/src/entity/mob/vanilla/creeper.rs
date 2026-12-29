@@ -4,6 +4,7 @@ use hostile::{Despawn, Hostile, PlayerTargeting};
 const POWERED: u8 = 1;
 const IGNITED: u8 = 2;
 const SWELLING: u8 = 4;
+const TOOK_HEAD: u8 = 8;
 const DEFAULT_FUSE: i16 = 30;
 const DEFAULT_RADIUS: i8 = 3;
 
@@ -59,6 +60,7 @@ pub(super) static CREEPER: MobType = MobType {
             matches!(mob.ty.hooks.companion(), Some(Cat | Ocelot))
         })),
         metadata: Some(metadata),
+        kill_drop: Some(crate::game::Game::creeper_head),
         read_field: Some(read),
         write_fields: Some(write),
         before_tick: Some(advance_fuse),
@@ -93,8 +95,12 @@ fn set(mob: &mut Mob, flag: u8, value: bool) {
     }
 }
 
-pub fn charged(mob: &Mob) -> bool {
-    mob.type_id.name() == "minecraft:creeper" && has(mob, POWERED)
+pub fn can_take_head(mob: &Mob) -> bool {
+    has(mob, POWERED) && !has(mob, TOOK_HEAD)
+}
+
+pub fn took_head(mob: &mut Mob) {
+    mob.variant |= TOOK_HEAD;
 }
 
 pub fn charge(mob: &mut Mob) {
