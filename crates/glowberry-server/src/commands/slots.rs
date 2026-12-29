@@ -82,7 +82,7 @@ pub(in crate::game) fn number(name: &str) -> Option<usize> {
     })
 }
 
-pub(super) fn suggest(prefix: &str, out: &mut Vec<Suggestion>) {
+pub(super) fn suggest(prefix: &str, multiple: bool, out: &mut Vec<Suggestion>) {
     let mut add = |name: &str| {
         if locate::fits(name, prefix) {
             out.push(suggestion(name));
@@ -91,9 +91,13 @@ pub(super) fn suggest(prefix: &str, out: &mut Vec<Suggestion>) {
     for (name, _) in NAMED {
         add(name);
     }
-    add("armor.*");
+    if multiple {
+        add("armor.*");
+    }
     for (range, _, len) in RANGES {
-        add(&format!("{range}*"));
+        if multiple {
+            add(&format!("{range}*"));
+        }
         if range != "weapon." {
             for index in 0..len {
                 add(&format!("{range}{index}"));

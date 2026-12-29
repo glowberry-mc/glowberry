@@ -22,9 +22,10 @@ pub(super) fn register(commands: &mut Dispatcher) {
             .suggests(suggest)
             .executes(change);
             if scope == "only" {
-                id = id.then(
-                    Builder::argument("criterion", CommandArgument::GreedyString).executes(change),
-                );
+                let mut criterion =
+                    Builder::argument("criterion", CommandArgument::GreedyString).executes(change);
+                criterion.node.hints = Hints::Context(suggest_criteria);
+                id = id.then(criterion);
             }
             targets = targets.then(Builder::literal(scope).then(id));
         }
@@ -49,6 +50,21 @@ fn suggest(_: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
         })
         .map(suggestion)
         .collect()
+}
+
+fn suggest_criteria(context: &Context<'_>, prefix: &str, out: &mut Vec<Suggestion>) {
+    let Some(Argument::String(id)) = context.get("advancement") else {
+        return;
+    };
+    if let Some(index) = tree::find(id) {
+        out.extend(
+            tree::get(index)
+                .criteria()
+                .map(tree::criterion_name)
+                .filter(|name| name.starts_with(prefix))
+                .map(suggestion),
+        );
+    }
 }
 
 fn scope(context: &Context<'_>) -> Result<(Vec<u16>, Option<u16>), CommandError> {

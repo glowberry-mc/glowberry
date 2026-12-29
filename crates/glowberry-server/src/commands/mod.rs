@@ -753,6 +753,10 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
             continue;
         }
         let child = &dispatcher.nodes[child];
+        if let Hints::Context(suggest) = child.hints {
+            suggest(&parsed.context, &lowercase, &mut suggestions);
+            continue;
+        }
         if let Hints::Fixed(words) = child.hints {
             let words = words.iter().filter(|word| word.starts_with(&lowercase));
             suggestions.extend(words.map(|word| suggestion(word)));
@@ -763,8 +767,33 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
             NodeKind::Literal(name) if name.starts_with(&lowercase) => {
                 suggestions.push(suggestion(name));
             }
-            NodeKind::Argument(_, CommandArgument::SlotSource) => {
-                slots::suggest(&lowercase, &mut suggestions);
+            NodeKind::Argument(
+                _,
+                kind @ (CommandArgument::ItemSlot | CommandArgument::SlotSource),
+            ) => {
+                slots::suggest(
+                    &lowercase,
+                    matches!(kind, CommandArgument::SlotSource),
+                    &mut suggestions,
+                );
+            }
+            NodeKind::Argument(_, CommandArgument::HexColor) => {
+                let typed = prefix.to_ascii_uppercase();
+                suggestions.extend(
+                    ["F00", "FF0000"]
+                        .into_iter()
+                        .filter(|name| name.starts_with(&typed))
+                        .map(suggestion),
+                );
+            }
+            NodeKind::Argument(
+                _,
+                CommandArgument::NbtTag | CommandArgument::Component | CommandArgument::Style,
+            ) if prefix.starts_with(|ch: char| ch.is_ascii_alphabetic())
+                && arguments::Cursor::new(prefix, 0).word() == prefix =>
+            {
+                start = input.len();
+                suggestions.push(suggestion("("));
             }
             NodeKind::Argument(
                 _,
@@ -1142,6 +1171,7 @@ fn suggest_entities(game: &Game, source: usize, prefix: &str) -> Vec<Suggestion>
 #[derive(Clone, Copy)]
 enum Hints {
     PublicRoot,
+    Context(fn(&Context<'_>, &str, &mut Vec<Suggestion>)),
     /// From the server, if the node has any.
     Ask,
     Summonable,
@@ -1329,7 +1359,7 @@ impl Dispatcher {
                     Hints::PostEffects => Some(SuggestionProvider::PostEffects),
                     Hints::Summonable => Some(SuggestionProvider::SummonableEntities),
                     Hints::Fixed(words) => Some(SuggestionProvider::Literal(words)),
-                    Hints::Templates => Some(SuggestionProvider::AskServer),
+                    Hints::Templates | Hints::Context(_) => Some(SuggestionProvider::AskServer),
                     Hints::Ask if node.suggest.is_some() || node.guest_suggest => {
                         Some(SuggestionProvider::AskServer)
                     }
@@ -1611,6 +1641,7 @@ impl<'a> Context<'a> {
 enum Argument<'a> {
     Bool(bool),
     Heightmap(usize),
+    ItemSlot(usize),
     Int(i32),
     Range(std::ops::RangeInclusive<i32>),
     DoubleRange(Option<f64>, Option<f64>),
@@ -1840,6 +1871,13 @@ fn parse_arg<'a>(
             true => Argument::FloatProvider(definitions::Given::parse(reader, context)?),
             false => Argument::IntProvider(definitions::Given::parse(reader, context)?),
         },
+        CommandArgument::ItemSlot => {
+            let name = reader.rest().split(' ').next().unwrap_or_default();
+            reader.pos += name.len();
+            Argument::ItemSlot(slots::number(name).ok_or_else(|| {
+                CommandError::with_args("slot.unknown", [name.to_owned().into()], Some(reader.pos))
+            })?)
+        }
         CommandArgument::SlotSource => slots::parse(reader)?,
         CommandArgument::Style => {
             let start = reader.pos;
