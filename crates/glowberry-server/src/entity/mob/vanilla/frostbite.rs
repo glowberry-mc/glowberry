@@ -7,7 +7,6 @@ use super::{
 use crate::entity::fireball::ICE_NAME;
 
 pub const NAME: &str = "minecraft:frostbite";
-pub const THROWING: u8 = 1;
 
 const ZOMBIE_HOSTILE: hostile::Hostile = ZOMBIE.hostile.unwrap();
 

@@ -109,61 +109,29 @@ impl Game {
         if !started_stare {
             self.tick_enderman_aggro(slot);
         }
-        let target = self.enderman_moves(slot, hostile, update);
+        let mite = self.enderman_prey(slot, update);
         let mob = self.entities.mob(slot);
-        if target.is_none()
-            && let Some(melee) = hostile.melee.as_ref()
-            && let Some(ty) = glowberry_data::EntityTypeId::from_name("minecraft:endermite")
-                .and_then(|id| self.world.mob_registry().get(id))
-        {
-            if let Some(other) = self.entities.by_id(mob.goal_target).filter(|s| s.is_mob()) {
-                let mite = self.entities.mob(other);
-                if mite.type_id.name() == "minecraft:endermite"
-                    && !mite.flags.invulnerable()
-                    && mite.health > 0.
-                    && mite.death_ticks == 0
-                    && distance_squared(mite.pos, mob.pos) < mob.follow_range().powi(2)
-                {
-                    return Some(self.melee_goal(
-                        slot,
-                        Living::Mob(other),
-                        melee,
-                        mob.goals.hostile(),
-                        None,
-                    ));
-                }
-                enderman::set_target(self.entities.mob_mut(slot), 0);
+        let mut state = mob.goals.hostile();
+        let waiting = state.waiting(
+            mob.ty.hooks.melee_check_interval,
+            update,
+            enderman::target(mob) != 0,
+        );
+        self.entities.mob_mut(slot).goals.set_hostile(state);
+        if let Some(other) = mite {
+            if waiting {
+                self.entities.mob_mut(slot).set_aggressive(false);
+                return None;
             }
-            let mob = self.entities.mob(slot);
-            if mob.goal_target == 0 && self.rng.below(10) == 0 {
-                let mut nearest = None;
-                let mut best = mob.follow_range().powi(2);
-                for (other, mite) in self.entities.of_type(ty) {
-                    let distance = distance_squared(mob.pos, mite.pos);
-                    if distance < best
-                        && !mite.flags.invulnerable()
-                        && mite.health > 0.
-                        && mite.death_ticks == 0
-                        && sees(&self.world, mob_eye(mob), mob_eye(mite))
-                    {
-                        nearest = Some(other);
-                        best = distance;
-                    }
-                }
-                if let Some(mite) = nearest {
-                    let state = mob.goals.hostile();
-                    let id = self.entities.mob(mite).id;
-                    enderman::set_target(self.entities.mob_mut(slot), id);
-                    return Some(self.melee_goal(
-                        slot,
-                        Living::Mob(mite),
-                        melee,
-                        state,
-                        Some(true),
-                    ));
-                }
-            }
+            return Some(self.melee_goal(
+                slot,
+                Living::Mob(other),
+                hostile.melee.as_ref()?,
+                state,
+                None,
+            ));
         }
+        let target = self.enderman_moves(slot, hostile, update, waiting);
         if update {
             self.enderman_blocks(slot);
         }
@@ -171,6 +139,50 @@ impl Game {
             return None;
         }
         target
+    }
+
+    fn enderman_prey(&mut self, slot: Slot, update: bool) -> Option<Slot> {
+        let mob = self.entities.mob(slot);
+        if mob.goal_target != 0 {
+            let other = self
+                .entities
+                .by_id(mob.goal_target)
+                .filter(|s| s.is_mob())?;
+            let mite = self.entities.mob(other);
+            if mite.type_id.name() == "minecraft:endermite"
+                && !mite.flags.invulnerable()
+                && mite.health > 0.
+                && mite.death_ticks == 0
+                && distance_squared(mite.pos, mob.pos) < mob.follow_range().powi(2)
+            {
+                return Some(other);
+            }
+            enderman::set_target(self.entities.mob_mut(slot), 0);
+        }
+        if !update || self.rng.below(5) != 0 {
+            return None;
+        }
+        let ty = glowberry_data::EntityTypeId::from_name("minecraft:endermite")
+            .and_then(|id| self.world.mob_registry().get(id))?;
+        let mob = self.entities.mob(slot);
+        let mut nearest = None;
+        let mut best = mob.follow_range().powi(2);
+        for (other, mite) in self.entities.of_type(ty) {
+            let distance = distance_squared(mob.pos, mite.pos);
+            if distance < best
+                && !mite.flags.invulnerable()
+                && mite.health > 0.
+                && mite.death_ticks == 0
+                && sees(&self.world, mob_eye(mob), mob_eye(mite))
+            {
+                nearest = Some(other);
+                best = distance;
+            }
+        }
+        let mite = nearest?;
+        let id = self.entities.mob(mite).id;
+        enderman::set_target(self.entities.mob_mut(slot), id);
+        Some(mite)
     }
 
     /// The target goals on a goal update: a stare or grudge outranks a blow,
@@ -321,15 +333,13 @@ impl Game {
 
     /// Freezes under its target's stare from within 16 blocks, and
     /// otherwise chases and hits its target.
-    fn enderman_moves(&mut self, slot: Slot, hostile: &Hostile, update: bool) -> Option<Target> {
-        let mob = self.entities.mob(slot);
-        let mut state = mob.goals.hostile();
-        let waiting = state.waiting(
-            mob.ty.hooks.melee_check_interval,
-            update,
-            enderman::target(mob) != 0,
-        );
-        self.entities.mob_mut(slot).goals.set_hostile(state);
+    fn enderman_moves(
+        &mut self,
+        slot: Slot,
+        hostile: &Hostile,
+        update: bool,
+        waiting: bool,
+    ) -> Option<Target> {
         let mob = self.entities.mob(slot);
         let Some(index) = find(&self.players, enderman::target(mob))
             .filter(|&index| attackable(&self.players[index]))

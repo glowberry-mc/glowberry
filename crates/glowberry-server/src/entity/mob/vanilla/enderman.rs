@@ -167,16 +167,7 @@ pub fn set_target(mob: &mut Mob, target: i32) {
         mind.settle = SETTLE_TICKS;
     }
     mind.store(mob);
-    let old = mob.goals.hostile();
-    mob.goals.set_hostile(hostile::HostileState {
-        idle_ticks: old.idle_ticks,
-        attack_cooldown: if old.melee_ticks == 0 {
-            old.attack_cooldown
-        } else {
-            0
-        },
-        ..Default::default()
-    });
+    mob.goals.change_melee_target();
 }
 
 /// Someone's stare has caught its eye: it turns on them once `aggro` goal

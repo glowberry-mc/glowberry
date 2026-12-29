@@ -1,6 +1,6 @@
 //! Spiders: they hunt in the dark, hold a grudge and leap at their prey.
 
-use super::{Game, Mob, Slot, distance_squared};
+use super::{Mob, distance_squared};
 use crate::{
     entity::mob::{block_at, hostile::HostileState, vanilla::spider::LEAPING},
     rng::Rng,
@@ -14,23 +14,6 @@ pub(super) fn too_bright(world: &World, mob: &Mob) -> bool {
     let shade = world.live_shade();
     let [x, y, z] = mob.pos;
     world.local_brightness(block_at([x, y + mob.dimensions()[2], z]), shade) >= 12
-}
-
-impl Game {
-    /// A spider turns on whoever hurt it, whatever the light.
-    pub(super) fn retaliate(&mut self, slot: Slot, player: usize) {
-        let id = self.players[player].entity_id;
-        let mob = self.entities.mob_mut(slot);
-        if mob.goal_target == id {
-            return;
-        }
-        mob.goal_target = id;
-        mob.reset_navigation();
-        mob.goals.set_hostile(HostileState {
-            idle_ticks: mob.goals.hostile().idle_ticks,
-            ..Default::default()
-        });
-    }
 }
 
 /// Leaps at a target two to four blocks away from the ground. Until it lands

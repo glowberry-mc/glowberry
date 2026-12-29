@@ -80,10 +80,8 @@ impl Game {
         if !attackable(&self.players[player]) {
             return;
         }
-        match self.entities.mob(slot).type_id.name() {
-            PIGLIN | BRUTE | HOGLIN => self.company_struck(slot, Living::Player(player)),
-            _ if self.entities.mob(slot).ty.hooks.shy_in_light => self.retaliate(slot, player),
-            _ => {}
+        if super::company::is_social(self.entities.mob(slot)) {
+            self.company_struck(slot, Living::Player(player));
         }
     }
 
@@ -97,11 +95,7 @@ impl Game {
                 mob.goal_target = player_id;
                 mob.reset_navigation();
             }
-            mob.goals
-                .set_hostile(crate::entity::mob::hostile::HostileState {
-                    idle_ticks: mob.goals.hostile().idle_ticks,
-                    ..Default::default()
-                });
+            mob.goals.change_melee_target();
             mob.state[0] = alert_delay(&mut self.rng);
             mob.state[1] = self.rng.below(21) as u8;
         }

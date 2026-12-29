@@ -107,6 +107,23 @@ impl HostileState {
 }
 
 impl GoalMemory {
+    pub(crate) fn using_ranged_weapon(&self) -> bool {
+        self.1[0] != 0
+    }
+
+    pub(crate) fn change_melee_target(&mut self) {
+        let old = self.hostile();
+        self.set_hostile(HostileState {
+            idle_ticks: old.idle_ticks,
+            attack_cooldown: if old.melee_ticks == 0 {
+                old.attack_cooldown
+            } else {
+                0
+            },
+            ..Default::default()
+        });
+    }
+
     /// Mixed weapon users do not breed. Keep the melee delay in the first
     /// love byte while their attack clock belongs to the ranged weapon.
     pub(crate) fn switch_weapon(&mut self, state: &mut HostileState, interval: u8, ranged: bool) {

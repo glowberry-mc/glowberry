@@ -968,3 +968,159 @@ fn melee_waits_match_vanilla() {
     game.shutdown();
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
+
+fn step(game: &mut Game) {
+    game.world.tick();
+    game.tick_entities();
+}
+
+fn pending_check(game: &mut Game, kind: &str) -> Slot {
+    game.entities.remove_where(|_, _| true);
+    game.players[0].game_mode = GameMode::Survival;
+    let slot = game
+        .summon(kind, [4.5, 100., 8.5], Compound::new())
+        .unwrap();
+    let mob = game.entities.mob_mut(slot);
+    mob.on_ground = true;
+    let mut state = mob.goals.hostile();
+    state.attack_cooldown = 14;
+    mob.goals.set_hostile(state);
+    slot
+}
+
+#[test]
+fn raiders_keep_ticking_while_waiting_to_chase() {
+    let (_dir, mut game) = arena();
+    for kind in ["minecraft:ravager", "minecraft:vindicator"] {
+        let slot = pending_check(&mut game, kind);
+        let mob = game.entities.mob_mut(slot);
+        mob.goal_target = game.players[0].entity_id;
+        vanilla::illager::celebrate(mob, true);
+        if kind == "minecraft:ravager" {
+            mob.state[1] = 1;
+        }
+        step(&mut game);
+        let mob = game.entities.mob(slot);
+        if kind == "minecraft:ravager" {
+            assert_eq!(&mob.state[1..3], &[0, 20]);
+        }
+        assert!(!vanilla::illager::celebrating(mob));
+        assert_eq!(mob.goals.hostile().melee_ticks, 0);
+    }
+    game.shutdown();
+}
+
+#[test]
+fn an_enderman_waits_to_chase_a_mite_then_hits_on_the_first_step() {
+    let (_dir, mut game) = arena();
+    let slot = pending_check(&mut game, "minecraft:enderman");
+    game.players[0].game_mode = GameMode::Spectator;
+    let mite = game
+        .summon(
+            "minecraft:endermite",
+            [5.5, 100., 8.5],
+            Compound::new().with("NoAI", true),
+        )
+        .unwrap();
+    let id = game.entities.mob(mite).id;
+    let mob = game.entities.mob_mut(slot);
+    vanilla::enderman::set_target(mob, id);
+    for _ in 1..14 {
+        step(&mut game);
+        assert_eq!(game.entities.mob(slot).goals.hostile().melee_ticks, 0);
+        assert_eq!(game.entities.mob(mite).health, 8.);
+    }
+    step(&mut game);
+    if game.entities.mob(slot).goals.hostile().melee_ticks == 0 {
+        step(&mut game);
+    }
+    assert_eq!(game.entities.mob(slot).goals.hostile().melee_ticks, 1);
+    assert!(game.entities.mob(mite).health < 8.);
+    game.shutdown();
+}
+
+#[test]
+fn close_frostbite_swaps_keep_the_melee_cooldown() {
+    let (_dir, mut game) = arena();
+    for (before, after) in [("ice_ball", "iron_sword"), ("iron_sword", "ice_ball")] {
+        let slot = pending_check(&mut game, "minecraft:frostbite");
+        game.players[0].position = [5.5, 100., 8.5];
+        let mob = game.entities.mob_mut(slot);
+        mob.goal_target = game.players[0].entity_id;
+        mob.hold(&loot::farm_stack(before, 1));
+        mob.dressed();
+        for _ in 0..14 {
+            step(&mut game);
+        }
+        if game.entities.mob(slot).goals.hostile().melee_ticks == 0 {
+            step(&mut game);
+        }
+        let mob = game.entities.mob_mut(slot);
+        assert_eq!(mob.goals.hostile().attack_cooldown, 30);
+        mob.hold(&loot::farm_stack(after, 1));
+        mob.dressed();
+        step(&mut game);
+        assert_eq!(game.entities.mob(slot).goals.hostile().attack_cooldown, 29);
+    }
+    game.shutdown();
+}
+
+#[test]
+fn provocation_preserves_the_next_melee_check() {
+    let (_dir, mut game) = arena();
+    for kind in [
+        "minecraft:spider",
+        "minecraft:zombified_piglin",
+        "minecraft:silverfish",
+    ] {
+        let slot = pending_check(&mut game, kind);
+        let player = &game.players[0];
+        let cause = Some((player.entity_id, player.position));
+        assert!(game.damage_mob(slot, 1., "minecraft:player_attack", cause, 0, false));
+        step(&mut game);
+        let mob = game.entities.mob(slot);
+        assert_eq!(mob.goal_target, game.players[0].entity_id, "{kind}");
+        assert_eq!(mob.goals.hostile().attack_cooldown, 13, "{kind}");
+    }
+    game.shutdown();
+}
+
+#[test]
+fn a_waiting_creeper_can_stroll() {
+    let (_dir, mut game) = arena();
+    assert!((1..=64).any(|seed| {
+        game.rng = crate::rng::Rng::seeded(seed);
+        let slot = pending_check(&mut game, "minecraft:creeper");
+        game.entities.mob_mut(slot).goal_target = game.players[0].entity_id;
+        (1..14).any(|_| {
+            step(&mut game);
+            game.entities.mob(slot).strolling()
+        })
+    }));
+    game.shutdown();
+}
+
+#[test]
+fn a_skeleton_can_flee_a_wolf_before_it_sinks() {
+    let (_dir, mut game) = arena();
+    game.summon(
+        "minecraft:wolf",
+        [4.5, 100., 8.5],
+        Compound::new().with("NoAI", true),
+    )
+    .unwrap();
+    let slot = game
+        .summon("minecraft:skeleton", [7.5, 99.5, 8.5], Compound::new())
+        .unwrap();
+    for y in 96..100 {
+        game.world.set_block(BlockPos::new(7, y, 8), block::WATER);
+    }
+    game.entities.mob_mut(slot).on_ground = false;
+    game.rng = crate::rng::Rng::seeded(4);
+    assert!((0..50).any(|_| {
+        step(&mut game);
+        let mob = game.entities.mob(slot);
+        !mob.on_ground && mob.visiting().is_some()
+    }));
+    game.shutdown();
+}
