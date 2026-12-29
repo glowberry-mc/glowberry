@@ -15,7 +15,6 @@ use uuid::Uuid;
 use super::{Game, Player, effects::Living, ray::Ray};
 use crate::game::tables::{Cast, Stage, Who};
 use crate::{
-    block::Precipitation,
     enchantments,
     entity::{
         ITEMS, Slot,
@@ -317,8 +316,7 @@ impl Game {
                 let scale = length_squared(*velocity).sqrt() * fraction * fraction;
                 *velocity = velocity.map(|v| v * scale);
             }
-            let rain = self.world.rains_at(above)
-                && self.world.precipitation_at_surface(at) == Some(Precipitation::Rain);
+            let rain = self.world.rains_at(above);
             let sky = self.world.sees_sky(above);
             let (ripple, surfaces) =
                 self.entities

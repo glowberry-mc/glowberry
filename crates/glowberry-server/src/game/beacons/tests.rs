@@ -599,8 +599,10 @@ fn matches_vanilla_conduit() {
     game.world.set_block(offset(6, 0, 0), block::STONE);
     let mob = game.entities.mob(dry);
     let eye_y = mob.pos[1] + mob.dimensions()[2];
-    let feet = rain(&game.world, block_at(mob.pos));
-    let eyes = rain(&game.world, block_at([mob.pos[0], eye_y, mob.pos[2]]));
+    let feet = game.world.rains_at(block_at(mob.pos));
+    let eyes = game
+        .world
+        .rains_at(block_at([mob.pos[0], eye_y, mob.pos[2]]));
     let exposed = wet(&game.world, mob.bbox(), mob.pos, eye_y);
     assert_eq!(
         trace

@@ -282,6 +282,11 @@ impl Motion {
 }
 
 impl Player {
+    pub(super) fn in_rain(&self, world: &World) -> bool {
+        world.rains_at(block_at(self.position))
+            || world.rains_at(block_at(self.actor().eye_position()))
+    }
+
     fn fit_stance(&mut self, terrain: &Nearby<'_>) {
         let desired = if self.crouching() {
             Stance::Crouching

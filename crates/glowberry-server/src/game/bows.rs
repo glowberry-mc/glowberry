@@ -790,14 +790,9 @@ impl Game {
             return false;
         }
         let player = &self.players[index];
-        let in_rain = |pos| {
-            self.world.rains_at(pos)
-                && self.world.precipitation_at(pos) == Some(crate::block::Precipitation::Rain)
-        };
         enchanting::projectile_value(stack, ValueKind::SpinStrength, 0.0) <= 0.0
             || projectile::touches_water(&self.world, player.hitbox())
-            || in_rain(block_at(player.position))
-            || in_rain(block_at(player.actor().eye_position()))
+            || player.in_rain(&self.world)
     }
 
     fn release_trident(&mut self, index: usize, draw: Draw) {
@@ -844,8 +839,7 @@ impl Game {
     pub(super) fn tick_player_use(&mut self, index: usize) {
         let player = &mut self.players[index];
         player.age = player.age.wrapping_add(1);
-        let changed = crate::entity::mob::block_at(player.last_tick_position)
-            != crate::entity::mob::block_at(player.position);
+        let changed = block_at(player.last_tick_position) != block_at(player.position);
         player.known_movement = std::array::from_fn(|axis| {
             (player.position[axis] - player.last_tick_position[axis]).clamp(-10.0, 10.0)
         });

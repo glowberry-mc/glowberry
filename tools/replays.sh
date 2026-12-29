@@ -152,6 +152,7 @@ mob path GLOWBERRY_PATH_TRACE path_recompute_matches_vanilla_probe
 mob potions GLOWBERRY_POTION_TRACE potions_match_vanilla
 mob burn-edges GLOWBERRY_BURN_EDGES_TRACE burn_edges_match_vanilla
 mob burning GLOWBERRY_BURN_TRACE burning_matches_vanilla
+mob local-rain GLOWBERRY_LOCAL_RAIN local_rain_matches_vanilla
 mob sweeps GLOWBERRY_SWEEP_TRACE sweeps_match_vanilla
 mob hit-motion GLOWBERRY_HIT_MOTION hit_motion_matches_vanilla
 mob player-fields GLOWBERRY_FIELD_TRACE player_fields_match_vanilla

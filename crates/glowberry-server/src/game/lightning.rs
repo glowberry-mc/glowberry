@@ -9,7 +9,7 @@ use smallvec::SmallVec;
 
 use super::{Game, fixtures::Force};
 use crate::{
-    block::{Precipitation, burning_at, flags, relative, strike_rod},
+    block::{burning_at, flags, relative, strike_rod},
     entity::{
         ARROWS, BOATS, CARTS, CRYSTALS, FALLING_BLOCKS, ITEMS, ORBS, Slot, TNT, intersects,
         mob::{
@@ -60,9 +60,7 @@ impl Game {
         let height = self.world.loaded(chunk).unwrap().height(2, x, z);
         let column = BlockPos::new(chunk.x * 16 + x as i32, height, chunk.z * 16 + z as i32);
         let target = self.lightning_target(column);
-        if !self.world.rains_at(target)
-            || self.world.precipitation_at(target) != Some(Precipitation::Rain)
-        {
+        if !self.world.rains_at(target) {
             return;
         }
         let below = self.world.block(relative(target, Direction::Down));

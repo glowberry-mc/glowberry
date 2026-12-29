@@ -151,15 +151,10 @@ impl Game {
     }
 }
 
-/// Whether rain rather than snow falls there, in a biome that gets any.
-pub(super) fn rain(world: &World, pos: BlockPos) -> bool {
-    world.rains_at(pos) && world.precipitation_at(pos) == Some(crate::block::Precipitation::Rain)
-}
-
 fn wet(world: &World, bounds: Aabb, feet: [f64; 3], eye_y: f64) -> bool {
     projectile::touches_water(world, bounds)
-        || rain(world, block_at(feet))
-        || rain(world, block_at([feet[0], eye_y, feet[2]]))
+        || world.rains_at(block_at(feet))
+        || world.rains_at(block_at([feet[0], eye_y, feet[2]]))
 }
 
 fn within(origin: BlockPos, point: [f64; 3], radius: i32) -> bool {

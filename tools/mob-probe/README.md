@@ -792,6 +792,21 @@ timers, lethal contact with fire and lava, a splash after death and
 Fire Aspect on a stand broken by a creative sweep. The bottle lands
 three blocks away so it reaches Alice without removing the fire.
 
+## Local rain
+
+Record and replay `local-rain` with `tools/replays.sh`. The plot holds
+the weather level steady for each sample, including the rise and fall
+through 0.2. It records the biome at the feet and a block higher, fire
+on a player, pig and arrow, Riptide use, enderman health, dolphin moisture,
+farmland, cauldron contents, the lightning target and rain there, wolf
+shade after drying starts and ticks to the first bite with a seeded hook.
+
+The game test world's sea level is -63. Find the first snowy block above
+the low taiga sample in that world. At this height the farmland stays dry
+but the cauldron below gets water. The vertical biome split puts the
+player's feet in desert and eyes in plains. Glass stops rain without
+the fishing penalty for losing sight of the sky under leaves.
+
 ## Sweep targets
 
 The `sweeps` replay puts a pig, skeleton, spider, cod and Bob in one
