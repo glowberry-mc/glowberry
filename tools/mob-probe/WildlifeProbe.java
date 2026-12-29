@@ -1201,7 +1201,9 @@ final class WildlifeProbe {
             dump.printf("lit %s %d %d %b %s%n", how, seed, lit, shell.isAlive(), shell.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.BODY).toString().replace(' ', '_'));
         }
         command("time set 18000");
-        for (var type : kinds) for (String how : List.of("wild", "tame", "saddled", "wild-saddled")) for (int seed = 0; seed < 12; seed++) {
+        // Wild swimmers can cross the whole pool. Twelve runs give a noisy mean
+        // even with a saddle, which only limits travel after taming.
+        for (var type : kinds) for (String how : List.of("wild", "tame", "saddled", "wild-saddled")) for (int seed = 0; seed < (how.startsWith("wild") ? 64 : 12); seed++) {
             settle(9740 + seed);
             var shell = shellOf(type, 8.5, 74, how, seed);
             player.setPos(8.5, 100, 8.5);
