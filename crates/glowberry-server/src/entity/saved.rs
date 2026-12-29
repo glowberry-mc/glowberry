@@ -189,13 +189,21 @@ impl EntityTree {
     }
 
     pub fn into_nbt(self) -> glowberry_anvil::Result<Compound> {
-        let mut nbt = self.entity.into_nbt()?;
+        self.encode(true)
+    }
+
+    pub(super) fn encode(self, disk: bool) -> glowberry_anvil::Result<Compound> {
+        let mut nbt = if disk {
+            self.entity.into_disk_nbt()?
+        } else {
+            self.entity.into_nbt()?
+        };
         if !self.passengers.is_empty() {
             nbt.insert(
                 "Passengers",
                 self.passengers
                     .into_iter()
-                    .map(|child| child.into_nbt().map(Tag::compound))
+                    .map(|child| child.encode(disk).map(Tag::compound))
                     .collect::<glowberry_anvil::Result<Vec<_>>>()?,
             );
         }
@@ -396,6 +404,29 @@ impl StoredEntity {
             }
             _ => None,
         }
+    }
+
+    /// Contact affects the next tick even if the body is already clear of
+    /// the block. Save it on disk without exposing it to entity commands.
+    pub(crate) fn into_disk_nbt(self) -> glowberry_anvil::Result<Compound> {
+        let snare = match &self {
+            Self::Item(body) => body.snare,
+            Self::Orb(body) => body.snare,
+            Self::FallingBlock(body) => body.snare,
+            Self::Tnt(body) => body.snare,
+            Self::Cart(body) => body.snare,
+            Self::Boat(body) => body.snare,
+            Self::Fireball(body) => body.snare,
+            Self::Stand(body) => body.snare(),
+            _ => return self.into_nbt(),
+        };
+        let soaked = matches!(&self,Self::FallingBlock(body) if body.soaked);
+        let mut nbt = self.into_nbt()?;
+        snare.write(&mut nbt);
+        if soaked {
+            nbt.insert("glowberry:soaked", true);
+        }
+        Ok(nbt)
     }
 
     pub fn into_nbt(self) -> glowberry_anvil::Result<Compound> {
@@ -809,7 +840,6 @@ fn write_item(item: DroppedItem) -> Compound {
     .with("fall_distance", item.fall)
     .with("Age", item.age)
     .with("PickupDelay", item.pickup_delay);
-    item.snare.write(&mut nbt);
     if let Some(owner) = item.owner {
         nbt.insert("Owner", uuid_words(owner));
     }
@@ -854,7 +884,7 @@ fn read_orb(nbt: &Compound, base: Base) -> Orb {
 }
 
 fn write_orb(orb: Orb) -> Compound {
-    let mut nbt = Base {
+    Base {
         uuid: orb.uuid,
         pos: orb.pos,
         velocity: orb.velocity,
@@ -865,9 +895,7 @@ fn write_orb(orb: Orb) -> Compound {
     .with("fall_distance", orb.fall)
     .with("Age", orb.age)
     .with("Value", orb.points as i16)
-    .with("Count", orb.count);
-    orb.snare.write(&mut nbt);
-    nbt
+    .with("Count", orb.count)
 }
 
 // Vanilla resets the sound to the ordinary arrow hit after embedding.
@@ -1123,7 +1151,6 @@ fn write_boat(boat: Boat) -> Compound {
     }
     .write(boat.kind.name(), boat.cargo.saved);
     nbt.remove("Health");
-    boat.snare.write(&mut nbt);
     nbt.insert("fall_distance", boat.fall);
     if boat.kind.chest() && !nbt.contains("LootTable") {
         nbt.insert("Items", Tag::list(vec![]));
@@ -1211,7 +1238,6 @@ fn write_cart(cart: Cart) -> Compound {
     }
     .write(cart.kind.name(), cart.cargo.saved);
     nbt.remove("Health");
-    cart.snare.write(&mut nbt);
     nbt.insert("fall_distance", cart.fall);
     nbt.insert("HasTicked", cart.first);
     nbt.insert("FlippedRotation", cart.flipped);
@@ -1293,7 +1319,6 @@ fn write_tnt(entity: PrimedTnt) -> Compound {
         },
     );
     nbt.remove("Health");
-    entity.snare.write(&mut nbt);
     nbt.insert("fall_distance", entity.fall);
     nbt.insert("fuse", entity.fuse);
     if !nbt.contains("block_state") {
@@ -1584,7 +1609,6 @@ fn write_stand(stand: Stand) -> Compound {
         let row = Compound::new().with("id", speed).with("base", value);
         attributes.push(Tag::compound(row));
     }
-    stand.snare().write(&mut nbt);
     stand.effects.save(&mut nbt);
     if stand.frozen_ticks > 0 {
         nbt.insert("TicksFrozen", i32::from(stand.frozen_ticks));
@@ -2042,7 +2066,6 @@ pub(crate) fn write_fireball(mut entity: Fireball) -> Compound {
         },
     );
     nbt.remove("Health");
-    entity.snare.write(&mut nbt);
     nbt.insert("fall_distance", entity.fall);
     if let fireball::Payload::Guided(guide) = &entity.payload {
         if guide.target != 0 {
@@ -2143,10 +2166,6 @@ fn write_falling_block(entity: FallingBlock) -> Compound {
         crate::world::block_entry(entity.state).into_tag(),
     );
     nbt.insert("Time", entity.age);
-    if entity.soaked {
-        nbt.insert("glowberry:soaked", true);
-    }
-    entity.snare.write(&mut nbt);
     nbt.insert("fall_distance", entity.fall_distance);
     nbt.insert("DropItem", entity.drop_item);
     nbt.insert("CancelDrop", entity.cancel_drop);

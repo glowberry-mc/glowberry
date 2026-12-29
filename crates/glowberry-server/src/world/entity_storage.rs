@@ -630,7 +630,9 @@ impl EntityStorage {
         for (_, entry) in write.entries {
             // Only a dormant entity's bytes need decoding, and those were
             // encoded here.
-            chunk.entities.push(entry.into_nbt().expect("our own NBT"));
+            chunk
+                .entities
+                .push(entry.into_disk_nbt().expect("our own NBT"));
         }
         let spares = if matches!(write.mode, WriteMode::Spare | WriteMode::Mounts) {
             if write.mode == WriteMode::Mounts

@@ -903,10 +903,13 @@ impl BlockContact {
             // A bush checks the feet. Web and powder also catch the trailing
             // edge of a body on the move that takes it clear.
             if contact.bush {
-                let [x, z] = [0, 2].map(|i| cell((start.min[i] + start.max[i]) / 2.));
-                let y = cell(start.min[1]);
-                contact.bush =
-                    matches!(touch(blocks.at(BlockPos::new(x, y, z))), Some(Touch::Bush));
+                contact.bush = [start, bounds].iter().any(|body| {
+                    let [x, z] = [0, 2].map(|i| cell((body.min[i] + body.max[i]) / 2.));
+                    matches!(
+                        touch(blocks.at(BlockPos::new(x, cell(body.min[1]), z))),
+                        Some(Touch::Bush)
+                    )
+                });
             }
             if contact.snare == Snare::Free
                 && !contact.slid
