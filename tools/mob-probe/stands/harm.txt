@@ -46,6 +46,8 @@ sweep
 cmd setblock 8 80 8 sweet_berry_bush[age=3]
 cmd summon armor_stand 8.5 80 8.5
 tick 5
+# Remove the bush before the plot reset replaces its supporting block.
+cmd setblock 8 80 8 air
 plot inside stone
 Alice at 1.5 80 14.5
 cmd summon armor_stand 8.5 80 8.5
