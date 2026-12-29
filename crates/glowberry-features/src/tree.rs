@@ -629,6 +629,10 @@ impl TreeFootprint {
             let above = level.block(x, y + 1, z);
             let snowy = tags::SNOW.contains(above.block().0);
             state.with(property::SNOWY, snowy).unwrap_or(state)
+        } else if state.data().fluid.is_source() {
+            // The edge can run through a waterlogged root or an aquatic plant.
+            level.schedule_fluid_tick(x, y, z, state.data().fluid.kind());
+            state
         } else {
             return;
         };
