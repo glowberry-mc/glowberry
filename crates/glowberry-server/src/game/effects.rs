@@ -741,7 +741,7 @@ impl Game {
                 let stand = self.entities.stand_mut(slot);
                 stand.frozen_ticks = ticks;
                 stand.wake();
-                self.broadcast_entity(id, encode(&packet));
+                stand.set(crate::entity::stand::Flags::DIRTY, true);
             }
         }
     }
