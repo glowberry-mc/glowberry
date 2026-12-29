@@ -849,6 +849,8 @@ pub struct MobHooks {
     pub item_components: &'static [MobComponent],
     /// Ticks between the movement packets of one that changes nothing else.
     pub sync_every: u32,
+    /// State byte cleared when a movement update sends a changed speed.
+    pub(crate) speed_change_flag: Option<usize>,
     /// Runs in place of the usual turn.
     pub(crate) turn: Option<EntityHook>,
     pub parts: Option<&'static Parts>,
@@ -969,6 +971,8 @@ pub struct MobHooks {
     /// Steer by yaw and prepare the next step, including the take-off impulse.
     /// Clear small velocities before applying the impulse.
     pub(crate) prepare_step: Option<StepHook>,
+    /// Runs on a horizontal collision, before landing and contact effects.
+    pub(crate) on_horizontal_collision: Option<EntityHook>,
     /// Runs once it has moved.
     pub(crate) after_move: Option<EntityHook>,
     /// Runs when it gets its first rider and when it loses its last.
@@ -1313,6 +1317,7 @@ impl MobHooks {
         shakes_off_effects: false,
         bottled_cloud: None,
         sync_every: 3,
+        speed_change_flag: None,
         restless: None,
         died: None,
         on_kill: None,
@@ -1383,6 +1388,7 @@ impl MobHooks {
         voice_volume: 1.0,
         cry: None,
         young_voice: None,
+        on_horizontal_collision: None,
         after_move: None,
         ridden: None,
         stepped_on: None,

@@ -883,9 +883,9 @@ impl Game {
             }
         }
         if result.horizontal_collision
-            && mob.ty.hooks.attack == Some(AttackGoal::Raider(vanilla::illager::Role::Ravager))
+            && let Some(collide) = hooks.on_horizontal_collision
         {
-            self.ravager_collision(slot);
+            collide(self, slot);
         }
         if self.entities.mob(slot).health <= 0.0 && self.entities.mob(slot).death_ticks == 20 {
             self.release_effects(super::effects::Living::Mob(slot));
@@ -2085,7 +2085,9 @@ impl Game {
             }
         }
         let synchronise = mob.movement_due() || !has_viewers;
-        let speed_changed = has_viewers && synchronise && mob.speed_changed();
+        let speed_changed = mob
+            .pending_speed_change()
+            .filter(|_| has_viewers && synchronise);
         mob.sync.dirty = false;
         mob.sync.clear_arrows_changed();
         mob.sync.clear_effects_changed();
@@ -2164,13 +2166,13 @@ impl Game {
             sync.set_on_ground(ground);
             sync.clear_urgent();
         }
-        if speed_changed {
-            mob.state[3] = 0;
+        if let Some(flag) = speed_changed {
+            mob.state[flag] = 0;
         }
         for body in updates {
             self.broadcast_entity(id, body);
         }
-        if speed_changed {
+        if speed_changed.is_some() {
             self.send_attribute(
                 super::effects::Living::Mob(slot),
                 "minecraft:movement_speed",
@@ -2210,9 +2212,11 @@ impl Mob {
                 .is_multiple_of(self.ty.hooks.sync_every)
     }
 
-    pub(super) fn speed_changed(&self) -> bool {
-        self.state[3] != 0
-            && self.ty.hooks.attack == Some(AttackGoal::Raider(vanilla::illager::Role::Ravager))
+    pub(super) fn pending_speed_change(&self) -> Option<usize> {
+        self.ty
+            .hooks
+            .speed_change_flag
+            .filter(|&flag| self.state[flag] != 0)
     }
 }
 

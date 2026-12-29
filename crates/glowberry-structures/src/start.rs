@@ -738,7 +738,8 @@ impl Start {
             .iter()
             .map(|child| Bounds::from_nbt(child.as_compound()?));
         let mut bounds = boxes.next()??;
-        let mut pieces = Vec::with_capacity(children.len());
+        // Grow only as boxes pass validation. A malformed list can be very long.
+        let mut pieces = Vec::new();
         pieces.push(map(bounds));
         for piece in boxes {
             let piece = piece?;

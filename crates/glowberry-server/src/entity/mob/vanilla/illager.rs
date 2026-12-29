@@ -259,7 +259,6 @@ const ILLUSIONER: MobType = MobType {
 };
 
 // The base changes before target selection, including with AI disabled.
-// State byte 3 remembers a change until the next tracking update.
 pub(crate) fn ravager_speed(mob: &mut Mob) -> Option<MobAction> {
     let [attack, stun, roar, ..] = mob.state;
     let goal = if mob.goal_target == 0 {
@@ -279,10 +278,12 @@ pub(crate) fn ravager_speed(mob: &mut Mob) -> Option<MobAction> {
     };
     if next != current {
         mob.set_attribute(name, next);
-        mob.state[3] = 1;
+        mob.state[SPEED_CHANGED] = 1;
     }
     None
 }
+
+const SPEED_CHANGED: usize = 3;
 
 const RAVAGER: MobType = MobType {
     attributes: &[
@@ -318,6 +319,8 @@ const RAVAGER: MobType = MobType {
         elbows_in: true,
         knockback_resistance: 0.75,
         before_tick: Some(ravager_speed),
+        on_horizontal_collision: Some(crate::game::Game::ravager_collision),
+        speed_change_flag: Some(SPEED_CHANGED),
         ..RAIDER
     },
     ..VINDICATOR
