@@ -8,12 +8,18 @@ pub fn home(mob: &Mob) -> Option<BlockPos> {
 
 /// The first steps cluster at tick four, then in waves about 30 to 60
 /// ticks apart. A creaking can rest both on arrival and before a search.
-pub fn idle(mob: &mut Mob, rng: &mut Rng) {
-    if mob.has_path() || mob.nav_delay > 1 || !mob.goal_update() {
+pub fn idle(mob: &mut Mob, rng: &mut Rng, was_active: bool) {
+    if was_active {
+        mob.reset_navigation();
+    }
+    if mob.has_path() || mob.nav_delay > 1 {
         return;
     }
     if mob.ticks == 0 {
         mob.nav_delay = 4;
+    } else if was_active {
+        // After losing a target the earliest new route starts three turns later.
+        mob.nav_delay = 3;
     }
     if rng.below(3) == 0 {
         mob.nav_delay += 31 + rng.below(31) as u8;
@@ -34,6 +40,7 @@ pub(super) static CREAKING: MobType = MobType {
     hooks: MobHooks {
         land_stroll: LandStroll::Roam,
         stroll_interval: 1,
+        stroll_every_tick: true,
         alert: true,
         persistent: Some(|mob| home(mob).is_some()),
         metadata: Some(|mob, values| {

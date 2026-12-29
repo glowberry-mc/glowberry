@@ -371,6 +371,20 @@ fn replay(mode: &str) {
     while let Some(row) = rows.next() {
         let fresh = !matches!(row[0], "reply" | "outcome" | "saw" | "state");
         if fresh && std::mem::take(&mut watching) {
+            if mode == "ride" && !layout.starts_with("tp @e[tag=b,limit=1] 60.5") {
+                // The usual comparison drops duplicate packets and sorts them.
+                for viewer in ["Alice", "Bob"] {
+                    let prefix = format!("{viewer} set_passengers ");
+                    let seats = |lines: &[String]| {
+                        lines
+                            .iter()
+                            .filter(|line| line.starts_with(&prefix))
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(seats(&ours), seats(&theirs), "{layout}: {command}");
+                }
+            }
             let (ours, theirs) = (
                 tidy(std::mem::take(&mut ours)),
                 tidy(std::mem::take(&mut theirs)),
@@ -663,10 +677,6 @@ fn known(mode: &str, layout: &str, command: &str, what: &str) -> bool {
                 || field("Motion")
                 // The rest of a stack follows on the next tick in vanilla.
                 || what.starts_with("a Pos ") && !stepped
-                || layout == "kill_rider" && packet.starts_with("set_passengers b < ")
-                // It tells whoever sat on what died that it is empty.
-                || !extra && packet == "set_passengers b <"
-                || layout == "move_mount" && extra && packet.starts_with("set_passengers b <")
         }
         // The probe's client answers a move by looking straight ahead, and
         // the recording left out what Bob is told of his own turns.

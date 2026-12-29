@@ -104,6 +104,8 @@ pub struct MotionSync {
 #[derive(Default)]
 pub struct Links {
     seats: Vec<(i32, i32)>,
+    /// A function can change the same seats several times before tracking runs.
+    pub(crate) previous_seats: BTreeMap<i32, SmallVec<[i32; 2]>>,
     // A boat ride needn't send every loose item looking for passengers.
     root_seats: usize,
     pub leads: Vec<Lead>,
@@ -178,6 +180,13 @@ impl Links {
         let first = self.seats.partition_point(|&(id, _)| id < vehicle);
         let count = self.seats[first..].partition_point(|&(id, _)| id == vehicle);
         first..first + count
+    }
+
+    pub(crate) fn remember_seats(&mut self, vehicle: i32) {
+        let range = self.seats_of(vehicle);
+        self.previous_seats
+            .entry(vehicle)
+            .or_insert_with(|| self.seats[range].iter().map(|&(_, rider)| rider).collect());
     }
 
     pub fn riders(&self, vehicle: i32) -> impl Iterator<Item = i32> + '_ {

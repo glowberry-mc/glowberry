@@ -226,6 +226,16 @@ impl Game {
 
     /// Pair newly visible entities once, then broadcast their changes.
     pub(super) fn sync_entities(&mut self) {
+        for (id, before) in std::mem::take(&mut self.entities.links.previous_seats) {
+            if self
+                .entities
+                .by_id(id)
+                .is_some_and(|slot| !self.entities.removed(slot))
+                && self.entities.links.riders(id).ne(before)
+            {
+                self.send_seats(id);
+            }
+        }
         let percentage = self.shared.config.entity_broadcast_range.get();
         for index in 0..self.players.len() {
             let mut gone = Vec::new();
@@ -246,11 +256,15 @@ impl Game {
             if !gone.is_empty() {
                 // Pickups and merges can happen after the mount's turn.
                 for &id in &gone {
-                    if self.entities.links.has_root_riders()
+                    if self.entities.links.any_riders()
                         && let Some(slot) = self.entities.by_id(id)
                         && self.entities.removed(slot)
                     {
-                        self.release_root(slot);
+                        if slot.is_mob() && self.players[index].controls.vehicle == id {
+                            self.release_seats(slot);
+                        } else {
+                            self.release_root(slot);
+                        }
                     }
                     self.players[index].tracking.remove(&id);
                 }
@@ -360,6 +374,7 @@ impl Game {
     pub(super) fn sweep_entities(&mut self) {
         // A mob that was killed leaves its pieces as its body is removed.
         let mut pieces = Vec::new();
+        let mut mounts = Vec::new();
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
             if !Entities::is_mob(slot) {
@@ -371,6 +386,9 @@ impl Game {
             let mob = self.entities.mob(slot);
             if mob.health > 0.0 || mob.death_ticks < 20 {
                 continue;
+            }
+            if mob.vehicle != 0 && !mounts.contains(&mob.vehicle) {
+                mounts.push(mob.vehicle);
             }
             // Riders stay on a body until it goes.
             self.abandon(slot);
@@ -393,6 +411,11 @@ impl Game {
         }
         let gone = self.entities.sweep();
         self.untrack_entities(&gone);
+        for mount in mounts {
+            if self.entities.by_id(mount).is_some() {
+                self.send_seats(mount);
+            }
+        }
         for mut piece in pieces {
             piece.id = self.next_entity_id;
             self.next_entity_id += 1;

@@ -1273,3 +1273,31 @@ fn mount_crash_swap_then_logout_while_io_is_paused() {
     check_mount(&mut replay, writes);
     assert_eq!(replay.game.world.homes().outstanding(), [0; 3]);
 }
+
+#[test]
+fn a_dead_mount_clears_the_riders_seat_before_correcting_position() {
+    use glowberry_data::packets::play::clientbound::{
+        PLAYER_POSITION, REMOVE_ENTITIES, SET_PASSENGERS,
+    };
+    let mut replay = open(&[]);
+    replay.run("summon cow 4.5 -60 9.5 {NoAI:1b,Tags:[mount]}");
+    replay.run("ride Bob mount @e[tag=mount,limit=1]");
+    replay.seen = Some(Vec::new());
+    replay.run("kill @e[tag=mount]");
+    for _ in 0..20 {
+        replay.tick();
+    }
+    let seen = replay.seen.unwrap();
+    let packets = |name: &str| {
+        seen.iter()
+            .filter(|(who, _)| who == name)
+            .map(|(_, bytes)| glowberry_protocol::Reader::new(bytes).varint().unwrap())
+            .filter(|&kind| matches!(kind, SET_PASSENGERS | PLAYER_POSITION | REMOVE_ENTITIES))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(packets("Alice"), [REMOVE_ENTITIES]);
+    assert_eq!(
+        packets("Bob"),
+        [SET_PASSENGERS, PLAYER_POSITION, REMOVE_ENTITIES]
+    );
+}
