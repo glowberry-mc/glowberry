@@ -127,6 +127,10 @@ fn contacts_match_vanilla() {
                     continue;
                 };
                 ticks += 1;
+                // Both fake clients stay connected across the whole script.
+                for player in &mut game.players {
+                    player.keep_alive_pending = None;
+                }
                 game.tick();
                 if watch {
                     for line in tick {
