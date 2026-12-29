@@ -1565,6 +1565,22 @@ impl Clientbound for PlayerInfoGameMode<'_> {
     }
 }
 
+/// Updates tab-list latency (ping bars) for players already listed.
+pub struct PlayerInfoLatency<'a>(pub &'a [(Uuid, i32)]);
+
+impl Clientbound for PlayerInfoLatency<'_> {
+    const ID: i32 = clientbound::PLAYER_INFO_UPDATE;
+    fn write(&self, out: &mut BytesMut) {
+        // Only the latency action (bit 4).
+        out.put_u8(0b0001_0000);
+        out.put_varint(self.0.len() as i32);
+        for &(uuid, latency_ms) in self.0 {
+            out.put_uuid(uuid);
+            out.put_varint(latency_ms);
+        }
+    }
+}
+
 pub struct PlayerInfoRemove<'a>(pub &'a [Uuid]);
 
 impl Clientbound for PlayerInfoRemove<'_> {
@@ -2780,6 +2796,16 @@ mod tests {
             .step_by(2)
             .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn player_info_latency_is_latency_action_only() {
+        let uuid = Uuid::from_u128(1);
+        // Action bit 4, one entry, the uuid, then latency as a varint.
+        let mut expected = vec![0b0001_0000, 1];
+        expected.extend_from_slice(&uuid.as_u128().to_be_bytes());
+        expected.push(42);
+        assert_eq!(body(&PlayerInfoLatency(&[(uuid, 42)])), expected);
     }
 
     #[test]

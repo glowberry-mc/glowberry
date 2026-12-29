@@ -585,6 +585,9 @@ pub(crate) struct Player {
     /// When the player last did something, for `player-idle-timeout`.
     last_active: Instant,
     keep_alive_pending: Option<i64>,
+    /// Last keepalive round trip, shown as tab-list ping. Vanilla
+    /// measures the same way; 0 until the first reply.
+    latency_ms: i32,
     command_spam: i32,
     chat_spam: i32,
     chat: chat::State,
@@ -800,7 +803,7 @@ impl Player {
             name: &self.name,
             properties: &self.properties,
             game_mode: self.game_mode,
-            latency_ms: 0,
+            latency_ms: self.latency_ms,
             session: self.chat.session(),
         }
     }
@@ -1507,6 +1510,7 @@ impl Game {
             keep_alive_sent: Instant::now(),
             last_active: Instant::now(),
             keep_alive_pending: None,
+            latency_ms: 0,
             command_spam: 0,
             chat_spam: 0,
             creative_drop_spam: 0,
@@ -2486,6 +2490,10 @@ impl Game {
             play::Serverbound::KeepAlive(id) => {
                 if player.keep_alive_pending == Some(id) {
                     player.keep_alive_pending = None;
+                    player.latency_ms =
+                        (Instant::now() - player.keep_alive_sent).as_millis() as i32;
+                    let entry = (player.uuid, player.latency_ms);
+                    self.broadcast(&play::PlayerInfoLatency(&[entry]));
                 } else {
                     let conn = player.conn;
                     self.leave(conn, Some(Text::plain("Invalid keepalive reply")));
