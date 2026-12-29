@@ -36,6 +36,18 @@ const fn land(costs: Costs, over: Option<TagKey>) -> Ground {
 }
 
 impl Water {
+    /// A diving swimmer can finish in the air cell just above open water.
+    fn swim_cost(&self, view: &View<'_>, at: BlockPos) -> Option<f32> {
+        if open(view, at) {
+            return Some(0.);
+        }
+        (self.dives
+            && view.loaded(at)
+            && view.terrain.block(at).data().is_air()
+            && open(view, BlockPos::new(at.x, at.y - 1, at.z)))
+        .then_some(12.)
+    }
+
     pub const FISH: Self = Self {
         amphibious: false,
         ashore: false,
@@ -158,7 +170,9 @@ fn settle(view: &View<'_>, mut pos: BlockPos) -> Option<BlockPos> {
 impl Navigation for Water {
     fn can_plan(&self, terrain: &dyn Terrain, mob: &Mob) -> bool {
         !mob.ty.hooks.swimmer.is_some_and(|kind| kind.jet)
-            && (mob.travel_fluid(terrain) == Some(TravelFluid::Water) || self.amphibious)
+            && (mob.travel_fluid(terrain) == Some(TravelFluid::Water)
+                || self.amphibious
+                || self.dives && !mob.on_ground)
     }
 
     fn start(&self, view: &mut View<'_>, mob: &Mob) -> Option<BlockPos> {
@@ -197,11 +211,12 @@ impl Navigation for Water {
         let mut edges = Edges::new();
         let free = DIRECTIONS_3D.map(|face| {
             let side = relative(from, face);
-            let clear = open(view, side);
-            if clear {
-                edges.push((side, 0.));
+            if let Some(cost) = self.swim_cost(view, side) {
+                edges.push((side, cost));
+                true
+            } else {
+                false
             }
-            clear
         });
         // Only horizontal turns can cut a corner. Both adjoining faces
         // must be clear, even for a fish narrower than half a block.
@@ -213,8 +228,8 @@ impl Navigation for Water {
             (-1, -1, west && north),
         ] {
             let corner = BlockPos::new(from.x + dx, from.y, from.z + dz);
-            if clear && open(view, corner) {
-                edges.push((corner, 0.));
+            if clear && let Some(cost) = self.swim_cost(view, corner) {
+                edges.push((corner, cost));
             }
         }
         edges
