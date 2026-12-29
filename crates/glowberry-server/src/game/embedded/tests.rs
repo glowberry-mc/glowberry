@@ -81,7 +81,11 @@ fn rejoining_reads_the_last_player_save_without_loading_the_whole_view() {
     assert_eq!(host.game.players[0].game_mode, GameMode::Survival);
     host.tick();
     assert!(host.game.world.loaded_chunks() < requested);
-    host.tick();
+    let mut wait = crate::world::wait::Wait::new("the rest of the player's terrain");
+    while host.game.world.waiting_chunks() != 0 {
+        wait.on_world(&host.game.world);
+        host.tick();
+    }
     assert_eq!(host.game.world.loaded_chunks(), requested);
 }
 
