@@ -115,6 +115,15 @@ fn overworld_monster_light_matches_vanilla_outdoors() {
     assert!((0..1000).all(|_| monster_light(0, || 0, noon, &mut rng, rule)));
 }
 
+fn flat_pass<'a>(shade: u8) -> SpawnPass<'a> {
+    SpawnPass {
+        shade,
+        spawn: [-1024., -60., -1024.],
+        simulation: 10,
+        bounds: SpawnBoundsCache::default(),
+    }
+}
+
 #[test]
 fn seeded_zombie_attempt_matches_the_vanilla_column_probe() {
     let (mut game, _dir) = flat_game();
@@ -135,9 +144,7 @@ fn seeded_zombie_attempt_matches_the_vanilla_column_probe() {
         },
         ChunkPos { x: 4, z: 0 },
         Category::Monster,
-        11,
-        [-1024.0, -60.0, -1024.0],
-        10,
+        &mut flat_pass(11),
     );
     let slot = game
         .entities
@@ -1960,9 +1967,7 @@ fn aborted_ambient_packs_match_vanilla() {
             },
             ChunkPos { x: 4, z: 0 },
             Category::Ambient,
-            11,
-            [-1024., -60., -1024.],
-            10,
+            &mut flat_pass(11),
         );
         assert_eq!(placed, 0);
         assert_eq!(
@@ -2091,9 +2096,7 @@ fn live_passes_match_vanilla() {
                 &mut world,
                 ChunkPos { x: 4, z: 0 },
                 Category::ALL[cat.parse::<usize>().unwrap()],
-                shade,
-                [-1024., -60., -1024.],
-                10,
+                &mut flat_pass(shade),
             );
             let actual = cycle.trace.take().unwrap();
             let draw = cycle.random.next_i32();
@@ -2630,14 +2633,7 @@ fn ambient_pass_places_bats_below_the_surface_on_peaceful() {
     let (cycle, mut world) = replay_world(&mut game);
     let mut placed = 0;
     for _ in 0..256 {
-        placed = cycle.try_chunk(
-            &mut world,
-            chunk,
-            Category::Ambient,
-            15,
-            [-1024., -60., -1024.],
-            10,
-        );
+        placed = cycle.try_chunk(&mut world, chunk, Category::Ambient, &mut flat_pass(15));
         if placed != 0 {
             break;
         }

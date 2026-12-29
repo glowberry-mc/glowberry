@@ -30,7 +30,7 @@ use crate::{
         },
         physics,
     },
-    world::{ChunkHasher, World, chunk::ChunkPos},
+    world::{ChunkHasher, SpawnBoundsCache, World, chunk::ChunkPos},
 };
 
 const RANGE: f64 = 128.0;
@@ -480,6 +480,13 @@ struct SpawnWorld<'a> {
     entity_chunks: &'a HashMap<ChunkPos, EntityChunkState>,
 }
 
+struct SpawnPass<'a> {
+    shade: u8,
+    spawn: [f64; 3],
+    simulation: u32,
+    bounds: SpawnBoundsCache<'a>,
+}
+
 impl Cycle {
     fn run(&mut self, world: &mut SpawnWorld<'_>, players: &[Player], simulation: u32) {
         // Even a wholly dormant category consumes its pack and walk draws.
@@ -545,8 +552,12 @@ impl Cycle {
         total: &mut Counts,
         caps: Counts,
     ) {
-        let shade = current_shade(world.terrain);
-        let spawn = world.terrain.spawn().pos.map(|axis| f64::from(axis) + 0.5);
+        let mut pass = SpawnPass {
+            shade: current_shade(world.terrain),
+            spawn: world.terrain.spawn().pos.map(|axis| f64::from(axis) + 0.5),
+            simulation,
+            bounds: SpawnBoundsCache::default(),
+        };
         // Only the anchors may move. The cap set and shuffled chunks determine RNG order.
         let order = AnchorOrder::prepare(&mut self.anchors);
         for i in 0..self.candidates.len() {
@@ -560,20 +571,18 @@ impl Cycle {
                 if total[index] >= caps[index] || !nearby.open(&self.anchors, category) {
                     continue;
                 }
-                let added = self.try_chunk(world, chunk, category, shade, spawn, simulation);
+                let added = self.try_chunk(world, chunk, category, &mut pass);
                 total[index] += added;
             }
         }
     }
 
-    fn try_chunk(
+    fn try_chunk<'a>(
         &mut self,
-        world: &mut SpawnWorld<'_>,
+        world: &mut SpawnWorld<'a>,
         chunk: ChunkPos,
         category: Category,
-        shade: u8,
-        spawn: [f64; 3],
-        simulation: u32,
+        pass: &mut SpawnPass<'a>,
     ) -> u32 {
         let x = self.random.below(16);
         let z = self.random.below(16);
@@ -607,7 +616,9 @@ impl Cycle {
                     .iter()
                     .map(|anchor| distance_squared(at, anchor.at))
                     .fold(f64::INFINITY, f64::min);
-                if distance <= 24.0_f64.powi(2) || distance_squared(at, spawn) < 24.0_f64.powi(2) {
+                if distance <= 24.0_f64.powi(2)
+                    || distance_squared(at, pass.spawn) < 24.0_f64.powi(2)
+                {
                     continue;
                 }
                 let pos = BlockPos::new(x, y, z);
@@ -616,7 +627,7 @@ impl Cycle {
                     && (!self
                         .anchors
                         .iter()
-                        .any(|anchor| anchor.ticks(destination, simulation))
+                        .any(|anchor| anchor.ticks(destination, pass.simulation))
                         || !world.can_spawn_in(destination))
                 {
                     continue;
@@ -625,7 +636,7 @@ impl Cycle {
                 let biome = world.terrain.biome([x, y, z]);
                 let list = world
                     .terrain
-                    .spawn_override(pos, category)
+                    .spawn_override_cached(pos, category, &mut pass.bounds)
                     .unwrap_or_else(|| spawns::natural(biome, category));
                 let (entry, ty, kind) = match group {
                     Some(group) => group,
@@ -682,7 +693,7 @@ impl Cycle {
                             NaturalSpawn::Water(species) => species.range.powi(2),
                             _ => RANGE * RANGE,
                         })
-                    || !world.ground_allows(pos, ty, kind, shade, &mut self.random)
+                    || !world.ground_allows(pos, ty, kind, pass.shade, &mut self.random)
                 {
                     continue;
                 }
@@ -710,7 +721,7 @@ impl Cycle {
                     continue;
                 }
                 let yaw = self.random.next_f32() * 360.;
-                if !comforts(world.terrain, pos, ty.comfort(), shade) {
+                if !comforts(world.terrain, pos, ty.comfort(), pass.shade) {
                     continue;
                 }
                 // Cubes check blocks at their maximum size, but meet other

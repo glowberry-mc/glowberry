@@ -90,7 +90,7 @@ pub use dimension::Dimension;
 pub use view::View;
 
 use crate::host::Instant;
-use glowberry_data::spawns::Spot;
+use glowberry_data::spawns::{Category, SpawnBounds, SpawnList, Spot, structure_overrides};
 use std::{
     collections::{HashMap, HashSet},
     hash::{BuildHasherDefault, Hasher},
@@ -121,6 +121,7 @@ use glowberry_data::{
 };
 use glowberry_data::{VERSION_NAME, WORLD_VERSION};
 use glowberry_light::{Channel, ChunkLight, Height, LightWorld, LitChunk, Relighter};
+use glowberry_nbt::Compound;
 use glowberry_protocol::{
     encode,
     packets::{
@@ -128,6 +129,7 @@ use glowberry_protocol::{
         play::{GameMode, LightUpdate},
     },
 };
+use glowberry_structures::Bounds;
 pub use io::PlayerRead;
 use io::{Arrival, Io, LevelFile, Request};
 use preset::Source;
@@ -649,6 +651,62 @@ impl DebugEvents {
         if self.pending.len() < 4096 && self.subscriptions.accepts(event) {
             self.pending.push(DebugUpdate::Event(event));
         }
+    }
+}
+
+/// A spawning pass can visit the same start from many different chunks.
+/// Borrow the saved starts so the boxes cannot outlive the immutable world.
+#[derive(Default)]
+pub(crate) struct SpawnBoundsCache<'a> {
+    starts: [Option<(&'a Compound, Bounds)>; 4],
+    next: usize,
+}
+
+impl<'a> SpawnBoundsCache<'a> {
+    fn contains(&mut self, start: &'a Compound, rule: &SpawnBounds, point: [i32; 3]) -> bool {
+        let Some(pieces) = start.list("Children") else {
+            return false;
+        };
+        let mut boxes = pieces
+            .iter()
+            .filter_map(|piece| Bounds::from_nbt(piece.as_compound()?));
+        let by_piece = matches!(rule, SpawnBounds::Piece);
+        let joined = if pieces.len() > 1
+            && let Some(&(_, bounds)) = self
+                .starts
+                .iter()
+                .flatten()
+                .find(|(saved, _)| std::ptr::eq(*saved, start))
+        {
+            if by_piece {
+                // A point in the enclosing box can still be in a gap.
+                return bounds.contains(point) && boxes.any(|piece| piece.contains(point));
+            }
+            bounds
+        } else {
+            let mut joined = None::<Bounds>;
+            for bounds in boxes {
+                if by_piece && bounds.contains(point) {
+                    return true;
+                }
+                joined = Some(joined.map_or(bounds, |previous| previous.joined(bounds)));
+            }
+            let Some(bounds) = joined else {
+                return false;
+            };
+            if pieces.len() > 1 {
+                self.starts[self.next] = Some((start, bounds));
+                self.next = (self.next + 1) % self.starts.len();
+            }
+            bounds
+        };
+        let SpawnBounds::Full { padding } = *rule else {
+            return false;
+        };
+        (0..3).all(|axis| {
+            (joined.min[axis].saturating_sub(padding)..=joined.max[axis].saturating_add(padding))
+                .contains(&point[axis])
+        })
     }
 }
 
@@ -2053,14 +2111,17 @@ impl World {
         })
     }
 
-    pub fn spawn_override(
-        &self,
-        pos: BlockPos,
-        category: glowberry_data::spawns::Category,
-    ) -> Option<&'static glowberry_data::spawns::SpawnList> {
-        use glowberry_data::spawns::{SpawnBounds, structure_overrides};
-        use glowberry_structures::Bounds;
+    #[cfg(test)]
+    fn spawn_override(&self, pos: BlockPos, category: Category) -> Option<&'static SpawnList> {
+        self.spawn_override_cached(pos, category, &mut SpawnBoundsCache::default())
+    }
 
+    pub(crate) fn spawn_override_cached<'a>(
+        &'a self,
+        pos: BlockPos,
+        category: Category,
+        cache: &mut SpawnBoundsCache<'a>,
+    ) -> Option<&'static SpawnList> {
         let chunk = self.loaded(ChunkPos::of_block(pos))?;
         let references = storage::structure_references(chunk)?;
         let point = [pos.x, pos.y, pos.z];
@@ -2073,29 +2134,13 @@ impl World {
                     x: root as i32,
                     z: (root >> 32) as i32,
                 };
-                let Some(pieces) = self
+                let Some(start) = self
                     .loaded(root)
                     .and_then(|chunk| storage::structure_start(chunk, entry.id))
-                    .and_then(|start| start.list("Children"))
                 else {
                     continue;
                 };
-                let mut boxes = pieces
-                    .iter()
-                    .filter_map(|piece| Bounds::from_nbt(piece.as_compound()?));
-                let inside = match entry.bounds {
-                    SpawnBounds::Piece => boxes.any(|bounds| bounds.contains(point)),
-                    SpawnBounds::Full { padding } => {
-                        boxes.reduce(Bounds::joined).is_some_and(|bounds| {
-                            (0..3).all(|axis| {
-                                (bounds.min[axis].saturating_sub(padding)
-                                    ..=bounds.max[axis].saturating_add(padding))
-                                    .contains(&point[axis])
-                            })
-                        })
-                    }
-                };
-                if inside {
+                if cache.contains(start, &entry.bounds, point) {
                     return Some(&entry.list);
                 }
             }
@@ -3979,6 +4024,61 @@ pub(crate) mod tests {
                 );
             }
         });
+    }
+
+    #[test]
+    fn structure_spawn_bounds_match_piece_and_full_ranges_across_starts() {
+        use glowberry_nbt::Tag;
+
+        // More starts than slots, each with two pieces separated by a gap.
+        let starts = [0, 1, 2, 3, 4, 5].map(|offset| {
+            let piece = |lo, hi| {
+                Tag::compound(Compound::new().with(
+                    "BB",
+                    Tag::int_array([lo + offset, -61, 3, hi + offset, -59, 5]),
+                ))
+            };
+            Compound::new().with(
+                "Children",
+                vec![piece(16, 18), piece(90, 80), piece(24, 26)],
+            )
+        });
+        crate::checks::compare(
+            0..16,
+            |rng| {
+                (0..32)
+                    .map(|_| rng.below(starts.len() as u32) as usize)
+                    .collect()
+            },
+            |_| Vec::new(),
+            |visits| {
+                let mut cache = SpawnBoundsCache::default();
+                for &index in visits {
+                    let start = &starts[index];
+                    // Start some scans inside the first piece before asking for the whole box.
+                    for x in std::iter::once(18).chain(3..=44) {
+                        let local = x - index as i32;
+                        let expected = [
+                            matches!(local, 16..=18 | 24..=26),
+                            (16..=26).contains(&local),
+                            (4..=38).contains(&local),
+                        ];
+                        let actual = [
+                            SpawnBounds::Piece,
+                            SpawnBounds::Full { padding: 0 },
+                            SpawnBounds::Full { padding: 12 },
+                        ]
+                        .map(|rule| cache.contains(start, &rule, [x, -60, 4]));
+                        if actual != expected {
+                            return Err(format!(
+                                "start {index} at x={x}, got {actual:?}, expected {expected:?}"
+                            ));
+                        }
+                    }
+                }
+                Ok(())
+            },
+        );
     }
 
     /// A new world lights its chunks before they can be sent, a placed torch
