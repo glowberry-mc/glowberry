@@ -1217,8 +1217,12 @@ mod tests {
                 let mut cache = cache::Cache::load(root, true);
                 cache.add((Uuid::from_u128(9), "Player9".into()));
                 drop(cache);
+                fs::write(root.join("plain"), "").unwrap();
+                let usual = fs::metadata(root.join("plain")).unwrap().permissions();
                 for file in files {
                     assert_eq!(root.join(file).is_symlink(), linked, "{file}");
+                    let mode = fs::metadata(target.join(file)).unwrap().permissions();
+                    assert_eq!(mode, usual, "{file}");
                     let rows: Vec<serde_json::Value> =
                         serde_json::from_slice(&fs::read(target.join(file)).unwrap()).unwrap();
                     assert_eq!(rows.len(), 1, "{file}");
