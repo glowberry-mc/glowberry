@@ -103,6 +103,7 @@ impl Game {
             self.finish_falling_block(slot, at, false);
         }
 
+        self.falling_contact(slot);
         if self.tick_moving_portal(slot, before) {
             return;
         }

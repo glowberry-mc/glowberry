@@ -16,7 +16,7 @@ use super::{Game, effects::Living, ray::Ray};
 use crate::{
     block::{BlockWorld, InsideAction},
     enchantments::damage_tag,
-    entity::{Slot, mob::block_at, physics},
+    entity::{BOATS, ITEMS, Slot, mob::block_at, physics},
     vitals::DamageKind,
     world::{World, chunk::ChunkPos},
 };
@@ -45,7 +45,7 @@ enum Contact {
 struct BlockContact {
     water: SmallVec<[(BlockPos, LowerWater); 4]>,
     portal: Option<BlockPos>,
-    lava: bool,
+    lava_hits: usize,
     bush: bool,
     wither: bool,
     prickly: bool,
@@ -53,6 +53,12 @@ struct BlockContact {
 }
 
 impl BlockContact {
+    fn ignites(&self) -> bool {
+        self.damage
+            .iter()
+            .any(|&(kind, _)| kind == DamageKind::InFire)
+    }
+
     fn scratches(&self, movement: [f64; 3]) -> bool {
         self.prickly && (movement[0].abs() >= 0.003 || movement[2].abs() >= 0.003)
     }
@@ -69,7 +75,7 @@ impl World {
 
     fn stationary_contact(&self, bounds: Aabb, kind: Contact) -> BlockContact {
         let mut contact = BlockContact::default();
-        self.scan_block_contact(bounds, kind, &mut contact, |shape| {
+        self.scan_block_contact(bounds, None, kind, &mut contact, |shape| {
             (0..3).all(|axis| {
                 bounds.min[axis] + CONTACT_INSET < shape.max[axis]
                     && bounds.max[axis] - CONTACT_INSET > shape.min[axis]
@@ -81,6 +87,7 @@ impl World {
     fn scan_block_contact(
         &self,
         bounds: Aabb,
+        previous: Option<Aabb>,
         kind: Contact,
         contact: &mut BlockContact,
         overlaps: impl Fn(Aabb) -> bool,
@@ -90,6 +97,16 @@ impl World {
         for y in min[1]..=max[1] {
             for z in min[2]..=max[2] {
                 for x in min[0]..=max[0] {
+                    // Consecutive spans overlap. Each cell deals damage once
+                    // even when a fast drop traverses several spans.
+                    if previous.is_some_and(|last| {
+                        [x, y, z].into_iter().enumerate().all(|(i, cell)| {
+                            f64::from(cell) < last.max[i] - CONTACT_INSET
+                                && f64::from(cell) + 1. > last.min[i] + CONTACT_INSET
+                        })
+                    }) {
+                        continue;
+                    }
                     let pos = BlockPos::new(x, y, z);
                     let state = self.block(pos);
                     if contact.portal.is_none()
@@ -112,7 +129,7 @@ impl World {
                             max: [f64::from(x) + 1., surface, f64::from(z) + 1.],
                         })
                     {
-                        contact.lava = true;
+                        contact.lava_hits += 1;
                     }
                     let Some(mut effect) = self
                         .block_rules
@@ -148,7 +165,7 @@ impl World {
                     }
                     match effect.action {
                         InsideAction::Damage(kind, amount) => contact.damage.push((kind, amount)),
-                        InsideAction::Lava => contact.lava = true,
+                        InsideAction::Lava => contact.lava_hits += 1,
                         InsideAction::Wither => contact.wither = true,
                         InsideAction::BerryBush { prickly } => {
                             contact.bush = true;
@@ -173,15 +190,16 @@ impl World {
         from: [f64; 3],
         to: [f64; 3],
     ) -> BlockContact {
+        if from == to {
+            return self.stationary_contact(bounds, kind);
+        }
         let motion: [f64; 3] = std::array::from_fn(|axis| to[axis] - from[axis]);
         // Scan one short stretch at a time so a long diagonal does not visit
         // the entire box between its two ends.
         let steps = motion.into_iter().map(f64::abs).fold(0.0, f64::max).ceil() as u32;
-        if steps == 0 {
-            return self.stationary_contact(bounds, kind);
-        }
         let path = Ray::between(from, to);
         let mut contact = BlockContact::default();
+        let mut previous = None;
         for step in 0..steps {
             let start = 1.0 - f64::from(step) / f64::from(steps);
             let end = 1.0 - f64::from(step + 1) / f64::from(steps);
@@ -193,7 +211,7 @@ impl World {
                     bounds.max[axis] - (motion[axis] * start).min(motion[axis] * end)
                 }),
             };
-            self.scan_block_contact(span, kind, &mut contact, |shape| {
+            self.scan_block_contact(span, previous, kind, &mut contact, |shape| {
                 path.intersects(&Aabb {
                     min: std::array::from_fn(|axis| {
                         shape.min[axis] - (bounds.max[axis] - to[axis]) + CONTACT_INSET
@@ -203,6 +221,7 @@ impl World {
                     }),
                 })
             });
+            previous = Some(span);
         }
         contact
     }
@@ -278,7 +297,7 @@ impl Game {
             self.use_cauldron_water(contact, Some(index));
             self.players[index].projectile_fire = 0;
             self.cauldron_extinguish_sound(pos, 7);
-        } else if contact.lava && !invulnerable {
+        } else if contact.lava_hits > 0 && !invulnerable {
             self.set_player_alight(index, LAVA_FIRE_TICKS);
             if self.hurt_from(index, DamageKind::Lava, 4.0, None) {
                 self.lava_sound(pos, 7);
@@ -329,7 +348,7 @@ impl Game {
             mob.fire = 0;
             mob.sync.dirty = true;
             self.cauldron_extinguish_sound(pos, category);
-        } else if contact.lava && !fire_immune {
+        } else if contact.lava_hits > 0 && !fire_immune {
             self.entities.mob_mut(slot).ignite(LAVA_FIRE_TICKS);
             if self.damage_mob(slot, 4.0, DamageKind::Lava.registry_name(), None, 0, false)
                 && !silent
@@ -371,7 +390,7 @@ impl Game {
             self.use_cauldron_water(contact, None);
             self.entities.stand_mut(slot).set_fire(0);
             self.cauldron_extinguish_sound(pos, 6);
-        } else if contact.lava {
+        } else if contact.lava_hits > 0 {
             self.entities.stand_mut(slot).ignite(LAVA_FIRE_TICKS);
         }
     }
@@ -411,7 +430,8 @@ impl Game {
         {
             return false;
         }
-        let burning = arrow.fire > 0;
+        let previous = arrow.fire;
+        let burning = previous > 0;
         let owner = arrow.owner;
         let pos = arrow.pos;
         let contact =
@@ -422,8 +442,10 @@ impl Game {
             self.douse_contact(contact, owner);
             self.cauldron_extinguish_sound(pos, 6);
             0
-        } else if contact.lava {
-            LAVA_FIRE_TICKS
+        } else if contact.lava_hits > 0 {
+            previous.max(LAVA_FIRE_TICKS)
+        } else if contact.ignites() {
+            previous.max(160)
         } else {
             return queued;
         };
@@ -453,55 +475,206 @@ impl Game {
         true
     }
 
-    pub(super) fn tick_item_cauldron(&mut self, slot: Slot) {
-        let item = self.entities.item(slot);
-        let pos = item.pos;
-        if item.removed
-            || !self
-                .world
-                .has_entity_chunk(ChunkPos::containing(pos[0], pos[2]))
-        {
+    /// Items and orbs have no hurt cooldown. A burning tick precedes
+    /// movement contact, so a drop can take both hits on the same turn.
+    pub(super) fn tick_drop_contact(&mut self, slot: Slot, before: [f64; 3]) {
+        let item = slot.pool() == ITEMS;
+        let (id, pos, bounds, saved) = if item {
+            let drop = self.entities.item(slot);
+            if drop.removed
+                || !self
+                    .world
+                    .has_entity_chunk(ChunkPos::containing(drop.pos[0], drop.pos[2]))
+            {
+                return;
+            }
+            (drop.id, drop.pos, drop.bbox(), &drop.saved)
+        } else {
+            let orb = self.entities.orb(slot);
+            if orb.count <= 0 {
+                return;
+            }
+            (orb.id, orb.pos, orb.hitbox(), &orb.saved)
+        };
+        let old = saved.fire;
+        let visible = saved.fire_visible;
+        let kind = Contact::Lava { burning: old > 0 };
+        let contact = self.world.swept_block_contact(kind, bounds, before, pos);
+        self.entity_portal(slot, contact.portal);
+        if old == 0 && !visible && contact.lava_hits == 0 && contact.damage.is_empty() {
             return;
         }
-        let (id, old_fire) = (item.id, item.saved.fire);
-        let contact = self.world.block_contact(item.bbox(), old_fire > 0);
-        self.entity_portal(slot, contact.portal);
-        let (fire, damage) = self.small_entity_cauldron(contact, pos, old_fire, |game| {
-            item_resists(&game.entities.item(slot).stack, "minecraft:in_fire")
-        });
-        self.entities.item_mut(slot).saved.fire = fire;
-        if let Some((kind, amount)) = damage
-            && self.hurt_item(slot, kind, amount)
-            && kind == "minecraft:lava"
-            && (self.entities.item(slot).removed || self.entities.item(slot).age % 10 == 0)
-        {
-            self.lava_sound(pos, 6);
+        let mut fire = old;
+        if old > 0 {
+            if old % 20 == 0
+                && (contact.lava_hits == 0 || physics::fluid_over(&self.world, pos) != Some(false))
+            {
+                self.hurt_drop(slot, DamageKind::OnFire, 1.);
+            }
+            fire -= 1;
         }
-        self.sync_small_entity_fire(id, old_fire, fire);
+        let burning = fire > 0;
+        let immune = (contact.lava_hits > 0 || contact.ignites())
+            && item
+            && item_resists(&self.entities.item(slot).stack, "minecraft:in_fire");
+        for &(kind, amount) in &contact.damage {
+            match kind {
+                DamageKind::InFire if !immune => fire = fire.max(160),
+                DamageKind::Cactus => {}
+                _ => continue,
+            }
+            self.hurt_drop(slot, kind, amount);
+        }
+        if contact.lava_hits > 0 && !immune {
+            fire = fire.max(LAVA_FIRE_TICKS);
+            for _ in 0..contact.lava_hits {
+                if self.hurt_drop(slot, DamageKind::Lava, 4.)
+                    && (!item
+                        || self.entities.item(slot).removed
+                        || self.entities.item(slot).age % 10 == 0)
+                {
+                    self.lava_sound(pos, 8);
+                }
+            }
+        }
+        fire = self.douse_body(contact, pos, fire, 8);
+        let saved = if item {
+            &mut self.entities.item_mut(slot).saved
+        } else {
+            &mut self.entities.orb_mut(slot).saved
+        };
+        saved.fire = fire;
+        saved.fire_visible = burning;
+        if visible != burning && !self.entities.removed(slot) {
+            self.sync_contact_fire(id, burning);
+        }
     }
 
-    pub(super) fn tick_orb_cauldron(&mut self, slot: Slot) {
-        let orb = self.entities.orb(slot);
-        if orb.count <= 0 {
-            return;
+    fn hurt_drop(&mut self, slot: Slot, kind: DamageKind, amount: f32) -> bool {
+        if slot.pool() == ITEMS {
+            return self.hurt_item(slot, kind.registry_name(), amount);
         }
-        let (id, pos, old_fire) = (orb.id, orb.pos, orb.saved.fire);
-        let contact = self.world.block_contact(orb.hitbox(), old_fire > 0);
-        self.entity_portal(slot, contact.portal);
-        let (fire, damage) = self.small_entity_cauldron(contact, pos, old_fire, |_| false);
         let orb = self.entities.orb_mut(slot);
-        orb.saved.fire = fire;
-        if let Some((kind, amount)) = damage
-            && let Some(dead) = orb.saved.hurt(amount)
+        if orb.count <= 0 {
+            return false;
+        }
+        let Some(dead) = orb.saved.hurt(amount) else {
+            return false;
+        };
+        if dead {
+            orb.count = 0;
+        }
+        true
+    }
+
+    pub(super) fn falling_contact(&mut self, slot: Slot) {
+        let block = self.entities.falling_block_mut(slot);
+        let contact = self
+            .world
+            .stationary_contact(block.bounds(), Contact::Lava { burning: false });
+        if contact.lava_hits > 0 {
+            block.fire = block.fire.max(LAVA_FIRE_TICKS);
+        } else if contact.ignites() {
+            block.fire = block.fire.max(160);
+        }
+    }
+
+    pub(super) fn crystal_contact(&mut self, slot: Slot) {
+        if let Some(bounds) = self.entities.bounds(slot)
+            && self
+                .world
+                .block_contact(bounds, false)
+                .damage
+                .iter()
+                .any(|&(kind, _)| kind == DamageKind::Cactus)
         {
-            if dead {
-                orb.count = 0;
+            self.hit_crystal(slot, None, false);
+        }
+    }
+
+    pub(super) fn hurt_vehicle_contact(
+        &mut self,
+        slot: Slot,
+        kind: DamageKind,
+        amount: f32,
+    ) -> bool {
+        let (_, _, pos) = self.entities.identity(slot);
+        if self.entities.removed(slot) || self.entities.cargo(slot).saved.invulnerable() {
+            return false;
+        }
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::ENTITY_DAMAGE,
+            pos,
+            false,
+            None,
+        );
+        if slot.pool() == BOATS {
+            self.hurt_boat(slot, amount, false)
+        } else {
+            self.hurt_cart(
+                slot,
+                amount,
+                false,
+                matches!(kind, DamageKind::InFire | DamageKind::Lava),
+            )
+        }
+    }
+
+    /// Boats advance the burn clock. Carts retain the saved timer without
+    /// taking periodic fire damage. Both process block interiors twice.
+    pub(super) fn vehicle_contact(&mut self, slot: Slot) -> bool {
+        let (id, _, pos) = self.entities.identity(slot);
+        let boat = slot.pool() == BOATS;
+        let saved = &self.entities.cargo(slot).saved;
+        let mut fire = saved.fire;
+        let visible = saved.fire_visible;
+        let contact = self.world.stationary_contact(
+            self.entities.bounds(slot).unwrap(),
+            Contact::Lava { burning: fire > 0 },
+        );
+        if boat && fire > 0 {
+            if fire % 20 == 0 && contact.lava_hits == 0 {
+                self.hurt_vehicle_contact(slot, DamageKind::OnFire, 1.);
             }
-            if kind == "minecraft:lava" {
-                self.lava_sound(pos, 6);
+            fire -= 1;
+        }
+        let burning = boat && fire > 0;
+        for _ in 0..2 {
+            for &(kind, amount) in &contact.damage {
+                match kind {
+                    DamageKind::InFire => fire = fire.max(160),
+                    DamageKind::Cactus => {}
+                    _ => continue,
+                }
+                self.hurt_vehicle_contact(slot, kind, amount);
+                if self.entities.removed(slot) {
+                    return true;
+                }
             }
         }
-        self.sync_small_entity_fire(id, old_fire, fire);
+        if contact.lava_hits > 0 {
+            fire = fire.max(LAVA_FIRE_TICKS);
+            // A cart also checks the fluid on its own movement pass.
+            for _ in 0..if boat { 2 } else { 3 } {
+                if self.hurt_vehicle_contact(slot, DamageKind::Lava, 4.)
+                    || self.entities.removed(slot)
+                {
+                    self.lava_sound(pos, 6);
+                }
+            }
+        }
+        if self.entities.removed(slot) {
+            return true;
+        }
+        fire = self.douse_body(contact, pos, fire, 6);
+        let saved = &mut self.entities.cargo_mut(slot).saved;
+        saved.fire = fire;
+        saved.fire_visible = burning;
+        if visible != burning {
+            self.sync_contact_fire(id, burning);
+        }
+        false
     }
 
     pub(super) fn tick_moving_portal(&mut self, slot: Slot, before: [f64; 3]) -> bool {
@@ -531,46 +704,35 @@ impl Game {
         false
     }
 
-    fn small_entity_cauldron(
+    fn douse_body(
         &mut self,
         contact: BlockContact,
         pos: [f64; 3],
         fire: i16,
-        fireproof: impl FnOnce(&Self) -> bool,
-    ) -> (i16, Option<(&'static str, f32)>) {
-        let burning = fire > 0;
-
+        category: i32,
+    ) -> i16 {
         if !contact.water.is_empty() {
             self.use_cauldron_water(contact, None);
-            self.cauldron_extinguish_sound(pos, 6);
-            (0, None)
-        } else if contact.lava && !fireproof(self) {
-            (fire.max(LAVA_FIRE_TICKS), Some(("minecraft:lava", 4.0)))
-        } else if !burning {
-            (fire, None)
-        } else if physics::in_water(&self.world, pos) || self.world.rains_at(block_at(pos)) {
-            (0, None)
-        } else {
-            (
-                fire - 1,
-                (fire % 20 == 0).then_some(("minecraft:on_fire", 1.0)),
-            )
+        } else if fire <= 0
+            || !(physics::in_water(&self.world, pos) || self.world.rains_at(block_at(pos)))
+        {
+            return fire;
         }
+        self.cauldron_extinguish_sound(pos, category);
+        0
     }
 
-    fn sync_small_entity_fire(&self, id: i32, before: i16, after: i16) {
-        if (before > 0) != (after > 0) {
-            self.broadcast_entity(
-                id,
-                encode(&play::SetEntityData {
-                    entity_id: id,
-                    values: &[(
-                        play::ENTITY_SHARED_FLAGS,
-                        EntityData::Byte(u8::from(after > 0)),
-                    )],
-                }),
-            );
-        }
+    fn sync_contact_fire(&self, id: i32, burning: bool) {
+        self.broadcast_entity(
+            id,
+            encode(&play::SetEntityData {
+                entity_id: id,
+                values: &[(
+                    play::ENTITY_SHARED_FLAGS,
+                    EntityData::Byte(u8::from(burning)),
+                )],
+            }),
+        );
     }
 }
 

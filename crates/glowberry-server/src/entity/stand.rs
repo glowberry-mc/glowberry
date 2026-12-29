@@ -46,7 +46,8 @@ const FULL_AIR: i16 = 300;
 pub struct Flags(u16);
 
 impl Flags {
-    // The first four are the bits clients are sent.
+    pub const FIRE_VISIBLE: Self = Self(2);
+    // The next four are the bits clients are sent.
     pub const SMALL: Self = Self(1);
     pub const ARMS: Self = Self(4);
     pub const NO_BASE: Self = Self(8);

@@ -19,6 +19,7 @@ pub const POWER: f32 = 4.0;
 #[derive(Clone)]
 pub struct PrimedTnt {
     pub portal_cooldown: u16,
+    pub fire: i16,
     pub uuid: u128,
     pub pos: [f64; 3],
     pub rotation: [f32; 2],
@@ -41,6 +42,7 @@ impl PrimedTnt {
             rotation: [0.; 2],
             velocity: [0.0; 3],
             portal_cooldown: 0,
+            fire: 0,
             id: 0,
             cause_id: None,
             fuse,
@@ -67,6 +69,9 @@ impl PrimedTnt {
 
     /// One tick of movement. Returns whether the fuse has run out.
     pub fn advance(&mut self, terrain: &dyn Terrain) -> bool {
+        if self.fire > 0 {
+            self.fire -= 1;
+        }
         let extra = self.extra.as_ref();
         if extra.is_none_or(|extra| extra.bool("NoGravity") != Some(true)) {
             self.velocity[1] -= 0.04;

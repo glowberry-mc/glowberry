@@ -32,9 +32,13 @@ use crate::{
 impl Game {
     pub(super) fn tick_crystal(&mut self, slot: Slot) {
         let crystal = self.entities.crystal(slot);
-        if !crystal.removed && self.dimension() == Dimension::End {
+        if crystal.removed {
+            return;
+        }
+        if self.dimension() == Dimension::End {
             self.light_fire(block_at(crystal.pos));
         }
+        self.crystal_contact(slot);
     }
 
     pub(super) fn hit_crystal(

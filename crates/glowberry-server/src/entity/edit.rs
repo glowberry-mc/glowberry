@@ -282,7 +282,7 @@ impl Entities {
             (StoredEntity::Arrow(old), StoredEntity::Arrow(new)) => {
                 let live = self.arrow_mut(slot);
                 take!(live, old, new; portal_cooldown, owner, pos, velocity, base_damage,
-                    rotation, last_block, fire, life, shake, pierce, pickup, in_ground,
+                    rotation, last_block, fire, fire_visible, life, shake, pierce, pickup, in_ground,
                     on_ground, critical, no_gravity, left_owner, has_been_shot);
                 if ["item", "DealtDamage", "Duration"]
                     .into_iter()
@@ -299,14 +299,14 @@ impl Entities {
             }
             (StoredEntity::FallingBlock(old), StoredEntity::FallingBlock(new)) => {
                 let live = self.falling_block_mut(slot);
-                take!(live, old, new; portal_cooldown, pos, velocity, rotation, state, age,
+                take!(live, old, new; portal_cooldown, fire, pos, velocity, rotation, state, age,
                     fall_distance, damage_per_block, max_damage, hurt_entities, drop_item,
                     cancel_drop, no_gravity, on_ground, block_entity);
                 merge(&mut live.extra, &old.extra, &new.extra);
             }
             (StoredEntity::Tnt(old), StoredEntity::Tnt(new)) => {
                 let live = self.tnt_mut(slot);
-                take!(live, old, new; portal_cooldown, pos, velocity, rotation, fuse, on_ground, fall);
+                take!(live, old, new; portal_cooldown, fire, pos, velocity, rotation, fuse, on_ground, fall);
                 merge(&mut live.extra, &old.extra, &new.extra);
             }
             (StoredEntity::Cart(old), StoredEntity::Cart(new)) => {

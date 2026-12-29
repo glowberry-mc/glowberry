@@ -57,7 +57,7 @@ impl Game {
             self.bubble_particles(drift.bubbles);
             self.item_inside_hopper(slot);
             self.entities.finish_item_tick(slot, drift.moved);
-            self.tick_item_cauldron(slot);
+            self.tick_drop_contact(slot, before);
         }
     }
 
@@ -596,7 +596,7 @@ fn pairing(item: &DroppedItem, kind: i32) -> [Bytes; 2] {
     });
     let data = small_entity_pairing_data(
         item.id,
-        item.saved.fire > 0,
+        item.saved.fire_visible,
         (play::ITEM_ENTITY_ITEM, EntityData::ItemStack(&item.stack)),
     );
     [add, data]
@@ -802,7 +802,7 @@ mod tests {
         let unlit = expected(false);
         let lit = expected(true);
         assert_eq!(pairing(&item, 0)[1], unlit);
-        item.saved.fire = 300;
+        item.saved.fire_visible = true;
         assert_eq!(pairing(&item, 0)[1], lit);
 
         item.stack = item.stack.with_count(3);

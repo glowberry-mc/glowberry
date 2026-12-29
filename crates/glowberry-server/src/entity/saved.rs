@@ -56,6 +56,8 @@ pub struct SavedFields {
     pub portal_cooldown: u16,
     health: i16,
     pub fire: i16,
+    /// The last burning flag sent before movement and block contact.
+    pub fire_visible: bool,
     pub no_gravity: bool,
     pub(super) extra: Option<Arc<Compound>>,
 }
@@ -66,6 +68,7 @@ impl Default for SavedFields {
             portal_cooldown: 0,
             health: 5,
             fire: 0,
+            fire_visible: false,
             no_gravity: false,
             extra: None,
         }
@@ -680,6 +683,7 @@ impl SavedFields {
             portal_cooldown: portal_cooldown(nbt),
             health: nbt.short("Health").unwrap_or(5),
             fire: nbt.short("Fire").unwrap_or(0),
+            fire_visible: false,
             no_gravity: nbt.bool("NoGravity").unwrap_or(false),
             extra: (!extra.is_empty()).then(|| Arc::new(extra)),
         }
@@ -866,6 +870,7 @@ fn read_arrow(nbt: &Compound, base: Base, name: &str) -> Arrow {
     arrow.critical = nbt.bool("crit").unwrap_or(false);
     arrow.pierce = nbt.byte("PierceLevel").unwrap_or(0) as u8;
     arrow.fire = nbt.short("Fire").unwrap_or(0);
+    arrow.fire_visible = arrow.fire > 0;
     arrow.no_gravity = nbt.bool("NoGravity").unwrap_or(false);
     if let Some(stack) = nbt
         .compound("item")
@@ -1051,7 +1056,8 @@ fn read_falling_block(nbt: &Compound, base: Base) -> Option<FallingBlock> {
         None,
     );
     entity.no_gravity = saved.no_gravity;
-    entity.extra = saved.with_fire();
+    entity.fire = saved.fire;
+    entity.extra = saved.extra;
     Some(entity)
 }
 
@@ -1201,7 +1207,8 @@ fn read_tnt(nbt: &Compound, base: Base) -> PrimedTnt {
     entity.fall = fall_distance(nbt);
     let saved = SavedFields::read(nbt, &["fuse", "fall_distance", "explosion_power"], None);
     let floats = saved.no_gravity;
-    entity.extra = saved.with_fire();
+    entity.fire = saved.fire;
+    entity.extra = saved.extra;
     if floats {
         Arc::make_mut(entity.extra.get_or_insert_default()).insert("NoGravity", true);
     }
@@ -1232,6 +1239,7 @@ fn write_tnt(entity: PrimedTnt) -> Compound {
     .write(
         tnt::NAME,
         SavedFields {
+            fire: entity.fire,
             portal_cooldown: entity.portal_cooldown,
             extra: entity.extra,
             ..SavedFields::default()
@@ -2068,6 +2076,7 @@ fn write_falling_block(entity: FallingBlock) -> Compound {
         falling_block::NAME,
         SavedFields {
             no_gravity: entity.no_gravity,
+            fire: entity.fire,
             portal_cooldown: entity.portal_cooldown,
             extra: entity.extra,
             ..SavedFields::default()

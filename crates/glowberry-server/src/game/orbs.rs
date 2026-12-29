@@ -51,7 +51,7 @@ impl Orb {
         });
         let data = small_entity_pairing_data(
             self.id,
-            self.saved.fire > 0,
+            self.saved.fire_visible,
             (play::EXPERIENCE_ORB_VALUE, EntityData::VarInt(self.points)),
         );
         [add, data]
@@ -294,7 +294,7 @@ impl Game {
         self.entities.refile(slot, before);
         self.body_came_down(slot, before, self.entities.orb(slot).on_ground);
         self.bubble_particles(bubbles);
-        self.tick_orb_cauldron(slot);
+        self.tick_drop_contact(slot, before);
     }
 
     pub(super) fn pick_up_orbs(&mut self) {
