@@ -9,7 +9,7 @@ use crate::{
     game::trials::tests::{Plot, Replay, clear_plot, due, open_replay, plots},
 };
 
-/// What each slot holds, in the order of the counts. No tested mob drops them as ordinary loot.
+/// What each slot holds, in the order of the counts.
 const WORN: [&str; 8] = [
     "clock",
     "compass",
@@ -163,8 +163,21 @@ fn gear_matches_vanilla() {
         }
         cases += 1;
         let mut theirs = recorded(rows);
-        for (tick, (size, got)) in played(&mut replay, &plots[name]) {
-            let want = theirs.remove(&tick).unwrap_or_default();
+        for (tick, (size, mut got)) in played(&mut replay, &plots[name]) {
+            let mut want = theirs.remove(&tick).unwrap_or_default();
+            // The head marker is also the wither's own loot. Count only
+            // worn stars before deciding whether the slot always drops.
+            if name == "gear_wither" && tick != 18 {
+                for drops in [&mut got, &mut want] {
+                    let stars = &mut drops.worn[5];
+                    assert!(
+                        *stars >= size,
+                        "{name} at {tick}: {stars} stars for {size} withers"
+                    );
+                    *stars -= size;
+                    drops.loot += size;
+                }
+            }
             let sure = |i: usize| size <= 4 || want.worn[i] == size;
             let rest = |drops: &Drops| {
                 (0..8)
