@@ -22,6 +22,10 @@
             {"type": "minecraft:remove_binomial", "chance": 0.5}
           ]}
         ]}
+      },
+      {
+        "effect": {"type": "minecraft:exponential", "base": 2,
+          "exponent": {"type": "minecraft:linear", "base": -1, "per_level_above_first": 2}}
       }
     ]
   }

@@ -502,7 +502,8 @@ Value effects can nest `all_of` up to 32 levels to apply arithmetic in order. Re
 
 The enchantment baker still refuses these cases.
 
-* The `exponential` operation has no evaluator. Entity and location actions outside the supported shapes, such as arbitrary summons, disks, explosions and nested action sequences, need their own targets, ordering and limits. The existing actions handle specific forms such as Channeling and Frost Walker.
+* `exponential` multiplies by the base raised to the exponent. To avoid undefined powers, it needs a positive constant, linear, squared or clamped base at all levels, or a constant non-negative integer exponent.
+* Entity and location actions outside the supported shapes, such as arbitrary summons, disks, explosions and nested action sequences, need their own targets, ordering and limits. The existing actions handle specific forms such as Channeling and Frost Walker.
 * Requirements can only use inputs supplied by their effect. For example, the weather input tracks thunder but lacks rain, and a tool check only sees the item id. Other loot conditions, providers and entity fields need a richer event context before they can be evaluated reliably.
 
 **Worldgen packs** are deferred. Terrain and features already parse vanilla's JSON when a generator is built, so an override is a merge before parsing, but the parsers trust their input, types vanilla doesn't use aren't written, biome placement is baked from the generator's report, and structures are static tables with hand-written pieces.

@@ -345,6 +345,7 @@ fn effect_numbers(value: &mut Value) {
                             | "per_level_above_first"
                             | "amount"
                             | "duration"
+                            | "exponent"
                             | "factor"
                             | "value"
                             | "added"

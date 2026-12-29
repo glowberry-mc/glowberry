@@ -73,6 +73,7 @@ impl AmountRecord {
     const FRACTION: u32 = 3;
     const CLAMPED: u32 = 4;
     const LOOKUP: u32 = 5;
+    const POWER: u32 = 6;
 }
 
 #[repr(C)]
@@ -295,6 +296,10 @@ impl Decoder<'_> {
             AmountRecord::LINEAR => Amount::Linear(a, b),
             AmountRecord::SQUARED => Amount::Squared(a),
             AmountRecord::LOOKUP => Amount::Lookup(self.amounts(raw.children)),
+            AmountRecord::POWER => {
+                let amounts = self.amounts(raw.children);
+                Amount::Power(&amounts[0], &amounts[1])
+            }
             AmountRecord::FRACTION => {
                 let amounts = self.amounts(raw.children);
                 Amount::Fraction(&amounts[0], &amounts[1])
@@ -1462,7 +1467,7 @@ impl Baker<'_> {
         let fields: &[&str] = match component {
             "minecraft:attributes" => &["id", "type", "attribute", "operation", "amount"],
             "minecraft:crossbow_charge_time" | "minecraft:trident_spin_attack_strength" => {
-                &["type", "value", "factor", "chance"]
+                &["type", "value", "factor", "chance", "base", "exponent"]
             }
             "minecraft:post_attack" => &["effect", "requirements", "enchanted", "affected"],
             "minecraft:equipment_drops" => &["effect", "requirements", "enchanted"],
@@ -1474,13 +1479,45 @@ impl Baker<'_> {
         let mut parameters = Vec::new();
         let amounts;
         if let Some(value_kind) = value_kind {
-            let Some(op) = OPERATIONS.iter().position(|(name, _, _)| *name == kind) else {
+            raw.arg = value_kind as u8;
+            let power = kind == "minecraft:exponential";
+            let operation = if power { "minecraft:multiply" } else { kind };
+            let Some(op) = OPERATIONS
+                .iter()
+                .position(|(name, _, _)| *name == operation)
+            else {
                 return Err(unsupported());
             };
-            self.only(kind, effect, &["type", OPERATIONS[op].2])?;
-            raw.arg = value_kind as u8;
             raw.op = op as u8;
-            amounts = vec![&effect[OPERATIONS[op].2]];
+            if power {
+                self.only(kind, effect, &["type", "base", "exponent"])?;
+                let base = self.amount(&effect["base"])?;
+                let exponent = self.amount(&effect["exponent"])?;
+                // Refuse domains that may produce NaN or divide by zero, even
+                // at levels above max_level supplied by a saved stack.
+                let [a, b] = base.values;
+                let positive = match base.kind {
+                    AmountRecord::CONSTANT | AmountRecord::CLAMPED => a > 0.,
+                    AmountRecord::LINEAR => a > 0. && a + 254. * b > 0.,
+                    AmountRecord::SQUARED => a > -1.,
+                    _ => false,
+                };
+                let n = exponent.values[0];
+                if !positive
+                    && !(exponent.kind == AmountRecord::CONSTANT && n >= 0. && n.fract() == 0.)
+                {
+                    return Err(file.invalid("exponential needs a positive base or a constant non-negative integer exponent"));
+                }
+                parameters.push(AmountRecord {
+                    kind: AmountRecord::POWER,
+                    children: self.out.slice_shared(&[base, exponent]),
+                    values: [0.; 2],
+                });
+                amounts = Vec::new();
+            } else {
+                self.only(kind, effect, &["type", OPERATIONS[op].2])?;
+                amounts = vec![&effect[OPERATIONS[op].2]];
+            }
         } else {
             let hits_victim = entry["enchanted"] == "attacker" && entry["affected"] == "victim";
             let hits_attacker = entry["enchanted"] == "victim" && entry["affected"] == "attacker";
@@ -1931,6 +1968,20 @@ fn check_effect(component: &str, entry: &Value, spent: &mut Spent) -> Result<(),
     }
     .effect(component, entry)
     .map(|_| ())
+}
+
+#[test]
+fn exponential_rejects_undefined_powers_with_the_file_name() {
+    for (base, exponent) in [(-2., 0.5), (0., -1.)] {
+        let effect = json!({"type":"minecraft:exponential","base":base,"exponent":exponent});
+        let error = check_effect(
+            "minecraft:crossbow_charge_time",
+            &effect,
+            &mut Spent::default(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("test/enchantment/effect.json"));
+    }
 }
 
 #[test]
