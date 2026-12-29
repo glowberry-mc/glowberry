@@ -1748,6 +1748,8 @@ fn stack_names(stack: &mut Compound) {
                 }
             }
             ("minecraft:use_remainder", Tag::Compound(item)) => stack_names(item),
+            // Summoned weapons can give reach in whole blocks. Saves use floats.
+            ("minecraft:attack_range", Tag::Compound(_)) => {}
             _ => {
                 parts.insert(ty.name(), value);
                 continue;

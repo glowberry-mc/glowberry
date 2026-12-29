@@ -66,8 +66,7 @@ impl ComponentType {
     /// Decode a component from a report or command before canonicalisation.
     pub fn decode_nbt(self, tag: &Tag) -> Option<Component> {
         let value = component(self, tag)?;
-        self.check(&value).ok()?;
-        Some(value)
+        self.check(&value).ok()
     }
 }
 
@@ -131,8 +130,8 @@ impl ItemStack {
         Some(nbt)
     }
 
-    /// Reads a stack vanilla saved. Fails where vanilla would drop the
-    /// stack: an unknown item, air, or a count outside 1 to 99.
+    /// Unresolved components stay opaque. An invalid effect list makes the
+    /// stack unreadable, just like an unknown item or air.
     pub fn from_nbt(nbt: &Compound) -> Result<Self, DecodeError> {
         let invalid = DecodeError::Invalid;
         let name = nbt.str("id").ok_or(invalid("saved item has no id"))?;
@@ -174,6 +173,18 @@ fn read_components(
         match change {
             Some(change) => changes.push(change),
             None => {
+                // A malformed list cannot become valid on a registry reload.
+                let effects = match key.strip_prefix("minecraft:").unwrap_or(key) {
+                    "death_protection" => Some("death_effects"),
+                    "consumable" => Some("on_consume_effects"),
+                    _ => None,
+                };
+                if let Some(effects) = effects
+                    && let Some(field) = tag.as_compound().and_then(|data| data.get(effects))
+                    && field.as_list().is_none()
+                {
+                    return Err(DecodeError::Invalid("expected an item effect list"));
+                }
                 kept.insert(key, tag.clone());
             }
         }
@@ -991,10 +1002,12 @@ fn blocks_attacks(data: &Compound) -> Option<ComponentValue> {
 }
 
 fn consume_effects(saved: &Compound, key: &str) -> Option<ComponentValue> {
+    let effects = match saved.get(key) {
+        None => &[][..],
+        Some(tag) => tag.as_list()?,
+    };
     Some(ComponentValue::List(
-        saved
-            .list(key)
-            .unwrap_or_default()
+        effects
             .iter()
             .map(|effect| consume_effect(effect.as_compound()?))
             .collect::<Option<_>>()?,

@@ -1,3 +1,4 @@
+mod item_edges;
 use super::*;
 use crate::{
     entity::attributes,

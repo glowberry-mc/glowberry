@@ -47,6 +47,23 @@ pub(super) const VILLAGER: MobType = MobType {
             |mob| i32::from(mob.villager().unwrap().kind),
             |mob, value| mob.villager_mut().unwrap().inherit_kind(value as u8),
         )],
+        tidy: Some(|data, kept| {
+            if data.get("VillagerData") == kept.and_then(|old| old.get("VillagerData")) {
+                return;
+            }
+            let Some(job) = data.compound_mut("VillagerData") else {
+                data.remove("VillagerData");
+                return;
+            };
+            if let Some(kind) = job.str("type") {
+                let full = crate::game::normalise_id(kind);
+                if villager::registry_id("minecraft:villager_type", &full).is_none() {
+                    data.remove("VillagerData");
+                } else if let std::borrow::Cow::Owned(name) = full {
+                    job.insert("type", name);
+                }
+            }
+        }),
         data: Some(|| Box::new(Villager::new())),
         pickup_on_spawn: true,
         equipment_pickup: EquipmentPickup::None,

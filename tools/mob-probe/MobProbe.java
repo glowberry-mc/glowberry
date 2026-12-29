@@ -1803,6 +1803,13 @@ public final class MobProbe {
                 rabbit/variant evil RabbitType 4
                 salmon/size large type 'small'
                 sheep/color red Color 3b
+                sheep/color red Color bogus
+                fox/variant snow Type 99
+                cow/variant cold variant bogus
+                cow/variant cold variant 99
+                cow/sound_variant moody sound_variant bogus
+                villager/variant desert VillagerData bogus
+                villager/variant desert VillagerData {type:bogus}
                 shulker/color blue Color 3b
                 tropical_fish/base_color red Variant 0
                 tropical_fish/pattern clayfish Variant 0
@@ -2415,7 +2422,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = args[0].equals("armour-timing") || args[0].equals("walk-surfaces") || args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "egg-components", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
+            boolean live = args[0].equals("item-edges") || args[0].equals("armour-timing") || args[0].equals("walk-surfaces") || args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "egg-components", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
                 "bee-routes", "wolf-hunts", "noai-motion", "chase", "shulkers", "horse-turns", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -2478,6 +2485,7 @@ public final class MobProbe {
                     case "tuning" -> tuning(server.overworld());
                     case "attributes" -> attributes(server.overworld());
                     case "armour-timing" -> armourTiming(server.overworld());
+                    case "item-edges" -> itemEdges(server.overworld());
                     case "damage" -> damage(server.overworld());
                     case "falls", "falls-pack" -> falls(server.overworld());
                     case "bee-spawns" -> nestSpawns(server.overworld());
@@ -3451,6 +3459,94 @@ public final class MobProbe {
                 }
             }
         }
+    }
+
+    static void itemEdges(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        cmd(world, "time set midnight");
+        cmd(world, "fill 4 79 4 14 79 14 stone");
+        for (String range : List.of("{}", "{max_reach:7}", "{min_reach:3,max_reach:7}")) {
+            for (double distance : List.of(1., 2.5)) {
+                cmd(world, "summon chicken 8 80 8 {Tags:[prey],NoAI:1b,attributes:[{id:max_health,base:40}],Health:40f}");
+                var prey = only(world, EntityTypes.CHICKEN, "prey");
+                cmd(world, "summon fox " + (8 + distance) + " 80 8 {Tags:[hunter],attributes:[{id:movement_speed,base:0}],equipment:{mainhand:{id:iron_sword" +
+                    (range.equals("{}") ? "" : ",components:{attack_range:" + range + "}") + "}}}");
+                var fox = only(world, EntityTypes.FOX, "hunter");
+                for (int i = 0; i < 200 && prey.getHealth() == 40; i++) {
+                    fox.setPos(8 + distance, 80, 8);
+                    fox.setDeltaMovement(Vec3.ZERO);
+                    tickN(world, 1);
+                }
+                dump.println("fox " + range + " " + distance + " " + (40 - prey.getHealth()));
+                prey.discard();
+                fox.discard();
+            }
+        }
+        var ops = world.registryAccess().createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE);
+        var codec = net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket.STREAM_CODEC;
+        for (String spec : List.of("death_protection:{death_effects:1}", "consumable:{on_consume_effects:1}",
+                "death_protection:{}", "consumable:{}", "tool:{rules:[{blocks:'#logs',speed:7.25f}],default_mining_speed:8.25f}",
+                "'villager/variant':'desert'", "'villager/variant':'bogus'")) {
+            var input = net.minecraft.nbt.TagParser.parseCompoundFully("{id:stick,components:{" + spec + "}}");
+            var result = ItemStack.CODEC.parse(ops, input);
+            dump.println("saved " + spec + " " + (result.isSuccess() ? ItemStack.CODEC.encodeStart(ops, result.getOrThrow()).getOrThrow() : "rejected"));
+            if (!result.isSuccess() || !spec.contains("logs") && !spec.contains("desert")) continue;
+            var buf = new RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), world.registryAccess());
+            codec.encode(buf, new net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket(36, result.getOrThrow()));
+            String hex = io.netty.buffer.ByteBufUtil.hexDump(buf);
+            buf.release();
+            // The tag follows the component length, rule count and tag discriminator.
+            int size = hex.indexOf("0e6d696e6563726166743a") / 2 - 3;
+            String shortTag = size < 0 ? hex : hex.substring(0, size * 2) + String.format("%02x", hex.length() / 2 - size - 11) + hex.substring(size * 2 + 2).replace("0e6d696e6563726166743a", "04");
+            var cases = spec.contains("logs") ? List.of(hex, shortTag,
+                hex.replace("40e80000", "7fc00000"), hex.replace("41040000", "7fc00000"),
+                hex.replace("40e80000", "00000001"), hex.replace("40e80000", "00000000"), hex.replace("40e80000", "bf800000"), hex.replace("40e80000", "7f800000"))
+                : List.of(hex, hex.substring(0, hex.length() - 2) + "7f");
+            for (String bytes : cases) {
+                var packet = new RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer().writeBytes(io.netty.buffer.ByteBufUtil.decodeHexDump(bytes)), world.registryAccess());
+                try {
+                    var decoded = codec.decode(packet);
+                    packet.clear();
+                    codec.encode(packet, decoded);
+                    dump.println("slot " + bytes + " " + io.netty.buffer.ByteBufUtil.hexDump(packet));
+                } catch (io.netty.handler.codec.DecoderException | IllegalArgumentException rejected) {
+                    dump.println("slot " + bytes + " rejected");
+                } finally {
+                    packet.release();
+                }
+            }
+        }
+        var client = new CombatClient() {
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet,
+                    io.netty.channel.ChannelFutureListener listener, boolean flush) {
+                if (packet instanceof net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket p) {
+                    for (var value : p.getValues()) if (value.attribute().getRegisteredName().endsWith("_interaction_range"))
+                        for (var modifier : value.modifiers())
+                            dump.println("reach " + value.attribute().getRegisteredName() + " " + value.base() + " " + modifier.id() + " " + modifier.amount());
+                }
+                super.send(packet, listener, flush);
+            }
+        };
+        var list = world.getServer().getPlayerList();
+        var profile = new GameProfile(UUID.randomUUID(), "Reach");
+        cmd(world, "defaultgamemode creative");
+        dump.println("join");
+        var player = new ServerPlayer(world.getServer(), world, profile, ClientInformation.createDefault());
+        list.placeNewPlayer(client, player, CommonListenerCookie.createInitial(profile, false));
+        dump.println("mode " + player.gameMode.getGameModeForPlayer());
+        player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        for (int i = 0; i < 4; i++) {
+            tickN(world, 1);
+            player.doTick();
+        }
+        dump.println("respawn");
+        player = list.respawn(player, false, Entity.RemovalReason.KILLED);
+        player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        for (int i = 0; i < 4; i++) {
+            tickN(world, 1);
+            player.doTick();
+        }
+        list.remove(player);
     }
 
     static void damage(ServerLevel world) throws Exception {
