@@ -1,7 +1,7 @@
 //! Observe server packets directly. Azalea does not predict mount menus or jumps.
 use super::{
     buckets::{select, wait_for, wait_for_spawn},
-    ride::interact,
+    ride::{interact, take_reins},
     spider::summoned,
 };
 use azalea::{
@@ -247,6 +247,7 @@ async fn run(bot: &Client, restart: bool) -> Result<()> {
     bot.wait_ticks(3).await;
     interact(bot, &camel)?;
     wait_for(bot, "camel seats", || Ok(TRACE.lock().unwrap().seats == 2)).await?;
+    take_reins(bot).await;
     // It touches down once somebody drives it, and a dash before that is lost.
     wait_for(bot, "camel did not land", || {
         Ok(TRACE.lock().unwrap().landed)
