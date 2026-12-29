@@ -357,7 +357,7 @@ async fn claim(bot: &Client) -> eyre::Result<()> {
             "unexpected job at {x}"
         );
     }
-    // A view distance of three leaves only the eastern villager in view.
+    // A view distance of three leaves only the eastern villager ticking.
     visit(bot, 82, 10).await?;
     bot.wait_ticks(60).await;
     bot.write_command_packet("save-all flush");
@@ -370,14 +370,14 @@ async fn return_visit(bot: &Client, wire: &Wire) -> eyre::Result<()> {
     use azalea::registry::item::components::{MapDecorations, MapId};
 
     // The tracking range ends one chunk inside the view. Give the rival
-    // five seconds alone before moving close enough to read its metadata.
-    eyre::ensure!(bot.position()?.x >= 80.0, "owner's chunk loaded on login");
+    // five seconds with the owner paused before moving close enough to read
+    // its metadata.
+    eyre::ensure!(bot.position()?.x >= 80.0, "owner's chunk ticked on login");
     for expected in [VillagerProfession::None, VillagerProfession::Farmer] {
         if expected == VillagerProfession::Farmer {
-            visit(bot, 82, 10).await?;
-            bot.wait_ticks(40).await;
-            bot.write_command_packet("setblock 32 -60 10 air");
-            bot.write_command_packet("setblock 32 -60 10 composter");
+            // Only the owner's death frees the job here. Replacing the
+            // composter leaves it with the owner, as in vanilla.
+            bot.write_command_packet("kill @e[type=villager,x=31,y=-60,z=10,dx=0,dy=1,dz=0]");
         }
         bot.wait_ticks(100).await;
         visit(bot, 57, 10).await?;
@@ -453,7 +453,7 @@ async fn return_visit(bot: &Client, wire: &Wire) -> eyre::Result<()> {
         packet.decorations
     );
     println!(
-        "[{}] unloaded claim survived and map points to the village",
+        "[{}] paused claim survived and map points to the village",
         bot.username()
     );
     Ok(())

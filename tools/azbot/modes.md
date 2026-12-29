@@ -62,7 +62,7 @@ clients and restarts. These are the observations that distinguish the other runs
 * `aquatic` checks bucket contents, puffing, ink and playing dead. `sea-life` adds frogs, clutches, dolphin grace and nautilus riding. `guardian` checks beams, thorns and fatigue.
 * `boat` checks paddling, ice, passengers, wobble and cargo. `minecart` checks powered rails, detection, hopper transfer and TNT.
 * `ride` checks steering, falls and leads. `mounts` covers taming, jumping, packs, caravans and camel seats. `happy-ghast` covers harnessing and riding after restart.
-* `villager` checks trading, employment and sleep. `village` checks unloaded claims and exploration maps. `villager-breed` checks food sharing and spare beds. `village-mobs` checks defenders, curing and trader departure.
+* `villager` checks trading, employment and sleep. `village` checks paused claims and exploration maps. `villager-breed` checks food sharing and spare beds. `village-mobs` checks defenders, curing and trader departure.
 * `illagers` covers captains, bottles and spells. `raid` resumes a wave after restart.
 * `zombie` checks pursuit, experience and sunlight. `zombie-variants` checks inflicted effects, shearing and tridents. `hostiles` checks conversion, pickup and doors.
 * `skeleton` checks archery both ways. `creeper` checks fuse interruption and blast. `spider` checks daylight, climbing and poison.
