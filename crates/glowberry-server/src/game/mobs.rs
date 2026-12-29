@@ -483,6 +483,9 @@ impl Game {
             | crate::entity::PAINTINGS
                 if self.entities.identity(slot).2[1] < f64::from(self.world.min_y() - 64) =>
             {
+                if slot.pool() == crate::entity::FRAMES {
+                    self.world.maps().remove_frame(self.entities.frame(slot));
+                }
                 self.entities.discard(slot);
             }
             ITEMS => self.tick_item(slot),

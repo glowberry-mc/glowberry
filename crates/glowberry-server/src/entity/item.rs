@@ -8,7 +8,7 @@ use super::{
     physics::{self, BubbleSurfaces, Floor, Terrain},
     saved::SavedFields,
 };
-use crate::{rng::Rng, world::chunk::MIN_Y};
+use crate::rng::Rng;
 
 /// Half the width of an item's box; it is 0.25 wide and 0.25 tall.
 pub const HALF_WIDTH: f64 = 0.125;
@@ -146,7 +146,7 @@ impl DroppedItem {
     /// Changing block positions makes the item look for stacks to merge with sooner.
     pub(super) fn move_for_tick(&mut self, terrain: &dyn Terrain, rng: &mut Rng) -> Drift {
         self.ticks += 1;
-        if self.stack.is_empty() || self.pos[1] < f64::from(MIN_Y - 64) {
+        if self.stack.is_empty() || self.pos[1] < terrain.void() {
             self.removed = true;
             return Drift::default();
         }
