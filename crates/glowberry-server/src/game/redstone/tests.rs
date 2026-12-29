@@ -2226,6 +2226,64 @@ fn redstone_bench() {
     fs::write(Path::new(&path), out).unwrap();
 }
 
+/// Check the shared wire cache against a fresh scan from each piece of dust.
+/// A gap cuts off every source beyond it, even if the line was powered before.
+#[test]
+fn wire_power_after_source_changes_and_breaks() {
+    use glowberry_block_updates::{Pos, Sim};
+    use glowberry_data::property::POWER;
+
+    const LEN: usize = 20;
+    crate::checks::compare(
+        0..16,
+        |rng| {
+            (0..32)
+                .map(|_| (rng.below(LEN as u32) as usize, rng.below(2) == 0))
+                .collect()
+        },
+        |_| Vec::new(),
+        |steps| {
+            let mut sim = Sim::new(Pos::new(0, 0, 0), Pos::new(21, 3, 2));
+            let at = |i: usize, y| Pos::new(i as i32 + 1, y, 1);
+            sim.fill(at(0, 0), at(LEN - 1, 0), "stone").unwrap();
+            let mut wire = [true; LEN];
+            let mut source = [false; LEN];
+            for i in 0..LEN {
+                sim.place(at(i, 1), "redstone_wire").unwrap();
+            }
+            for &(i, toggle_source) in steps {
+                if toggle_source {
+                    source[i] = !source[i];
+                    let block = if source[i] { "redstone_block" } else { "air" };
+                    sim.set(at(i, 2), block).unwrap();
+                } else {
+                    wire[i] = !wire[i];
+                    if wire[i] {
+                        sim.place(at(i, 1), "redstone_wire").unwrap();
+                    } else {
+                        sim.set(at(i, 1), "air").unwrap();
+                    }
+                }
+                for x in 0..LEN {
+                    let expected = wire[x].then(|| {
+                        (0..LEN)
+                            .filter(|&j| source[j] && wire[x.min(j)..=x.max(j)].iter().all(|&w| w))
+                            .map(|j| 15_u8.saturating_sub(x.abs_diff(j) as u8))
+                            .max()
+                            .unwrap_or(0)
+                    });
+                    let id = sim.state_id(at(x, 1)).try_into().unwrap();
+                    let actual = BlockState(id).get(POWER);
+                    if actual != expected {
+                        return Err(format!("wire {x}: expected {expected:?}, got {actual:?}"));
+                    }
+                }
+            }
+            Ok(())
+        },
+    );
+}
+
 /// Drive only the public API, comparing every write, executed event and
 /// end-of-tick state delta with the server and, when available, the probe.
 #[test]
