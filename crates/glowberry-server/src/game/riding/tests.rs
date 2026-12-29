@@ -84,6 +84,68 @@ fn camel_seats_shift_for_animals_only_when_full() {
 }
 
 #[test]
+fn a_fence_and_its_summoned_knot_share_the_same_leads() {
+    let dir = world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, WEST);
+    let _rx = join_probe(&mut game, [4.5, -60., 2.5]);
+    game.players[0].game_mode = GameMode::Survival;
+    let fence = BlockPos::new(4, -60, 4);
+    game.world.set_block(fence, block::OAK_FENCE);
+    let slot = game
+        .summon("minecraft:leash_knot", [4., -60., 4.], Compound::new())
+        .unwrap();
+    let (id, uuid, _) = game.entities.identity(slot);
+    assert!(game.use_knot(0, id, true));
+    assert!(!game.entities.removed(slot));
+    game.players[0].tracking.insert(id);
+    for x in [3, 5] {
+        let cow = game
+            .summon(
+                "minecraft:cow",
+                [f64::from(x) + 0.5, -60., 4.5],
+                Compound::new().with("NoAI", true),
+            )
+            .unwrap();
+        game.players[0]
+            .inventory
+            .set_slot(36, crate::loot::farm_stack("lead", 1));
+        assert!(game.lead_interaction(0, cow, Hand::Main));
+        if x == 3 {
+            assert!(game.tie_fence(0, fence));
+        } else {
+            assert!(game.use_prop(0, id, Hand::Main));
+        }
+    }
+    game.tick();
+    game.enter(crate::world::Dimension::Overworld);
+    assert!(game.entities.links.knots().is_empty());
+    assert_eq!(game.entities.identity(slot).1, uuid);
+    assert!(game.entities.snapshot(slot).is_none());
+    game.players[0].sneaking = true;
+    game.use_prop(0, id, Hand::Main);
+    assert_eq!(game.entities.links.leads.len(), 2);
+    assert!(
+        game.entities
+            .links
+            .leads
+            .iter()
+            .all(|link| link.holder == id)
+    );
+    game.players[0].sneaking = false;
+    game.players[0].tracking.insert(id);
+    game.use_prop(0, id, Hand::Main);
+    assert!(game.entities.removed(slot));
+    assert!(
+        game.entities
+            .links
+            .leads
+            .iter()
+            .all(|link| link.holder == game.players[0].entity_id)
+    );
+}
+
+#[test]
 fn nested_riders_and_a_shared_knot_survive_a_chunk_crossing() {
     let dir = world();
     let mut game = open_game(&dir.0);

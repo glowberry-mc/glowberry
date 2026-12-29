@@ -147,6 +147,17 @@ fn a_knot_teleports_then_tracks_from_its_previous_anchor() {
     let prop = game.entities.prop(game.entities.by_id(knot).unwrap());
     assert_eq!(prop.pos, [4.5, -50.625, 4.5]);
     assert_eq!(prop.sent_pos(), prop.pos);
+    let packets = crate::game::props::pairing(prop);
+    let mut add = Reader::new(&packets[0]);
+    assert_eq!(add.varint().unwrap(), id::ADD_ENTITY);
+    assert_eq!(add.varint().unwrap(), knot);
+    assert_eq!(add.uuid().unwrap().as_u128(), prop.uuid);
+    add.varint().unwrap();
+    assert_eq!(std::array::from_fn(|_| add.f64().unwrap()), [4., -51., 4.]);
+    let mut step = Reader::new(packets.last().unwrap());
+    assert_eq!(step.varint().unwrap(), id::MOVE_ENTITY_POS);
+    assert_eq!(step.varint().unwrap(), knot);
+    assert_eq!(step.bytes(7).unwrap(), &[1, 0, 0, 0, 0, 0, 0]);
 }
 
 #[test]
