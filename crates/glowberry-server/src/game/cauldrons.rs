@@ -87,11 +87,11 @@ impl World {
     fn scan_block_contact(
         &self,
         bounds: Aabb,
-        previous: Option<Aabb>,
+        previous: Option<([i32; 3], [i32; 3])>,
         kind: Contact,
         contact: &mut BlockContact,
         overlaps: impl Fn(Aabb) -> bool,
-    ) {
+    ) -> ([i32; 3], [i32; 3]) {
         let min = bounds.min.map(|v| (v + CONTACT_INSET).floor() as i32);
         let max = bounds.max.map(|v| (v - CONTACT_INSET).floor() as i32);
         for y in min[1]..=max[1] {
@@ -99,11 +99,11 @@ impl World {
                 for x in min[0]..=max[0] {
                     // Consecutive spans overlap. Each cell deals damage once
                     // even when a fast drop traverses several spans.
-                    if previous.is_some_and(|last| {
-                        [x, y, z].into_iter().enumerate().all(|(i, cell)| {
-                            f64::from(cell) < last.max[i] - CONTACT_INSET
-                                && f64::from(cell) + 1. > last.min[i] + CONTACT_INSET
-                        })
+                    if previous.is_some_and(|(lo, hi)| {
+                        [x, y, z]
+                            .into_iter()
+                            .enumerate()
+                            .all(|(i, cell)| (lo[i]..=hi[i]).contains(&cell))
                     }) {
                         continue;
                     }
@@ -117,7 +117,7 @@ impl World {
                     }
                     if matches!(kind, Contact::Portals) {
                         if contact.portal.is_some() {
-                            return;
+                            return (min, max);
                         }
                         continue;
                     }
@@ -181,6 +181,7 @@ impl World {
                 }
             }
         }
+        (min, max)
     }
 
     fn swept_block_contact(
@@ -211,7 +212,7 @@ impl World {
                     bounds.max[axis] - (motion[axis] * start).min(motion[axis] * end)
                 }),
             };
-            self.scan_block_contact(span, previous, kind, &mut contact, |shape| {
+            let cells = self.scan_block_contact(span, previous, kind, &mut contact, |shape| {
                 path.intersects(&Aabb {
                     min: std::array::from_fn(|axis| {
                         shape.min[axis] - (bounds.max[axis] - to[axis]) + CONTACT_INSET
@@ -221,7 +222,7 @@ impl World {
                     }),
                 })
             });
-            previous = Some(span);
+            previous = Some(cells);
         }
         contact
     }
@@ -421,15 +422,8 @@ impl Game {
         true
     }
 
-    pub(super) fn arrow_contact(&mut self, slot: Slot, before: [f64; 3]) -> bool {
+    pub(super) fn arrow_contact(&mut self, slot: Slot, before: [f64; 3]) -> Option<BlockPos> {
         let arrow = self.entities.arrow(slot);
-        if arrow.removed
-            || !self
-                .world
-                .has_entity_chunk(ChunkPos::containing(before[0], before[2]))
-        {
-            return false;
-        }
         let previous = arrow.fire;
         let burning = previous > 0;
         let owner = arrow.owner;
@@ -437,7 +431,7 @@ impl Game {
         let contact =
             self.world
                 .swept_block_contact(Contact::Projectile, arrow.hitbox(), before, pos);
-        let queued = self.entity_portal(slot, contact.portal);
+        let portal = contact.portal;
         let fire = if burning && !contact.water.is_empty() {
             self.douse_contact(contact, owner);
             self.cauldron_extinguish_sound(pos, 6);
@@ -447,12 +441,12 @@ impl Game {
         } else if contact.ignites() {
             previous.max(160)
         } else {
-            return queued;
+            return portal;
         };
         let arrow = self.entities.arrow_mut(slot);
         arrow.fire = fire;
         arrow.changed |= burning != (fire > 0);
-        queued
+        portal
     }
 
     /// A damaged drop sends a vibration even on its last hit. Orbs stay quiet.
@@ -537,6 +531,9 @@ impl Game {
                 }
             }
         }
+        if self.entities.removed(slot) {
+            return;
+        }
         fire = self.douse_body(contact, pos, fire, 8);
         let saved = if item {
             &mut self.entities.item_mut(slot).saved
@@ -545,7 +542,7 @@ impl Game {
         };
         saved.fire = fire;
         saved.fire_visible = burning;
-        if visible != burning && !self.entities.removed(slot) {
+        if visible != burning {
             self.sync_contact_fire(id, burning);
         }
     }

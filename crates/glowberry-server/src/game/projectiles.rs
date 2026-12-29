@@ -5,7 +5,10 @@ use glowberry_data::{Aabb, EntityTypeId, enchantments::ValueKind};
 use glowberry_protocol::{
     encode,
     item::ItemStack,
-    packets::play::{self, EntityData, GameMode},
+    packets::{
+        block::BlockPos,
+        play::{self, EntityData, GameMode},
+    },
 };
 use smallvec::SmallVec;
 use uuid::Uuid;
@@ -256,7 +259,6 @@ impl Game {
         if first {
             self.entity_sound("minecraft:item.trident.return", start, 10.0, 1.0);
         }
-        self.entities.refile(slot, start);
         true
     }
 
@@ -310,39 +312,60 @@ impl Game {
     pub(super) fn tick_arrow(&mut self, slot: Slot) {
         let arrow = self.entities.arrow(slot);
         let (before, stuck) = (arrow.pos, arrow.in_ground);
-        let Some((wet, end)) = self.prepare_arrow(slot) else {
-            self.arrow_contact(slot, before);
+        if arrow.removed
+            || !self
+                .world
+                .has_entity_chunk(ChunkPos::containing(before[0], before[2]))
+        {
             return;
+        }
+        let flying = if self.tick_loyalty(slot) {
+            // A returning trident passes through blocks without catching fire.
+            if self.entities.arrow(slot).removed {
+                return;
+            }
+            self.tick_moving_portal(slot, before);
+            true
+        } else if let Some((wet, end)) = self.prepare_arrow(slot) {
+            let mut portal = None;
+            while self.move_arrow_step(slot, before, end, &mut portal) {}
+            let crossing = self.entity_portal(slot, portal);
+            let arrow = self.entities.arrow(slot);
+            if !crossing && !arrow.has_been_shot {
+                self.shot_event(arrow.owner, arrow.pos);
+            }
+            let arrow = self.entities.arrow_mut(slot);
+            let first = arrow.flight_ticks == 0;
+            if !crossing {
+                arrow.finish_flight(wet);
+            }
+            if !stuck {
+                let around = Immersion::of(&self.world, arrow.hitbox());
+                if !arrow.in_ground {
+                    around.carry(&mut arrow.velocity);
+                }
+                // Nothing splashes on its first turn.
+                if arrow.soaked.enters(around.water().is_some()) && !first {
+                    self.body_splashes(slot);
+                }
+            }
+            true
+        } else {
+            let portal = self.arrow_contact(slot, before);
+            self.entity_portal(slot, portal);
+            false
         };
-        let mut crossing = false;
-        while self.move_arrow_step(slot, before, end, &mut crossing) {}
-        let arrow = self.entities.arrow(slot);
-        if !crossing && !arrow.has_been_shot {
-            self.shot_event(arrow.owner, arrow.pos);
-        }
         let arrow = self.entities.arrow_mut(slot);
-        let first = arrow.flight_ticks == 0;
-        if !crossing {
-            arrow.finish_flight(wet);
-        }
-        if !stuck {
-            let around = Immersion::of(&self.world, arrow.hitbox());
-            if !arrow.in_ground {
-                around.carry(&mut arrow.velocity);
-            }
-            // Nothing splashes on its first turn.
-            if arrow.soaked.enters(around.water().is_some()) && !first {
-                self.body_splashes(slot);
-            }
-        }
-        let arrow = self.entities.arrow_mut(slot);
-        if arrow.fire > 0 {
+        if flying && arrow.fire > 0 {
             arrow.fire -= 1;
         }
         // A flash later this tick can add a single fire tick which expires
         // on the next flight before the client ever sees it.
         arrow.changed |= arrow.fire_visible != (arrow.fire > 0);
         arrow.fire_visible = arrow.fire > 0;
+        if !flying {
+            return;
+        }
         arrow.removed |= arrow.pos[1] < f64::from(self.world.min_y() - 64);
         self.entities.refile(slot, before);
     }
@@ -350,17 +373,6 @@ impl Game {
     fn prepare_arrow(&mut self, slot: Slot) -> Option<(bool, [f64; 3])> {
         let arrow = self.entities.arrow(slot);
         let before = arrow.pos;
-        if arrow.removed
-            || !self
-                .world
-                .has_entity_chunk(ChunkPos::containing(before[0], before[2]))
-        {
-            return None;
-        }
-        if self.tick_loyalty(slot) {
-            return None;
-        }
-        let arrow = self.entities.arrow(slot);
         let ground_pos = block_at(before);
         let wet = (!arrow.in_ground || arrow.fire > 0)
             && projectile::touches_water(&self.world, arrow.hitbox());
@@ -386,9 +398,14 @@ impl Game {
         }
         arrow.shake = arrow.shake.saturating_sub(1);
         if arrow.fire > 0 && (wet || self.world.rains_at(ground_pos)) {
+            if wet {
+                self.cauldron_extinguish_sound(before, 6);
+            }
+            let arrow = self.entities.arrow_mut(slot);
             arrow.fire = 0;
             arrow.changed = true;
         }
+        let arrow = self.entities.arrow_mut(slot);
         if arrow.in_ground {
             let revision = self.world.block_revision();
             if arrow.support_revision != revision {
@@ -461,7 +478,7 @@ impl Game {
         slot: Slot,
         before: [f64; 3],
         end: [f64; 3],
-        crossing: &mut bool,
+        portal: &mut Option<BlockPos>,
     ) -> bool {
         let arrow = self.entities.arrow(slot);
         let origin = arrow.pos;
@@ -599,7 +616,7 @@ impl Game {
         // Contact can light or douse the arrow before this very impact.
         arrow.pos = hit.map_or(stop, |(_, time, _)| path.point(time));
         self.press_in_flight(slot, before);
-        *crossing |= self.arrow_contact(slot, origin);
+        *portal = portal.or(self.arrow_contact(slot, origin));
 
         if let Some((target, _, _)) = hit {
             let at = self.entities.arrow(slot).pos;

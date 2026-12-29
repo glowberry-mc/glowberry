@@ -1,0 +1,21 @@
+cmd gamemode creative @a
+cmd gamerule fire_spread_radius_around_player 0
+plot underwater
+cmd setblock 9 80 8 stone
+cmd setblock 8 80 8 water
+put arrow{Fire:160s,Motion:[1d,0d,0d],NoGravity:1b} 8.5 80.5 8.5
+hazards 4
+each water water_cauldron[level=3] | plot stuck $ ; cmd setblock 9 80 8 stone ; put arrow{Fire:160s,Motion:[1d,0d,0d],NoGravity:1b} 8.5 80.5 8.5 ; hazards 3 ; cmd setblock 8 80 8 $ ; hazards 4
+each fire lava | plot stuck $ ; cmd setblock 9 80 8 stone ; put arrow{Motion:[1d,0d,0d],NoGravity:1b} 8.5 80.5 8.5 ; hazards 3 ; cmd setblock 8 80 8 $ ; hazards 4
+plot stuck rain
+cmd setblock 9 80 8 stone
+put arrow{Fire:160s,Motion:[1d,0d,0d],NoGravity:1b} 8.5 80.5 8.5
+hazards 3
+cmd weather rain
+hazards 30
+each item{Item:{id:diamond,count:1},Fire:160s,Health:1s} experience_orb{Fire:160s,Health:1s} | plot dead rain $ ; put $ 8.5 80 8.5 ; hazards 2
+cmd weather clear
+tick 30
+each item{Item:{id:diamond,count:1},Fire:160s,Health:1s} experience_orb{Fire:160s,Health:1s} | plot dead basin $ ; watch 8 80 8 8 80 8 ; cmd setblock 8 80 8 water_cauldron[level=3] ; put $ 8.5 80.35 8.5 ; hazards 2
+each fire lava | plot return $ ; cmd setblock 8 80 9 netherrack ; cmd setblock 8 81 9 $ ; put trident{DealtDamage:1b,Owner:[I;0,0,0,1],pickup:1b,item:{id:"minecraft:trident",components:{"minecraft:enchantments":{"minecraft:loyalty":3}}}} 8.5 81.5 11.5 ; hazards 12
+each fire lava | plot return burning $ ; cmd setblock 8 80 9 netherrack ; cmd setblock 8 81 9 $ ; put trident{Fire:160s,DealtDamage:1b,Owner:[I;0,0,0,1],pickup:1b,item:{id:"minecraft:trident",components:{"minecraft:enchantments":{"minecraft:loyalty":3}}}} 8.5 81.5 11.5 ; hazards 12

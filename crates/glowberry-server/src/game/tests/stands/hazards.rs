@@ -67,14 +67,42 @@ fn viewer(
     (expected, got)
 }
 
+fn paired_flags(game: &Game, slot: Slot) -> u8 {
+    let mut flags = 0;
+    for packet in crate::game::edits::introduce(
+        &game.entities,
+        slot,
+        [game.item_entity_type, game.orb_entity_type],
+    ) {
+        let mut r = Reader::new(&packet);
+        if r.varint().unwrap() == clientbound::SET_ENTITY_DATA {
+            r.varint().unwrap();
+            if r.u8().unwrap() == 0 {
+                assert_eq!(r.varint().unwrap(), 0);
+                flags = r.u8().unwrap();
+            }
+        }
+    }
+    flags
+}
+
 #[test]
 fn hazards_match_vanilla() {
     let Some(dir) = std::env::var_os("GLOWBERRY_HAZARD_TRACE") else {
         return;
     };
     let mut faults = Vec::new();
-    for file in ["contact.txt", "extra.txt"] {
-        let trace = std::fs::read_to_string(std::path::Path::new(&dir).join(file)).unwrap();
+    let dir = std::path::Path::new(&dir);
+    let mut files = Vec::new();
+    if dir.join("contact.txt").exists() {
+        files.extend(["contact.txt", "extra.txt"]);
+    }
+    if dir.join("stuck.txt").exists() {
+        files.push("stuck.txt");
+    }
+    assert!(!files.is_empty());
+    for file in files {
+        let trace = std::fs::read_to_string(dir.join(file)).unwrap();
         let mut replay = Replay::new();
         // The Java scripts share a world and the second inherits this rule.
         replay.step("cmd gamerule fire_spread_radius_around_player 0");
@@ -169,6 +197,18 @@ fn hazards_match_vanilla() {
                             .trim_end_matches('s')
                             .parse::<i16>()
                             .unwrap();
+                        if let Some(flags) =
+                            tick.iter().find_map(|line| line.strip_prefix("late e1 "))
+                            && slot.pool() == crate::entity::ARROWS
+                        {
+                            let expected = flags.parse::<u8>().unwrap() & 1;
+                            let got = paired_flags(game, slot) & 1;
+                            if expected != got {
+                                faults.push(format!(
+                                    "{at} late viewer expected {expected}, got {got}"
+                                ));
+                            }
+                        }
                         let data = game.entities.snapshot_data(slot).unwrap();
                         let actual = data.short("Fire").unwrap_or_default();
                         let hp = data.float("Health");
@@ -318,4 +358,117 @@ fn an_arrow_can_cross_fire_and_prime_tnt_in_one_tick() {
     r.step("cmd summon arrow 6.5 80.5 8.5 {Motion:[3d,0d,0d],NoGravity:1b}");
     r.step("tick 1");
     assert!(r.game.entities.all_slots().any(|slot| slot.pool() == TNT));
+}
+
+#[test]
+fn lightning_breaks_vehicles_and_detonates_crystals() {
+    let mut r = Replay::new();
+    for (kind, drop) in [
+        ("oak_boat", "minecraft:oak_boat"),
+        ("minecart", "minecraft:minecart"),
+        ("command_block_minecart", "minecraft:minecart"),
+        ("spawner_minecart", "minecraft:minecart"),
+    ] {
+        r.step("plot");
+        r.step(&format!("cmd summon {kind} 8.5 80 8.5"));
+        r.step("cmd summon lightning_bolt 8.5 80 8.5");
+        r.game.tick();
+        let mut slots = r.game.entities.all_slots();
+        let stack = &r.game.entities.item(slots.next().unwrap()).stack;
+        assert_eq!((stack.item().name(), stack.count()), (drop, 1), "{kind}");
+        assert!(slots.next().is_none());
+    }
+    r.step("plot");
+    r.step("cmd summon end_crystal 8.5 80 8.5");
+    r.step("cmd summon lightning_bolt 8.5 80 8.5");
+    r.game.tick();
+    assert!(
+        r.game
+            .world
+            .trace
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, Traced::Explosion([8.5, 80., 8.5], 6.)))
+    );
+}
+
+#[test]
+fn a_fatal_burn_leaves_the_cauldron_full() {
+    let mut r = Replay::new();
+    for kind in ["item", "experience_orb"] {
+        r.step("plot");
+        r.step("cmd setblock 8 80 8 water_cauldron[level=3]");
+        let pos = BlockPos::new(8, 80, 8);
+        let full = r.game.world.block(pos);
+        r.step(&format!(
+            "cmd summon {kind} 8.5 80.35 8.5 {{Fire:160s,Health:1s,Item:{{id:diamond,count:1}}}}"
+        ));
+        assert_eq!(r.game.entities.all_slots().count(), 1);
+        r.game.tick();
+        assert!(r.game.entities.all_slots().next().is_none());
+        assert_eq!(r.game.world.block(pos), full);
+    }
+}
+
+#[test]
+fn piercing_two_cows_advances_the_portal_clock_once() {
+    let mut r = Replay::new();
+    r.step("plot");
+    r.step("cmd summon cow 7.5 80 8.5 {NoAI:1b}");
+    r.step("cmd summon cow 9.5 80 8.5 {NoAI:1b}");
+    r.step("cmd summon arrow 5.5 80.5 8.5 {PortalCooldown:12,PierceLevel:3b,Motion:[6d,0d,0d],NoGravity:1b}");
+    r.game.tick();
+    let slot = r
+        .game
+        .entities
+        .all_slots()
+        .find(|s| s.pool() == crate::entity::ARROWS)
+        .unwrap();
+    let arrow = r.game.entities.arrow(slot);
+    assert_eq!(arrow.pierced.as_ref().unwrap().len(), 2);
+    assert_eq!(arrow.portal_cooldown, 11);
+}
+
+#[test]
+fn stuck_arrows_relight_and_douse_for_new_viewers() {
+    let mut r = Replay::new();
+    r.step("plot");
+    r.step("cmd setblock 9 80 8 stone");
+    r.step("cmd summon arrow 8.5 80.5 8.5 {Motion:[1d,0d,0d],NoGravity:1b,Glowing:1b}");
+    r.game.tick();
+    let slot = r.game.entities.at(0);
+    for (block, flags) in [("fire", 65), ("water", 64), ("lava", 65)] {
+        r.step(&format!("cmd setblock 8 80 8 {block}"));
+        r.game.tick();
+        assert!(r.game.entities.arrow(slot).in_ground);
+        assert_eq!(paired_flags(&r.game, slot), flags, "{block}");
+    }
+}
+
+#[test]
+fn returning_loyalty_tridents_pass_through_lava_without_igniting() {
+    let mut r = Replay::new();
+    r.step("plot");
+    r.step("cmd setblock 8 81 9 lava");
+    r.step(r#"cmd summon trident 8.5 81.5 11.5 {DealtDamage:1b,Owner:[I;0,0,0,1],pickup:1b,item:{id:"minecraft:trident",components:{"minecraft:enchantments":{"minecraft:loyalty":3}}}}"#);
+    r.step("tick 5");
+    let slot = r.game.entities.at(0);
+    let arrow = r.game.entities.arrow(slot);
+    assert!((9.0..10.0).contains(&arrow.pos[2]));
+    assert_eq!(arrow.fire, 0);
+    assert_eq!(paired_flags(&r.game, slot), 0);
+}
+
+#[test]
+fn late_viewers_see_both_glow_and_flames() {
+    let mut r = Replay::new();
+    for kind in ["oak_boat", "experience_orb", "item"] {
+        r.step("plot");
+        r.step(&format!(
+            "cmd summon {kind} 8.5 80 8.5 {{Fire:159s,Glowing:1b,Item:{{id:diamond,count:1}}}}"
+        ));
+        r.game.tick();
+        assert_eq!(paired_flags(&r.game, r.game.entities.at(0)), 65, "{kind}");
+    }
 }
