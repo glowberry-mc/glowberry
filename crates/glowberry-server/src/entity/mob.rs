@@ -1128,8 +1128,8 @@ pub struct MobHooks {
     pub spawns_in: Option<TagKey>,
     /// The odds that each later member of a spawned group is a baby.
     pub young_chance: f32,
-    /// Later members of a group draw for young, though none ever is.
-    pub idle_young_roll: bool,
+    /// Draw for age even without the usual animal placement rule.
+    pub group_age_roll: bool,
     /// Damage dealt back to a direct melee attacker as thorns, or zero.
     pub retaliation: Option<fn(&Mob, &str, bool) -> f32>,
     /// Runs after the mob survives damage.
@@ -1451,7 +1451,7 @@ impl MobHooks {
         holds_still: None,
         spawns_in: None,
         young_chance: 0.05,
-        idle_young_roll: false,
+        group_age_roll: false,
         retaliation: None,
         on_hurt: None,
         forced_stroll: None,

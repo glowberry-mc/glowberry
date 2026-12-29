@@ -102,6 +102,7 @@ pub(super) const CUBE: MobType = MobType {
     hooks: MobHooks {
         comfort: Some(Comfort::Anywhere),
         spawn_scale: 2.,
+        group_age_roll: true,
         scaled_attributes: &[
             ("minecraft:movement_speed", |mob| {
                 f64::from(0.2_f32 + 0.1_f32 * cube::size(mob) as f32)
@@ -155,8 +156,6 @@ pub(super) const CUBE: MobType = MobType {
                 1 + rng.below(2) as i32
             }
         }),
-        young_chance: 0.,
-        idle_young_roll: true,
         picks_up_loot: true,
         equipment_pickup: EquipmentPickup::None,
         body_items: Some(tags::item::SULFUR_CUBE_SWALLOWABLE),

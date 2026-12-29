@@ -209,6 +209,7 @@ pub(super) static SNIFFER: MobType = MobType {
     hooks: MobHooks {
         alert: true,
         baby_age: CHILDHOOD,
+        group_age_roll: true,
         double_bite: true,
         flees_from: Some(tags::damage_type::PANIC_CAUSES),
         clutch: Some(&Clutch {
