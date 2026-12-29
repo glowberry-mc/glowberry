@@ -132,9 +132,11 @@ fn tell_hooks<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: Bloc
 }
 
 fn notify<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
-    level.notify_neighbours(pos, state.block());
-    if let Some(facing) = state.get(FACING) {
-        level.notify_neighbours(relative(pos, facing.opposite()), state.block());
+    let front = state.get(FACING).map(DirectionExt::opposite);
+    let frame = level.initial_frame(front, Some(Direction::Up));
+    level.fan(pos, state.block(), None, frame);
+    if let Some(side) = front {
+        level.fan(relative(pos, side), state.block(), None, frame);
     }
 }
 

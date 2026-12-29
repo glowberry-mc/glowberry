@@ -1,97 +1,27 @@
-//! Only random choices come from the recording. Each six-way fan has one
-//! frame, so the remaining calls (including nested work) must agree with it.
+//! Replay raw draws before vanilla constrains the frame. No expected
+//! neighbour calls or wire directions participate in choosing a frame.
 use super::*;
-use glowberry_block_updates::block::{
-    fluid::NOTIFY_ORDER,
-    orientation::{Frame, Start},
-    relative,
-};
-
+use glowberry_block_updates::block::orientation::Start;
+use glowberry_data::property::Direction;
 use std::{cell::RefCell, collections::VecDeque};
 
-#[derive(Default)]
-struct Choices {
-    calls: VecDeque<(BlockPos, BlockId, u8)>,
-    dust: VecDeque<(BlockPos, u8)>,
-}
-
 thread_local! {
-    static CHOICES: RefCell<Choices> = RefCell::default();
+    static CHOICES: RefCell<Option<VecDeque<(Start,u8)>>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn next_call() {
-    CHOICES.with_borrow_mut(|c| {
-        c.calls.pop_front();
-    });
-}
-
-pub(crate) fn next_wire() {
-    CHOICES.with_borrow_mut(|c| {
-        c.dust.pop_front();
-    });
-}
-
-pub(crate) fn choose(pos: BlockPos, source: BlockId, start: Start) -> u8 {
-    CHOICES.with_borrow(|c| match start {
-        Start::Output(_) => c.calls.front().map_or(0, |r| r.2 / 2),
-        Start::Wire => {
-            // A replacement reports its own orientation. A broken junction
-            // only reports surviving arms, in a subsequence of the four-way walk.
-            if let Some(&(at, index)) = c.dust.front()
-                && at == pos
-            {
-                return index / 2;
-            }
-            let ring: Vec<_> = c
-                .dust
-                .iter()
-                .take_while(|(at, _)| {
-                    at.x.abs_diff(pos.x) + at.z.abs_diff(pos.z) == 1 && at.y.abs_diff(pos.y) <= 1
-                })
-                .map(|(_, index)| *index)
-                .collect();
-            [
-                [10, 8, 12, 14],
-                [8, 10, 14, 12],
-                [14, 12, 10, 8],
-                [12, 14, 8, 10],
-            ]
-            .iter()
-            .position(|order| {
-                let mut sides = order.iter();
-                ring.iter().all(|i| sides.any(|side| side == i))
-            })
-            .map_or(4, |index| 4 + index as u8)
-        }
-        Start::Around(skip) => {
-            let mut candidates = (1_u32 << 24) - 1;
-            let mut calls = c.calls.iter();
-            for side in NOTIFY_ORDER {
-                if Some(side) == skip {
-                    continue;
-                }
-                let at = relative(pos, side);
-                let Some(&(_, _, index)) = calls.find(|&&(p, s, _)| p == at && s == source) else {
-                    continue;
-                };
-                let mut left = candidates;
-                while left != 0 {
-                    let i = left.trailing_zeros();
-                    left &= left - 1;
-                    if Frame::from_roll(i as u8).turn(side).index() != index {
-                        candidates &= !(1 << i);
-                    }
-                }
-                if candidates.count_ones() <= 1 {
-                    break;
-                }
-            }
-            if candidates == 0 {
-                0
-            } else {
-                candidates.trailing_zeros() as u8
-            }
-        }
+pub(crate) fn choose(start: Start) -> Option<u8> {
+    CHOICES.with_borrow_mut(|choices| {
+        let (expected, roll) = choices
+            .as_mut()?
+            .pop_front()
+            .expect("unexpected orientation draw");
+        assert_eq!(start, expected);
+        // A fully constrained fan must work independently of the draw.
+        Some(if matches!(start, Start::Fan(Some(_), Some(_))) {
+            0
+        } else {
+            roll
+        })
     })
 }
 
@@ -121,36 +51,48 @@ pub(super) fn scatter<'a>(
     Some((tick, first, velocity))
 }
 
-pub(super) fn begin<'a>(lines: impl Iterator<Item = &'a str>, y: i32) {
-    CHOICES.with_borrow_mut(|c| {
-        c.calls.clear();
-        c.dust.clear();
-        for line in lines {
-            let mut fields = line.split_whitespace().skip(2);
-            let kind = fields.next().unwrap();
-            if !matches!(kind, "n" | "orientation") {
-                continue;
+pub(super) fn begin<'a>(lines: impl Iterator<Item = &'a str>) {
+    fn direction(s: &str) -> Option<Direction> {
+        use Direction::*;
+        Some(match s {
+            "north" => North,
+            "south" => South,
+            "east" => East,
+            "west" => West,
+            "up" => Up,
+            "down" => Down,
+            "null" => return None,
+            _ => panic!("{s}"),
+        })
+    }
+    let mut rolls = VecDeque::new();
+    let mut axes = None;
+    for line in lines {
+        let mut fields = line.split_whitespace().skip(2);
+        match fields.next().unwrap() {
+            "axes" => {
+                axes = Some(Start::Fan(
+                    direction(fields.next().unwrap()),
+                    direction(fields.next().unwrap()),
+                ))
             }
-            let point = fields.next().unwrap();
-            if !point.contains(',') {
-                continue;
+            "roll" => {
+                let raw: u8 = fields.next().unwrap().parse().unwrap();
+                assert!(raw < 48);
+                assert_eq!(fields.next(), Some("true"), "{line}");
+                rolls.push_back((axes.take().unwrap_or(Start::Wire), raw / 2));
             }
-            let mut xyz = point.split(',').map(|s| s.parse::<i32>().unwrap());
-            let pos = BlockPos::new(
-                xyz.next().unwrap(),
-                y + xyz.next().unwrap(),
-                xyz.next().unwrap(),
-            );
-            if kind == "n" {
-                let source = BlockId::from_name(fields.next().unwrap()).unwrap();
-                c.calls
-                    .push_back((pos, source, fields.next().unwrap().parse().unwrap_or(255)));
-            } else {
-                c.dust
-                    .push_back((pos, fields.next().unwrap().parse().unwrap()));
-            }
+            "fan" | "stale" => (),
+            _ => panic!("{line}"),
         }
-    });
+    }
+    assert!(axes.is_none());
+    CHOICES.set(Some(rolls));
+}
+
+pub(super) fn end(prefix: &str) {
+    let unused = CHOICES.take().unwrap();
+    assert!(unused.is_empty(), "{prefix}unused draws {unused:?}");
 }
 
 #[test]
@@ -158,12 +100,13 @@ fn experimental_wire_traces() {
     let Some(path) = std::env::var_os("GLOWBERRY_WIRE_TRACE") else {
         return;
     };
+    let starts = fs::read_to_string(Path::new(&path).with_file_name("starts.txt")).unwrap();
     let expected = fs::read_to_string(path).unwrap();
     let layouts =
         fs::read_to_string(std::env::var_os("GLOWBERRY_REDSTONE_LAYOUTS").unwrap()).unwrap();
     let layouts = parse(&layouts);
     assert!(!layouts.is_empty() && !expected.is_empty());
-    let actual = run_with_wires(&layouts, Some(&expected));
+    let actual = run_with_wires(&layouts, Some((&expected, &starts)));
     if let Some(path) = std::env::var_os("GLOWBERRY_REDSTONE_ACTUAL") {
         fs::write(path, &actual).unwrap();
     }
@@ -214,10 +157,45 @@ fn same(pair: (Option<&str>, Option<&str>)) -> bool {
                 .skip(3)
                 .eq(y.split_whitespace().skip(3));
     }
+    // Both primed entities hop in independent random directions.
+    if let (Some((at, x)), Some((other, y))) = (a.split_once(" n tnt "), b.split_once(" n tnt ")) {
+        let hop = |s: &str| {
+            let mut fields = s.split_whitespace();
+            let x: f64 = fields.next()?.parse().ok()?;
+            let height: f64 = fields.next()?.parse().ok()?;
+            let z: f64 = fields.next()?.parse().ok()?;
+            let fuse = fields.next()?.strip_prefix("fuse=")?.parse::<u32>().ok()?;
+            (x.floor() == 7. && z.floor() == 7.).then_some((height, fuse))
+        };
+        return at == other && hop(x).is_some() && hop(x) == hop(y);
+    }
+    if let (Some((at, x)), Some((other, y))) =
+        (a.split_once(" n arrow "), b.split_once(" n arrow "))
+    {
+        return at == other
+            && x.split_whitespace()
+                .map(|s| s.parse::<f64>().unwrap())
+                .eq(y.split_whitespace().map(|s| s.parse::<f64>().unwrap()));
+    }
     sound(a) == sound(b)
 }
 
 fn sound(line: &str) -> &str {
+    // The source plots also draw pitch independently. Check the range
+    // for each sound, keeping its tick, position and volume exact.
+    if let Some((_, sound)) = line.split_once(" p ") {
+        let bounds = match sound.split_whitespace().next().unwrap() {
+            "block.sculk_sensor.clicking" | "block.sculk_sensor.clicking_stop" => Some(0.8..=1.0),
+            "block.chest.open" | "block.chest.close" => Some(0.9..=1.0),
+            "entity.arrow.hit" => Some(1.2 / 1.1..=1.2 / 0.9),
+            _ => None,
+        };
+        if let Some(range) = bounds {
+            let (prefix, pitch) = line.rsplit_once(' ').unwrap();
+            assert!(range.contains(&pitch.parse::<f32>().unwrap()), "{line}");
+            return prefix;
+        }
+    }
     // Door and piston pitch is drawn afresh on every recording.
     if let Some((_, sound)) = line.split_once(" p ")
         && ["block.piston.", "block.iron_door.", "block.iron_trapdoor."]

@@ -411,8 +411,7 @@ impl Game {
                     level.schedule_tick(pos, 5);
                 }
                 if kind == StorageKind::TrappedChest {
-                    level.notify_neighbours(pos, state.block());
-                    level.notify_neighbours(relative(pos, Direction::Down), state.block());
+                    level.notify_support(pos, state, true);
                 }
             }
             let effects = level.effects;

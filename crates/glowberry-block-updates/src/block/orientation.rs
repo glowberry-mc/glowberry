@@ -9,12 +9,11 @@ pub struct Frame {
     pub front: Direction,
 }
 
-/// Inputs whose orientation is chosen at random, as opposed to inherited.
-#[derive(Clone, Copy, Debug)]
+/// Constraints applied after drawing a random frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Start {
-    Around(Option<Direction>),
+    Fan(Option<Direction>, Option<Direction>),
     Wire,
-    Output(Direction),
 }
 
 impl Frame {

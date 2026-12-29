@@ -92,7 +92,7 @@ fn settle<W: Host>(
 ) {
     let wire = block::REDSTONE_WIRE.block();
     let frame = incoming
-        .unwrap_or_else(|| level.draw_frame(origin, wire, Start::Wire))
+        .unwrap_or_else(|| level.draw_frame(Start::Wire))
         .flat();
     let state = level.block(origin);
     let mut power = HashMap::new();
@@ -106,7 +106,22 @@ fn settle<W: Host>(
         });
     }
     let mut relight = VecDeque::new();
-    while let Some((pos, dir)) = pending.pop_front() {
+    let mut cutting = true;
+    loop {
+        if pending.is_empty() {
+            cutting = false;
+            std::mem::swap(&mut pending, &mut relight);
+        }
+        let Some((pos, dir)) = pending.pop_front() else {
+            break;
+        };
+        // Two paths can queue the same wire before either reaches it.
+        // Once cut, it must stay dark until all weaker paths have been cut.
+        if cutting && power.get(&pos) == Some(&0) {
+            continue;
+        }
+        #[cfg(test)]
+        VISITS.set(VISITS.get() + 1);
         let previous = wire_power(level.block(pos));
         let old = power.get(&pos).copied().unwrap_or(previous);
         let mut next = 0;
@@ -146,9 +161,6 @@ fn settle<W: Host>(
                 }
             });
         }
-        if pending.is_empty() {
-            std::mem::swap(&mut pending, &mut relight);
-        }
     }
     changed.retain(|&(pos, _)| {
         let state = level.block(pos);
@@ -166,6 +178,10 @@ fn settle<W: Host>(
     });
     for &(pos, dir) in &changed {
         let state = level.block(pos);
+        // An earlier callback can remove the support and the wire above it.
+        if !is_wire(state) {
+            continue;
+        }
         for side in dir.horizontal().into_iter().chain([Down]) {
             if side != Down && state.get_str(face_side(side)) == Some("none") {
                 continue;
@@ -181,13 +197,39 @@ fn settle<W: Host>(
                         } else {
                             next
                         };
-                        level.notify_from_wire(relative(at, out), wire, frame);
+                        // Only the direct call captures the old state. A
+                        // conductor's neighbours read theirs when reached.
+                        level.directed(relative(at, out), wire, Some(frame));
                     }
                 }
             }
         }
     }
-    if let Some(world) = level.world_mut() {
+    if let Some(world) = level.live_mut() {
         world.wire_orientations(&changed);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn experimental_falling_sheet_stays_dark_until_relight() {
+    use crate::{Pos, Sim};
+    let mut sim = Sim::experimental_redstone(Pos::new(0, 0, 0), Pos::new(8, 3, 8));
+    sim.fill(Pos::new(1, 0, 1), Pos::new(7, 0, 7), "stone")
+        .unwrap();
+    sim.fill(Pos::new(1, 1, 1), Pos::new(7, 1, 7), "redstone_wire")
+        .unwrap();
+    let centre = Pos::new(4, 2, 4);
+    sim.set(centre, "redstone_block").unwrap();
+    sim.drain_changes();
+    VISITS.set(0);
+    sim.set(centre, "air").unwrap();
+    let writes = sim.drain_changes();
+    assert_eq!(writes.len(), 50);
+    assert!(writes[1..].iter().all(|w| w.state.contains("power=0")));
+    assert_eq!(VISITS.get(), 2 * 49);
 }

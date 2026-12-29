@@ -52,8 +52,10 @@ impl<W: Host> Behaviour<W> {
 }
 
 fn notify_base<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
-    let base = relative(pos, state.get(FACING).unwrap().opposite());
-    level.notify_neighbours(base, state.block());
+    let front = state.get(FACING).unwrap().opposite();
+    let base = relative(pos, front);
+    let frame = level.initial_frame(Some(front), None);
+    level.fan(base, state.block(), None, frame);
 }
 
 pub fn strike_rod<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {

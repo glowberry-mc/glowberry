@@ -282,9 +282,25 @@ pub fn detect<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: Bloc
     let occupied = level.cart_signal(pos).is_some();
     if state.get(POWERED) != Some(occupied) {
         level.set_block(pos, state.with(POWERED, occupied).unwrap(), flags::DEFAULT);
-        for end in ends(state) {
-            if let Some((at, _)) = end_rail(level, pos, state, end) {
-                level.notify(at, state.block());
+        if level.rules.experimental {
+            // Both ends hear from the block at that end, even on an
+            // isolated detector. West precedes east on a straight track.
+            let mut sides = ends(state);
+            if sides[0] == Direction::East {
+                sides.reverse();
+            }
+            for side in sides {
+                let mut at = relative(pos, side);
+                if rise(state) == Some(side) {
+                    at = relative(at, Direction::Up);
+                }
+                level.notify(at, level.block(at).block());
+            }
+        } else {
+            for end in ends(state) {
+                if let Some((at, _)) = end_rail(level, pos, state, end) {
+                    level.notify(at, state.block());
+                }
             }
         }
         level.notify_neighbours(pos, state.block());
@@ -315,6 +331,17 @@ fn output(state: BlockState) -> u8 {
 impl<W: Host> Behaviour<W> {
     pub(crate) const EXPERIMENTAL_RAIL: Self = Behaviour {
         after_replacement: notify_track,
+        on_write: |level, pos, state, old| {
+            if old.block() == state.block() && state.block() == block::DETECTOR_RAIL.block() {
+                if rise(state).is_some() {
+                    level.notify_neighbours(relative(pos, Direction::Up), state.block());
+                }
+                level.notify_neighbours(pos, state.block());
+                level.notify_neighbours(relative(pos, Direction::Down), state.block());
+            } else {
+                on_place(level, pos, state, old);
+            }
+        },
         ..Self::RAIL
     };
     pub const RAIL: Self = Behaviour {

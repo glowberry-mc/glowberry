@@ -91,13 +91,8 @@ pub trait Host:
     fn tip_age() -> u8;
     /// A direct notification or shape update reached this block.
     fn debug_neighbour(&mut self, _pos: BlockPos) {}
-    fn orientation_roll(
-        &mut self,
-        _pos: BlockPos,
-        _source: glowberry_data::BlockId,
-        _start: super::orientation::Start,
-    ) -> u8 {
-        Self::block_roll(self.block_random(), 24) as u8
+    fn orientation_roll(&mut self, _start: super::orientation::Start) -> u8 {
+        Self::block_roll(self.block_random(), 48) as u8 / 2
     }
     fn wire_orientations(&mut self, _changes: &[(BlockPos, super::orientation::Frame)]) {}
     fn oriented_neighbour(

@@ -36,12 +36,18 @@ impl<W: Host> Behaviour<W> {
                 return false;
             }
             level.set_block(pos, next, flags::DEFAULT);
+            let frame = level.initial_frame(None, Some(Direction::Up));
             for side in SIDES {
                 let at = relative(pos, side);
                 if state.get_str(face_side(side)) != next.get_str(face_side(side))
                     && level.block(at).data().conducts_redstone()
                 {
-                    level.notify_neighbours_except(at, side.opposite(), state.block());
+                    level.fan(
+                        at,
+                        state.block(),
+                        Some(side.opposite()),
+                        frame.map(|f| f.turn(side)),
+                    );
                 }
             }
             true
@@ -153,8 +159,9 @@ fn update_power<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: Bl
     {
         level.set_block(pos, powered, flags::SEND);
     }
+    // Only the ordinary family runs this walk.
     for at in notify_order(pos) {
-        level.notify_neighbours(at, state.block());
+        level.fan(at, state.block(), None, None);
     }
     true
 }

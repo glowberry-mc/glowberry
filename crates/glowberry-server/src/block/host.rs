@@ -303,13 +303,13 @@ fn sitting_cat(entities: &Entities, above: BlockPos) -> bool {
 
 impl Host for World {
     #[cfg(test)]
-    fn orientation_roll(
-        &mut self,
-        pos: BlockPos,
-        source: glowberry_data::BlockId,
-        start: engine::orientation::Start,
-    ) -> u8 {
-        crate::game::wire_replay::choose(pos, source, start)
+    fn orientation_roll(&mut self, start: engine::orientation::Start) -> u8 {
+        if self.trace.is_some()
+            && let Some(roll) = crate::game::wire_replay::choose(start)
+        {
+            return roll;
+        }
+        Self::block_roll(self.block_random(), 48) as u8 / 2
     }
     #[cfg(test)]
     fn oriented_neighbour(
@@ -319,7 +319,6 @@ impl Host for World {
         frame: Option<engine::orientation::Frame>,
     ) {
         if let Some(trace) = &mut self.trace {
-            crate::game::wire_replay::next_call();
             trace.push(crate::world::Traced::Neighbour(
                 pos,
                 source,
@@ -331,7 +330,6 @@ impl Host for World {
         #[cfg(test)]
         if let Some(trace) = &mut self.trace {
             for &(pos, frame) in changes {
-                crate::game::wire_replay::next_wire();
                 trace.push(crate::world::Traced::Orientation(pos, frame.index()));
             }
         }

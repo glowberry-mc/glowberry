@@ -169,13 +169,7 @@ fn stays<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockStat
 fn notify_front<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let back = facing(state);
     let front = relative(pos, back.opposite());
-    let frame = level
-        .rules
-        .experimental
-        .then_some(crate::block::orientation::Frame {
-            up: Direction::Up,
-            front: back.opposite(),
-        });
+    let frame = level.initial_frame(Some(back.opposite()), Some(Direction::Up));
     level.directed(front, state.block(), frame);
     level.fan(front, state.block(), Some(back), frame);
 }

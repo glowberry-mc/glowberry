@@ -18,8 +18,10 @@ pressure plate occupants.
 Choose the wire family when registering the level. With
 `redstone_experiments`, carry the incoming orientation through the
 neighbour queue. Dust stages the final strengths in discovery order.
-Each queued wire call remembers its receiver's state. The trapdoor in
+Direct wire calls remember the receiver's state. The trapdoor in
 `wire-holdout.py` changes between two calls but both saw it closed.
+Calls through a conductor read the receiver when they run. Capturing
+that state too primes an extra TNT in `wire-sources.py`.
 Send debug values after submitting the calls. When a neighbour turn
 is already running, those calls will execute after the debug batch.
 
