@@ -1773,6 +1773,22 @@ others that stay small do. `mob_drops` stops all of it except what an allay
 holds and what a copper golem is sure to drop. The replay needs the same slots
 wherever chance plays no part and compares the totals where it does.
 
+## Animal equipment
+
+Run `tools/replays.sh record "$ref" animal-gear` and then
+`tools/replays.sh run "$ref" animal-gear`. Each row gives the animal, item,
+flags, source and actual baby state. Flags add 1 for tame, 2 for a requested
+baby, 4 for an occupied slot, 8 for a rider, 16 for a second animal and 32
+for a player standing in the target. Camel husks and zombie nautiluses stay
+adult. The player feeds wolves bones and both nautiluses pufferfish before
+setting age.
+
+The replay compares remaining count, loose items, saved equipment on both
+animals and drops on death. The rest of each row records sounds, game events,
+packets and the relevant save fields for inspection. A slot filled by the
+fixture has no guaranteed drop chance. A dispenser can fit body gear to a
+tame foal or young llama even when the same item is refused by hand.
+
 ## Horses, llamas and camels
 
 Choose a fresh directory outside the checkout for each recording. Use the
