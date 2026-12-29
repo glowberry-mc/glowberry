@@ -115,7 +115,7 @@ cmd summon mannequin 9.4 80 8.5
 trace 8
 plot pig pushes
 cmd summon mannequin 8.5 80 8.5
-cmd summon pig 8.8 80 8.5 {NoAI:1b}
+cmd summon pig 8.8 80 8.5 {NoAI:1b,Silent:1b}
 trace 10
 plot together
 cmd summon mannequin 8.5 80 8.5
@@ -124,7 +124,7 @@ trace 20
 plot immovable together
 cmd summon mannequin 8.5 80 8.5 {immovable:1b}
 cmd summon mannequin 8.7 80 8.5
-cmd summon pig 8.3 80 8.5 {NoAI:1b}
+cmd summon pig 8.3 80 8.5 {NoAI:1b,Silent:1b}
 trace 10
 plot stand beside
 cmd summon mannequin 8.5 80 8.5

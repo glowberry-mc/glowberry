@@ -110,7 +110,7 @@ cmd summon armor_stand 9.4 80 8.5
 trace 8
 plot pig pushes
 cmd summon armor_stand 8.5 80 8.5
-cmd summon pig 8.8 80 8.5 {NoAI:1b}
+cmd summon pig 8.8 80 8.5 {NoAI:1b,Silent:1b}
 trace 6
 plot stands together
 cmd summon armor_stand 8.5 80 8.5
