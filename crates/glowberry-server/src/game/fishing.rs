@@ -224,7 +224,11 @@ impl Game {
             (&mut self.entities.painting_mut(slot).velocity, 5)
         } else {
             // The rod wears even if what it caught stays put.
-            return if slot.is_fixture() { 5 } else { 0 };
+            return if self.entities.is_hanging_target(slot) {
+                5
+            } else {
+                0
+            };
         };
         for (speed, delta) in velocity.iter_mut().zip(pull) {
             *speed += delta;
@@ -384,7 +388,7 @@ impl Game {
         self.entities.visit_sections(&area, |slot| {
             if (slot.is_mob()
                 || slot.pool() == ITEMS
-                || slot.is_fixture()
+                || self.entities.is_hanging_target(slot)
                 || slot.pool() == crate::entity::STANDS && !self.entities.intangible(slot))
                 && let Some(bounds) = self.entities.bounds(slot)
             {

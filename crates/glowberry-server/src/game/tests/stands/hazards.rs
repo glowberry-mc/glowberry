@@ -361,6 +361,21 @@ fn an_arrow_can_cross_fire_and_prime_tnt_in_one_tick() {
 }
 
 #[test]
+fn direct_shots_break_knots_even_on_a_fence() {
+    let mut r = Replay::new();
+    for kind in ["arrow", "wind_charge"] {
+        r.step("plot");
+        r.step("cmd setblock 8 80 8 oak_fence");
+        r.step("cmd summon leash_knot 8 80 8");
+        r.step(&format!(
+            "cmd summon {kind} 10.5 80.5 8.5 {{Motion:[-1.7d,0d,0d]}}"
+        ));
+        r.step("tick 2");
+        assert!(r.game.entities.knots().next().is_none(), "{kind}");
+    }
+}
+
+#[test]
 fn lightning_breaks_vehicles_and_detonates_crystals() {
     let mut r = Replay::new();
     for (kind, drop) in [
