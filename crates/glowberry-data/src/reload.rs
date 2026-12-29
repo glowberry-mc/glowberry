@@ -989,7 +989,7 @@ fn resource_id(name: &str) -> Option<String> {
 type Members = Option<Vec<u16>>;
 
 /// Workers may still be placing a chunk when we swap. Compare resolved
-/// members in order, since a nested tag or filter can change them too.
+/// members, including order wherever a reader can pick by index.
 fn check_generation_tags(next: &Generation<'_>, layers: &[Layer]) -> Result<(), Error> {
     use crate::tags::{block, fluid};
     // Direct reads in the terrain, feature and structure code. Data-driven
@@ -1060,10 +1060,21 @@ fn check_generation_tags(next: &Generation<'_>, layers: &[Layer]) -> Result<(), 
         block::CAMPFIRES,
         block::DEFAULT_IMMUNE_TO,
     ];
-    for &key in READS.iter().chain(crate::WORLDGEN_TAGS).chain(BAKED_FLAGS) {
+    let membership = |&key| (key, false);
+    for (key, ordered) in READS
+        .iter()
+        .map(membership)
+        .chain(crate::WORLDGEN_TAGS.iter().copied())
+        .chain(BAKED_FLAGS.iter().map(membership))
+    {
         let tags = &next.tags[usize::from(key.registry)];
         let at = usize::from(key.index);
-        if !tags.tags[at].present() || next.ids(key) != BAKED.ids(key) {
+        let changed = if ordered {
+            next.ids(key) != BAKED.ids(key)
+        } else {
+            next.sorted(key) != BAKED.sorted(key)
+        };
+        if !tags.tags[at].present() || changed {
             let path = bake::tag_dir(tags.registry);
             let file = glowberry_bake::resource_path(&path, tags.name(at));
             let packs: Vec<_> = layers

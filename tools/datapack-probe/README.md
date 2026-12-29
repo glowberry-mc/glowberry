@@ -144,6 +144,10 @@ GLOWBERRY_RELOAD_TRACE="$ref" cargo test -p glowberry-server --lib datapacks::te
 | `joins` | A login and a change of dimension around a reload |
 | `found`, `scan` | When a new pack is noticed and turned on |
 
+In `broken`, malformed `dimension` and `dimension_type` files produce no
+vanilla warning. The new function, recipe and advancement still load.
+Replay checks Glowberry's extra warning before comparing the packets.
+
 In `support`, lily pads and frogspawn survive only over water level 0.
 Levels 1, 4, 7 and falling water (8) fail. Emptying their fluid tags removes
 support at every level. Emptying the column fluid tag leaves an existing

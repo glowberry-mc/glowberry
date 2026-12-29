@@ -464,7 +464,7 @@ fn gen_packs(out: &mut String, report: &Value, data_root: &Path) {
                 return false;
             };
             // These are already handled by the pack policy.
-            !["datapacks/", "worldgen/", "structure/", "dimension_type/"]
+            !["datapacks/", "worldgen/", "dimension_type/"]
                 .iter()
                 .any(|prefix| relative.starts_with(prefix))
         })
@@ -608,29 +608,64 @@ fn collect_json_ids(root: &Path, namespace: &str, out: &mut Vec<String>) {
 }
 
 /// Holder sets use #id. Block predicates also have a bare tag field.
-fn generation_tags(value: &Value, found: &mut std::collections::BTreeSet<String>) {
-    match value {
-        Value::Object(fields) => {
-            for (key, child) in fields {
-                if key == "tag"
-                    && let Some(name) = child.as_str()
-                {
-                    found.insert(name.to_owned());
-                } else {
-                    generation_tags(child, found);
+fn generation_tags(value: &Value, found: &mut std::collections::BTreeSet<(String, bool)>) {
+    fn visit(value: &Value, parent: &str, found: &mut std::collections::BTreeSet<(String, bool)>) {
+        match value {
+            Value::Object(fields) => {
+                let reader = ["type", "processor_type", "predicate_type"]
+                    .iter()
+                    .find_map(|key| value[*key].as_str())
+                    .unwrap_or(parent);
+                for (key, child) in fields {
+                    if let Some(name) = child.as_str()
+                        && (key == "tag" || name.starts_with('#'))
+                    {
+                        // Keep order for random_block and any unfamiliar reader.
+                        let membership = matches!(
+                            (reader, key.as_str()),
+                            (
+                                "minecraft:matching_block_tag" | "minecraft:tag_match",
+                                "tag"
+                            ) | ("minecraft:protected_blocks", "value")
+                                | ("minecraft:block_rot", "rottable_blocks")
+                                | (
+                                    "minecraft:vegetation_patch"
+                                        | "minecraft:waterlogged_vegetation_patch",
+                                    "replaceable"
+                                )
+                                | (
+                                    "minecraft:large_speleothem"
+                                        | "minecraft:speleothem"
+                                        | "minecraft:speleothem_cluster",
+                                    "replaceable_blocks"
+                                )
+                                | ("minecraft:root_system", "root_replaceable")
+                                | ("minecraft:stepped_column_cluster", "cannot_place_on")
+                                | ("minecraft:geode", "cannot_replace" | "invalid_blocks")
+                                | (
+                                    "minecraft:mangrove_root_placer"
+                                        | "minecraft:upwards_branching_trunk_placer",
+                                    "can_grow_through"
+                                )
+                        );
+                        found.insert((name.trim_start_matches('#').to_owned(), !membership));
+                    } else {
+                        visit(child, reader, found);
+                    }
                 }
             }
-        }
-        Value::Array(items) => {
-            for child in items {
-                generation_tags(child, found);
+            Value::Array(items) => {
+                for child in items {
+                    visit(child, parent, found);
+                }
             }
+            Value::String(name) if name.starts_with('#') => {
+                found.insert((name[1..].to_owned(), true));
+            }
+            _ => {}
         }
-        Value::String(name) if name.starts_with('#') => {
-            found.insert(name[1..].to_owned());
-        }
-        _ => {}
     }
+    visit(value, "", found);
 }
 
 /// Flattens every tag of every networked registry into id lists. Tags for
@@ -680,17 +715,18 @@ fn gen_tags(out: &mut String, data_root: &Path, ids: &IdMaps) {
             });
         }
     }
-    out.push_str("#[cfg(not(target_arch = \"wasm32\"))] const WORLDGEN_TAGS: &[TagKey] = &[");
-    for name in referenced {
-        let name = name.trim_start_matches('#');
+    out.push_str(
+        "#[cfg(not(target_arch = \"wasm32\"))] const WORLDGEN_TAGS: &[(TagKey, bool)] = &[",
+    );
+    for (name, ordered) in referenced {
         let name = if name.contains(':') {
-            name.to_owned()
+            name
         } else {
             format!("minecraft:{name}")
         };
         for registry in ["minecraft:block", "minecraft:fluid"] {
             if raw[registry].contains_key(&name) {
-                writeln!(out, "{},", tag_key(registry, &name)).unwrap();
+                writeln!(out, "({}, {ordered}),", tag_key(registry, &name)).unwrap();
             }
         }
     }

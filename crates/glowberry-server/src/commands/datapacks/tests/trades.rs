@@ -213,6 +213,10 @@ fn a_wandering_trader_stopped_at_its_last_set_leaves_the_others_undrawn() {
     };
     let before = state(&replay);
     assert!(menu(&mut replay, "wandering").is_empty());
+    assert_eq!(
+        lines(&replay.chat()),
+        ["These trades exceeded the server's limits."]
+    );
     assert_eq!(state(&replay), before);
     replay.game.shutdown();
 }
@@ -247,6 +251,10 @@ fn a_level_that_stops_is_rewarded_once() {
         let menu = replay.game.players[0].open_container.as_mut().unwrap();
         menu.merchant_mut().unwrap().traded = vec![0];
         replay.game.finish_trades(0);
+        assert_eq!(
+            lines(&replay.chat()),
+            ["These trades exceeded the server's limits."]
+        );
         let mob = replay.game.entities.mob_mut(slot);
         let villager = mob.villager().unwrap();
         assert_eq!((villager.level, villager.pending_level), (1, true));
@@ -287,6 +295,7 @@ fn a_draw_that_stops_after_a_map_search_waits_for_another_click() {
             break;
         }
     }
+    replay.chat();
     // Everything runs on this thread, so the searches always take as long.
     let mut ticks = 0;
     while !replay.game.trade_draws.is_empty() {
@@ -294,6 +303,10 @@ fn a_draw_that_stops_after_a_map_search_waits_for_another_click() {
         ticks += 1;
         assert!(ticks < 2_000, "the stopped draw started over");
     }
+    assert_eq!(
+        lines(&replay.chat()),
+        ["These trades exceeded the server's limits."]
+    );
     let villager = replay.game.entities.mob(slot).villager().unwrap();
     assert!(villager.offers.is_none());
     assert!(replay.game.players[0].open_container.is_none());

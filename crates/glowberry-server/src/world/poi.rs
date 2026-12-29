@@ -9,7 +9,7 @@ use std::{
 };
 
 use glowberry_data::{
-    BlockState, StaticRegistry,
+    BlockState, StaticRegistry, TagKey,
     property::{PART, Part},
     tags,
 };
@@ -31,37 +31,46 @@ const SAVED: usize = 16;
 
 /// The kinds asked for, one bit for each registry id.
 #[derive(Clone, Copy)]
-pub(crate) struct Kinds(u32);
+pub(crate) struct Kinds {
+    wanted: u32,
+    beds: &'static [u16],
+    rods: &'static [u16],
+}
 
 impl Kinds {
     pub fn new(ids: impl IntoIterator<Item = u16>) -> Self {
-        Self(ids.into_iter().fold(0, |bits, id| bits | 1 << id))
+        let [beds, rods] = TagKey::snapshot([tags::block::BEDS, tags::block::LIGHTNING_RODS]);
+        Self {
+            wanted: ids.into_iter().fold(0, |bits, id| bits | 1 << id),
+            beds,
+            rods,
+        }
     }
 
     fn contains(self, id: u16) -> bool {
-        self.0 & 1 << id != 0
+        self.wanted & 1 << id != 0
     }
-}
 
-/// The kind of point a block is, by registry id.
-pub(crate) fn kind(state: BlockState) -> Option<u16> {
-    let block = state.block();
-    let name = block.name();
-    let kind = match name {
-        "minecraft:bell" => "minecraft:meeting",
-        "minecraft:beehive"
-        | "minecraft:bee_nest"
-        | "minecraft:lodestone"
-        | "minecraft:nether_portal" => name,
-        "minecraft:test_instance_block" => "minecraft:test_instance",
-        _ if tags::block::BEDS.contains(block.0) => {
-            (state.get(PART) == Some(Part::Head)).then_some("minecraft:home")?
-        }
-        _ if tags::block::LIGHTNING_RODS.contains(block.0) => "minecraft:lightning_rod",
-        _ => profession_at(name)?,
-    };
-    let id = StaticRegistry::get(REGISTRY)?.id_of(kind)?;
-    u16::try_from(id).ok()
+    /// The kind of point a block is, by registry id.
+    fn kind(self, state: BlockState) -> Option<u16> {
+        let block = state.block();
+        let name = block.name();
+        let kind = match name {
+            "minecraft:bell" => "minecraft:meeting",
+            "minecraft:beehive"
+            | "minecraft:bee_nest"
+            | "minecraft:lodestone"
+            | "minecraft:nether_portal" => name,
+            "minecraft:test_instance_block" => "minecraft:test_instance",
+            _ if self.beds.binary_search(&block.0).is_ok() => {
+                (state.get(PART) == Some(Part::Head)).then_some("minecraft:home")?
+            }
+            _ if self.rods.binary_search(&block.0).is_ok() => "minecraft:lightning_rod",
+            _ => profession_at(name)?,
+        };
+        let id = StaticRegistry::get(REGISTRY)?.id_of(kind)?;
+        u16::try_from(id).ok()
+    }
 }
 
 /// A point and how it ranks: by distance, then in the order vanilla would
@@ -95,7 +104,7 @@ fn nearest(chunk: &Chunk, pos: ChunkPos, from: BlockPos, kinds: Kinds) -> Option
 }
 
 fn nearest_in(section: &Section, corner: [i32; 3], from: BlockPos, kinds: Kinds) -> Option<Point> {
-    let wanted = |state| kind(state).filter(|&id| kinds.contains(id));
+    let wanted = |state| kinds.kind(state).filter(|&id| kinds.contains(id));
     if !section.blocks.any_state(|state| wanted(state).is_some()) {
         return None;
     }

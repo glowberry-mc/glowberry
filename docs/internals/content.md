@@ -42,7 +42,8 @@ plains. A biome edit replaces only the affected cells.
 
 ## Between ticks
 
-Hold `TagKey`, never a member slice. `ids()` preserves wire and random
+Keep `TagKey` between operations. A search spanning ticks can use
+`TagKey::snapshot` for its duration. `ids()` preserves wire and random
 selection order. `contains()` can use sorted storage. A reload prepares
 all tables together, checking functions with new names and old members.
 Publish only after complete validation through

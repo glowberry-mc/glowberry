@@ -15,7 +15,7 @@ use crate::{
     effects::{Effect, EffectId},
     entity::{
         Entities, Slot,
-        mob::villager::{GossipKind, UNHAPPY_TICKS},
+        mob::villager::{Draws, GossipKind, MAX_DRAWS, UNHAPPY_TICKS},
     },
 };
 
@@ -24,6 +24,23 @@ mod breeding;
 mod farming;
 #[cfg(test)]
 mod tests;
+
+fn trade_limit(player: &Player) {
+    player.send(&play::SystemChat {
+        text: &Text::plain("These trades exceeded the server's limits."),
+        overlay: false,
+    });
+}
+
+// A pending level can also mean the queue is full or a map is still on its way.
+fn check_level_draw(villager: &Villager, trader: i32, draws: &Draws, player: &Player) {
+    if villager.pending_level
+        && draws.len() < MAX_DRAWS
+        && !draws.iter().any(|d| d.trader == trader)
+    {
+        trade_limit(player);
+    }
+}
 
 /// How far past their own reach a player can trade, as vanilla allows.
 const TRADE_REACH: f64 = 3.0 + 4.0;
@@ -70,7 +87,7 @@ impl Game {
         let subject = mob.trade_subject(false);
         let needs_offers = mob.data::<Villager>().is_none_or(|v| v.offers.is_none());
         if needs_offers && !self.trade_draws.iter().any(|d| d.trader == trader) {
-            if self.trade_draws.len() >= crate::entity::mob::villager::MAX_DRAWS
+            if self.trade_draws.len() >= MAX_DRAWS
                 && (wandering
                     || mob.villager().is_some_and(|v| {
                         glowberry_data::villagers::trade_sets(v.profession_name()).is_some()
@@ -106,6 +123,9 @@ impl Game {
                 .find(|draw| draw.trader == trader)
             {
                 draw.customer.get_or_insert(entity_id);
+            } else {
+                // No offers and no suspended draw means the roll stopped here.
+                trade_limit(&self.players[index]);
             }
             return true;
         } else if villager.pending_level && villager.can_level_up() {
@@ -118,6 +138,7 @@ impl Game {
                 villager.level + 1,
                 subject.as_deref(),
             );
+            check_level_draw(villager, trader, &self.trade_draws, &self.players[index]);
         }
         if villager.offers.as_ref().is_none_or(Vec::is_empty) {
             if main_hand {
@@ -203,10 +224,7 @@ impl Game {
             if let Some(id) = waiting.or(villager.customer)
                 && let Some(player) = self.players.iter().find(|p| p.entity_id == id)
             {
-                player.send(&play::SystemChat {
-                    text: &Text::plain("These trades exceeded the server's limits."),
-                    overlay: false,
-                });
+                trade_limit(player);
             }
             // Opening the menu here would start the same draw over, again
             // and again. The next click tries it once.
@@ -392,6 +410,7 @@ impl Game {
                 villager.level + 1,
                 subject.as_deref(),
             );
+            check_level_draw(villager, trader, &self.trade_draws, &self.players[index]);
         }
         let advanced = mob.data::<Villager>().is_some_and(|v| v.level > level);
         mob.sync.dirty = true;

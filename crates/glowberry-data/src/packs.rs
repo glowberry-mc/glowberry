@@ -25,8 +25,8 @@ pub fn experiment_packs() -> impl Iterator<Item = &'static str> {
 
 /// Whether a built-in pack has this file. `path` is relative to
 /// `data/`, as in `minecraft/recipe/tnt.json` or `minecraft/tags/block/logs.json`.
-/// World generation and structure templates are left out of the table: a
-/// pack that holds either is refused whatever it replaces.
+/// Includes templates so a pack can add new names without overriding a
+/// template used by a generation worker.
 pub fn is_baked_resource(path: &str) -> bool {
     BAKED_RESOURCES.binary_search(&resource_hash(path)).is_ok()
 }
