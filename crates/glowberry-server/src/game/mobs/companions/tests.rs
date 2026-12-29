@@ -426,10 +426,10 @@ fn a_wolfs_kill_earns_experience_even_with_its_owner_offline() {
             tame(game.entities.mob_mut(wolf), uuid::Uuid::new_v4());
         }
         let skeleton = game
-            .summon(
+            .summon_command(
                 "minecraft:skeleton",
                 [9., 80., 8.],
-                Compound::new().with("NoAI", true),
+                Some(Compound::new().with("NoAI", true)),
             )
             .unwrap();
         game.damage_mob(
