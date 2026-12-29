@@ -476,10 +476,12 @@ no second model of it in memory.
 A start is a pure function of the world seed and the terrain's estimate of
 the ground, so generation never keeps a map of them. `Structures` holds a
 cache per dimension with 64 shards of 32 candidate slots, including empty
-ones. Above 8,192 pieces, workers look across the shards for the oldest
-start with pieces. This keeps two large starts in one shard from repeatedly
-evicting each other. Workers hold one shard lock at a time, so concurrent
-inserts can briefly exceed the limit. At 72 bytes per piece on x86-64 that
+ones. Above 8,192 pieces, workers choose a start to evict across all
+shards. Normally the oldest goes first. Terrain shaping needs some layouts
+before decoration asks for them again, so these get priority for up to
+8,192 more pieces. A full shard can still drop its oldest entry. Workers
+hold one shard lock at a time, so concurrent inserts can briefly exceed
+the limit. At 72 bytes per piece on x86-64 that
 is 576 KiB before spare capacity and nested allocations. A piece holds
 its box, a template number with rotation and origin, or the direction
 and size of a built piece. A jigsaw piece also keeps its junctions.

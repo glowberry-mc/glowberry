@@ -156,8 +156,8 @@ enum Slot {
 #[derive(Default)]
 struct Shard {
     slots: Mutex<Slots>,
-    /// Oldest start with pieces, or zero. A hint checked again under the lock.
-    oldest: AtomicUsize,
+    /// Lowest eviction ticket, or zero. A hint checked again under the lock.
+    first_ticket: AtomicUsize,
 }
 
 #[derive(Default)]
@@ -168,11 +168,12 @@ struct Slots {
 }
 
 impl Slots {
-    fn oldest(&self) -> usize {
+    fn first_ticket(&self) -> usize {
         self.order
             .iter()
             .map(|&(_, ticket)| ticket)
-            .find(|&ticket| ticket != 0)
+            .filter(|&ticket| ticket != 0)
+            .min()
             .unwrap_or(0)
     }
 
@@ -204,7 +205,7 @@ pub struct Structures {
     /// Whether structures start whose pieces place nothing yet.
     unbuilt: bool,
     shards: Box<[Shard; SHARDS]>,
-    next_ticket: AtomicUsize,
+    next_piece: AtomicUsize,
     total_pieces: AtomicUsize,
 }
 
@@ -396,7 +397,7 @@ impl Structures {
             has_adapted,
             unbuilt,
             shards: Box::new(std::array::from_fn(|_| Shard::default())),
-            next_ticket: AtomicUsize::new(1),
+            next_piece: AtomicUsize::new(1),
             total_pieces: AtomicUsize::new(0),
         }
     }
@@ -580,20 +581,32 @@ impl Structures {
 
     /// Returns whether the dimension needs trimming after releasing the shard.
     fn insert_ready(&self, key: CacheKey, start: Option<Arc<Start>>) -> bool {
+        let pieces = start.as_ref().map_or(0, |s| s.pieces.len());
+        let adapted = start.as_ref().is_some_and(|s| {
+            bake::structure(usize::from(s.structure))
+                .kind()
+                .adjusts_terrain()
+        });
         let shard = &self.shards[shard_of(key)];
         let mut slots = shard.slots.lock().expect("no panics hold it");
         while slots.entries.len() >= SHARD_ENTRIES && !slots.order.is_empty() {
             slots.evict(0, &self.total_pieces);
         }
-        let pieces = start.as_ref().map_or(0, |s| s.pieces.len());
         let ticket = if pieces == 0 {
             0
         } else {
-            self.next_ticket.fetch_add(1, Ordering::Relaxed).max(1)
+            // Normally evict in order of the last piece admitted. Terrain
+            // shaping needs a layout before decoration asks for it again,
+            // so let its ticket span one piece budget instead. After that
+            // even a new single piece has a later ticket.
+            let first = self.next_piece.fetch_add(pieces, Ordering::Relaxed).max(1);
+            first.saturating_add(if adapted { CACHED_PIECES } else { pieces })
         };
         slots.entries.insert(key, Slot::Ready(start));
         slots.order.push_back((key, ticket));
-        shard.oldest.store(slots.oldest(), Ordering::Relaxed);
+        shard
+            .first_ticket
+            .store(slots.first_ticket(), Ordering::Relaxed);
         pieces > 0
             && self.total_pieces.fetch_add(pieces, Ordering::Relaxed) + pieces > CACHED_PIECES
     }
@@ -601,7 +614,7 @@ impl Structures {
     /// Two large starts in one shard can otherwise keep evicting each other
     /// while older starts elsewhere hold most of the dimension's budget.
     fn trim_pieces(&self) {
-        // Bound retries even if another worker keeps taking the oldest ticket.
+        // Bound retries even if another worker keeps taking the first ticket.
         for _ in 0..CACHE {
             if self.total_pieces.load(Ordering::Relaxed) <= CACHED_PIECES {
                 break;
@@ -609,7 +622,7 @@ impl Structures {
             let Some((ticket, shard)) = self
                 .shards
                 .iter()
-                .map(|shard| (shard.oldest.load(Ordering::Relaxed), shard))
+                .map(|shard| (shard.first_ticket.load(Ordering::Relaxed), shard))
                 .filter(|&(ticket, _)| ticket != 0)
                 .min_by_key(|&(ticket, _)| ticket)
             else {
@@ -619,9 +632,13 @@ impl Structures {
             if self.total_pieces.load(Ordering::Relaxed) <= CACHED_PIECES {
                 break;
             }
-            if let Some(index) = slots.order.iter().position(|&(_, t)| t == ticket) {
+            if shard.first_ticket.load(Ordering::Relaxed) == ticket
+                && let Some(index) = slots.order.iter().position(|&(_, t)| t == ticket)
+            {
                 slots.evict(index, &self.total_pieces);
-                shard.oldest.store(slots.oldest(), Ordering::Relaxed);
+                shard
+                    .first_ticket
+                    .store(slots.first_ticket(), Ordering::Relaxed);
             }
         }
     }
@@ -1001,6 +1018,72 @@ fn piece_pressure_keeps_recent_starts_in_the_same_shard() {
             .cached_start(key, || panic!("rebuilt {key:?}"))
             .unwrap();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn concurrent_pressure_preserves_terrain_layouts_temporarily() {
+    use crate::{Piece, PieceKind};
+    use std::sync::Barrier;
+
+    let structures = Structures::overworld(42);
+    let kind = |adapted| {
+        bake::structures()
+            .position(|s| s.kind().adjusts_terrain() == adapted)
+            .unwrap() as u16
+    };
+    let ordinary = kind(false);
+    let insert = |x, structure, barrier: Option<&Barrier>| {
+        structures
+            .cached_start((0, x, 0), || {
+                let chunk = (x, 0);
+                let piece = Piece {
+                    bounds: Bounds::of_chunk(chunk),
+                    kind: PieceKind::BuriedTreasure,
+                };
+                let pieces = vec![piece; CACHED_PIECES / 8];
+                if let Some(barrier) = barrier {
+                    barrier.wait();
+                }
+                Some(Start {
+                    structure,
+                    chunk,
+                    pieces,
+                })
+            })
+            .unwrap()
+    };
+
+    // Fill the cache, then publish four pending starts together.
+    let terrain = Arc::downgrade(&insert(0, kind(true), None));
+    for x in 1..8 {
+        insert(x, ordinary, None);
+    }
+    let barrier = Barrier::new(4);
+    std::thread::scope(|scope| {
+        for x in 8..12 {
+            let barrier = &barrier;
+            scope.spawn(move || insert(x, ordinary, Some(barrier)));
+        }
+    });
+    assert!(terrain.upgrade().is_some());
+    let mut retained = 0;
+    for shard in &*structures.shards {
+        let slots = shard.slots.lock().unwrap();
+        for slot in slots.entries.values() {
+            let Slot::Ready(Some(start)) = slot else {
+                panic!("unresolved start");
+            };
+            retained += start.pieces.len();
+        }
+    }
+    assert_eq!(retained, structures.total_pieces.load(Ordering::Relaxed));
+    assert!(retained <= CACHED_PIECES);
+
+    for x in 12..20 {
+        insert(x, ordinary, None);
+    }
+    assert!(terrain.upgrade().is_none());
 }
 
 #[cfg(test)]
