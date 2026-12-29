@@ -122,6 +122,10 @@ player moves away, including changes to block interaction range.
 
 ## Game rules
 
+The `peaceful-spawns` replay compares monster types at midnight, under a
+roof and underwater, then checks ordinary spawners and summons across
+difficulty changes. It keeps the counts in the recording log.
+
 The `monster-rules` replay counts fresh night spawns after commands, management
 updates and a restart. It runs difficulty changes from all three dimensions.
 It compares presence across 40 steps, since pack sizes vary and killing

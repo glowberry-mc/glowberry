@@ -685,18 +685,19 @@ impl Game {
         Ok(slot)
     }
 
-    /// Whether the mob may appear at `at` for a spawner: no hostile mobs on
-    /// peaceful, and monsters that mind the light need it dark enough. The
-    /// general ground check is skipped, but species such as bats still
-    /// require a particular floor.
+    /// Ordinary spawners use the species' Peaceful rule. Custom light
+    /// limits replace placement checks and exclude the whole monster group
+    /// on Peaceful.
     pub(super) fn spawner_allows(
         &mut self,
         ty: RegisteredMob,
         at: [f64; 3],
         rules: Option<LightRules>,
     ) -> bool {
-        if spawns::category(ty.id()) == Some(Category::Monster)
-            && self.world.difficulty() == glowberry_anvil::Difficulty::Peaceful
+        if !ty.can_hatch(self.world.difficulty())
+            || (rules.is_some()
+                && spawns::category(ty.id()) == Some(Category::Monster)
+                && self.world.difficulty() == glowberry_anvil::Difficulty::Peaceful)
         {
             return false;
         }
