@@ -344,6 +344,8 @@ admin world-edits world_edit.py GLOWBERRY_WORLD_EDIT_TRACE 'setblock fill clone 
 admin tick tick.py GLOWBERRY_TICK_TRACE 'replies frozen living more edges travel floating stopwatch random diagnostics diagnostic_limits' ticks 'commands::tick commands::diagnostics'
 probe[tick]=${probe[tick]/\/tree /\/trees }
 probe[tick]+='; python3 tools/admin-probe/diagnostics.py $D/perms'
+add command-arguments 'python3 tools/admin-probe/command_arguments.py $D' 'GLOWBERRY_COMMAND_ARGUMENTS=$D/arguments.json' 'drive tools/admin-probe/command_arguments.py'
+add command-fill-limits 'python3 tools/admin-probe/fill_limits.py $D' 'GLOWBERRY_FILL_LIMITS=$D/limits.json' 'drive tools/admin-probe/fill_limits.py'
 add command-values 'python3 tools/admin-probe/command_values.py $D' 'GLOWBERRY_COMMAND_VALUES=$D/values.json' 'drive tools/admin-probe/command_values.py'
 for mode in bed text effects; do
     add "command-$mode" "python3 tools/admin-probe/replies.py \$D $mode" "GLOWBERRY_REPLY_TRACE=\$D/$mode.json" 'drive tools/admin-probe/replies.py'
