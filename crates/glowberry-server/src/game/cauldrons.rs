@@ -421,7 +421,7 @@ impl Game {
         true
     }
 
-    pub(super) fn tick_arrow_cauldron(&mut self, slot: Slot, before: [f64; 3]) -> bool {
+    pub(super) fn arrow_contact(&mut self, slot: Slot, before: [f64; 3]) -> bool {
         let arrow = self.entities.arrow(slot);
         if arrow.removed
             || !self

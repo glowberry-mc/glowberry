@@ -75,3 +75,4 @@ plot fast item
 cmd setblock 8 80 8 fire
 put item{Item:{id:diamond,count:1},Motion:[3d,0d,0d]} 6.5 80 8.5
 hazards 2
+each fire lava air | plot shot immediate $ ; watch 9 80 8 9 80 8 ; cmd setblock 8 79 8 netherrack ; cmd setblock 8 80 8 $ ; cmd setblock 9 80 8 tnt ; put arrow{Motion:[3d,0d,0d],NoGravity:1b} 6.5 80.5 8.5 ; hazards 3
