@@ -1823,6 +1823,12 @@ impl World {
         self.install_chunks(io::Io::next_loaded);
     }
 
+    #[cfg(test)]
+    pub(crate) fn deliver_cancellation(&mut self, pos: ChunkPos) {
+        let mut reply = Some(io::Loaded::Cancelled(pos));
+        self.install_chunks(|_| reply.take());
+    }
+
     fn install_chunks(&mut self, mut next: impl FnMut(&io::Io) -> Option<io::Loaded>) {
         #[cfg(any(test, feature = "embedded"))]
         self.io.drive();
@@ -1966,6 +1972,8 @@ impl World {
                         pos
                     }
                     io::Loaded::Cancelled(pos) => {
+                        // A newer view may already have asked for this same in-flight load.
+                        self.forced.retry_areas = true;
                         self.departing.remove(&pos);
                         self.loading.remove(&pos);
                         continue;

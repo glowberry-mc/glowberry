@@ -437,6 +437,7 @@ impl Game {
     fn keep_exit(&mut self, target: [f64; 3]) {
         let center = ChunkPos::containing(target[0], target[2]);
         self.entities.hold_exit(center, self.ticks);
+        self.views_changed = true;
         for pos in (View { center, radius: 1 }).chunks() {
             self.world.chunk(pos);
         }
@@ -1023,6 +1024,51 @@ mod tests {
         assert!(game.entities.fireball(shot).portal_cooldown > 0);
         game.tick_fireball(shot);
         assert_eq!(game.entities.fireball(shot).velocity[1], -0.04);
+    }
+
+    fn waiting_ring() -> (TestWorld, Game, crate::net::OutboundReceiver, ChunkPos) {
+        let (dir, mut game, packets) = crate::game::tests::joined_game();
+        game.shared.config.view_distance.set(6);
+        game.shared.config.simulation_distance.set(2);
+        game.set_view(
+            0,
+            View {
+                center: ORIGIN,
+                radius: 2,
+            },
+        );
+        game.finish_dimension_tick();
+        let pos = ChunkPos { x: 5, z: 0 };
+        assert!(game.world.forced.still(pos));
+        (dir, game, packets, pos)
+    }
+
+    #[test]
+    fn portal_arrivals_wake_a_waiting_ring_until_expiry() {
+        let (_dir, mut game, _packets, pos) = waiting_ring();
+        game.keep_exit([88., -60., 8.]);
+        game.finish_dimension_tick();
+        assert!(!game.world.forced.entities_wait(pos));
+        game.ticks += 300;
+        game.finish_dimension_tick();
+        assert!(game.world.forced.still(pos));
+        game.shutdown();
+    }
+
+    #[test]
+    fn pearl_arrivals_wake_only_the_held_chunk_until_expiry() {
+        let (_dir, mut game, _packets, pos) = waiting_ring();
+        game.entities
+            .pearl_holds
+            .push((pos, game.world.game_time() + 1));
+        game.views_changed = true;
+        game.finish_dimension_tick();
+        assert!(!game.world.forced.entities_wait(pos));
+        assert!(game.world.forced.still(ChunkPos { x: 4, z: 0 }));
+        game.world.tick();
+        game.finish_dimension_tick();
+        assert!(game.world.forced.still(pos));
+        game.shutdown();
     }
 
     #[test]

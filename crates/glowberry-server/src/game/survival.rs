@@ -324,6 +324,7 @@ impl Game {
         }
         if previous == GameMode::Spectator || mode == GameMode::Spectator {
             self.release_camera(index);
+            self.players[index].request_area = true;
             self.views_changed = true;
             self.cancel_bow(index);
             self.close_open_container(index, true);
@@ -2302,6 +2303,7 @@ impl Game {
             z: center.z,
         });
         player.chunks = ChunkSender::new(view);
+        player.request_area = true;
         self.teleport_player(index, spawn, rotation, [false; 5]);
         let player = &self.players[index];
         self.send_level_info(player);
@@ -2310,6 +2312,7 @@ impl Game {
         }
         self.views_changed = true;
         if hardcore_death {
+            self.refresh_player_areas();
             self.set_game_mode(index, GameMode::Spectator);
             self.world.set_game_rule(
                 glowberry_anvil::gamerules::find_rule("spectators_generate_chunks").unwrap(),
