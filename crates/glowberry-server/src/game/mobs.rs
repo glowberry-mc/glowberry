@@ -672,7 +672,6 @@ impl Game {
             }
             self.tick_exposed_fire(slot);
         }
-        self.tick_water_sensitivity(slot);
         let mob = self.entities.mob(slot);
         if mob.type_id.name() == "minecraft:silverfish"
             && !mob.no_ai
@@ -970,6 +969,9 @@ impl Game {
         if result.landing.is_none() {
             self.tick_mob_contact(slot, before);
         }
+        // Wet damage and biome heat share the same cooldown. Straddling
+        // the clock update makes a submerged snow golem lose health a tick early.
+        self.tick_water_sensitivity(slot);
         if let Some(moved) = hooks.after_move {
             moved(self, slot);
         }
