@@ -410,3 +410,7 @@ command report. It compares the raw replies for empty, partial and
 namespaced input as an operator and as a player. It also sends `@z`
 alone and with a trailing word to check error order, context and stores.
 Some arguments accept arbitrary text, so those cases can succeed.
+
+`command-perf` groups start and stop requests in two permission level
+four functions. It checks only the six stored callbacks, ignoring any
+profiling data the server writes in its disposable world.

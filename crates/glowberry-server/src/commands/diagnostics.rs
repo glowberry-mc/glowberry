@@ -133,7 +133,12 @@ fn start(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<i32, Comm
     } else {
         &mut profiles.debug
     };
-    if slot.is_some() {
+    // A perf request only becomes active at the next tick boundary.
+    // Another request in this tick can still replace it.
+    if slot
+        .as_ref()
+        .is_some_and(|profile| !perf || profile.ticks != 0)
+    {
         return Err(CommandError::new(if perf {
             "commands.perf.alreadyRunning"
         } else {
@@ -162,6 +167,7 @@ fn stop(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<i32, Comma
             .diagnostics
             .perf
             .as_mut()
+            .filter(|profile| profile.ticks != 0)
             .ok_or_else(|| CommandError::new("commands.perf.notRunning"))?;
         perf.stopping = true;
         Ok(0)
@@ -1126,6 +1132,13 @@ mod tests {
             let (_, result) = replay.value("perf start");
             assert_eq!(result, ["1", "0"]);
             if manual {
+                assert_eq!(replay.value("perf start").1, ["1", "0"]);
+                assert_eq!(replay.value("perf stop").1, ["0", "0"]);
+                replay.tick();
+                replay
+                    .game
+                    .record_tick(Duration::from_millis(1), Duration::ZERO);
+                assert_eq!(replay.value("perf start").1, ["0", "0"]);
                 for _ in 0..2 {
                     let (chat, outcome) = replay.value("perf stop");
                     assert!(chat.is_empty());
