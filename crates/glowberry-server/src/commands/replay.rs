@@ -1183,3 +1183,88 @@ fn kick_all_confirms_together_and_disconnects_last() {
         );
     }
 }
+
+fn part_fixture() -> (Replay, i32) {
+    let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+    replay.join("Alice");
+    replay.arrive();
+    replay.run("gamemode creative");
+    replay.run("tp @s 0 -58 0");
+    replay.run(r#"summon ender_dragon 0 10 0 {NoAI:1b,Tags:["root"]}"#);
+    replay.run("summon pig 1 -58 1 {NoAI:1b}");
+    replay.run("tag @e[type=ender_dragon,distance=..100,tag=!root,limit=1] add part");
+    let pool = &replay.game.entities;
+    let owner = pool
+        .all_slots()
+        .find(|s| s.is_mob() && pool.mob(*s).ty.hooks.parts.is_some())
+        .unwrap();
+    let part = pool.identity(owner).0 + 1;
+    (replay, part)
+}
+
+#[test]
+fn part_passenger_uses_the_existing_client_body() {
+    let (mut replay, part) = part_fixture();
+    replay.seen = Some(Vec::new());
+    replay.run("ride @n[tag=part,distance=..100] mount @n[type=pig]");
+    replay.tick();
+    let mut linked = false;
+    for (_, packet) in replay.seen.unwrap() {
+        let mut read = Reader::new(&packet);
+        match read.varint().unwrap() {
+            id::ADD_ENTITY => assert_ne!(read.varint().unwrap(), part),
+            id::SET_PASSENGERS => {
+                read.varint().unwrap();
+                linked |= read.varint().unwrap() == 1 && read.varint().unwrap() == part;
+            }
+            _ => {}
+        }
+    }
+    assert!(linked);
+}
+
+#[test]
+fn part_camera_is_sent_to_the_viewer() {
+    let (mut replay, part) = part_fixture();
+    replay.run("gamemode spectator");
+    replay.seen = Some(Vec::new());
+    replay.run("spectate @n[tag=part,distance=..100]");
+    assert!(replay.seen.unwrap().iter().any(|(_, packet)| {
+        let mut read = Reader::new(packet);
+        read.varint().unwrap() == id::SET_CAMERA && read.varint().unwrap() == part
+    }));
+}
+
+#[test]
+fn part_riders_survive_body_removal() {
+    let (mut replay, part) = part_fixture();
+    replay.run("ride Alice mount @n[tag=part,distance=..100]");
+    replay.run("ride @n[type=pig] mount @n[tag=part,distance=..100]");
+    assert_eq!(replay.game.players[0].controls.vehicle, part);
+    let pig = replay
+        .game
+        .entities
+        .links
+        .riders(part)
+        .find_map(|id| replay.game.entities.by_id(id))
+        .unwrap();
+    assert!(replay.game.entities.snapshot(pig).is_some());
+    replay.run("kill @e[tag=root]");
+    replay.tick();
+    assert_eq!(replay.game.players[0].controls.vehicle, 0);
+    assert_eq!(replay.game.entities.parent(pig), None);
+}
+
+#[test]
+fn part_box_reaches_across_the_owners_section() {
+    let (mut replay, _) = part_fixture();
+    replay.run("tp @e[tag=root] -1 0 0");
+    assert_eq!(
+        replay
+            .value(
+                "execute if entity @e[type=ender_dragon,tag=!root,x=-3.25,y=0,z=0,dx=0,dy=0,dz=0]"
+            )
+            .1,
+        ["1", "1"]
+    );
+}

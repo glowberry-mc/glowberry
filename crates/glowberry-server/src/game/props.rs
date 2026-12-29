@@ -191,6 +191,9 @@ impl Game {
         let Some(slot) = self.entities.by_id(id).filter(|s| s.pool() == PROPS) else {
             return false;
         };
+        if self.entities.prop(slot).is_part() {
+            return false;
+        }
         if self.entities.is_knot(slot) {
             return self.use_knot(index, id, false);
         }

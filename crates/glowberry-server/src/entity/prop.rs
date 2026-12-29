@@ -404,6 +404,11 @@ impl Prop {
         matches!(self.kind, Kind::Part { .. })
     }
 
+    /// These can be named in a link, but never have a spawn packet of their own.
+    pub fn command_only(&self) -> bool {
+        self.is_marker() || self.is_part()
+    }
+
     pub fn is_marker(&self) -> bool {
         matches!(self.kind, Kind::Marker)
     }

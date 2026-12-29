@@ -635,7 +635,8 @@ impl Entities {
             .and_then(|id| self.by_id(id))
             .and_then(Vehicle::of)
         {
-            if !parent.alive(self) {
+            // A part has no saved tree. Save its riders independently.
+            if !parent.alive(self) || matches!(parent, Vehicle::Prop(s) if self.prop(s).is_part()) {
                 break;
             }
             slot = parent.slot();

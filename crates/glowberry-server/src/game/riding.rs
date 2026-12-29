@@ -1035,7 +1035,11 @@ impl Game {
     }
 
     pub(super) fn send_seats(&self, vehicle: i32) {
-        self.show_seats(vehicle, &self.players);
+        // A part has no tracker to broadcast seat changes. The rider
+        // still receives its own immediate mount and dismount packets.
+        if self.entities.tracking_id(vehicle) == vehicle {
+            self.show_seats(vehicle, &self.players);
+        }
     }
 
     /// A player gets their own change immediately. Tracking sends the final
@@ -1049,7 +1053,8 @@ impl Game {
             })
         };
         let mut full = None;
-        for viewer in viewers.iter().filter(|p| p.tracking.contains(&vehicle)) {
+        let owner = self.entities.tracking_id(vehicle);
+        for viewer in viewers.iter().filter(|p| p.tracking.contains(&owner)) {
             // A mount's changed seat list still names a spectator who
             // vanished from this viewer on the previous dismount.
             let known = |&id: &i32| {
