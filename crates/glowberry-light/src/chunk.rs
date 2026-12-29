@@ -505,14 +505,7 @@ impl ChunkLight {
 
     /// The light block of `light_update` and `level_chunk_with_light` for
     /// the sections in each filter.
-    pub fn packet_data(&self, [sky, block]: [u64; 2]) -> PacketLight<'_> {
-        PacketLight {
-            light: self,
-            filters: [sky, block],
-        }
-    }
-
-    fn write_packet_data(&self, out: &mut BytesMut, sky_filter: u64, block_filter: u64) {
+    pub fn packet_data(&self, [sky_filter, block_filter]: [u64; 2]) -> PacketLight<'_> {
         // A dimension without sky light sends no sky layers, not even empty ones.
         let sky_filter = if self.height.sky { sky_filter } else { 0 };
         let masks = |channel: Channel, filter: u64| {
@@ -522,10 +515,13 @@ impl ChunkLight {
         };
         let (sky, empty_sky) = masks(Channel::Sky, sky_filter);
         let (block, empty_block) = masks(Channel::Block, block_filter);
-        out.put_bitset(&[sky]);
-        out.put_bitset(&[block]);
-        out.put_bitset(&[empty_sky]);
-        out.put_bitset(&[empty_block]);
+        PacketLight {
+            light: self,
+            masks: [sky, block, empty_sky, empty_block],
+        }
+    }
+
+    fn write_layers(&self, out: &mut BytesMut, sky: u64, block: u64) {
         for (channel, mut mask) in [(Channel::Sky, sky), (Channel::Block, block)] {
             out.put_varint(mask.count_ones() as i32);
             while mask != 0 {
@@ -564,13 +560,27 @@ impl ChunkLight {
 /// A chunk's light, filtered to some sections, ready to encode.
 pub struct PacketLight<'a> {
     light: &'a ChunkLight,
-    filters: [u64; 2],
+    masks: [u64; 4],
+}
+
+impl PacketLight<'_> {
+    /// Four byte-trimmed bitsets and two layer lists. All six counts fit
+    /// in one byte, and each 2,048 byte layer has a two-byte length.
+    pub fn wire_len(&self) -> usize {
+        let [sky, block, ..] = self.masks;
+        let layers = (sky.count_ones() + block.count_ones()) as usize;
+        let masks = self.masks.map(|mask| 8 - mask.leading_zeros() as usize / 8);
+        6 + masks.iter().sum::<usize>() + layers * (2 + 2048)
+    }
 }
 
 impl LightData for PacketLight<'_> {
     fn write_light(&self, out: &mut BytesMut) {
-        let [sky, block] = self.filters;
-        self.light.write_packet_data(out, sky, block);
+        for mask in self.masks {
+            out.put_bitset(&[mask]);
+        }
+        let [sky, block, ..] = self.masks;
+        self.light.write_layers(out, sky, block);
     }
 }
 
@@ -602,6 +612,34 @@ pub(crate) fn mask_range(from: usize, to: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packet_light_counts_only_transmitted_layers() {
+        for height in [Height::OVERWORLD, Height::OVERWORLD.without_sky()] {
+            let mut light = ChunkLight::new(height);
+            light.stored = 1 | (1 << 8) | (1 << 25);
+            light.written = [1 << 25, 1];
+            light.layers[0][25] = SectionLight::Uniform(15);
+            light.layers[1][0] = SectionLight::Uniform(3);
+            let packet = light.packet_data([height.light_mask(), 1 | (1 << 8)]);
+            let mut expected = BytesMut::new();
+            expected.put_bitset(&[if height.sky { 1 << 25 } else { 0 }]);
+            expected.put_bitset(&[1]);
+            expected.put_bitset(&[if height.sky { 1 | (1 << 8) } else { 0 }]);
+            expected.put_bitset(&[1 << 8]);
+            for (present, byte) in [(height.sky, 0xff), (true, 0x33)] {
+                expected.put_varint(i32::from(present));
+                if present {
+                    expected.put_varint(2048);
+                    expected.put_bytes(byte, 2048);
+                }
+            }
+            let mut actual = BytesMut::new();
+            packet.write_light(&mut actual);
+            assert_eq!(packet.wire_len(), expected.len());
+            assert_eq!(actual, expected);
+        }
+    }
 
     #[test]
     fn implied_sky_copies_the_bottom_row_above() {
