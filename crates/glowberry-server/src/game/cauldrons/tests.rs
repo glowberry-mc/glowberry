@@ -642,3 +642,173 @@ fn experience_orb_pairing_omits_the_default_fire_flag() {
         assert!(reader.u8().is_err());
     }
 }
+
+#[test]
+fn protected_lava_burn_outlasts_contact() {
+    use crate::effects::{Effect, EffectId};
+    let (_dir, mut game) = test_world();
+    let _client = join(&mut game);
+    let at = BlockPos::new(8, 100, 8);
+    game.players[0].position = [8.5, 100., 8.5];
+    game.players[0].game_mode = play::GameMode::Survival;
+    game.players[0].spawn_protection = 0;
+    game.add_effect(
+        Living::Player(0),
+        Effect::new(
+            EffectId::named("minecraft:fire_resistance").unwrap(),
+            5,
+            0,
+            true,
+        ),
+    );
+    game.world.set_block(at, block::LAVA).unwrap();
+    game.tick();
+    assert_eq!(game.players[0].projectile_fire, 300);
+    assert_eq!(game.players[0].shared_flags() & 1, 0);
+    game.tick();
+    assert_eq!(game.players[0].shared_flags() & 1, 1);
+    game.world.set_block(at, block::AIR).unwrap();
+    for _ in 0..21 {
+        game.tick();
+    }
+    assert_eq!(game.players[0].projectile_fire, 279);
+    assert!(game.players[0].vitals.health < 20.);
+    game.world.shutdown();
+}
+
+#[test]
+fn burning_matches_vanilla() {
+    use crate::effects::{Effect, EffectId};
+    let Some(path) = std::env::var_os("GLOWBERRY_BURN_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let rows = trace.lines().collect::<Vec<_>>();
+    assert_eq!(rows.len(), 24 * 105);
+    let mut increases = [0; 2];
+    for scene in rows.as_chunks::<105>().0 {
+        let (_dir, mut game) = test_world();
+        let _client = join(&mut game);
+        let mut words = scene[0].split_whitespace();
+        let source = words.next().unwrap();
+        let mode = words.next().unwrap();
+        let pos = BlockPos::new(8, 100, 8);
+        let other = BlockPos::new(12, 100, 8);
+        let pig = game
+            .summon(
+                "minecraft:pig",
+                [12.5, 100., 8.5],
+                Compound::new()
+                    .with("NoAI", mode != "active")
+                    .with("NoGravity", true),
+            )
+            .unwrap();
+        let mob = game.entities.mob_mut(pig);
+        mob.set_attribute("minecraft:max_health", 100.);
+        mob.health = 100.;
+        let p = &mut game.players[0];
+        p.position = [8.5, 100., 8.5];
+        p.game_mode = if mode == "creative" {
+            play::GameMode::Creative
+        } else {
+            play::GameMode::Survival
+        };
+        p.spawn_protection = 0;
+        p.vitals.health = 100.;
+        if mode == "armour" {
+            let gear = crate::game::bows::tests::enchanted("iron_helmet", "fire_protection", 4);
+            mob.set_equipment("head", &gear, None);
+            p.inventory.set_slot(5, gear);
+        }
+        if mode == "resist" {
+            for target in [Living::Player(0), Living::Mob(pig)] {
+                game.add_effect(
+                    target,
+                    Effect::new(
+                        EffectId::named("minecraft:fire_resistance").unwrap(),
+                        200,
+                        0,
+                        true,
+                    ),
+                );
+            }
+        }
+        for x in [8, 12] {
+            game.world
+                .set_block(BlockPos::new(x, 99, 8), block::SOUL_SOIL)
+                .unwrap();
+        }
+        let mut previous = 0;
+        let mut recorded = 0;
+        for (tick, line) in scene.iter().enumerate() {
+            let row = line.split_whitespace().collect::<Vec<_>>();
+            assert_eq!(tick, row[2].parse::<usize>().unwrap());
+            if tick == 1 || tick == 81 {
+                let state = if tick == 1 {
+                    match source {
+                        "fire" => block::FIRE,
+                        "soul_fire" => block::SOUL_FIRE,
+                        "lava" => block::LAVA,
+                        _ => unreachable!(),
+                    }
+                } else {
+                    match mode {
+                        "water" => block::WATER,
+                        "snow" => block::POWDER_SNOW,
+                        "rain" => {
+                            game.world.set_weather(0, 1200, true, false);
+                            for _ in 0..20 {
+                                game.world.step_time_and_weather();
+                            }
+                            block::AIR
+                        }
+                        _ => block::AIR,
+                    }
+                };
+                for cell in [pos, other] {
+                    game.world.set_block(cell, state).unwrap();
+                }
+            }
+            if tick == 85 && mode == "resist" {
+                game.clear_effects(Living::Player(0), None);
+            }
+            let mob = game.entities.mob_mut(pig);
+            mob.pos = [12.5, 100., 8.5];
+            mob.vel = [0.; 3];
+            game.tick_mob(pig, 0);
+            game.tick_movement(0);
+            game.tick_player_projectiles(0);
+            game.tick_player_contact(0);
+            let p = &game.players[0];
+            let actual = p.projectile_fire;
+            let expected = row[3].parse::<i16>().unwrap();
+            // The two random streams differ. Compare the legal increments
+            // and their frequency, then the exact countdown after leaving.
+            if source != "lava" && mode != "creative" && (21..=80).contains(&tick) {
+                for (count, delta) in increases
+                    .iter_mut()
+                    .zip([actual - previous, expected - recorded])
+                {
+                    assert!(matches!(delta, 0 | 1), "{line}: {delta}");
+                    *count += i32::from(delta);
+                }
+            } else if tick > 80 && expected > 0 {
+                assert_eq!(actual - previous, expected - recorded, "{line}");
+            } else {
+                assert_eq!(actual, expected, "{line}");
+            }
+            previous = actual;
+            recorded = expected;
+            assert_eq!(p.shared_flags() & 1 != 0, row[4] == "true", "{line}");
+            assert_eq!(
+                game.entities.mob(pig).fire,
+                row[6].parse::<i16>().unwrap(),
+                "{line}"
+            );
+        }
+        game.world.shutdown();
+    }
+    for count in increases {
+        assert!((340..=500).contains(&count), "{count}/840");
+    }
+}

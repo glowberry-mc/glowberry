@@ -2528,6 +2528,7 @@ public final class MobProbe {
                     case "riding" -> riding(server.overworld());
                     case "jockeys" -> jockeys(server.overworld());
                     case "projectiles" -> projectiles(server.overworld());
+                    case "burning" -> burning(server.overworld());
                     case "combat" -> combat(server.overworld());
                     case "tools" -> tools(server.overworld());
                     case "weapons" -> weapons(server.overworld());
@@ -4085,6 +4086,67 @@ public final class MobProbe {
             }
         }
         world.getServer().getPlayerList().remove(player);
+    }
+
+    static boolean flames(Entity body) {
+        var data = body.getEntityData().getNonDefaultValues();
+        return data != null && data.stream().anyMatch(v -> v.id() == 0 && ((byte)v.value() & 1) != 0);
+    }
+
+    static void burning(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        cmd(world, "fillbiome 0 92 0 15 108 15 plains");
+        var p = new CombatClient().join(world, "Alice");
+        p.setNoGravity(true);
+        p.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100);
+        world.getGameRules().set(GameRules.NATURAL_HEALTH_REGENERATION, false, world.getServer());
+        var at = new BlockPos(8, 100, 8);
+        for (var block : List.of(Blocks.LAVA, Blocks.FIRE, Blocks.SOUL_FIRE)) {
+            for (var mode : List.of("plain", "resist", "creative", "armour", "water", "rain", "snow", "active")) {
+                p.setGameMode(mode.equals("creative") ? GameType.CREATIVE : GameType.SURVIVAL);
+                var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 12.5, 100, 8.5);
+                pig.setNoAi(!mode.equals("active"));
+                pig.setNoGravity(true);
+                pig.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100);
+                for (var body : List.of(p, pig)) {
+                    body.clearFire();
+                    body.setHealth(100);
+                    body.removeAllEffects();
+                    if (mode.equals("resist")) body.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, 200));
+                    var armour = new ItemStack(Items.IRON_HELMET);
+                    armour.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.FIRE_PROTECTION), 4);
+                    body.setItemSlot(EquipmentSlot.HEAD, mode.equals("armour") ? armour : ItemStack.EMPTY);
+                }
+                for (int t = -21; t <= 104; t++) {
+                    if (t == -21 || t == 1 || t == 81) {
+                        var cell = t == 1 ? block : t != 81 ? Blocks.AIR : switch (mode) {
+                            case "water" -> Blocks.WATER;
+                            case "snow" -> Blocks.POWDER_SNOW;
+                            default -> Blocks.AIR;
+                        };
+                        world.setRainLevel(t == 81 && mode.equals("rain") ? 1 : 0);
+                        for (var pos : List.of(at, at.east(4))) {
+                            world.setBlock(pos.below(), Blocks.SOUL_SOIL.defaultBlockState(), 2);
+                            world.setBlock(pos, cell.defaultBlockState(), 2);
+                        }
+                    }
+                    if (t == 85) p.removeEffect(MobEffects.FIRE_RESISTANCE);
+                    if (t == 81 && mode.equals("rain") && !world.isRainingAt(at)) throw new IllegalStateException("dry plot");
+                    pig.setDeltaMovement(Vec3.ZERO);
+                    p.setPos(8.5, 100, 8.5);
+                    pig.setPos(12.5, 100, 8.5);
+                    p.tick();
+                    p.doTick();
+                    world.tickNonPassenger(pig);
+                    if (t >= 0) dump.printf("%s %s %d %d %b %s %d %b %s%n",
+                        BuiltInRegistries.BLOCK.getKey(block).getPath(), mode, t,
+                        p.getRemainingFireTicks(), flames(p), p.getHealth(),
+                        pig.getRemainingFireTicks(), flames(pig), pig.getHealth());
+                }
+                pig.discard();
+            }
+        }
+        world.getServer().getPlayerList().remove(p);
     }
 
     static void combat(ServerLevel world) throws Exception {

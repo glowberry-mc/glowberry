@@ -774,6 +774,17 @@ stack, digs the block and checks the drops. A stick takes speed and harvest
 permission from different rules. An iron pickaxe replaces its rules or
 loses the tool component entirely.
 
+## Burning
+
+Run `tools/replays.sh record "$ref" burning` in a fresh directory, then
+`tools/replays.sh run "$ref" burning`. Each row gives the block, treatment
+and tick, followed by the fire timer, visible flames and health for Alice
+and a pig. The first 80 turns are in contact. Turn 81 replaces the source
+and turn 85 removes Alice's resistance. The rain plot sets plains and
+checks that rain reaches the player. An active pig repeats the stationary
+case. Compare the increments during prolonged fire contact across runs,
+as each player draws independently.
+
 ## Player combat
 
 Record combat on 26.4 with two survival players and a pig or zombie in a

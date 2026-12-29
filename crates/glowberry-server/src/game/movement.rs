@@ -205,8 +205,17 @@ const SUBMERGED: u8 = 4;
 const PISTON_PUSH: u8 = 8;
 const POSITION_RECEIVED: u8 = 16;
 const WET: u8 = 32;
+const FLAMES: u8 = 64;
 
 impl Motion {
+    pub(super) fn flames(&self) -> bool {
+        self.flags & FLAMES != 0
+    }
+
+    pub(super) fn set_flames(&mut self, visible: bool) {
+        self.flags = (self.flags & !FLAMES) | (u8::from(visible) * FLAMES);
+    }
+
     pub(super) fn swimming(&self) -> bool {
         self.flags & SWIMMING != 0
     }
@@ -836,7 +845,8 @@ impl Game {
             && p.controls.vehicle == 0
             && wet
             && (p.motion.swimming() || submerged && physics::in_water(&terrain, p.position));
-        p.motion.flags = (p.motion.flags & POSITION_RECEIVED) | if swimming { SWIMMING } else { 0 };
+        p.motion.flags =
+            (p.motion.flags & (POSITION_RECEIVED | FLAMES)) | if swimming { SWIMMING } else { 0 };
         if submerged {
             p.motion.flags |= SUBMERGED;
         }

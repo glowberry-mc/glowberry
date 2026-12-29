@@ -18,7 +18,7 @@ use crate::{
     entity::{
         arrow::{Pickup, plain_arrow},
         mob::{Noise, block_at},
-        physics, projectile,
+        projectile,
     },
     inventory::{OFF_HAND, bundle, equipment, same_kind, same_stack},
     vitals::DamageKind,
@@ -262,7 +262,7 @@ impl Player {
     }
 
     pub(super) fn shared_flags(&self) -> u8 {
-        u8::from(self.projectile_fire > 0)
+        u8::from(self.motion.flames())
             | (u8::from(self.sneaking) << 1)
             | (u8::from(self.sprinting) << 3)
             | (u8::from(self.motion.swimming()) << 4)
@@ -1043,19 +1043,13 @@ impl Game {
                 player.wind_origin = None;
             }
         }
-        let mut changed = false;
-        let mut burn = false;
+        // Observers see the flag sampled before this turn's block contact.
+        let lit = player.projectile_fire > 0 && !player.game_mode.is_invulnerable();
+        let mut changed = player.motion.flames() != lit;
+        player.motion.set_flames(lit);
+        let burn = lit && player.projectile_fire % 20 == 0 && !player.motion.wet();
         if player.projectile_fire > 0 {
-            let position = player.position;
-            if self.world.rains_at(block_at(position))
-                || physics::in_water(&self.world, [position[0], position[1] + 0.05, position[2]])
-            {
-                player.projectile_fire = 0;
-            } else {
-                burn = player.projectile_fire % 20 == 0;
-                player.projectile_fire -= 1;
-            }
-            changed = player.projectile_fire == 0;
+            player.projectile_fire -= 1;
         }
         if player.arrows_stuck > 0 {
             if player.arrow_decay == 0 {

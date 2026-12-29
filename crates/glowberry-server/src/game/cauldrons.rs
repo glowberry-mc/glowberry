@@ -275,7 +275,9 @@ impl Game {
         }
         let burning = player.projectile_fire > 0;
         let pos = player.position;
-        let contact = self.world.block_contact(player.hitbox(), burning);
+        let contact = self
+            .world
+            .stationary_contact(player.hitbox(), Contact::Lava { burning });
         let invulnerable = player.game_mode.is_invulnerable();
         let moved = player.known_movement;
         if contact.wither && !invulnerable {
@@ -288,24 +290,44 @@ impl Game {
                 self.hurt(index, DamageKind::SweetBerryBush, 1.0);
             }
         }
-        for &(kind, amount) in &contact.damage {
-            if kind == DamageKind::InFire && !invulnerable {
+        // A dry player's negative timer counts up to ignition. Once lit,
+        // contact replaces the tick just spent and sometimes adds one more.
+        if contact.ignites() {
+            let fire = &mut self.players[index].projectile_fire;
+            if *fire < 0 {
+                *fire += 1;
+            } else if *fire > 0 {
+                *fire = fire.saturating_add(1 + self.rng.below(2) as i16);
+            }
+            if self.players[index].projectile_fire == 0 {
                 self.set_player_alight(index, 160);
             }
+        } else if contact.lava_hits == 0 && !burning {
+            self.players[index].projectile_fire = -20;
+        }
+        for &(kind, amount) in &contact.damage {
             self.hurt(index, kind, amount);
         }
         if !contact.water.is_empty() {
             self.use_cauldron_water(contact, Some(index));
-            self.players[index].projectile_fire = 0;
+            self.players[index].projectile_fire = -20;
             self.cauldron_extinguish_sound(pos, 7);
-        } else if contact.lava_hits > 0 && !invulnerable {
+        } else if contact.lava_hits > 0 {
             self.set_player_alight(index, LAVA_FIRE_TICKS);
             if self.hurt_from(index, DamageKind::Lava, 4.0, None) {
                 self.lava_sound(pos, 7);
             }
         }
-        if burning != (self.players[index].projectile_fire > 0) {
-            self.sync_player_use(index);
+        let player = &mut self.players[index];
+        if player.projectile_fire > 0 {
+            if player.motion.wet()
+                || self.world.rains_at(block_at(pos))
+                || super::effects::in_powder_snow(&self.world, player.hitbox())
+            {
+                player.projectile_fire = -20;
+            } else if invulnerable {
+                player.projectile_fire = 1;
+            }
         }
     }
 
@@ -349,6 +371,12 @@ impl Game {
             mob.fire = 0;
             mob.sync.dirty = true;
             self.cauldron_extinguish_sound(pos, category);
+        } else if self.entities.mob(slot).fire > 0
+            && super::effects::in_powder_snow(&self.world, self.entities.mob(slot).bbox())
+        {
+            let mob = self.entities.mob_mut(slot);
+            mob.fire = 0;
+            mob.sync.dirty = true;
         } else if contact.lava_hits > 0 && !fire_immune {
             self.entities.mob_mut(slot).ignite(LAVA_FIRE_TICKS);
             if self.damage_mob(slot, 4.0, DamageKind::Lava.registry_name(), None, 0, false)
