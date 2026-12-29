@@ -2807,10 +2807,12 @@ fn check_gear_packets(
                 assert_eq!(r.varint().unwrap(), i32::from(stack.item().0));
                 seen.push(format!("equipment:[({name}, 1 {})]", stack.item().name()));
             }
-            SetEntityData::ID if r.varint().unwrap() == id && evidence.contains("data:19=true") => {
-                if crate::game::mobs::shown(&mut r).any(|field| field == "19=true") {
-                    seen.push("data:19=true".into());
-                }
+            SetEntityData::ID
+                if r.varint().unwrap() == id
+                    && evidence.contains("data:19=true")
+                    && crate::game::mobs::shown(&mut r).any(|field| field == "19=true") =>
+            {
+                seen.push("data:19=true".into());
             }
             _ => {}
         }
