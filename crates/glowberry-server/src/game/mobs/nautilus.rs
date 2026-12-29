@@ -262,10 +262,10 @@ impl Game {
             return true;
         }
         let edible = tags::item::NAUTILUS_FOOD.contains(item.0);
-        if edible && mob.health < mob.max_health() {
+        if edible && mob.age >= 0 && mob.health < mob.max_health() {
             let nutrition = super::super::food::meal(held)
                 .and_then(|meal| meal.food)
-                .map_or(1, |food| food.nutrition);
+                .map_or_else(|| nautilus::bucket_nutrition(item), |food| food.nutrition);
             mob.health = (mob.health + nutrition as f32 * 2.).min(mob.max_health());
             mob.sync.dirty = true;
             self.feed_nautilus(index, slot, off, item);

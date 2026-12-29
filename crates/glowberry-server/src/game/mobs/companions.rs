@@ -142,11 +142,8 @@ impl Game {
             consume = false;
         }
         if consume {
-            let player = &mut self.players[index];
-            player.statistics.used(item);
-            if player.game_mode != GameMode::Creative {
-                player.inventory.consume(off, 1);
-            }
+            self.players[index].statistics.used(item);
+            self.spend_food(index, off, item);
         }
         true
     }

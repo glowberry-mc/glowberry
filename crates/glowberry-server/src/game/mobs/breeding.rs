@@ -124,19 +124,26 @@ impl Game {
         true
     }
 
-    /// A bucketed fish leaves its water behind.
+    /// Return the container to the hand when the last serving is gone.
     pub(super) fn spend_food(&mut self, player: usize, off_hand: bool, item: ItemId) {
         let player = &mut self.players[player];
         if player.game_mode == GameMode::Creative {
             return;
         }
-        if tags::item::NAUTILUS_BUCKET_FOOD.contains(item.0) {
-            let hand = if off_hand { Hand::Off } else { Hand::Main };
-            let slot = super::super::bows::hand_slot(player, hand);
-            let water = loot::farm_stack("water_bucket", 1);
-            player.inventory.set_slot(slot, water);
+        let hand = if off_hand { Hand::Off } else { Hand::Main };
+        let slot = super::super::bows::hand_slot(player, hand);
+        let remainder = if tags::item::NAUTILUS_BUCKET_FOOD.contains(item.0) {
+            loot::farm_stack("water_bucket", 1)
         } else {
-            player.inventory.consume(off_hand, 1);
+            super::super::food::remainder(player.inventory.slot(slot))
+        };
+        player.inventory.consume(off_hand, 1);
+        if !remainder.is_empty() {
+            if player.inventory.slot(slot).is_empty() {
+                player.inventory.set_slot(slot, remainder);
+            } else {
+                player.inventory.add_or_throw(remainder);
+            }
         }
     }
 
