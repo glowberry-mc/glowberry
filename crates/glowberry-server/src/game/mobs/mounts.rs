@@ -409,14 +409,23 @@ impl Game {
         if kind == Kind::Camel {
             return target.filter(|t| t.pursuit.is_some());
         }
-        if kind == Kind::Horse && !mob.no_ai && target.is_none_or(|t| t.pursuit.is_none()) {
+        if kind.equine() && !mob.no_ai {
+            if target.is_some_and(|t| t.pursuit.is_some()) {
+                vanilla::feud::set_glance(self.entities.mob_mut(slot), 0);
+                return target;
+            }
+            let following_food = mob.following_food();
             let mut left = vanilla::feud::glance(mob);
             if target.is_none() || self.has_passengers(mob.id) {
                 left = 0;
             } else if mob.goal_update() {
                 left = self.glances(slot, 6., left);
             }
-            vanilla::feud::set_glance(self.entities.mob_mut(slot), left);
+            let mob = self.entities.mob_mut(slot);
+            if following_food && left == 0 {
+                mob.pitch = 0.;
+            }
+            vanilla::feud::set_glance(mob, left);
             return target.filter(|_| left != 0);
         }
         if !kind.llama() || mob.no_ai || mob.age < 0 || mob.goals.in_love() > 0 {

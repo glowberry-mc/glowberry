@@ -854,6 +854,10 @@ impl Mob {
         matches!(self.tempt_ticks, 0 | u8::MAX)
     }
 
+    pub(crate) fn following_food(&self) -> bool {
+        self.tempt_ticks == u8::MAX
+    }
+
     fn stop_navigation(&mut self) {
         self.path = None;
         self.nav_state.set_pending_goal(None);

@@ -374,7 +374,12 @@ impl Game {
             let Some(slot) = self.entities.by_id(id) else {
                 continue;
             };
-            if slot.pool() == BOATS {
+            if slot.pool() == CARTS {
+                let cart = self.entities.cart_mut(slot);
+                cart.velocity[0] -= x;
+                cart.velocity[2] -= z;
+                cart.sync.impulse = true;
+            } else if slot.pool() == BOATS {
                 let boat = self.entities.boat_mut(slot);
                 boat.velocity[0] -= x;
                 boat.velocity[2] -= z;
@@ -542,24 +547,14 @@ impl Game {
             if self.entity_root_id(other) == root_id {
                 continue;
             }
-            match other.pool() {
-                CARTS => {
-                    let cart_pos = self.entities.cart(other).pos;
-                    if let Some([fx, fz]) = cart_impulse(cart_pos, pos) {
-                        let cart = self.entities.cart_mut(other);
-                        cart.velocity[0] -= fx;
-                        cart.velocity[2] -= fz;
-                        cart.sync.impulse = true;
-                    }
-                }
-                _ => {
-                    let (id, _, at) = self.entities.identity(other);
-                    if (other.pool() != BOATS || !self.has_passengers(id))
-                        && let Some(delta) = push_delta(at, pos)
-                    {
-                        pushes.push((id, delta));
-                    }
-                }
+            let (id, _, at) = self.entities.identity(other);
+            let delta = match other.pool() {
+                CARTS => cart_impulse(at, pos),
+                BOATS if self.has_passengers(id) => None,
+                _ => push_delta(at, pos),
+            };
+            if let Some(delta) = delta {
+                pushes.push((id, delta));
             }
         }
     }
