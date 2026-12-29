@@ -666,17 +666,16 @@ fn a_reload_gets_along_with_everything_else_going_on() {
     put(&world, "p", &version(1));
     run(&mut replay, "tick freeze");
     run(&mut replay, "execute in the_nether run tp Alice 0 100 0");
+    // Even when frozen, Alice checks her biome every 20 ticks. Settle that
+    // advancement before counting packets from the threaded reload.
+    run(
+        &mut replay,
+        "advancement grant @s only nether/explore_nether",
+    );
     sent(&mut replay);
     run(&mut replay, "reload");
     replay.tick();
-    // Even when frozen, a player checks the biome every 20 ticks. Alice
-    // can make progress in the Nether before the reload thread finishes.
-    // Only a full reset belongs to the reload.
-    let packets = sent(&mut replay);
-    assert_eq!(
-        packets.strip_prefix(&["progress"]).unwrap_or(&packets),
-        RESENT
-    );
+    assert_eq!(sent(&mut replay), RESENT);
     assert!(!lines(&replay.chat()).contains(&"load 1".to_owned()));
     run(&mut replay, "tick step 2");
     replay.wait(0.1);
