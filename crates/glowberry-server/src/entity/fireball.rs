@@ -100,6 +100,7 @@ pub struct Fireball {
     pub pearl_renewal: u8,
     pub no_gravity: bool,
     pub flight_ticks: u8,
+    pub snare: super::physics::Snare,
     pub fall: f64,
     pub extra: Option<Arc<Compound>>,
 }
@@ -183,6 +184,7 @@ impl Fireball {
             pearl_renewal: 0,
             no_gravity: false,
             flight_ticks: 0,
+            snare: Default::default(),
             fall: 0.,
             extra: None,
         };

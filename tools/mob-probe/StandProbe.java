@@ -54,6 +54,7 @@ final class StandProbe {
     static int now;
     static int sequence;
     static boolean affected;
+    static boolean groupColumns;
     /** The corners of the box whose blocks a plot follows, if it does. */
     static BlockPos[] watched;
     static final Map<String, String> blocks = new LinkedHashMap<>();
@@ -86,7 +87,10 @@ final class StandProbe {
         settle();
         try (var file = new java.io.PrintWriter(Files.newBufferedWriter(Path.of(script.getFileName().toString())))) {
             out = file;
+            String group = "";
             for (var line : Files.readAllLines(script)) {
+                if (line.startsWith("group ")) { group = line.substring(6); continue; }
+                if (line.startsWith("each group |")) line = line.replace("each group |", "each " + group + " |");
                 line = line.strip();
                 if (line.isEmpty() || line.startsWith("#")) continue;
                 // each a b c | step $ ; step
@@ -110,6 +114,17 @@ final class StandProbe {
             record("cmd execute as @e[type=item] run tp @s 6.5 80 8.5");
             record("cmd execute as @e[type=experience_orb] run tp @s 7.5 80 8.5");
             record("cmd kill @e[type=!player]");
+            return;
+        }
+        if (line.startsWith("plot ") && groupColumns) {
+            record("cmd fill 7 91 7 9 92 9 air strict");
+            groupColumns = false;
+        }
+        if (line.startsWith("column ")) {
+            groupColumns = true;
+            record("cmd fill 7 80 7 9 92 9 glass strict");
+            record("cmd setblock 8 79 8 " + line.substring(7) + " strict");
+            record("cmd fill 8 80 8 8 92 8 bubble_column[drag=" + line.endsWith("magma_block") + "] strict");
             return;
         }
         out.println("> " + line);
@@ -259,7 +274,10 @@ final class StandProbe {
             case "tick" -> {
                 for (int i = 0; i < Integer.parseInt(words[1]); i++) tick();
             }
-            case "hazards" -> {
+            case "speed" -> {
+                for (var entity : entities()) entity.setDeltaMovement(number(words, 1), number(words, 2), number(words, 3));
+            }
+            case "hazards", "travel" -> {
                 for (int i = 0; i < Integer.parseInt(words[1]); i++) {
                     tick();
                     states();
@@ -273,7 +291,7 @@ final class StandProbe {
                         out.println("late " + name(entity.getId()) + " " + flags);
                         out.println("D " + now + " " + name(entity.getId()) + " " + MobProbeName.of(entity)
                             + " " + tag.get("Health") + " " + tag.get("Fire") + " " + motion(entity)
-                            + " " + tag.get("Item"));
+                            + " " + (words[0].equals("travel") ? entity.onGround() : tag.get("Item")));
                     }
                     out.println("end " + now);
                 }

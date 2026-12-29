@@ -35,6 +35,7 @@ use super::{
     ominous::{self, OminousItem},
     orb::Orb,
     painting::{self, Painting},
+    physics::Snare,
     projectile,
     prop::{self, Prop},
     stand::{self, Flags, Stand},
@@ -668,6 +669,7 @@ impl SavedFields {
                 | ("Invulnerable", Tag::Byte(0))
                 | ("PortalCooldown", Tag::Int(_))
                 | ("fall_distance", Tag::Double(0.0)) => true,
+                (SNARE, Tag::Byte(1 | 2)) if specific.contains(&"fall_distance") => true,
                 _ => specific.contains(&key),
             };
             if !covered {
@@ -721,6 +723,28 @@ pub(super) fn readable_stack(nbt: &Compound) -> bool {
     ItemStack::from_nbt(nbt).is_ok_and(|stack| !stack.is_empty())
 }
 
+// The body can be clear of a web by the time the chunk is saved.
+const SNARE: &str = "glowberry:snare";
+
+impl Snare {
+    fn read(nbt: &Compound) -> Self {
+        match nbt.byte(SNARE) {
+            Some(1) => Self::Web,
+            Some(2) => Self::Powder,
+            _ => Self::Free,
+        }
+    }
+
+    fn write(self, nbt: &mut Compound) {
+        let value = match self {
+            Self::Free => return,
+            Self::Web => 1_i8,
+            Self::Powder => 2,
+        };
+        nbt.insert(SNARE, value);
+    }
+}
+
 fn fall_distance(nbt: &Compound) -> f64 {
     nbt.double("fall_distance")
         .filter(|v| v.is_finite() && *v > 0.)
@@ -745,6 +769,7 @@ fn read_item(nbt: &Compound, base: Base, summoned: bool) -> Option<DroppedItem> 
         uuid: base.uuid,
         pos: base.pos,
         vel: base.velocity,
+        snare: Snare::read(nbt),
         fall: fall_distance(nbt),
         yaw: base.rotation[0],
         pitch: base.rotation[1],
@@ -785,6 +810,7 @@ fn write_item(item: DroppedItem) -> Compound {
     .with("fall_distance", item.fall)
     .with("Age", item.age)
     .with("PickupDelay", item.pickup_delay);
+    item.snare.write(&mut nbt);
     if let Some(owner) = item.owner {
         nbt.insert("Owner", uuid_words(owner));
     }
@@ -822,13 +848,14 @@ fn read_orb(nbt: &Compound, base: Base) -> Orb {
         ticks: 0,
         target: None,
         on_ground: base.on_ground,
+        snare: Snare::read(nbt),
         fall: fall_distance(nbt),
         saved: SavedFields::read(nbt, &["Value", "Count", "fall_distance"], None),
     }
 }
 
 fn write_orb(orb: Orb) -> Compound {
-    Base {
+    let mut nbt = Base {
         uuid: orb.uuid,
         pos: orb.pos,
         velocity: orb.velocity,
@@ -839,7 +866,9 @@ fn write_orb(orb: Orb) -> Compound {
     .with("fall_distance", orb.fall)
     .with("Age", orb.age)
     .with("Value", orb.points as i16)
-    .with("Count", orb.count)
+    .with("Count", orb.count);
+    orb.snare.write(&mut nbt);
+    nbt
 }
 
 // Vanilla resets the sound to the ordinary arrow hit after embedding.
@@ -1025,6 +1054,7 @@ fn read_falling_block(nbt: &Compound, base: Base) -> Option<FallingBlock> {
     entity.rotation = base.rotation;
     entity.on_ground = base.on_ground;
     entity.age = nbt.int("Time").unwrap_or(0);
+    entity.snare = Snare::read(nbt);
     entity.fall_distance = nbt
         .double("fall_distance")
         .filter(|value| value.is_finite())
@@ -1066,6 +1096,7 @@ fn read_boat(kind: boat::Kind, nbt: &Compound, base: Base) -> Boat {
     boat.velocity = base.velocity;
     boat.sync.velocity = base.velocity;
     boat.on_ground = base.on_ground;
+    boat.snare = Snare::read(nbt);
     boat.fall = nbt
         .double("fall_distance")
         .filter(|d| d.is_finite() && *d > 0.)
@@ -1085,6 +1116,7 @@ fn write_boat(boat: Boat) -> Compound {
     }
     .write(boat.kind.name(), boat.cargo.saved);
     nbt.remove("Health");
+    boat.snare.write(&mut nbt);
     nbt.insert("fall_distance", boat.fall);
     if boat.kind.chest() && !nbt.contains("LootTable") {
         nbt.insert("Items", Tag::list(vec![]));
@@ -1100,6 +1132,7 @@ fn read_cart(kind: Kind, nbt: &Compound, base: Base) -> Cart {
     cart.sync.rotation = base.rotation;
     cart.sync.velocity = base.velocity;
     cart.on_ground = base.on_ground;
+    cart.snare = Snare::read(nbt);
     cart.fall = nbt
         .double("fall_distance")
         .filter(|d| d.is_finite() && *d > 0.)
@@ -1170,6 +1203,7 @@ fn write_cart(cart: Cart) -> Compound {
     }
     .write(cart.kind.name(), cart.cargo.saved);
     nbt.remove("Health");
+    cart.snare.write(&mut nbt);
     nbt.insert("fall_distance", cart.fall);
     nbt.insert("HasTicked", cart.first);
     nbt.insert("FlippedRotation", cart.flipped);
@@ -1204,6 +1238,7 @@ fn read_tnt(nbt: &Compound, base: Base) -> PrimedTnt {
     entity.rotation = base.rotation;
     entity.velocity = base.velocity;
     entity.on_ground = base.on_ground;
+    entity.snare = Snare::read(nbt);
     entity.fall = fall_distance(nbt);
     let saved = SavedFields::read(nbt, &["fuse", "fall_distance", "explosion_power"], None);
     let floats = saved.no_gravity;
@@ -1246,6 +1281,7 @@ fn write_tnt(entity: PrimedTnt) -> Compound {
         },
     );
     nbt.remove("Health");
+    entity.snare.write(&mut nbt);
     nbt.insert("fall_distance", entity.fall);
     nbt.insert("fuse", entity.fuse);
     if !nbt.contains("block_state") {
@@ -1433,6 +1469,7 @@ fn read_stand(nbt: &Compound, base: Base) -> Option<Stand> {
         stand.set(flag, nbt.bool(key).unwrap_or(false));
     }
     stand.effects = crate::effects::Effects::load(nbt);
+    stand.set_snare(Snare::read(nbt));
     stand.fall = nbt
         .double("fall_distance")
         .filter(|n| n.is_finite())
@@ -1535,6 +1572,7 @@ fn write_stand(stand: Stand) -> Compound {
         let row = Compound::new().with("id", speed).with("base", value);
         attributes.push(Tag::compound(row));
     }
+    stand.snare().write(&mut nbt);
     stand.effects.save(&mut nbt);
     if stand.frozen_ticks > 0 {
         nbt.insert("TicksFrozen", i32::from(stand.frozen_ticks));
@@ -1923,6 +1961,7 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
             show_item: true,
         }
     };
+    entity.snare = Snare::read(nbt);
     entity.fall = fall_distance(nbt);
     let fields: &[&str] = if entity.guided() {
         &[
@@ -1988,6 +2027,7 @@ pub(crate) fn write_fireball(mut entity: Fireball) -> Compound {
         },
     );
     nbt.remove("Health");
+    entity.snare.write(&mut nbt);
     nbt.insert("fall_distance", entity.fall);
     if let fireball::Payload::Guided(guide) = &entity.payload {
         if guide.target != 0 {
@@ -2088,6 +2128,7 @@ fn write_falling_block(entity: FallingBlock) -> Compound {
         crate::world::block_entry(entity.state).into_tag(),
     );
     nbt.insert("Time", entity.age);
+    entity.snare.write(&mut nbt);
     nbt.insert("fall_distance", entity.fall_distance);
     nbt.insert("DropItem", entity.drop_item);
     nbt.insert("CancelDrop", entity.cancel_drop);

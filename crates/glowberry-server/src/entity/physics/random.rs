@@ -193,7 +193,7 @@ fn run(world: &mut World, steps: &[Step]) -> Checked {
         let falls = velocity[1] < SLIDE_FROM;
         let acts = |state| column_or_honey(world, state, falls);
         let [mut quick, mut plain] = [velocity; 2];
-        let ours = BlockContact::touch(world, bounds, path, &mut quick, acts);
+        let ours = BlockContact::touch::<false>(world, bounds, path, &mut quick, acts);
         let want = BlockContact::along(world, bounds, path, &mut plain, |pos| {
             acts(world.block(pos))
         });

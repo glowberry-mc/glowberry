@@ -55,6 +55,7 @@ pub struct Boat {
     pub pos: [f64; 3],
     pub velocity: [f64; 3],
     pub rotation: [f32; 2],
+    pub snare: super::physics::Snare,
     pub fall: f64,
     pub on_ground: bool,
     pub removed: bool,
@@ -102,6 +103,7 @@ impl Boat {
             pos,
             rotation,
             velocity: [0.; 3],
+            snare: Default::default(),
             fall: 0.,
             on_ground: false,
             removed: false,
@@ -293,11 +295,11 @@ impl Boat {
                 self.steer(keys);
             }
             let hull = self.bounds();
-            let moved = physics::collide(world, &hull, self.velocity);
+            let wanted = self.snare.take_move(&mut self.velocity);
+            let moved = physics::collide_body(world, &hull, wanted, self.fall, false);
             let moved = physics::clip_move(obstacles, &hull, moved.delta);
-            self.on_ground = self.velocity[1] < 0. && moved.delta[1] != self.velocity[1];
-            let wanted = self.velocity;
-            moved.apply_to(&mut self.pos, self.velocity);
+            self.on_ground = wanted[1] < 0. && moved.delta[1] != wanted[1];
+            moved.apply_to(&mut self.pos, wanted);
             for (axis, d) in moved.delta.into_iter().enumerate() {
                 if d != self.velocity[axis] {
                     self.velocity[axis] = 0.;
@@ -324,7 +326,13 @@ impl Boat {
             // it stops, as they do on a cart.
             let mut slides =
                 |path| BlockContact::slides(world, hull, path, self.on_ground, &mut self.velocity);
-            if slides([moved.delta, wanted]) | slides([[0.; 3]; 2]) {
+            let path = slides([moved.delta, wanted]);
+            let end = slides([[0.; 3]; 2]);
+            self.snare = path.snare;
+            if end.snare != physics::Snare::Free {
+                self.snare = end.snare;
+                self.fall = 0.;
+            } else if path.slid || end.slid || path.snare != physics::Snare::Free {
                 self.fall = -moved.delta[1];
             }
             if around.lava().is_some() {

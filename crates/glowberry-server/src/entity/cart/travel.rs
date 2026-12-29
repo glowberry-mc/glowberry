@@ -289,14 +289,18 @@ impl Cart {
     /// whether it slid down honey.
     fn touch(&mut self, world: &dyn Terrain) -> bool {
         let bounds = self.bounds();
-        physics::BlockContact::apply(
+        let contact = physics::BlockContact::apply(
             world,
             bounds,
             [[0.; 3]; 2],
             self.on_ground,
             &mut self.velocity,
-        )
-        .slid
+        );
+        self.snare = contact.snare;
+        if self.snare != physics::Snare::Free {
+            self.fall = 0.;
+        }
+        contact.slid
     }
 
     fn travel(
@@ -360,9 +364,10 @@ impl Cart {
         if self.on_ground {
             self.velocity = self.velocity.map(|v| v * 0.5);
         }
-        let down = self.velocity[1];
-        let moved = physics::collide(world, &self.bounds(), self.velocity);
-        self.on_ground = moved.collided[1] && self.velocity[1] < 0.;
+        let wanted = self.snare.take_move(&mut self.velocity);
+        let down = wanted[1];
+        let moved = physics::collide_body(world, &self.bounds(), wanted, self.fall, false);
+        self.on_ground = moved.landed(down);
         let mut path = Passage {
             off_rail: true,
             impact: moved.collided[0] || moved.collided[2],
@@ -383,7 +388,7 @@ impl Cart {
                 self.fall += descent;
             }
         }
-        moved.apply_to(&mut self.pos, self.velocity);
+        moved.apply_to(&mut self.pos, wanted);
         for i in 0..3 {
             if moved.collided[i] {
                 self.velocity[i] = 0.;

@@ -40,6 +40,7 @@ pub struct DroppedItem {
     pub age: i16,
     pub pickup_delay: i16,
     pub on_ground: bool,
+    pub snare: super::physics::Snare,
     pub fall: f64,
     /// It came down on its last move. It stays so while it lies too still to
     /// move, and vanilla sends its landing again on each of those ticks.
@@ -105,6 +106,7 @@ impl DroppedItem {
             age: 0,
             pickup_delay: 0,
             on_ground: false,
+            snare: Default::default(),
             fall: 0.,
             settling: false,
             soaked: Soaked::default(),
@@ -200,7 +202,11 @@ impl DroppedItem {
         let resting = can_rest
             && self.vel[0] * self.vel[0] + self.vel[2] * self.vel[2] <= f64::from(1.0e-5f32);
         let bubbles = if resting && !stuck {
-            floor.contact([0.; 3], &mut self.vel).surfaces
+            {
+                let contact = floor.contact::<true>([0.; 3], &mut self.vel);
+                self.snare = contact.snare;
+                contact.surfaces
+            }
         } else if !resting {
             self.step(terrain, stuck)
         } else {
@@ -249,14 +255,14 @@ impl DroppedItem {
 
     /// Moves by the velocity, then applies friction and bounces.
     fn step(&mut self, terrain: &dyn Terrain, through_blocks: bool) -> BubbleSurfaces {
-        let wanted = self.vel;
+        let wanted = self.snare.take_move(&mut self.vel);
         let moved = if through_blocks {
             physics::Moved {
                 delta: wanted,
                 collided: [false; 3],
             }
         } else {
-            physics::collide(terrain, &self.bbox(), wanted)
+            physics::collide_body(terrain, &self.bbox(), wanted, self.fall, false)
         };
         moved.apply_to(&mut self.pos, wanted);
         self.on_ground = moved.landed(wanted[1]);
@@ -278,7 +284,12 @@ impl DroppedItem {
         let bubbles = if through_blocks {
             BubbleSurfaces::new()
         } else {
-            floor.contact(wanted, &mut self.vel).surfaces
+            let contact = floor.contact::<true>(wanted, &mut self.vel);
+            self.snare = contact.snare;
+            if self.snare != physics::Snare::Free {
+                self.fall = 0.;
+            }
+            contact.surfaces
         };
         let air = f64::from(0.98f32);
         self.vel[1] *= air;

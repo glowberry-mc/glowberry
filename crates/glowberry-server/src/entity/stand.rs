@@ -237,11 +237,31 @@ impl Stand {
 
     /// Makes the next tick look at everything again.
     pub fn wake(&mut self) {
-        self.rest = None;
+        if self.resting() {
+            self.rest = None;
+        }
     }
 
+    // A caught stand cannot sleep. Reserve two values of the surroundings
+    // hash for the next move, keeping the stand at 208 bytes.
     pub fn resting(&self) -> bool {
-        self.rest.is_some()
+        self.rest.is_some_and(|hash| hash.get() > 2)
+    }
+
+    pub(super) fn snare(&self) -> physics::Snare {
+        match self.rest.map(std::num::NonZeroU64::get) {
+            Some(1) => physics::Snare::Web,
+            Some(2) => physics::Snare::Powder,
+            _ => physics::Snare::Free,
+        }
+    }
+
+    pub(super) fn set_snare(&mut self, snare: physics::Snare) {
+        self.rest = std::num::NonZeroU64::new(match snare {
+            physics::Snare::Web => 1,
+            physics::Snare::Powder => 2,
+            physics::Snare::Free => 0,
+        });
     }
 
     pub fn removed(&self) -> bool {
@@ -531,12 +551,21 @@ impl Stand {
         let bounds = self.bounds();
         let mut wanted = self.vel;
         // The last of these a body is in sets the pace, then stops it dead.
-        let drag = snag(world, bounds, &self.effects);
+        let drag = match self.snare() {
+            physics::Snare::Web => {
+                let [x, y, _] = self.effects.web_motion([1.; 3]);
+                Some([x, y])
+            }
+            physics::Snare::Powder => Some([f64::from(0.9_f32), 1.5]),
+            physics::Snare::Free => world
+                .in_berry_bush(bounds)
+                .then_some([f64::from(0.8_f32), 0.75]),
+        };
         if let Some([across, down]) = drag {
             wanted = [wanted[0] * across, wanted[1] * down, wanted[2] * across];
             self.vel = wanted;
         }
-        let moved = physics::collide(world, &bounds, wanted);
+        let moved = physics::collide_body(world, &bounds, wanted, self.fall, false);
         let landed = moved.landed(wanted[1]);
         self.pos = std::array::from_fn(|axis| self.pos[axis] + moved.delta[axis]);
         for axis in 0..3 {
@@ -561,7 +590,7 @@ impl Stand {
             || slow
             || levitation > 0
             || holding
-            || self.fall > 0.0 && snag(world, self.bounds(), &self.effects).is_some()
+            || self.fall > 0.0 && world.in_berry_bush(self.bounds())
         {
             self.fall = 0.0;
         }
@@ -641,7 +670,16 @@ impl Stand {
             landed,
             &mut self.vel,
         );
-        if contact.slid {
+        let mut snare = contact.snare;
+        if snare == physics::Snare::Powder
+            && (landed
+                || world.landing_rule(world.block(super::mob::block_at(self.pos)))
+                    != crate::block::LandingRule::Powder)
+        {
+            snare = physics::Snare::Free;
+        }
+        self.set_snare(snare);
+        if contact.slid || snare != physics::Snare::Free {
             self.fall = -moved.delta[1];
         }
         if contact.submerged {
@@ -667,8 +705,11 @@ impl Stand {
             && self.vehicle == 0
             && self.effects.iter().next().is_none()
             && !crate::inventory::is_enchanted(self.worn(FEET));
+        if self.snare() != physics::Snare::Free {
+            return;
+        }
         self.rest = if still {
-            self.surroundings(world)
+            self.surroundings(world).filter(|hash| hash.get() > 2)
         } else {
             None
         };
@@ -676,7 +717,7 @@ impl Stand {
 
     /// Whether a settled stand can skip this tick.
     pub fn undisturbed(&mut self, world: &dyn Terrain) -> bool {
-        if self.rest.is_none() {
+        if !self.resting() {
             return false;
         }
         if self.rest == self.surroundings(world) {
@@ -727,19 +768,6 @@ pub(super) fn fold(hash: u64, value: u64) -> u64 {
 }
 
 /// How much a body slows down across and up in the blocks it is stuck in.
-fn snag(world: &dyn Terrain, bounds: Aabb, effects: &Effects) -> Option<[f64; 2]> {
-    if world.in_berry_bush(bounds) {
-        Some([f64::from(0.8_f32), 0.75])
-    } else if physics::touches_block(world, bounds, block::COBWEB) {
-        let [across, down, _] = effects.web_motion([1.0; 3]);
-        Some([across, down])
-    } else if physics::touches_block(world, bounds, block::POWDER_SNOW) {
-        Some([f64::from(0.9_f32), 1.5])
-    } else {
-        None
-    }
-}
-
 pub(super) fn acts_inside(state: glowberry_data::BlockState) -> bool {
     if state == block::AIR {
         return false;
