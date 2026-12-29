@@ -196,24 +196,12 @@ impl<T: Listed> List<T> {
     pub fn save(&mut self, dir: Option<&Path>) {
         let Some(dir) = dir else { return };
         let path = dir.join(T::FILE);
-        if let Err(error) = crate::files::check_writable(&path) {
-            warn!(%error,"could not write {}", T::FILE);
-            return;
-        }
-        let temp = path.with_extension("json.tmp");
-        let written = serde_json::to_vec_pretty(self)
+        match serde_json::to_vec_pretty(self)
             .map_err(io::Error::from)
-            .and_then(|bytes| fs::write(&temp, bytes));
-        if written.is_ok() && self.unreadable {
-            if !crate::files::keep_copy(&path) {
-                let _ = fs::remove_file(&temp);
-                warn!("not saving the change to {}", T::FILE);
-                return;
-            }
-            self.unreadable = false;
-        }
-        if let Err(error) = written.and_then(|()| fs::rename(&temp, &path)) {
-            warn!(%error, "could not write {}", T::FILE);
+            .and_then(|bytes| crate::files::replace(&path, &bytes, self.unreadable))
+        {
+            Ok(()) => self.unreadable = false,
+            Err(error) => warn!(%error, "could not write {}", T::FILE),
         }
     }
 }

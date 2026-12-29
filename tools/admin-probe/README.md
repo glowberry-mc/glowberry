@@ -21,6 +21,11 @@ tools/replays.sh run "$ref" usercache
 
 The recording samples `usercache.json` on startup, after an offline join, console and management calls, a flush and shutdown. Replay waits for asynchronous writes and compares order, spelling and UUIDs. It checks the date format and that hits leave expiry unchanged. The resolver log covers both modes, renamed players, name reuse, expiry by name versus UUID, damaged input and the 1,000 most recent rows out of 1,002 additions.
 
+On Linux, add `usercache-expiry` to both replay commands. A small C library
+advances only the server's wall clock by 40 days after Berry joins. Even
+with Berry still connected, `op bERRY` expires the entry and grants the
+lowercase offline UUID for `berry`. The next save contains that UUID.
+
 Vanilla can retain an old alias in memory until restart and writes two UUIDs when a name changes hands. Glowberry removes both kinds of stale mapping and also caps the in-memory list at 1,000. Offline mode only accepts cached UUIDs derived from the exact stored name.
 
 ### Removing players without a cached name

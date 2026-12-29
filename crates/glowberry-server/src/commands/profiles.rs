@@ -55,19 +55,24 @@ pub(super) fn register(commands: &mut Dispatcher) {
 
 pub(super) fn named(game: &Game, name: &str) -> Option<Profile> {
     let cached = game.profiles.cache.borrow_mut().named(name);
-    game.all_players()
-        .find(|p| p.name.eq_ignore_ascii_case(name))
-        .map(|p| (p.uuid, p.name.clone()))
-        .or(cached)
-        .or_else(|| {
-            if game.shared.config.online_mode || !crate::net::is_valid_name(name) {
-                return None;
-            }
-            let name = name.to_ascii_lowercase();
-            let profile = (offline_uuid(&name), name);
-            game.profiles.cache.borrow_mut().add(profile.clone());
-            Some(profile)
-        })
+    if game.shared.config.online_mode {
+        return game
+            .all_players()
+            .find(|p| p.name.eq_ignore_ascii_case(name))
+            .map(|p| (p.uuid, p.name.clone()))
+            .or(cached);
+    }
+    // Offline name resolution goes through the cache even while the
+    // player is connected. After expiry the spelling changes the UUID.
+    cached.or_else(|| {
+        if !crate::net::is_valid_name(name) {
+            return None;
+        }
+        let name = name.to_ascii_lowercase();
+        let profile = (offline_uuid(&name), name);
+        game.profiles.cache.borrow_mut().add(profile.clone());
+        Some(profile)
+    })
 }
 
 pub(super) fn by_id(game: &Game, id: Uuid) -> Option<Profile> {

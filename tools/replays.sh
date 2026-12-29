@@ -341,6 +341,7 @@ add structure-blocks "$(modes 'python3 tools/admin-probe/structure_blocks.py' 'a
 add peers 'python3 tools/admin-probe/peers.py $D' 'GLOWBERRY_PEER_TRACE=$D' 'drive tools/admin-probe/peers.py'
 add player-motion 'python3 tools/admin-probe/player_motion.py $D' 'GLOWBERRY_PLAYER_MOTION_TRACE=$D/motion.json' player_motion_matches_vanilla
 add usercache 'python3 tools/admin-probe/usercache.py $D/server' 'GLOWBERRY_USERCACHE_TRACE=$D/server' 'drive tools/admin-probe/usercache.py'
+add usercache-expiry 'PROBE_EXPIRY=1 python3 tools/admin-probe/usercache.py $D/server' 'PROBE_EXPIRY=1 GLOWBERRY_USERCACHE_TRACE=$D/server' 'drive tools/admin-probe/usercache.py'
 add joins 'python3 tools/admin-probe/joins.py $D' 'GLOWBERRY_JOIN_TRACE=$D' 'drive tools/admin-probe/joins.py'
 add tick-end 'python3 tools/admin-probe/tick_end.py $D' 'GLOWBERRY_TICK_END_TRACE=$D' 'drive tools/admin-probe/tick_end.py'
 add input-order 'python3 tools/admin-probe/input_order.py $D' 'GLOWBERRY_INPUT_ORDER_TRACE=$D' 'drive tools/admin-probe/input_order.py'

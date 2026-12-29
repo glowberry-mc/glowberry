@@ -108,7 +108,7 @@ mod disk {
     use serde_json::value::RawValue;
     use std::{
         fs,
-        io::{self, Read, Write},
+        io::{self, Read},
         path::{Path, PathBuf},
         thread,
     };
@@ -188,7 +188,6 @@ mod disk {
     }
 
     fn write(path: &Path, entries: VecDeque<Entry>, preserve: bool) -> io::Result<()> {
-        files::check_writable(path)?;
         let rows: Vec<_> = entries
             .into_iter()
             .map(|e| Row {
@@ -197,15 +196,7 @@ mod disk {
                 expires: admin::format_ban_date(e.expires),
             })
             .collect();
-        let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-        temp.write_all(&serde_json::to_vec(&rows)?)?;
-        if preserve && !files::keep_copy(path) {
-            return Err(io::Error::other(
-                "could not preserve original usercache.json",
-            ));
-        }
-        temp.persist(path)?;
-        Ok(())
+        files::replace(path, &serde_json::to_vec(&rows)?, preserve)
     }
 
     impl Cache {
