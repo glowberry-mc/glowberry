@@ -100,9 +100,10 @@ Alice hit e1
 trace 4
 plot sweep
 cmd summon mannequin 9.3 80 8.5
-cmd summon pig 8.5 80 8.5 {NoAI:1b}
 cmd item replace entity Alice weapon.mainhand with iron_sword
+# Charge the sword before introducing the pig so its idle sounds cannot vary.
 tick 20
+cmd summon pig 8.5 80 8.5 {NoAI:1b}
 Alice hit last
 trace 4
 plot sprint hit

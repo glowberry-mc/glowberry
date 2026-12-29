@@ -15,3 +15,5 @@ cmd execute if score Alice mobs matches 1
 cmd execute if score Alice players matches 1
 cmd execute if entity @e[type=experience_orb]
 cmd execute if entity @e[type=item]
+# When scripts share a world, the next file still needs fresh objectives.
+each killed slain mobs players | cmd scoreboard objectives remove $
