@@ -730,7 +730,7 @@ impl Game {
     /// Splashes in and presses what is where it has got to, which comes before
     /// whatever it hits there. Spit passes plates by.
     fn ball_arrives(&mut self, slot: Slot, first: bool, before: [f64; 3]) {
-        if self.entities.fireball(slot).thrown() == Some(Thrown::Spit) {
+        if !self.entities.fireball(slot).checks_contacts() {
             return;
         }
         self.press_in_flight(slot, before);

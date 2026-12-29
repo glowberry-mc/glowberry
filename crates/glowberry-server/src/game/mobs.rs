@@ -464,12 +464,13 @@ impl Game {
             self.world.blame(cause);
         }
         let before = match slot.pool() {
-            TNT
-            | crate::entity::BOATS
-            | crate::entity::CARTS
-            | FIREBALLS
-            | LARGE_FIREBALLS
-            | ICE_BALLS..=WIND_CHARGES => Some(self.entities.identity(slot).2),
+            TNT | crate::entity::BOATS | crate::entity::CARTS => {
+                Some(self.entities.identity(slot).2)
+            }
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
+                let shot = self.entities.fireball(slot);
+                shot.checks_contacts().then_some(shot.pos)
+            }
             _ => None,
         };
         match slot.pool() {
@@ -1830,9 +1831,6 @@ impl Game {
             return;
         }
         if self.use_frame(index, id, hand) || self.use_cushion(index, id, hand) {
-            return;
-        }
-        if self.use_knot(index, id, false) {
             return;
         }
         let Some(slot) = self.reachable_mob(index, id) else {

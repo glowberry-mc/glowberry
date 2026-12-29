@@ -744,7 +744,7 @@ impl Entities {
         Some(StoredEntity::Mob(mob))
     }
 
-    pub(super) fn prune_links(&mut self, gone: &[i32]) {
+    pub(super) fn prune_links(&mut self, gone: &mut Vec<i32>) {
         for i in 0..self.links.seats.len() {
             let (parent, rider) = self.links.seats[i];
             if self.by_id(parent).is_none()
@@ -768,14 +768,16 @@ impl Entities {
             true
         });
         self.links.root_seats = root_seats;
-        for &id in gone {
-            if let Some(index) = self.links.lead(id) {
+        for i in 0..gone.len() {
+            if let Some(index) = self.links.lead(gone[i]) {
                 let lead = self.links.leads.remove(index);
                 if let Some(knot) = self.by_id(lead.holder)
                     && self.is_knot(knot)
                     && !self.links.leashed(lead.holder)
                 {
                     self.discard(knot);
+                    // Untrack it with the last animal, even on a frozen transfer.
+                    gone.push(lead.holder);
                 }
             }
         }

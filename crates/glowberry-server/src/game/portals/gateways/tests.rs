@@ -481,6 +481,21 @@ fn gateway_entry_preserves_each_travellers_motion_rules() {
     let dir = test_world();
     let mut game = open_game(&dir.0);
     load(&mut game, ChunkPos { x: 0, z: 0 });
+    // Overlapping the gateway with one edge is not enclosure.
+    put_gate(
+        &mut game,
+        BlockPos::new(14, 100, 5),
+        Some([14, 120, 5]),
+        true,
+    );
+    let graze = game
+        .summon_command("minecraft:llama_spit", [14.04, 100.4, 5.5], None)
+        .unwrap();
+    game.world.tick();
+    game.tick_entities();
+    game.run_crossings();
+    assert!(!game.entities.removed(graze));
+    assert_eq!(game.entities.identity(graze).2[1], 100.4);
     for (x, kind, speed, fall) in [
         (2, "end_crystal", 0., 0.),
         (5, "ender_pearl", 0., 0.0297),

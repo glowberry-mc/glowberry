@@ -200,13 +200,6 @@ impl Game {
         let timer = update_cooldown(&mut self.entities, slot, |t| t.saturating_sub(1));
         let Some(entry) = entry else { return false };
         let is_gateway = self.world.block(entry) == block::END_GATEWAY;
-        if is_gateway && slot.pool() == entity::SNOWBALLS {
-            let shot = self.entities.fireball(slot);
-            if shot.thrown() == Some(entity::projectile::Thrown::Spit) && shot.owner == 0 {
-                self.entities.discard(slot);
-                return true;
-            }
-        }
         if is_gateway
             && (self.entities.parent(slot).is_some()
                 || !self
@@ -804,6 +797,12 @@ mod tests {
             game.tick_entities();
             game.run_crossings();
             game.enter(Dimension::Overworld);
+            if fence && tick == 1 {
+                let knot = game.entities.knots().next().unwrap().id;
+                game.players[0].tracking.insert(knot);
+            } else if fence {
+                assert!(game.players[0].tracking.is_empty());
+            }
             game.sweep_entities();
             assert_eq!(
                 game.entities.len(),
