@@ -30,6 +30,7 @@ use smallvec::SmallVec;
 pub(super) struct Controls {
     pub input: PlayerInput,
     pub paddles: [bool; 2],
+    pub rowing: bool,
     pub vehicle: i32,
     jump: Option<u8>,
     pub reported: bool,

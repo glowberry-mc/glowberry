@@ -74,6 +74,24 @@ fn summon(game: &mut Game, kind: &str, pos: [f64; 3]) -> Slot {
 }
 
 #[test]
+fn a_new_driver_stops_drift_until_the_first_stroke() {
+    let (_dir, mut game) = game();
+    course(&mut game, "stone");
+    let _rx = join_probe(&mut game, [5.5, 100., 6.5]);
+    let start = [5.5, 100., 8.5];
+    let slot = summon(&mut game, "oak_boat", start);
+    game.entities.boat_mut(slot).velocity[0] = 0.096;
+    game.interact_boat(0, slot, Hand::Main);
+    game.tick_dimension();
+    let hull = game.entities.boat(slot);
+    assert_eq!((hull.pos, hull.velocity), (start, [0.; 3]));
+    game.players[0].controls.input = PlayerInput(1);
+    game.tick_dimension();
+    assert!(game.entities.boat(slot).pos[2] > start[2]);
+    game.shutdown();
+}
+
+#[test]
 fn boat_movement_matches_vanilla() {
     let Ok(path) = std::env::var("GLOWBERRY_BOAT_TRACE") else {
         return;

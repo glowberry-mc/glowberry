@@ -229,13 +229,13 @@ impl Game {
         {
             return;
         }
-        let driver = self
+        let mut driver = self
             .entities
             .links
             .riders(id)
             .next()
-            .and_then(|rider| self.players.iter().find(|p| p.entity_id == rider));
-        let pilot = match driver {
+            .and_then(|rider| self.players.iter_mut().find(|p| p.entity_id == rider));
+        let pilot = match driver.as_deref_mut() {
             Some(p) if p.controls.reported => Pilot::Reported,
             Some(p) => {
                 let mut keys = p.controls.input;
@@ -249,11 +249,18 @@ impl Game {
                         [false, false] => 0,
                     };
                 }
-                Pilot::Keys(keys)
+                // Wait for the first steering input with client physics. Once
+                // rowing, releasing the keys lets the hull coast.
+                p.controls.rowing |= keys.0 & 15 != 0;
+                if p.controls.rowing {
+                    Pilot::Keys(keys)
+                } else {
+                    Pilot::Reported
+                }
             }
             None => Pilot::Free,
         };
-        let driver = driver.map_or_else(Cause::default, Player::cause);
+        let driver = driver.as_deref().map_or_else(Cause::default, Player::cause);
         let obstacles = self.boat_obstacles(slot, boat.velocity);
         let boat = self.entities.boat_mut(slot);
         boat.age = boat.age.wrapping_add(1);
