@@ -254,6 +254,20 @@ final class StandProbe {
             case "tick" -> {
                 for (int i = 0; i < Integer.parseInt(words[1]); i++) tick();
             }
+            case "hazards" -> {
+                for (int i = 0; i < Integer.parseInt(words[1]); i++) {
+                    tick();
+                    states();
+                    blocks();
+                    for (var entity : entities()) {
+                        var tag = saved(entity);
+                        out.println("D " + now + " " + name(entity.getId()) + " " + MobProbeName.of(entity)
+                            + " " + tag.get("Health") + " " + tag.get("Fire") + " " + motion(entity)
+                            + " " + tag.get("Item"));
+                    }
+                    out.println("end " + now);
+                }
+            }
             case "trace" -> {
                 for (int i = 0; i < Integer.parseInt(words[1]); i++) { tick(); states(); blocks(); }
             }
