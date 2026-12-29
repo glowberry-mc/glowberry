@@ -147,11 +147,13 @@ fn resolve_profiles(
 
 fn suggest_matching(names: impl IntoIterator<Item = String>, prefix: &str) -> Vec<Suggestion> {
     let prefix = prefix.to_ascii_lowercase();
-    names
-        .into_iter()
-        .filter(|name| name.to_ascii_lowercase().starts_with(&prefix))
-        .map(|name| suggestion(&name))
-        .collect()
+    let mut out = Vec::new();
+    for name in names {
+        if name.to_ascii_lowercase().starts_with(&prefix) {
+            push_name(&mut out, &name);
+        }
+    }
+    out
 }
 
 fn suggest_non_ops(game: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {

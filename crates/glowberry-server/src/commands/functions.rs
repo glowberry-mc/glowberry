@@ -486,7 +486,7 @@ pub(super) fn suggest(game: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
     }
     let mut found = complete(functions, prefix);
     if prefix.is_empty() {
-        found.extend(tags.map(|tag| suggestion(&format!("#{tag}"))));
+        found.extend(first_ids(tags).map(|tag| suggestion(&format!("#{tag}"))));
     }
     found
 }
@@ -500,10 +500,10 @@ pub(super) fn complete<'a>(ids: impl Iterator<Item = &'a str>, prefix: &str) -> 
                 .match_indices(['/', '_', '.'])
                 .any(|(index, _)| text[index + 1..].starts_with(prefix))
     };
-    ids.filter(|id| match id.split_once(':') {
+    first_ids(ids.filter(|id| match id.split_once(':') {
         Some((namespace, path)) if !prefix.contains(':') => starts(namespace) || starts(path),
         _ => starts(id),
-    })
+    }))
     .map(suggestion)
     .collect()
 }

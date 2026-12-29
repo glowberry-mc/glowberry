@@ -289,7 +289,7 @@ pub(in crate::game::commands) fn suggest(
     let b = game.world.board();
     let mut add = |name: &str| {
         if name.to_ascii_lowercase().starts_with(prefix) {
-            out.push(suggestion(name))
+            push_name(out, name);
         }
     };
     match kind {

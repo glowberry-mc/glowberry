@@ -13,7 +13,7 @@ use uuid::Uuid;
 use super::{
     CommandError, ConnId, Dimension, Game, Player, SUGGESTIONS, Sender, Suggestion, edit,
     filters::{self, Filters, Found},
-    locate, snbt, suggestion,
+    first_ids, locate, snbt, suggestion,
 };
 use crate::{
     entity::{Entities, Slot, Window},
@@ -1371,7 +1371,9 @@ pub(super) fn suggest_registry(registry: &str, prefix: &str, out: &mut Vec<Sugge
 pub(super) fn suggest_item(prefix: &str, predicate: bool, out: &mut Vec<Suggestion>) -> usize {
     if let Some((item, key)) = prefix.split_once('[') {
         let wildcard = predicate && (item == "*" || item.starts_with('#'));
-        if (!wildcard && ItemId::from_name(&normalise_id(item)).is_none()) || key.contains(['=', ',', ']']) {
+        if (!wildcard && ItemId::from_name(&normalise_id(item)).is_none())
+            || key.contains(['=', ',', ']'])
+        {
             return 0;
         }
         let removing = key.starts_with('!');
@@ -1408,13 +1410,11 @@ pub(super) fn suggest_item(prefix: &str, predicate: bool, out: &mut Vec<Suggesti
         return prefix.len();
     }
     if predicate && let Some(tag) = prefix.strip_prefix('#') {
-        out.extend(
-            TagKey::registries()
-                .filter(|(name, _)| *name == "minecraft:item")
-                .flat_map(|(_, entries)| entries.map(|(name, _)| name))
-                .filter(|name| locate::fits(name, tag))
-                .map(suggestion),
-        );
+        let names = TagKey::registries()
+            .filter(|(name, _)| *name == "minecraft:item")
+            .flat_map(|(_, entries)| entries.map(|(name, _)| name))
+            .filter(|name| locate::fits(name, tag));
+        out.extend(first_ids(names).map(suggestion));
         return 1;
     }
     suggest_registry("minecraft:item", prefix, out);

@@ -78,7 +78,7 @@ pub(super) fn fits(name: &str, path: &str) -> bool {
 /// The entries of a registry an argument could finish as.
 pub(super) fn suggest_ids(registry: &str, prefix: &str, out: &mut Vec<Suggestion>) {
     let mut add = |ids: &mut dyn Iterator<Item = &'static str>| {
-        out.extend(ids.filter(|id| fits(id, prefix)).map(suggestion));
+        out.extend(first_ids(ids.filter(|id| fits(id, prefix))).map(suggestion));
     };
     match registry {
         place::FEATURES => add(&mut glowberry_features::Worldgen::feature_ids()),
@@ -98,7 +98,7 @@ pub(super) fn suggest(registry: &str, prefix: &str, out: &mut Vec<Suggestion>) {
     let with_tags = only_tags || prefix.is_empty();
     if with_tags {
         let mut add = |tags: &mut dyn Iterator<Item = &'static str>| {
-            let tags = tags.filter(|tag| fits(tag, path));
+            let tags = first_ids(tags.filter(|tag| fits(tag, path)));
             out.extend(tags.map(|tag| suggestion(&format!("#{tag}"))));
         };
         if registry == STRUCTURES {
