@@ -133,7 +133,10 @@ different ticks, so only pig ages are sampled again.
 
 The `peaceful-biomes` replay checks summon replies and results, custom
 light limits on spawners, sulphur caves and a crimson forest plot above
-the Nether roof. Compare the species present. Counts are in the log.
+the Nether roof. Keep spawning off in each level until the platform is
+loaded and built. A fixed number of steps can leave the floor missing
+while the probe counts piglins in the caves below. Compare the species
+present. Counts are in the log.
 
 The `peaceful-spawns` replay compares monster types at midnight, under a
 roof and underwater, then checks ordinary spawners and summons across
