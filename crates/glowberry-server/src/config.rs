@@ -10,12 +10,7 @@ use std::{
     time::Duration,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use std::{
-    env, fs,
-    io::{self, Write as _},
-    net::ToSocketAddrs,
-    path::Path,
-};
+use std::{env, fs, io, net::ToSocketAddrs, path::Path};
 
 use glowberry_anvil::{Compression, Difficulty};
 use glowberry_protocol::packets::play::GameMode;
@@ -914,37 +909,8 @@ impl Properties {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn save(&self, path: &Path) -> Result<(), String> {
-        let write = || -> io::Result<()> {
-            // The final target may not exist yet. Each relative link starts
-            // in the directory of the link, even across a chain.
-            let mut target = path.to_owned();
-            for depth in 0..=40 {
-                match fs::symlink_metadata(&target) {
-                    Ok(meta) if !meta.is_symlink() => break,
-                    Ok(_) if depth == 40 => {
-                        return Err(io::Error::other("too many symbolic links"));
-                    }
-                    Ok(_) => {
-                        let link = fs::read_link(&target)?;
-                        target.pop();
-                        target.push(link);
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => break,
-                    Err(e) => return Err(e),
-                }
-            }
-            crate::files::check_writable(&target)?;
-            let mut temp =
-                tempfile::NamedTempFile::new_in(target.parent().unwrap_or(Path::new(".")))?;
-            temp.write_all(self.original.as_bytes())?;
-            if let Ok(metadata) = target.metadata() {
-                temp.as_file().set_permissions(metadata.permissions())?;
-            }
-            temp.as_file().sync_all()?;
-            temp.persist(target)?;
-            Ok(())
-        };
-        write().map_err(|e| format!("writing {}: {e}", path.display()))
+        crate::files::replace(path, self.original.as_bytes(), false)
+            .map_err(|e| format!("writing {}: {e}", path.display()))
     }
 }
 

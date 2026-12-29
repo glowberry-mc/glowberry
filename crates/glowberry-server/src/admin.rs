@@ -1189,6 +1189,46 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn admin_writes_follow_existing_and_dangling_links() {
+        for linked in [false, true] {
+            for existing in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let root = dir.path();
+                let target = if linked {
+                    root.join("managed")
+                } else {
+                    root.to_owned()
+                };
+                fs::create_dir_all(&target).unwrap();
+                let files = FILES.into_iter().chain(["usercache.json"]);
+                for file in files.clone() {
+                    if existing {
+                        fs::write(target.join(file), "[]").unwrap();
+                    }
+                    if linked {
+                        std::os::unix::fs::symlink(
+                            Path::new("managed").join(file),
+                            root.join(file),
+                        )
+                        .unwrap();
+                    }
+                }
+                change(&mut AdminLists::load(root, true).unwrap());
+                let mut cache = cache::Cache::load(root, true);
+                cache.add((Uuid::from_u128(9), "Player9".into()));
+                drop(cache);
+                for file in files {
+                    assert_eq!(root.join(file).is_symlink(), linked, "{file}");
+                    let rows: Vec<serde_json::Value> =
+                        serde_json::from_slice(&fs::read(target.join(file)).unwrap()).unwrap();
+                    assert_eq!(rows.len(), 1, "{file}");
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_copy_of_a_symlinked_list_stays_as_it_was() {
         for file in [OPS_FILE, WHITELIST_FILE] {
             let dir = tempfile::tempdir().unwrap();

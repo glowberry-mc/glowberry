@@ -2,13 +2,50 @@
 
 use std::{
     fs,
-    io::{self, ErrorKind},
+    io::{self, ErrorKind, Write},
     path::Path,
 };
 use tracing::warn;
 
+/// Replace a settings or admin file beside its target. Keep any backup
+/// beside the original name so an operator can find it through a link.
+pub fn replace(path: &Path, bytes: &[u8], preserve: bool) -> io::Result<()> {
+    // The final target may not exist yet. Each relative link starts
+    // in the directory of the link, even across a chain.
+    let mut target = path.to_owned();
+    for depth in 0..=40 {
+        match fs::symlink_metadata(&target) {
+            Ok(meta) if !meta.is_symlink() => break,
+            Ok(_) if depth == 40 => {
+                return Err(io::Error::other("too many symbolic links"));
+            }
+            Ok(_) => {
+                let link = fs::read_link(&target)?;
+                target.pop();
+                target.push(link);
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+            Err(e) => return Err(e),
+        }
+    }
+    check_writable(&target)?;
+    let mut temp = tempfile::NamedTempFile::new_in(target.parent().unwrap_or(Path::new(".")))?;
+    temp.write_all(bytes)?;
+    // A replacement for an unreadable list must itself be readable on restart.
+    // Leave the original permissions on its backup and use the private temp mode.
+    if !preserve && let Ok(metadata) = target.metadata() {
+        temp.as_file().set_permissions(metadata.permissions())?;
+    }
+    temp.as_file().sync_all()?;
+    if preserve && !keep_copy(path) {
+        return Err(io::Error::other("could not preserve original file"));
+    }
+    temp.persist(target)?;
+    Ok(())
+}
+
 /// A rename checks the directory's permissions. Respect the file's too.
-pub fn check_writable(path: &Path) -> io::Result<()> {
+fn check_writable(path: &Path) -> io::Result<()> {
     match fs::metadata(path) {
         Ok(meta) if meta.is_file() && meta.permissions().readonly() => {
             Err(ErrorKind::PermissionDenied.into())
