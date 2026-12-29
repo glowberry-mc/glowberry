@@ -5,7 +5,9 @@ cmd setblock 8 82 8 dispenser[facing=up]{Items:[{Slot:0b,id:"minecraft:armor_sta
 cmd setblock 8 81 8 redstone_block
 tick 6
 plot blocked
-each stone water short_grass oak_fence white_carpet oak_slab[type=bottom] air | cmd setblock 8 80 7 $ ; cmd setblock 8 80 8 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:2}]} ; cmd setblock 8 81 8 redstone_block ; tick 6 ; cmd fill 8 80 7 8 81 8 air strict ; sweep
+# Run water last so a scattered grass drop cannot splash in the outflow.
+each stone short_grass oak_fence white_carpet oak_slab[type=bottom] air water | cmd setblock 8 80 7 $ ; cmd setblock 8 80 8 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:2}]} ; cmd setblock 8 81 8 redstone_block ; tick 6 ; cmd fill 8 80 7 8 81 8 air strict ; sweep
+cmd fill 7 80 6 9 80 8 air strict
 cmd setblock 8 81 7 stone
 cmd setblock 8 80 8 dispenser[facing=north]{Items:[{Slot:0b,id:"minecraft:armor_stand",count:2}]}
 cmd setblock 8 80 9 redstone_block
