@@ -792,11 +792,12 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
                 _,
                 kind @ (CommandArgument::ItemStack | CommandArgument::ItemPredicate),
             ) => {
-                start += arguments::suggest_item(
-                    &lowercase,
-                    matches!(kind, CommandArgument::ItemPredicate),
-                    &mut suggestions,
-                );
+                start = parsed.completion.1
+                    + arguments::suggest_item(
+                        &lowercase,
+                        matches!(kind, CommandArgument::ItemPredicate),
+                        &mut suggestions,
+                    );
             }
             NodeKind::Argument(_, CommandArgument::ResourceId)
                 if matches!(child.hints, Hints::Sounds) =>
@@ -873,7 +874,8 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
                 kind @ (CommandArgument::BlockState | CommandArgument::BlockPredicate),
             ) => {
                 let tags = matches!(kind, CommandArgument::BlockPredicate);
-                start += arguments::suggest_block(&lowercase, tags, &mut suggestions);
+                start = parsed.completion.1
+                    + arguments::suggest_block(&lowercase, tags, &mut suggestions);
             }
             NodeKind::Argument(_, CommandArgument::ColumnPos | CommandArgument::Vec2)
                 if prefix.is_empty() =>
@@ -1005,6 +1007,20 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
 /// Entries one answer holds at most.
 const SUGGESTIONS: usize = 1000;
 
+/// Registry order can differ from display order. Keep only the first names
+/// alphabetically, plus one in case the exact input is removed on send.
+fn first_ids<'a>(names: impl Iterator<Item = &'a str>) -> impl Iterator<Item = &'a str> {
+    let mut first = std::collections::BinaryHeap::new();
+    for name in names {
+        if first.len() <= SUGGESTIONS {
+            first.push(name);
+        } else if name < *first.peek().unwrap() {
+            *first.peek_mut().unwrap() = name;
+        }
+    }
+    first.into_iter()
+}
+
 /// What a player who is typing a command will be offered.
 struct Completion {
     to: ConnId,
@@ -1017,13 +1033,26 @@ struct Completion {
     suggestions: Vec<Suggestion>,
 }
 
+// Keep large, unsorted name lists bounded while gathering them. The final
+// merge also removes any match identical to the input.
+fn push_name(out: &mut Vec<Suggestion>, name: &str) {
+    out.push(suggestion(name));
+    if out.len() >= 2 * SUGGESTIONS {
+        trim_suggestions(out, SUGGESTIONS + 1);
+    }
+}
+
+fn trim_suggestions(out: &mut Vec<Suggestion>, limit: usize) {
+    out.sort_by_cached_key(|entry| entry.text.to_ascii_lowercase());
+    out.dedup_by(|a, b| a.text == b.text);
+    out.truncate(limit);
+}
+
 impl Completion {
     fn send(mut self, game: &Game) {
         let suggestions = &mut self.suggestions;
         suggestions.retain(|entry| entry.text != self.prefix);
-        suggestions.sort_by_cached_key(|entry| entry.text.to_ascii_lowercase());
-        suggestions.dedup_by(|a, b| a.text == b.text);
-        suggestions.truncate(SUGGESTIONS);
+        trim_suggestions(suggestions, SUGGESTIONS);
         // Leave room in a frame for lengths, flags and selector tooltips.
         let mut remaining = 1024 * 1024;
         suggestions.truncate(
@@ -1064,16 +1093,13 @@ fn suggest_ids<'a>(ids: impl IntoIterator<Item = &'a str>, prefix: &str) -> Vec<
                 .match_indices(['_', '/', '.'])
                 .any(|(at, _)| text[at + 1..].starts_with(prefix))
     };
-    ids.into_iter()
-        .filter(|id| match id.split_once(':') {
-            _ if prefix.contains(':') => id.starts_with(prefix),
-            Some((namespace, path)) => {
-                starts(namespace) || namespace == "minecraft" && starts(path)
-            }
-            None => starts(id),
-        })
-        .map(suggestion)
-        .collect()
+    first_ids(ids.into_iter().filter(|id| match id.split_once(':') {
+        _ if prefix.contains(':') => id.starts_with(prefix),
+        Some((namespace, path)) => starts(namespace) || namespace == "minecraft" && starts(path),
+        None => starts(id),
+    }))
+    .map(suggestion)
+    .collect()
 }
 
 fn suggestion(text: &str) -> Suggestion {
@@ -1085,11 +1111,12 @@ fn suggestion(text: &str) -> Suggestion {
 
 fn suggest_entities(game: &Game, source: usize, prefix: &str) -> Vec<Suggestion> {
     let prefix = prefix.to_ascii_lowercase();
-    let mut suggestions: Vec<_> = game
-        .all_players()
-        .filter(|player| player.name.to_ascii_lowercase().starts_with(&prefix))
-        .map(|player| suggestion(&player.name))
-        .collect();
+    let mut suggestions = Vec::new();
+    for player in game.all_players() {
+        if player.name.to_ascii_lowercase().starts_with(&prefix) {
+            push_name(&mut suggestions, &player.name);
+        }
+    }
     if game
         .commands
         .permission(&game.shared, game.players[source].uuid)
