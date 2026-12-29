@@ -1152,9 +1152,11 @@ a chestplate and restores a saved zombie. Replay with
 `tools/replays.sh run "$ref" armour-timing` after recording the same case.
 
 Record and replay `worn` to check armour immediately after a dispenser,
-pickup, player interaction or break and again one turn later. The last
+pickup, player interaction or break and again one turn later. Extra
 rows measure first-turn burning and suffocation, ignition duration and
-blast resistance. `egg-components` also checks the saved villager type
+blast resistance. A five-point armour modifier tracks both hands, a spent
+totem and a saddle. Tick the player explicitly before measuring Fire
+Protection. `egg-components` also checks the saved villager type
 when a zombie villager egg carries malformed `VillagerData`.
 
 Each damage type hits a grounded player and pig for eight points on Normal.

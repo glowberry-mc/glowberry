@@ -319,7 +319,6 @@ impl Mob {
 
     /// Remove a slot and its drop chance together, as when a player takes the gear.
     pub(crate) fn unequip(&mut self, name: &str) {
-        self.defer_gear();
         let slot = EQUIPMENT
             .iter()
             .position(|&key| key == name)
@@ -341,6 +340,13 @@ impl Mob {
 
     /// Empties the slots with these network ids. Their drop chances stay.
     pub(crate) fn strip(&mut self, slots: impl IntoIterator<Item = u8>) {
+        if self.health > 0. && self.gear().is_some() {
+            self.defer_gear();
+        }
+        self.strip_now(slots);
+    }
+
+    fn strip_now(&mut self, slots: impl IntoIterator<Item = u8>) {
         const KEY: &str = "equipment";
         let Some(extra) = &mut self.extra else {
             return;
@@ -449,7 +455,7 @@ impl Mob {
                 .position(|&key| key == slot)
                 .expect("equipment slot");
             self.effects.break_gear(slot);
-            self.strip([index as u8]);
+            self.strip_now([index as u8]);
             return true;
         }
         if slot == "feet" {
