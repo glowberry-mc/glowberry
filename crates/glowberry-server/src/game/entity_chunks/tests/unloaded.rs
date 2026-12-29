@@ -207,6 +207,42 @@ fn a_teleport_into_an_unloaded_chunk_survives_a_kill() {
 }
 
 #[test]
+fn unloading_only_the_fence_preserves_the_lead() {
+    let dir = world("fence");
+    let mut game = open_game(&dir.0);
+    let west = ChunkPos { x: 0, z: 0 };
+    let east = ChunkPos { x: 1, z: 0 };
+    load(&mut game, west);
+    load(&mut game, east);
+    game.world
+        .set_block(BlockPos::new(15, -60, 8), block::OAK_FENCE);
+    let cow = game
+        .summon(
+            "minecraft:cow",
+            [16.5, -60., 8.5],
+            Compound::new()
+                .with("NoAI", true)
+                .with("leash", vec![15, -60, 8]),
+        )
+        .unwrap();
+    game.tick_entities();
+    let old = game.entities.knots().next().unwrap().id;
+    game.persist_entities(true, |_, _, _, pos| pos == west);
+    game.world.unload_unless(|pos| pos != west);
+    game.tick_entities();
+    let data = game.entities.snapshot_data(cow).unwrap();
+    assert_eq!(data.int_array("leash"), Some([15, -60, 8].as_slice()));
+    assert!(game.entities.knots().next().is_none());
+    load(&mut game, west);
+    game.tick_entities();
+    let new = game.entities.knots().next().unwrap().id;
+    assert_ne!(old, new);
+    assert_eq!(game.entities.links.leads[0].holder, new);
+    assert_eq!(game.entities.slots().count(), 0);
+    game.shutdown();
+}
+
+#[test]
 fn a_mob_in_a_loaded_chunk_no_player_sees_survives_its_unload() {
     let dir = world("far-loaded");
     let mut game = open(&dir);
