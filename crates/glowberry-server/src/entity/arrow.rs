@@ -215,7 +215,6 @@ impl Arrow {
             self.velocity[1] -= FLIGHT.gravity;
         }
         self.flight_ticks = self.flight_ticks.saturating_add(1);
-        self.has_been_shot = true;
     }
 
     pub fn damage(&self, context: crate::enchantments::Context, rng: &mut crate::rng::Rng) -> f32 {
