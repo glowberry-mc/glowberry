@@ -3518,6 +3518,38 @@ public final class MobProbe {
             dump.println(mob.getAttributeValue(Attributes.ARMOR));
             mob.discard();
         }
+        var coat = new ItemStack(Items.DIAMOND_CHESTPLATE);
+        coat.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.FIRE_PROTECTION), 4);
+        player.setItemSlot(EquipmentSlot.CHEST, coat);
+        player.doTick();
+        dump.print("player");
+        for (int ticks : new int[]{200, 21, 22, 23}) {
+            player.setRemainingFireTicks(0);
+            player.igniteForTicks(ticks);
+            dump.print(" " + player.getRemainingFireTicks());
+        }
+        dump.println();
+        player.setRemainingFireTicks(0);
+        for (String mode : List.of("mainhand", "offhand", "totem", "saddle")) {
+            var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8.5, 80, 8.5);
+            pig.setNoAi(true);
+            boolean saddle = mode.equals("saddle");
+            var hand = mode.equals("mainhand") ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
+            String item = saddle ? "saddle" : "totem_of_undying";
+            cmd(world, "item replace entity Alice weapon.mainhand with " + item
+                + "[attribute_modifiers=[{id:'test:gear',type:'minecraft:armor',amount:5,operation:'add_value'}]]");
+            if (!player.getMainHandItem().is(saddle ? Items.SADDLE : Items.TOTEM_OF_UNDYING)) throw new AssertionError(mode);
+            if (!saddle) pig.setItemInHand(hand, player.getMainHandItem().copy());
+            tickN(world, 2);
+            if (saddle) player.interactOn(pig, InteractionHand.MAIN_HAND, Vec3.ZERO);
+            else if (mode.equals("totem")) pig.hurtServer(world, world.damageSources().generic(), 100);
+            else pig.setItemInHand(hand, ItemStack.EMPTY);
+            var stack = saddle ? pig.getItemBySlot(EquipmentSlot.SADDLE) : pig.getItemInHand(hand);
+            dump.printf("%s %d %s ", mode, stack.getCount(), pig.getAttributeValue(Attributes.ARMOR));
+            tickN(world, 1);
+            dump.println(pig.getAttributeValue(Attributes.ARMOR));
+            pig.discard();
+        }
         world.getServer().getPlayerList().remove(player);
     }
 

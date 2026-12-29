@@ -1000,17 +1000,6 @@ pub fn put_on_saddle(mob: &mut Mob, stack: &ItemStack) -> Option<ItemStack> {
         return None;
     }
     let saddle = stack.with_count(1);
-    let nbt = saddle.to_nbt(|_| {})?;
-    let extra = Arc::make_mut(mob.extra.get_or_insert_with(|| Arc::new(Compound::new())));
-    set_saddle_field(extra, "equipment", nbt);
-    set_saddle_field(extra, "drop_chances", 2.0_f32);
+    mob.set_equipment("saddle", &saddle, Some(2.0));
     Some(saddle)
-}
-
-fn set_saddle_field(extra: &mut Compound, key: &str, value: impl Into<Tag>) {
-    if let Some(slots) = extra.compound_mut(key) {
-        slots.insert("saddle", value);
-    } else {
-        extra.insert(key, Compound::new().with("saddle", value));
-    }
 }

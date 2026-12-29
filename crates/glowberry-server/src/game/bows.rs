@@ -1031,7 +1031,7 @@ impl Game {
                 ) - 1.0
             })
             .sum::<f64>();
-        let duration = (f64::from(ticks) * (1.0 + reduction).max(0.0)) as i16;
+        let duration = (f64::from(ticks) * (1.0 + reduction).max(0.0)).ceil() as i16;
         player.projectile_fire = player.projectile_fire.max(duration);
     }
 

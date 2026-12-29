@@ -2410,7 +2410,7 @@ fn worn_matches_vanilla() {
         check(&mut game, slot, "chest", row);
         game.entities.remove_where(|_, _| true);
     }
-    assert_eq!(trace.lines().count(), 14);
+    check_hands_and_fire(&mut game, Some(&trace));
 }
 
 #[test]
@@ -2458,4 +2458,83 @@ fn worn_armour_waits_for_a_turn_but_breaks_at_once() {
     game.tick();
     assert_eq!(armour(&game), bare + 2.);
     game.world.shutdown();
+}
+
+#[test]
+fn hand_saddle_and_player_fire_timing() {
+    let (_dir, mut game, _clients) = arena();
+    check_hands_and_fire(&mut game, None);
+    game.world.shutdown();
+}
+
+fn check_hands_and_fire(game: &mut Game, trace: Option<&str>) {
+    let gear = |name: &str| {
+        let data = crate::game::commands::saved_compound(&format!(
+            "{{id:'minecraft:{name}',components:{{'minecraft:attribute_modifiers':[{{id:'test:gear',type:'minecraft:armor',amount:5.0d,operation:'add_value'}}]}}}}"
+        )).unwrap();
+        ItemStack::from_nbt(&data).unwrap()
+    };
+    let coat = crate::game::commands::saved_compound(
+        "{id:'minecraft:diamond_chestplate',components:{'minecraft:enchantments':{'minecraft:fire_protection':4}}}",
+    ).unwrap();
+    game.players[0]
+        .inventory
+        .set_slot(6, ItemStack::from_nbt(&coat).unwrap());
+    game.tick();
+    let times = [200, 21, 22, 23].map(|ticks| {
+        game.set_player_alight(0, ticks);
+        std::mem::take(&mut game.players[0].projectile_fire)
+    });
+    assert_eq!(times, [80, 9, 9, 10]);
+    if let Some(trace) = trace {
+        assert_eq!(trace.lines().nth(14), Some("player 80 9 9 10"));
+    }
+    for mode in ["mainhand", "offhand", "totem", "saddle"] {
+        let slot = game
+            .summon(
+                "minecraft:pig",
+                [8.5, 100., 8.5],
+                Compound::new().with("NoAI", true),
+            )
+            .unwrap();
+        let name = if mode == "totem" { "offhand" } else { mode };
+        let saddle = mode == "saddle";
+        if !saddle {
+            game.entities
+                .mob_mut(slot)
+                .set_equipment(name, &gear("totem_of_undying"), None);
+        }
+        game.tick();
+        game.tick();
+        match mode {
+            "saddle" => {
+                crate::entity::riding::put_on_saddle(game.entities.mob_mut(slot), &gear("saddle"))
+                    .unwrap();
+            }
+            "totem" => {
+                game.damage_mob(slot, 100., "minecraft:generic", None, 0, false);
+            }
+            "mainhand" => game.entities.mob_mut(slot).hold(&ItemStack::default()),
+            _ => game.entities.mob_mut(slot).strip([1]),
+        }
+        let count = game.entities.mob(slot).equipment(name).count();
+        let armour = |game: &Game| {
+            Living::Mob(slot)
+                .attribute(game, "minecraft:armor")
+                .unwrap()
+        };
+        let before = armour(game);
+        game.tick();
+        let after = armour(game);
+        assert_eq!(
+            (count, before, after),
+            if saddle { (1, 0., 5.) } else { (0, 5., 0.) },
+            "{mode}"
+        );
+        if let Some(trace) = trace {
+            let row = format!("{mode} {count} {before:.1} {after:.1}");
+            assert!(trace.lines().any(|line| line == row), "{row}");
+        }
+        game.entities.remove_where(|_, _| true);
+    }
 }
