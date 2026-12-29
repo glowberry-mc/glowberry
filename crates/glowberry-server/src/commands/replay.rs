@@ -1072,3 +1072,18 @@ fn operator_can_stop_tests_in_survival() {
     replay.arrive();
     assert_eq!(replay.value("test stop").1, ["1", "1"]);
 }
+
+#[test]
+fn kick_confirms_before_departure() {
+    let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+    replay.join("Alice");
+    replay.join("Bob");
+    replay.arrive();
+    let replies = replay.run("kick Bob");
+    let keys: Vec<_> = replies
+        .iter()
+        .filter_map(translation_key)
+        .map(|(key, _)| key)
+        .collect();
+    assert_eq!(keys, ["commands.kick.success", "multiplayer.player.left"]);
+}

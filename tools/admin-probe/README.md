@@ -453,3 +453,11 @@ report, before another regular tick can slip in. The log retains the measured
 speed and the JSON compares the report position, state and step packets and
 stored results. Stop, replacement and pending steps use functions to issue
 both commands in the same tick.
+
+## Command target counts
+
+Use `command-targets` with both replay commands. Three players run a pack
+that stores success and result for empty, single, multiple and repeated
+selections. The first Speed refresh runs in the original function. The
+next runs after players have ticked. The final two rows record which
+messages reached the operator before the following list reply.
