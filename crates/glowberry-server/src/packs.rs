@@ -169,14 +169,44 @@ pub struct Lists {
 }
 
 const CARTS: &str = "minecart_improvements";
+pub(crate) const TRADES: &str = "trade_rebalance";
 
-/// Turns the minecart experiment on in a new world.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn improve_carts(level: &mut LevelData) {
-    let flag = |name| glowberry_nbt::Tag::string(format!("minecraft:{name}"));
-    level
-        .data
-        .insert("enabled_features", vec![flag(CARTS), flag(VANILLA)]);
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Features {
+    pub carts: bool,
+    pub trades: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Features {
+    pub fn names(self) -> &'static [&'static str] {
+        const BASE: &str = "minecraft:vanilla";
+        const MINECARTS: &str = "minecraft:minecart_improvements";
+        const REBALANCE: &str = "minecraft:trade_rebalance";
+        match (self.carts, self.trades) {
+            (false, false) => &[BASE],
+            (true, false) => &[BASE, MINECARTS],
+            (false, true) => &[BASE, REBALANCE],
+            (true, true) => &[BASE, REBALANCE, MINECARTS],
+        }
+    }
+
+    pub fn write(self, level: &mut LevelData) {
+        if self.carts || self.trades {
+            let flags: Vec<_> = self
+                .names()
+                .iter()
+                .copied()
+                .map(glowberry_nbt::Tag::string)
+                .collect();
+            level.data.insert("enabled_features", flags);
+        }
+    }
+
+    fn allows(self, id: &str) -> bool {
+        (id == CARTS && self.carts) || (id == TRADES && self.trades)
+    }
 }
 
 pub(crate) fn has_feature(level: &LevelData, feature: &str) -> bool {
@@ -195,9 +225,12 @@ pub(crate) fn improved_carts(level: &LevelData) -> bool {
 
 pub(crate) fn check_features(world: &Path, level: &LevelData) -> Result<(), String> {
     if let Some(flag) = level.enabled_features().and_then(|flags| {
-        flags
-            .into_iter()
-            .find(|flag| !matches!(meta::feature_id(flag), Some(meta::VANILLA_FLAG | CARTS)))
+        flags.into_iter().find(|flag| {
+            !matches!(
+                meta::feature_id(flag),
+                Some(meta::VANILLA_FLAG | CARTS | TRADES)
+            )
+        })
     }) {
         return Err(format!(
             "{} was made with the experimental feature {flag}, which Glowberry doesn't have",
@@ -216,7 +249,10 @@ pub fn saved(level: &LevelData) -> Saved {
             enabled: owned(enabled),
             disabled: owned(disabled),
         }),
-        carts: improved_carts(level),
+        features: Features {
+            carts: improved_carts(level),
+            trades: has_feature(level, TRADES),
+        },
     }
 }
 
@@ -438,6 +474,29 @@ impl Registries {
     }
 }
 
+/// The experiment is a normal layer at its saved priority. Its files are
+/// nested inside vanilla's resources in both the jar and generated tree.
+#[cfg(not(target_arch = "wasm32"))]
+fn trade_layer(room: &mut usize) -> Result<Layer, String> {
+    let source = crate::content::generation_source()?;
+    let root = format!("data/minecraft/datapacks/{TRADES}/data");
+    let paths = source.list(&root).map_err(|e| format!("{root}: {e}"))?;
+    let mut files = BTreeMap::new();
+    for path in paths {
+        let file = format!("{root}/{path}");
+        let bytes = source.read(&file).map_err(|e| format!("{file}: {e}"))?;
+        *room = room
+            .checked_sub(bytes.len())
+            .ok_or("data packs too large")?;
+        files.insert(format!("data/{path}"), bytes);
+    }
+    Ok(Layer {
+        pack: TRADES.into(),
+        files,
+        hides: None,
+    })
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl Loaded {
     /// Reads every pack that is on and reports what each holds that Glowberry
@@ -451,18 +510,25 @@ impl Loaded {
         let mut refusals = Vec::new();
         let mut room = report::ROOM;
         for pack in selection.enabled() {
-            let Some(pack) = pack else {
-                // A pack placed below vanilla can still add new names.
-                if !entries.is_empty() {
-                    generation::apply_vanilla(&mut entries, &mut loaded.registries.packs)?;
-                    for path in glowberry_data::registries::stock_files() {
-                        entries.remove(&path);
-                        loaded.registries.packs.remove(&path);
-                    }
+            let pack = match pack {
+                select::Input::Folder(pack) => pack,
+                select::Input::Trades => {
+                    loaded.layers.push(trade_layer(&mut room)?);
+                    continue;
                 }
-                loaded.registries.hidden.clear();
-                loaded.below = loaded.layers.len();
-                continue;
+                select::Input::Vanilla => {
+                    // A pack placed below vanilla can still add new names.
+                    if !entries.is_empty() {
+                        generation::apply_vanilla(&mut entries, &mut loaded.registries.packs)?;
+                        for path in glowberry_data::registries::stock_files() {
+                            entries.remove(&path);
+                            loaded.registries.packs.remove(&path);
+                        }
+                    }
+                    loaded.registries.hidden.clear();
+                    loaded.below = loaded.layers.len();
+                    continue;
+                }
             };
             let read = Report::scan(pack, &mut room)
                 .map_err(|e| format!("data pack {} can't be read: {e}", pack.id))
@@ -557,7 +623,10 @@ fn initial(config: &Config) -> Saved {
         return Saved::default();
     }
     Saved {
-        carts: enabled.iter().any(|id| id == CARTS),
+        features: Features {
+            carts: enabled.iter().any(|id| id == CARTS),
+            trades: enabled.iter().any(|id| id == TRADES),
+        },
         lists: Some(Lists {
             enabled: enabled.clone(),
             disabled: disabled.clone(),
@@ -567,8 +636,7 @@ fn initial(config: &Config) -> Saved {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub struct Opened {
-    /// Whether the world has the minecart experiment.
-    pub carts: bool,
+    pub features: Features,
     pub packs: Packs,
     /// The lists to save, when the world has any packs of its own.
     pub lists: Option<Lists>,
@@ -591,10 +659,10 @@ pub fn open(
         }
         None => initial(config),
     };
-    let carts = saved.carts;
+    let features = saved.features;
     let selection = find(folders, saved, Look::Load)?;
     Ok(Opened {
-        carts,
+        features,
         packs: selection.packs(),
         lists: selection.lists(),
         loaded: Loaded::read(&selection)?,

@@ -305,7 +305,10 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     memory::trim();
 
     let bell = Arc::new(events.clone());
-    let improved_carts = world.cart_speed_limit().is_some();
+    let features = packs::Features {
+        carts: world.cart_speed_limit().is_some(),
+        trades: world.has_feature(packs::TRADES),
+    };
     let game_shared = shared.clone();
     let weak_bell = Arc::downgrade(&bell);
     let guest_payloads = matches!(launch_plan, guest_launcher::LaunchPlan::Tier1 { .. });
@@ -353,7 +356,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
             services.start(&shared).await;
         }
         let result = tokio::select! {
-            result = net::serve(shared, events, offers, guest_payloads, improved_carts, custom_transformers, failure.subscribe()) => result,
+            result = net::serve(shared, events, offers, guest_payloads, features, custom_transformers, failure.subscribe()) => result,
             _ = failed.changed() => {
                 drop(failed);
                 // The listener is gone. Give the remaining connections one

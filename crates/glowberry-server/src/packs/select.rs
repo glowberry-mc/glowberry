@@ -6,7 +6,7 @@
 use glowberry_data::packs::experiment_packs;
 use tracing::{info, warn};
 
-use super::{CARTS, Found, Listed, Lists, Look, Origin, Packs, Place, VANILLA};
+use super::{CARTS, Features, Found, Listed, Lists, Look, Origin, Packs, Place, TRADES, VANILLA};
 
 /// Why a pack can't be turned on or off.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,8 +33,7 @@ impl From<String> for Refusal {
 #[derive(Clone, Debug, Default)]
 pub struct Saved {
     pub lists: Option<Lists>,
-    /// Whether the world has the minecart experiment.
-    pub carts: bool,
+    pub features: Features,
 }
 
 /// A pack in the order `level.dat` keeps.
@@ -42,8 +41,15 @@ pub struct Saved {
 enum Slot {
     Vanilla,
     Carts,
+    Trades,
     /// One of the world's own, by its place among those found.
     World(usize),
+}
+
+pub(super) enum Input<'a> {
+    Vanilla,
+    Trades,
+    Folder(&'a Found),
 }
 
 pub struct Selection {
@@ -52,7 +58,7 @@ pub struct Selection {
     world: Vec<Found>,
     /// Those that are on, lowest first.
     on: Vec<Slot>,
-    carts: bool,
+    features: Features,
     /// Whether `level.dat` has lists at all.
     listed: bool,
     /// Nothing is on and vanilla is turned off. Vanilla's pack is used all
@@ -81,16 +87,15 @@ impl Selection {
             let missing = own.filter(|pack| world.iter().all(|found| found.id != pack.id));
             gone.extend(missing.map(|pack| (pack.id.to_string(), pack.enabled)));
         }
-        let Saved { lists, carts } = saved;
+        let Saved { lists, features } = saved;
         let listed = lists.is_some();
         let Lists { enabled, disabled } = lists.unwrap_or_else(|| Lists {
             enabled: vec![VANILLA.to_owned()],
             disabled: Vec::new(),
         });
-        if let Some(experiment) = enabled
-            .iter()
-            .find(|id| *id != CARTS && experiment_packs().any(|pack| pack == *id))
-        {
+        if let Some(experiment) = enabled.iter().find(|id| {
+            !matches!(id.as_str(), CARTS | TRADES) && experiment_packs().any(|pack| pack == *id)
+        }) {
             return Err(format!(
                 "this world turns on the experimental data pack {experiment}, which Glowberry \
                  doesn't have"
@@ -100,7 +105,7 @@ impl Selection {
             mods,
             world,
             on: Vec::new(),
-            carts,
+            features,
             listed,
             fallback: false,
             gone,
@@ -108,8 +113,9 @@ impl Selection {
         for id in &enabled {
             let slot = match id.as_str() {
                 VANILLA => Slot::Vanilla,
-                CARTS if carts => Slot::Carts,
-                CARTS => continue,
+                CARTS if features.carts => Slot::Carts,
+                TRADES if features.trades => Slot::Trades,
+                CARTS | TRADES => continue,
                 _ => match selection.find(id) {
                     Some(at) => Slot::World(at),
                     None => {
@@ -166,7 +172,11 @@ impl Selection {
             .meta
             .features
             .iter()
-            .filter(|flag| !(self.carts && flag.strip_prefix("minecraft:") == Some(CARTS)))
+            .filter(|flag| {
+                !flag
+                    .strip_prefix("minecraft:")
+                    .is_some_and(|id| self.features.allows(id))
+            })
             .map(String::as_str)
             .collect();
         (!missing.is_empty()).then(|| missing.join(", "))
@@ -177,6 +187,7 @@ impl Selection {
         match id {
             VANILLA => Ok(Slot::Vanilla),
             CARTS => Ok(Slot::Carts),
+            TRADES => Ok(Slot::Trades),
             _ => match self.find(id) {
                 Some(at) => Ok(Slot::World(at)),
                 None => Err(Refusal::Unknown(id.to_owned())),
@@ -193,7 +204,7 @@ impl Selection {
             return Err(Refusal::AlreadyOn(id.to_owned()));
         }
         // Experiments ship with the game but only come on with a new world.
-        if experiment_packs().any(|pack| pack == id) && !(id == CARTS && self.carts) {
+        if experiment_packs().any(|pack| pack == id) && !self.features.allows(id) {
             return Err(Refusal::NoFlags(id.to_owned(), format!("minecraft:{id}")));
         }
         let slot = self.named(id)?;
@@ -210,7 +221,7 @@ impl Selection {
                      pack"
                 )));
             }
-            if other != CARTS && experiment_packs().any(|pack| pack == other) {
+            if experiment_packs().any(|pack| pack == other) && !self.features.allows(other) {
                 return Err(Refusal::Off(other.clone()));
             }
             let slot = self.named(other)?;
@@ -235,7 +246,7 @@ impl Selection {
                  it off"
             )));
         }
-        if id != CARTS && experiment_packs().any(|pack| pack == id) {
+        if !self.features.allows(id) && experiment_packs().any(|pack| pack == id) {
             return Err(Refusal::Off(id.to_owned()));
         }
         if let Some((_, on)) = self.gone.iter_mut().find(|(gone, _)| gone == id) {
@@ -250,7 +261,7 @@ impl Selection {
             Slot::Vanilla => Err(Refusal::Plain(
                 "Glowberry can't run without vanilla's own data pack".into(),
             )),
-            Slot::Carts => Err(Refusal::Feature(id.to_owned())),
+            Slot::Carts | Slot::Trades => Err(Refusal::Feature(id.to_owned())),
             Slot::World(_) => {
                 self.on.remove(at);
                 Ok(())
@@ -262,22 +273,23 @@ impl Selection {
     pub fn origin(&self, id: &str) -> Origin {
         match id {
             VANILLA => Origin::Builtin,
-            CARTS => Origin::Feature,
+            CARTS | TRADES => Origin::Feature,
             _ => Origin::World,
         }
     }
 
-    /// The packs that are on, lowest first, with `None` for vanilla's.
-    pub fn enabled(&self) -> impl Iterator<Item = Option<&Found>> {
+    /// The packs with content, lowest first.
+    pub(super) fn enabled(&self) -> impl Iterator<Item = Input<'_>> {
         self.on
             .iter()
             .filter(|slot| **slot != Slot::Carts)
             .flat_map(|&slot| {
                 let (own, above) = match slot {
-                    Slot::World(at) => (Some(&self.world[at]), &[][..]),
-                    _ => (None, &self.mods[..]),
+                    Slot::World(at) => (Input::Folder(&self.world[at]), &[][..]),
+                    Slot::Trades => (Input::Trades, &[][..]),
+                    _ => (Input::Vanilla, &self.mods[..]),
                 };
-                std::iter::once(own).chain(above.iter().map(Some))
+                std::iter::once(own).chain(above.iter().map(Input::Folder))
             })
     }
 
@@ -285,6 +297,7 @@ impl Selection {
         match slot {
             Slot::Vanilla => VANILLA,
             Slot::Carts => CARTS,
+            Slot::Trades => TRADES,
             Slot::World(at) => &self.world[at].id,
         }
     }
@@ -312,7 +325,7 @@ impl Selection {
             return None;
         }
         let mut disabled: Vec<String> = experiment_packs()
-            .filter(|pack| *pack != CARTS || !self.on.contains(&Slot::Carts))
+            .filter(|pack| !self.on.iter().any(|&slot| self.id(slot) == *pack))
             .map(str::to_owned)
             .chain(self.off().map(|(_, pack)| pack.id.clone()))
             .chain(self.forgotten().map(str::to_owned))
@@ -334,7 +347,7 @@ impl Selection {
         for &slot in &self.on {
             let origin = match slot {
                 Slot::Vanilla => Origin::Builtin,
-                Slot::Carts => Origin::Feature,
+                Slot::Carts | Slot::Trades => Origin::Feature,
                 Slot::World(_) => Origin::World,
             };
             listed.push(Listed::new(self.id(slot), origin, true));

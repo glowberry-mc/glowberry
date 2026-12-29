@@ -833,7 +833,7 @@ impl World {
             packs,
             lists: pack_lists,
             mut loaded,
-            carts,
+            features,
         } = crate::packs::open(&folders, saved.as_ref(), config)?;
         let pack_entries = loaded.registries.id();
         let dimensions = loaded.registries.dimensions(dir)?;
@@ -867,9 +867,7 @@ impl World {
                 (level, existing_generators(dir)?)
             }
             None => create(dir, config, |level| {
-                if carts {
-                    crate::packs::improve_carts(level);
-                }
+                features.write(level);
                 if let Some(lists) = &pack_lists {
                     level.set_data_packs(&lists.enabled, &lists.disabled);
                 }
