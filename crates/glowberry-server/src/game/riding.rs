@@ -355,7 +355,8 @@ impl Game {
         if let Some(Vehicle::Mob(slot)) = self.vehicle(index) {
             let mob = self.entities.mob(slot);
             let player = &mut self.players[index];
-            player.controls.awaiting_drive = controls(player, mob);
+            // Even without control yet. Taming or a stick can give it mid-ride.
+            player.controls.awaiting_drive = true;
             if mob.ty.hooks.mount.is_some() {
                 [player.yaw, player.pitch] = [mob.yaw, mob.pitch];
             }
