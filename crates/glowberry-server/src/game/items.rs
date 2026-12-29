@@ -195,6 +195,9 @@ impl Game {
                     },
                 );
             }
+            if left.is_empty() {
+                self.picked_up_mount(item_id);
+            }
             // The item flies to the player for everyone who sees it.
             let body = encode(&play::TakeItemEntity {
                 item_entity_id: item_id,
@@ -226,7 +229,6 @@ impl Game {
 
     /// Pair newly visible entities once, then broadcast their changes.
     pub(super) fn sync_entities(&mut self) {
-        self.sync_seats();
         let percentage = self.shared.config.entity_broadcast_range.get();
         for index in 0..self.players.len() {
             let mut gone = Vec::new();
@@ -266,6 +268,7 @@ impl Game {
         }
 
         self.sync_knots(percentage);
+        self.sync_seats();
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
             if slot.pool() == PROPS && self.entities.prop(slot).is_marker() {
@@ -302,6 +305,55 @@ impl Game {
                 PROPS => self.sync_prop(slot, has_viewers),
                 _ => self.sync_mob(slot, has_viewers),
             }
+        }
+    }
+
+    /// An item or orb can be collected by the rider on its first turn.
+    /// Its tracked list precedes the pickup, which removes the mount.
+    pub(super) fn picked_up_mount(&mut self, id: i32) {
+        if let Some(before) = self.entities.links.previous_seats.remove(&id)
+            && self.entities.links.riders(id).ne(before)
+        {
+            self.send_seats(id);
+        }
+    }
+
+    /// A nearby mob can be picked up before its first tracking pass.
+    pub(super) fn pick_up_passenger(&mut self, mount: Slot, rider: Slot) {
+        let id = self.entities.identity(mount).0;
+        let mob = self.entities.mob(rider);
+        self.pair_visible(
+            rider,
+            mob.id,
+            self.shared.config.entity_broadcast_range.get(),
+        );
+        self.entities.links.remember_seats(id);
+        self.entities.mount(mount, rider);
+    }
+
+    pub(super) fn sync_seats(&mut self) {
+        let percentage = self.shared.config.entity_broadcast_range.get();
+        for (id, before) in std::mem::take(&mut self.entities.links.previous_seats) {
+            if !self
+                .entities
+                .by_id(id)
+                .is_some_and(|slot| !self.entities.removed(slot))
+                || self.entities.links.riders(id).eq(before)
+            {
+                continue;
+            }
+            // Pairing a new passenger carries its own full list, before the
+            // mount's tracked change and any motion on this tick.
+            let riders: smallvec::SmallVec<[_; 2]> = self.entities.links.riders(id).collect();
+            for rider in riders {
+                if let Some(slot) = self.entities.by_id(rider)
+                    && !(slot.pool() == PROPS && self.entities.prop(slot).is_marker())
+                    && !self.entities.removed(slot)
+                {
+                    self.pair_visible(slot, rider, percentage);
+                }
+            }
+            self.send_seats(id);
         }
     }
 

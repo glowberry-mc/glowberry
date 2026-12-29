@@ -351,6 +351,7 @@ impl Game {
             }
         }
         for (orb_id, player_id) in pickups {
+            self.picked_up_mount(orb_id);
             let packet = encode(&play::TakeItemEntity {
                 item_entity_id: orb_id,
                 collector_entity_id: player_id,

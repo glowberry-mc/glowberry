@@ -444,10 +444,11 @@ impl Replay {
                 self.tick = 0;
             }
             "leave" => {
-                let conn = self.game.players[1].conn;
-                self.game.leave(conn, None);
-                self.clients.pop();
-                self.known.retain(|(who, _), _| who != "Bob");
+                let name = words.get(1).copied().unwrap_or("Bob");
+                let i = self.clients.iter().position(|c| c.name == name).unwrap();
+                self.game.leave(self.game.players[i].conn, None);
+                self.clients.remove(i);
+                self.known.retain(|(who, _), _| who != name);
             }
             "join" => self.join("Bob"),
             "cmd" => self.command(&line[4..]),

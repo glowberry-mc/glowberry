@@ -555,7 +555,7 @@ impl Game {
         self.forget_waypoints(index);
         self.release_leads(self.players[index].entity_id);
         self.cut_line(index);
-        self.unpair_player(index);
+        self.remove_peers(index, false);
         let player = self.players.remove(index);
         self.world
             .sign_editors
@@ -653,6 +653,10 @@ impl Game {
     }
 
     pub(super) fn unpair_player(&mut self, index: usize) {
+        self.remove_peers(index, true);
+    }
+
+    fn remove_peers(&mut self, index: usize, refresh_links: bool) {
         let id = self.players[index].entity_id;
         let player = &mut self.players[index];
         if (player.credits_pending || player.body_gone()) && !player.peers.is_empty() {
@@ -666,7 +670,7 @@ impl Game {
         let mut gone = None;
         for viewer in &mut self.players {
             viewer.chunks.peer_view = None;
-            viewer.forget_peer(&self.entities, id, &mut gone);
+            viewer.forget_peer(refresh_links.then_some(&self.entities), id, &mut gone);
         }
     }
 
@@ -757,7 +761,7 @@ impl Game {
                     continue;
                 }
                 if !viewer.can_track_peer(player, chunk, percentage) {
-                    viewer.forget_peer(&self.entities, id, &mut gone);
+                    viewer.forget_peer(Some(&self.entities), id, &mut gone);
                     continue;
                 }
                 if !viewer.peers.contains(&id) {
@@ -816,9 +820,18 @@ impl Player {
                     && self.peers.contains(&player.entity_id))
     }
 
-    fn forget_peer(&mut self, entities: &Entities, id: i32, gone: &mut Option<bytes::Bytes>) {
+    fn forget_peer(
+        &mut self,
+        entities: Option<&Entities>,
+        id: i32,
+        gone: &mut Option<bytes::Bytes>,
+    ) {
         if self.peers.remove(&id) {
-            super::leads::pair_links(entities, self, id);
+            // On disconnect leads are already released and the mount's
+            // tracking pass will report the remaining riders.
+            if let Some(entities) = entities {
+                super::leads::pair_links(entities, self, id);
+            }
             self.send_bytes(
                 gone.get_or_insert_with(|| encode(&play::RemoveEntities(&[id])))
                     .clone(),

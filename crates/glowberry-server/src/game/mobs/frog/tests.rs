@@ -613,6 +613,10 @@ fn a_tempted_frog_stops_short_of_the_player() {
 
 /// Whether `kind`'s egg, used on an adult, brings a young one.
 fn hatch(game: &mut Game, kind: &str) -> Option<Slot> {
+    // An interaction can seat the player instead of hatching the egg.
+    game.dismount(0);
+    game.players[0].awaiting_teleport = None;
+    game.players[0].position = CENTRE;
     game.entities.remove_where(|_, _| true);
     let name = format!("minecraft:{kind}");
     let slot = game.summon(&name, CENTRE, Compound::new()).unwrap();

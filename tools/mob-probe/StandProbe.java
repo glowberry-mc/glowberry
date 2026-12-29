@@ -223,6 +223,11 @@ final class StandProbe {
                 tick();
             }
             case "cmd" -> command(line.substring(4));
+            case "freeze" -> {
+                var clock = world.getServer().tickRateManager();
+                clock.setFrozen(Boolean.parseBoolean(words[1]));
+                clock.tick();
+            }
             // put pig{Age:-9} 8.5 80 8.5: a summon that fits in one word for "each"
             case "put" -> {
                 int brace = words[1].indexOf('{');

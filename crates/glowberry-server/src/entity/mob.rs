@@ -2877,7 +2877,7 @@ impl Mob {
             };
             if breathes {
                 self.air = kind.air;
-            } else if !(self.no_ai && (kind.amphibious || self.ty.riding.swims())) {
+            } else if !(kind.amphibious && self.no_ai) {
                 self.air = self.air.saturating_sub(1);
                 if self.air <= -20 {
                     self.air = 0;
