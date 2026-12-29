@@ -793,6 +793,13 @@ then health, fire and velocity for each target in that order. The last
 column gives the motion sent to Bob. The 11 tick swing still sweeps.
 The 9 tick swing and the critical hit do not.
 
+## Player fields
+
+The `player-fields` replay saves the whole player compound at rest,
+gliding, asleep, riding and burning with a portal delay. It checks field
+presence and tag types, implicit attribute bases and the values relevant
+to the transition. UUIDs and motion vary between sessions.
+
 ## Player combat
 
 Record combat on 26.4 with two survival players and a pig or zombie in a

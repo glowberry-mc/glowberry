@@ -2645,3 +2645,99 @@ fn sweeps_match_vanilla() {
         game.world.shutdown();
     }
 }
+
+#[test]
+fn player_snapshot_tracks_gliding_and_portal_delay() {
+    let (_dir, mut game, _clients) = arena();
+    let conn = game.players[0].conn;
+    game.tick();
+    let data = game.snapshot_player(conn).unwrap();
+    assert_eq!(data.short("Fire"), Some(-20));
+    assert_eq!(data.int("PortalCooldown"), Some(0));
+    assert_eq!(data.byte("FallFlying"), Some(0));
+    game.players[0].portal_cooldown = 17;
+    game.players[0].inventory.set_slot(6, item("elytra"));
+    game.players[0].on_ground = false;
+    game.start_gliding(0);
+    let data = game.snapshot_player(conn).unwrap();
+    assert_eq!(data.int("PortalCooldown"), Some(17));
+    assert_eq!(data.byte("FallFlying"), Some(1));
+    game.world.shutdown();
+}
+
+#[test]
+fn player_fields_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_FIELD_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    assert_eq!(trace.lines().count(), 5);
+    for line in trace.lines() {
+        let (state, text) = line.split_once(' ').unwrap();
+        let expected = crate::game::commands::saved_compound(text).unwrap();
+        let (_dir, mut game, _clients) = arena();
+        let p = &mut game.players[0];
+        p.previous_game_mode = Some(GameMode::Creative);
+        p.projectile_fire = -20;
+        let conn = p.conn;
+        match state {
+            "rest" => {}
+            "glide" => {
+                p.inventory.set_slot(6, item("elytra"));
+                p.on_ground = false;
+                game.start_gliding(0);
+            }
+            "ride" => {
+                let pig = game
+                    .summon("minecraft:pig", [8., 100., 4.], Compound::new())
+                    .unwrap();
+                game.board_player(0, game.entities.mob(pig).id);
+            }
+            "sleep" => {
+                p.sleep.bed = Some(glowberry_protocol::packets::block::BlockPos::new(8, 100, 8))
+            }
+            "burn" => {
+                p.projectile_fire = 80;
+                p.portal_cooldown = 17;
+            }
+            _ => panic!("{line}"),
+        }
+        let actual = game.snapshot_player(conn).unwrap();
+        for (key, value) in expected.iter() {
+            let got = actual
+                .get(key)
+                .unwrap_or_else(|| panic!("{state}: missing {key}"));
+            assert_eq!(
+                std::mem::discriminant(value),
+                std::mem::discriminant(got),
+                "{state} {key}"
+            );
+            if matches!(
+                key,
+                "Fire"
+                    | "PortalCooldown"
+                    | "FallFlying"
+                    | "Invulnerable"
+                    | "equipment"
+                    | "SleepTimer"
+                    | "sleeping_pos"
+                    | "Brain"
+                    | "Score"
+                    | "spawn_extra_particles_on_fall"
+                    | "current_impulse_context_reset_grace_time"
+                    | "post_effects"
+            ) {
+                assert_eq!(value, got, "{state} {key}");
+            }
+        }
+        for entry in expected.list("attributes").unwrap() {
+            let name = entry.as_compound().unwrap().str("id").unwrap();
+            assert_eq!(
+                attributes::entry(Some(&actual), name),
+                entry.as_compound(),
+                "{state} {name}"
+            );
+        }
+        game.world.shutdown();
+    }
+}
