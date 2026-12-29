@@ -2530,6 +2530,7 @@ public final class MobProbe {
                     case "projectiles" -> projectiles(server.overworld());
                     case "burning" -> burning(server.overworld());
                     case "sweeps" -> sweeps(server.overworld());
+                    case "player-fields" -> playerFields(server.overworld());
                     case "combat" -> combat(server.overworld());
                     case "tools" -> tools(server.overworld());
                     case "weapons" -> weapons(server.overworld());
@@ -4218,6 +4219,47 @@ public final class MobProbe {
         }
         world.getServer().getPlayerList().remove(a);
         world.getServer().getPlayerList().remove(b);
+    }
+
+    static void playerFields(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        var p = new CombatClient().join(world, "Alice");
+        p.setGameMode(GameType.SURVIVAL);
+        p.setPos(8, 100, 8);
+        p.tick();
+        p.doTick();
+        for (var state : List.of("rest", "glide", "sleep", "ride", "burn")) {
+            switch (state) {
+                case "glide" -> {
+                    p.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.ELYTRA));
+                    p.startFallFlying();
+                }
+                case "sleep" -> {
+                    p.stopFallFlying();
+                    p.setItemSlot(EquipmentSlot.CHEST, ItemStack.EMPTY);
+                    var pos = new BlockPos(8, 100, 8);
+                    cmd(world, "time set midnight");
+                    cmd(world, "setblock 8 100 8 red_bed[facing=south,part=head] strict");
+                    cmd(world, "setblock 8 100 7 red_bed[facing=south,part=foot] strict");
+                    p.startSleeping(pos);
+                    if (!p.isSleeping()) throw new IllegalStateException("awake");
+                }
+                case "ride" -> {
+                    p.stopSleeping();
+                    var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8, 100, 8);
+                    if (!p.startRiding(pig, true, false)) throw new IllegalStateException("ride");
+                }
+                case "burn" -> {
+                    p.stopRiding();
+                    p.setRemainingFireTicks(80);
+                    p.setPortalCooldown(17);
+                }
+            }
+            var out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+            p.saveWithoutId(out);
+            dump.println(state + " " + out.buildResult());
+        }
+        world.getServer().getPlayerList().remove(p);
     }
 
     static void combat(ServerLevel world) throws Exception {

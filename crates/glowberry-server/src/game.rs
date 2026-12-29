@@ -1492,7 +1492,11 @@ impl Game {
             awaiting_teleport: Some(1),
             last_teleport_id: 1,
             portal_time: 0,
-            portal_cooldown: 0,
+            portal_cooldown: data
+                .as_ref()
+                .and_then(|file| file.data.int("PortalCooldown"))
+                .unwrap_or_default()
+                .max(0) as u32,
             seen_credits: data.as_ref().is_some_and(PlayerData::seen_credits),
             warnings: data
                 .as_ref()
@@ -2106,6 +2110,17 @@ impl Game {
             glowberry_nbt::Tag::list(player.motion.velocity().map(glowberry_nbt::Tag::Double)),
         );
         data.data.insert("Fire", player.projectile_fire);
+        data.data.insert("FallFlying", player.gliding());
+        data.data
+            .insert("PortalCooldown", player.portal_cooldown as i32);
+        data.data.insert(
+            "current_impulse_context_reset_grace_time",
+            i32::from(player.wind_grace),
+        );
+        data.data.insert(
+            "spawn_extra_particles_on_fall",
+            matches!(player.wind_origin, Some(survival::WindOrigin::Smash(_))),
+        );
         data.data.insert("XpSeed", player.enchantment_seed);
         data.data.insert("Air", player.air);
         data.data.insert("seenCredits", player.seen_credits);
@@ -2132,15 +2147,50 @@ impl Game {
         };
     }
 
-    /// A player's file as it would be saved, but for what they ride and threw,
+    /// A player's file as it would be saved, apart from thrown pearls,
     /// with `SelectedItem`.
-    fn player_fields(dimension: Dimension, player: &Player) -> PlayerData {
+    fn player_fields(
+        dimension: Dimension,
+        player: &Player,
+        entities: Option<&Entities>,
+    ) -> PlayerData {
         let mut data = player
             .data
             .clone()
             .unwrap_or_else(|| PlayerData::new(player.uuid.as_u128(), WORLD_VERSION));
         Self::encode_player_fields(dimension, player, &mut data);
         player.sleep.save(&mut data);
+        // Vanilla materialises these attributes even before a command edits one.
+        // Keep the implicit bases out of the live modifier list.
+        use glowberry_nbt::{Compound, Tag};
+        let mut entries = data.data.list("attributes").unwrap_or_default().to_vec();
+        for name in [
+            "minecraft:waypoint_transmit_range",
+            "minecraft:block_interaction_range",
+            "minecraft:entity_interaction_range",
+            "minecraft:movement_speed",
+        ] {
+            if crate::entity::attributes::entry(player.attributes.as_deref(), name).is_none() {
+                entries.push(Tag::compound(
+                    Compound::new()
+                        .with("id", name)
+                        .with("base", player.attribute_base(name).unwrap()),
+                ));
+            }
+        }
+        data.data.insert("attributes", Tag::list(entries));
+        if !data.data.contains("Brain") {
+            data.data
+                .insert("Brain", Compound::new().with("memories", Compound::new()));
+        }
+        if !data.data.contains("Score") {
+            data.data.insert("Score", 0);
+        }
+        if !data.data.contains("post_effects") {
+            data.data.insert("post_effects", Tag::list([]));
+        }
+        data.data
+            .insert("Invulnerable", player.game_mode.is_invulnerable());
         if let Some(item) = player.inventory.main_hand().to_nbt(|_| {}) {
             data.data.insert("SelectedItem", item);
             // Vanilla counts the held item as worn here, but never writes it.
@@ -2150,6 +2200,15 @@ impl Game {
             }
         } else {
             data.data.remove("SelectedItem");
+        }
+        if let Some(entities) = entities {
+            if let Some((_, tree)) = Self::save_vehicle(entities, player) {
+                data.data.insert("RootVehicle", tree);
+            }
+            if let Some(mount) = entities.by_id(player.controls.vehicle) {
+                let at = entities.identity(mount).2;
+                crate::entity::riding::show_aboard(&mut data.data, at);
+            }
         }
         data
     }
@@ -2163,15 +2222,8 @@ impl Game {
                     let player = players.iter().find(|p| p.conn == conn)?;
                     Some((dimension, player, entities))
                 })?;
-        let mut data = Self::player_fields(dimension, player);
+        let mut data = Self::player_fields(dimension, player, Some(entities));
         self.save_pearls(player.uuid.as_u128(), &mut data);
-        if let Some((_, tree)) = Self::save_vehicle(entities, player) {
-            data.data.insert("RootVehicle", tree);
-        }
-        if let Some(mount) = entities.by_id(player.controls.vehicle) {
-            let at = entities.identity(mount).2;
-            crate::entity::riding::show_aboard(&mut data.data, at);
-        }
         Some(data.data)
     }
 

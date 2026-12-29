@@ -175,7 +175,9 @@ impl<'a> Who<'a> {
     /// All of it as it would be saved. This takes a while.
     pub fn nbt(self, scene: &Scene<'_>) -> Option<Compound> {
         match self {
-            Self::Player(player) => Some(Game::player_fields(scene.world.dimension(), player).data),
+            Self::Player(player) => {
+                Some(Game::player_fields(scene.world.dimension(), player, scene.cast.entities).data)
+            }
             Self::Slot(pool, slot) => pool.snapshot_data(slot),
             Self::Mob(mob) => {
                 let tree = EntityTree {
