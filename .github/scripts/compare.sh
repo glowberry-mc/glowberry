@@ -21,5 +21,5 @@ wait "$admin" || status=1
 echo '::group::Remote administration'
 wait "$remote" || status=1
 cat "$RUNNER_TEMP/remote.log"
-echo '::endgroup::'
+printf '\n::endgroup::\n'
 exit "$status"

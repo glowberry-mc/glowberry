@@ -21,9 +21,11 @@ def run(mode, log):
     port = ports.get()
     try:
         server = "e2e-bin/glowberry-timber" if mode == "timber" else "e2e-bin/glowberry"
+        print(f"Starting {mode}", flush=True)
         start = time.monotonic()
         result = subprocess.run(
-            ["tools/azbot/run-e2e.sh", mode, server, "tools/azbot/target/release/azbot"],
+            # The longest mode takes about 75 seconds. Stop a stuck one so its log is shown.
+            ["timeout", "-k", "30", "600", "tools/azbot/run-e2e.sh", mode, server, "tools/azbot/target/release/azbot"],
             env=dict(os.environ, GLOWBERRY_TEST_PORT=str(port)),
             stdout=log, stderr=subprocess.STDOUT,
         )
@@ -48,6 +50,7 @@ with ThreadPoolExecutor(max_workers=2) as pool:
         with log:
             log.seek(0)
             shutil.copyfileobj(log, sys.stdout.buffer)
+        print()  # Commands need their own line, even after a cut-off log.
         if status:
             failed.append(mode)
             print(f"::error title=e2e ({mode})::Bot mode {mode} failed")
