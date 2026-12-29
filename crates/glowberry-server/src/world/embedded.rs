@@ -366,6 +366,10 @@ impl World {
                 }
                 let dir = Path::new("embedded world");
                 crate::packs::check_features(dir, &level)?;
+                // Embedded worlds have no pack source to load the trade layer from.
+                if crate::packs::has_feature(&level, crate::packs::TRADES) {
+                    return Err("embedded worlds cannot load minecraft:trade_rebalance".into());
+                }
                 let settings = WorldGenSettings {
                     data: files
                         .data(SETTINGS)?

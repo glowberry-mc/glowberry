@@ -278,7 +278,7 @@ impl<const EACH: usize, const ALL: usize> Pool<EACH, ALL> {
 #[derive(Clone)]
 struct Logins {
     failure: tokio::sync::watch::Receiver<bool>,
-    improved_carts: bool,
+    features: crate::packs::Features,
     custom_transformers: bool,
     guest_payloads: bool,
     lookups: Arc<Semaphore>,
@@ -327,7 +327,7 @@ impl Default for Logins {
     fn default() -> Self {
         Self {
             failure: tokio::sync::watch::channel(false).1,
-            improved_carts: false,
+            features: Default::default(),
             custom_transformers: false,
             guest_payloads: false,
             lookups: Arc::new(Semaphore::new(MAX_SESSION_LOOKUPS)),
@@ -349,7 +349,7 @@ pub async fn serve(
     events: Sender<Event>,
     offers: Option<Arc<Offers>>,
     guest_payloads: bool,
-    improved_carts: bool,
+    features: crate::packs::Features,
     custom_transformers: bool,
     failure: tokio::sync::watch::Receiver<bool>,
 ) -> io::Result<()> {
@@ -366,7 +366,7 @@ pub async fn serve(
 
     let logins = Logins {
         failure,
-        improved_carts,
+        features,
         custom_transformers,
         guest_payloads,
         lookups: Arc::new(Semaphore::new(MAX_SESSION_LOOKUPS)),
@@ -1013,11 +1013,7 @@ impl<'a> Configuring<'a> {
             self.conn.queue_encoded(links);
         }
         self.conn
-            .queue(&config::UpdateEnabledFeatures(if logins.improved_carts {
-                &["minecraft:vanilla", "minecraft:minecart_improvements"]
-            } else {
-                &["minecraft:vanilla"]
-            }));
+            .queue(&config::UpdateEnabledFeatures(logins.features.names()));
         self.conn
             .queue(&config::SelectKnownPacks(std::slice::from_ref(&core)));
         self.conn.flush().await?;
