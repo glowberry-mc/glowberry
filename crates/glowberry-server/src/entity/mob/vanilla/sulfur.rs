@@ -177,6 +177,14 @@ pub(super) const CUBE: MobType = MobType {
         }),
         scoop: Some(&SCOOP),
         item_use: Some(ItemUse::Game(crate::game::mobs::sulfur::use_item)),
+        // Fire can light the fuse this turn. Only a fuse already lit at
+        // the start of the turn loses a tick.
+        before_tick: Some(|mob| {
+            if cargo(mob).fuse > 0 {
+                change(mob, |cargo| cargo.fuse -= 1);
+            }
+            None
+        }),
         goal: Some(crate::game::mobs::sulfur::goal),
         after_move: Some(crate::game::mobs::sulfur::after_move),
         launch: Some(crate::game::mobs::sulfur::launch),

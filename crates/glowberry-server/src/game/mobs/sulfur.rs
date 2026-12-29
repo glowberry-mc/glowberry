@@ -50,7 +50,6 @@ pub(crate) fn goal(game: &mut Game, slot: Slot, _: Option<Target>) -> Option<Tar
         return None;
     }
     if primed(mob) {
-        change(mob, |cargo| cargo.fuse = (cargo.fuse - 1).max(0));
         // Without a blast it waits at zero for one.
         if cargo(mob).fuse == 0
             && let Some(blast) = cargo(mob).archetype.and_then(|kind| kind.blast)
