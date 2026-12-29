@@ -250,6 +250,14 @@ fn bow_power(ticks: u64) -> f32 {
 }
 
 impl Player {
+    // New bodies and splash bottles have no ignition delay. Dry turns,
+    // death and environmental extinguishing restore the full delay.
+    pub(super) const FRESH_FIRE: i16 = 0;
+
+    pub(super) fn extinguish(&mut self) {
+        self.projectile_fire = -20;
+    }
+
     pub(super) fn equipment(&self) -> [(u8, ItemStack); 6] {
         [
             (0, self.inventory.main_hand().clone()),
@@ -1062,11 +1070,13 @@ impl Game {
             }
         }
         // Observers see the flag sampled before this turn's block contact.
-        let lit = player.projectile_fire > 0 && !player.game_mode.is_invulnerable();
+        let lit = player.projectile_fire > 0 && player.game_mode != GameMode::Creative;
         let mut changed = player.motion.flames() != lit;
         player.motion.set_flames(lit);
-        let burn = lit && player.projectile_fire % 20 == 0 && !player.motion.wet();
-        if player.projectile_fire > 0 {
+        let burn = lit && player.projectile_fire % 20 == 0 && !player.game_mode.is_invulnerable();
+        if player.game_mode == GameMode::Spectator && player.projectile_fire > 1 {
+            player.projectile_fire = 1;
+        } else if player.projectile_fire > 0 {
             player.projectile_fire -= 1;
         }
         if player.arrows_stuck > 0 {
@@ -1083,7 +1093,12 @@ impl Game {
         if changed {
             self.sync_player_use(index);
         }
-        if burn {
+        // Lava deals its own hit. Splitting it into a burn and the
+        // remaining lava damage changes armour mitigation.
+        if burn
+            && crate::entity::physics::fluid_over(&self.world, self.players[index].position)
+                != Some(false)
+        {
             self.hurt(index, DamageKind::OnFire, 1.0);
         }
     }

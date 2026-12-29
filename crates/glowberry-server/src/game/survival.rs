@@ -2154,7 +2154,8 @@ impl Game {
         }
         self.cancel_bow(index);
         let player = &mut self.players[index];
-        player.projectile_fire = 0;
+        player.extinguish();
+        player.motion.set_flames(false);
         player.arrows_stuck = 0;
         player.arrow_decay = 0;
         let entity_id = player.entity_id;
@@ -2209,6 +2210,8 @@ impl Game {
         let hardcore_death = self.world.hardcore() && self.players[index].vitals.is_dead();
         if self.players[index].vitals.is_dead() {
             self.release_effects(Living::Player(index));
+            self.players[index].motion.reset_for_respawn();
+            self.players[index].projectile_fire = Player::FRESH_FIRE;
             self.players[index].age = 0;
             self.players[index].boots_changed = true;
         }

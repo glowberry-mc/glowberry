@@ -152,7 +152,9 @@ impl Game {
                     continue;
                 }
                 match target {
-                    Living::Player(i) => self.players[i].projectile_fire = 0,
+                    Living::Player(i) => {
+                        self.players[i].projectile_fire = super::Player::FRESH_FIRE
+                    }
                     Living::Mob(s) => {
                         let mob = self.entities.mob_mut(s);
                         if mob.fire > 0 {

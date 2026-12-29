@@ -703,6 +703,11 @@ fn burning_matches_vanilla() {
                     .with("NoGravity", true),
             )
             .unwrap();
+        game.change_attribute(
+            Living::Player(0),
+            "minecraft:max_health",
+            crate::entity::attributes::Change::Base(100.),
+        );
         let mob = game.entities.mob_mut(pig);
         mob.set_attribute("minecraft:max_health", 100.);
         mob.health = 100.;
@@ -776,10 +781,23 @@ fn burning_matches_vanilla() {
             mob.pos = [12.5, 100., 8.5];
             mob.vel = [0.; 3];
             game.tick_mob(pig, 0);
+            // Use vanilla's previous random increment as the input to the
+            // next tick so periodic damage lands on the same turns.
+            if source != "lava" && mode != "creative" && (22..=81).contains(&tick) {
+                game.players[0].projectile_fire = recorded;
+                previous = recorded;
+            }
+            game.tick_player_suffocation(0);
             game.tick_movement(0);
             game.tick_player_projectiles(0);
             game.tick_player_contact(0);
             let p = &game.players[0];
+            assert_eq!(p.vitals.health, row[5].parse::<f32>().unwrap(), "{line}");
+            assert_eq!(
+                game.entities.mob(pig).health,
+                row[8].parse::<f32>().unwrap(),
+                "{line}"
+            );
             let actual = p.projectile_fire;
             let expected = row[3].parse::<i16>().unwrap();
             // The two random streams differ. Compare the legal increments

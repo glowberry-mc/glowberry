@@ -2528,6 +2528,7 @@ public final class MobProbe {
                     case "riding" -> riding(server.overworld());
                     case "jockeys" -> jockeys(server.overworld());
                     case "projectiles" -> projectiles(server.overworld());
+                    case "burn-edges" -> burnEdges(server.overworld());
                     case "burning" -> burning(server.overworld());
                     case "sweeps" -> sweeps(server.overworld());
                     case "player-fields" -> playerFields(server.overworld());
@@ -4096,6 +4097,85 @@ public final class MobProbe {
     static boolean flames(Entity body) {
         var data = body.getEntityData().getNonDefaultValues();
         return data != null && data.stream().anyMatch(v -> v.id() == 0 && ((byte)v.value() & 1) != 0);
+    }
+
+    static void burnEdges(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        var list = world.getServer().getPlayerList();
+        var watch = new CombatClient();
+        var spectator = watch.join(world, "Bob");
+        spectator.setGameMode(GameType.SPECTATOR);
+        spectator.setPos(9, 100, 8);
+        spectator.tick(); spectator.doTick();
+        dump.println("idle " + spectator.getRemainingFireTicks());
+        var p = new CombatClient().join(world, "Alice");
+        var at = new BlockPos(8, 100, 8);
+        world.setBlock(at.below(), Blocks.SOUL_SOIL.defaultBlockState(), 2);
+        world.setBlock(at, Blocks.FIRE.defaultBlockState(), 2);
+        for (String trial : List.of("join", "splash", "death", "respawn", "spectator")) {
+            if (trial.equals("respawn")) {
+                p = list.respawn(p, false, Entity.RemovalReason.KILLED);
+                p.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+            }
+            p.setGameMode(trial.equals("spectator") ? GameType.SPECTATOR : GameType.SURVIVAL);
+            p.setPos(8.5, 100, 8.5);
+            p.setNoGravity(true);
+            if (trial.equals("splash")) {
+                p.setRemainingFireTicks(100);
+                var hit = net.minecraft.world.entity.projectile.throwableitemprojectile.AbstractThrownPotion.class
+                    .getDeclaredMethod("onHit", net.minecraft.world.phys.HitResult.class);
+                hit.setAccessible(true);
+                var stack = PotionContents.createItemStack(Items.SPLASH_POTION, Potions.WATER);
+                var bottle = new net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownSplashPotion(world, 11, 100, 8, stack);
+                hit.invoke(bottle, new net.minecraft.world.phys.BlockHitResult(new Vec3(11, 100, 8),
+                    net.minecraft.core.Direction.UP, at.east(3).below(), false));
+            }
+            if (trial.equals("death")) {
+                p.setRemainingFireTicks(100);
+                p.setHealth(1);
+                p.setInvulnerableTime(0);
+                world.setBlock(at, Blocks.LAVA.defaultBlockState(), 2);
+            }
+            dump.print(trial + " " + p.getRemainingFireTicks());
+            p.tick(); p.doTick();
+            dump.println(" " + p.getRemainingFireTicks() + " " + flames(p) + " " + p.getHealth());
+            if (trial.equals("death")) {
+                watch.drain();
+                world.setBlock(at, Blocks.WATER.defaultBlockState(), 2);
+                p.tick(); p.doTick();
+                dump.println("corpse " + watch.events.stream().anyMatch(e -> e.contains("splash")));
+                world.setBlock(at, Blocks.FIRE.defaultBlockState(), 2);
+            }
+        }
+        world.setBlock(at, Blocks.AIR.defaultBlockState(), 2);
+        list.remove(p);
+        var mixed = new CombatClient().join(world, "Mixed");
+        mixed.setGameMode(GameType.SURVIVAL);
+        mixed.setNoGravity(true);
+        mixed.setPos(8.99, 100, 8.5);
+        mixed.setHealth(1);
+        world.setBlock(at, Blocks.FIRE.defaultBlockState(), 2);
+        world.setBlock(at.east(), Blocks.LAVA.defaultBlockState(), 2);
+        mixed.tick(); mixed.doTick();
+        dump.println("mixed " + mixed.getRemainingFireTicks() + " " + mixed.getHealth());
+        list.remove(mixed);
+        p = spectator;
+        p.setGameMode(GameType.CREATIVE);
+        p.setNoGravity(true);
+        var sword = new ItemStack(Items.DIAMOND_SWORD);
+        sword.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.FIRE_ASPECT), 2);
+        p.setItemSlot(EquipmentSlot.MAINHAND, sword);
+        for (int i = 0; i < 30; i++) { p.tick(); p.doTick(); }
+        p.setPos(8, 100, 4);
+        p.setOnGround(true);
+        p.setKnownMovement(Vec3.ZERO);
+        var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8, 100, 6);
+        var stand = EntityTypes.ARMOR_STAND.create(world, EntitySpawnReason.COMMAND);
+        stand.setPos(9, 100, 6);
+        world.addFreshEntity(stand);
+        p.connection.handleAttack(new ServerboundAttackPacket(pig.getId()));
+        dump.println("stand " + stand.isRemoved() + " " + stand.getRemainingFireTicks() + " " + pig.getRemainingFireTicks());
+        list.remove(p);
     }
 
     static void burning(ServerLevel world) throws Exception {

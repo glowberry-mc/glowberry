@@ -783,7 +783,14 @@ and a pig. The first 80 turns are in contact. Turn 81 replaces the source
 and turn 85 removes Alice's resistance. The rain plot sets plains and
 checks that rain reaches the player. An active pig repeats the stationary
 case. Compare the increments during prolonged fire contact across runs,
-as each player draws independently.
+as each player draws independently. The replay feeds the previous
+recorded timer into each random step to compare both health columns
+exactly, including the first turn in water.
+
+The `burn-edges` replay covers fresh bodies, water bottles, spectator
+timers, lethal contact with fire and lava, a splash after death and
+Fire Aspect on a stand broken by a creative sweep. The bottle lands
+three blocks away so it reaches Alice without removing the fire.
 
 ## Sweep targets
 

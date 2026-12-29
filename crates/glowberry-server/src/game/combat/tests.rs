@@ -9,7 +9,11 @@ use crate::{
 use glowberry_anvil::gamerules::{RuleValue, find_rule};
 use glowberry_data::{ItemId, SyncedRegistry, packets::play::clientbound as ids};
 use glowberry_nbt::Compound;
-use glowberry_protocol::{Reader, item::StackCodec, packets::block::UseItem};
+use glowberry_protocol::{
+    Reader,
+    item::StackCodec,
+    packets::block::{BlockPos, UseItem},
+};
 use uuid::Uuid;
 
 const _: () = {
@@ -2778,4 +2782,169 @@ fn player_fields_match_vanilla() {
         }
         game.world.shutdown();
     }
+}
+
+#[test]
+fn burn_edge_water_arrives_after_damage() {
+    let (_dir, mut game, _clients) = arena();
+    game.set_player_alight(0, 300);
+    game.world
+        .set_block(BlockPos::new(8, 100, 4), glowberry_data::block::WATER);
+    game.tick();
+    assert_eq!(game.players[0].vitals.health, 19.);
+    assert_eq!(game.players[0].projectile_fire, -20);
+    game.world.shutdown();
+}
+
+#[test]
+fn burn_edge_respawn_clears_the_old_pose() {
+    let (_dir, mut game, _clients) = arena();
+    game.players[0].motion.start_swimming();
+    game.players[0].motion.set_flames(true);
+    game.kill(0);
+    game.finish_respawn(0, game.dimension(), [8., 100., 4.], [0.; 2]);
+    assert_eq!(game.players[0].shared_flags() & 0x11, 0);
+    game.world.shutdown();
+}
+
+#[test]
+fn burn_edge_lethal_contact() {
+    let (_dir, mut game, _clients) = arena();
+    game.players[0].vitals.health = 1.;
+    game.players[0].position = [8.99, 100., 8.5];
+    game.world
+        .set_block(BlockPos::new(8, 100, 8), glowberry_data::block::FIRE);
+    game.world
+        .set_block(BlockPos::new(9, 100, 8), glowberry_data::block::LAVA);
+    game.tick_player_contact(0);
+    assert!(game.players[0].vitals.is_dead());
+    assert_eq!(game.players[0].projectile_fire, -20);
+    game.world.shutdown();
+}
+
+#[test]
+fn burn_edge_death_extinguishes_before_respawn() {
+    let (_dir, mut game, _clients) = arena();
+    game.players[0].vitals.health = 1.;
+    game.set_player_alight(0, 100);
+    game.tick_player_projectiles(0);
+    assert!(game.players[0].vitals.is_dead());
+    assert_eq!(game.players[0].projectile_fire, -20);
+    assert!(!game.players[0].motion.flames());
+    game.world.shutdown();
+}
+
+#[test]
+fn burn_edges_match_vanilla() {
+    use crate::{
+        entity::projectile::{SPLASH, Thrown},
+        game::{fireballs::Impact, potions::tests::launch},
+    };
+    use glowberry_data::block;
+    use std::fmt::Write;
+    let Some(path) = std::env::var_os("GLOWBERRY_BURN_EDGES_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game, [_actor, mut watcher]) = arena();
+    let mut got = String::new();
+    game.players[1].game_mode = GameMode::Spectator;
+    game.players[1].position = [9., 100., 8.];
+    game.tick_player_projectiles(1);
+    writeln!(got, "idle {}", game.players[1].projectile_fire).unwrap();
+    let at = BlockPos::new(8, 100, 8);
+    let pos = [8.5, 100., 8.5];
+    game.world.set_block(at, block::FIRE);
+    // A fresh body enters fire without a dry tick first.
+    game.world
+        .set_block(BlockPos::new(8, 99, 8), block::SOUL_SOIL);
+    game.players[0].position = pos;
+    for trial in ["join", "splash", "death", "respawn", "spectator"] {
+        match trial {
+            "splash" => {
+                let stack = crate::game::commands::saved_compound(
+                    "{id:'minecraft:splash_potion',components:{'minecraft:potion_contents':{potion:'minecraft:water'}}}",
+                ).unwrap();
+                let bottle = launch(
+                    &mut game,
+                    &SPLASH,
+                    [11., 100., 8.],
+                    ItemStack::from_nbt(&stack).unwrap(),
+                );
+                game.shatter_potion(bottle, Thrown::Splash, Impact::Air);
+            }
+            "death" => {
+                game.players[0].vitals.health = 1.;
+                game.players[0].vitals.invulnerable_ticks = 0;
+                game.players[0].projectile_fire = 100;
+                game.world.set_block(at, block::LAVA);
+            }
+            "respawn" => {
+                game.finish_respawn(0, game.dimension(), pos, [0.; 2]);
+                game.world.set_block(at, block::FIRE);
+            }
+            "spectator" => game.players[0].game_mode = GameMode::Spectator,
+            _ => {}
+        }
+        let before = game.players[0].projectile_fire;
+        game.tick();
+        let p = &game.players[0];
+        writeln!(
+            got,
+            "{trial} {before} {} {} {:.1}",
+            p.projectile_fire,
+            p.motion.flames(),
+            p.vitals.health
+        )
+        .unwrap();
+        if trial == "death" {
+            game.world.set_block(at, block::WATER);
+            while watcher.try_recv().is_ok() {}
+            game.tick();
+            let splash = std::iter::from_fn(|| watcher.try_recv().ok()).any(|packet| {
+                let mut r = Reader::new(&packet);
+                r.varint().unwrap() == ids::SOUND
+                    && SoundEventId((r.varint().unwrap() - 1) as u16).name()
+                        == "minecraft:entity.player.splash"
+            });
+            writeln!(got, "corpse {splash}").unwrap();
+        }
+    }
+    game.world.shutdown();
+    let (_dir, mut game, _clients) = arena();
+    game.players[1].position = [8.99, 100., 8.5];
+    game.players[1].vitals.health = 1.;
+    game.world.set_block(at, block::FIRE);
+    game.world.set_block(BlockPos::new(9, 100, 8), block::LAVA);
+    game.tick_player_contact(1);
+    let mixed = &game.players[1];
+    writeln!(
+        got,
+        "mixed {} {:.1}",
+        mixed.projectile_fire, mixed.vitals.health
+    )
+    .unwrap();
+    game.players[0].game_mode = GameMode::Creative;
+    let sword = crate::game::bows::tests::enchanted("diamond_sword", "fire_aspect", 2);
+    game.players[0].inventory.set_slot(36, sword);
+    game.players[0].update_attack_item(0);
+    let pig = game
+        .summon("minecraft:pig", [8., 100., 6.], Compound::new())
+        .unwrap();
+    let stand = game
+        .summon("minecraft:armor_stand", [9., 100., 6.], Compound::new())
+        .unwrap();
+    game.players[0].tracking.insert(game.entities.mob(pig).id);
+    game.attack(0, game.entities.mob(pig).id);
+    let stand = game.entities.stand(stand);
+    writeln!(
+        got,
+        "stand {} {} {}",
+        stand.removed(),
+        stand.fire,
+        game.entities.mob(pig).fire
+    )
+    .unwrap();
+    assert_eq!(got, trace);
+    game.world.shutdown();
 }
