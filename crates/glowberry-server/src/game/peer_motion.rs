@@ -7,7 +7,7 @@ use super::{Player, items};
 
 pub(super) struct Stream {
     base: [f64; 3],
-    velocity: [f32; 3],
+    pub(super) velocity: [f32; 3],
     previous_yaw: f32,
     samples: u16,
     angles: [u8; 2],
@@ -66,7 +66,7 @@ impl Player {
         let angles = [self.yaw, self.pitch].map(play::pack_angle);
         self.stream = Some(Stream {
             base: self.position,
-            velocity: [0.; 3],
+            velocity: self.motion.velocity,
             previous_yaw: self.yaw,
             samples: 0,
             angles,

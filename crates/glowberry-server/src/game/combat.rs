@@ -47,7 +47,7 @@ pub(super) struct Combat {
     pub attacker_type: u16,
     pub credit: u8,
     /// Kill credit expires before the client leaves combat.
-    active: bool,
+    flags: u8,
     started: u32,
     // Checked every 20 ticks and expires after 300. Only the low bits matter.
     last_hit: u16,
@@ -58,15 +58,30 @@ pub(super) struct Combat {
     spin_weapon: ItemStack,
 }
 
+const IN_COMBAT: u8 = 1;
+const HIT_MOTION: u8 = 2;
+
+enum Knockback {
+    Direct(f64),
+    Sweep,
+    None,
+}
+
 const SPIN_TICKS: u8 = 20;
 
 impl Player {
+    pub(super) fn mark_hit_motion(&mut self) {
+        self.combat.flags |= HIT_MOTION;
+    }
+
     pub(super) fn record_hit(&mut self, living_source: bool) {
-        if self.combat.active && (self.age as u16).wrapping_sub(self.combat.last_hit) > 300 {
+        if self.combat.flags & IN_COMBAT != 0
+            && (self.age as u16).wrapping_sub(self.combat.last_hit) > 300
+        {
             self.end_combat();
         }
-        if living_source && !self.combat.active {
-            self.combat.active = true;
+        if living_source && self.combat.flags & IN_COMBAT == 0 {
+            self.combat.flags |= IN_COMBAT;
             self.combat.started = self.age;
             self.send(&play::PlayerCombatEnter);
         }
@@ -74,7 +89,8 @@ impl Player {
     }
 
     pub(super) fn end_combat(&mut self) {
-        if std::mem::take(&mut self.combat.active) {
+        if self.combat.flags & IN_COMBAT != 0 {
+            self.combat.flags &= !IN_COMBAT;
             self.send(&play::PlayerCombatEnd(
                 self.age.wrapping_sub(self.combat.started),
             ));
@@ -291,12 +307,28 @@ impl Game {
         self.sync_player_use(index);
     }
 
+    // A tracked hit sends the final velocity to the victim and observers,
+    // in addition to the ordinary movement update when velocity changed.
+    pub(super) fn sync_hit_motion(&mut self, index: usize) {
+        let p = &mut self.players[index];
+        if p.combat.flags & HIT_MOTION == 0 {
+            return;
+        }
+        p.combat.flags &= !HIT_MOTION;
+        p.peer_impulse(false);
+        let packet = play::SetEntityMotion {
+            entity_id: p.entity_id,
+            velocity: p.motion.velocity(),
+        };
+        self.broadcast_player(packet.entity_id, encode(&packet));
+    }
+
     pub(super) fn tick_combat(&mut self, index: usize) {
         self.tick_spin(index);
         let player = &mut self.players[index];
         let state = &mut player.combat;
         state.credit = state.credit.saturating_sub(1);
-        if state.active
+        if state.flags & IN_COMBAT != 0
             && player.age.is_multiple_of(20)
             && (player.age as u16).wrapping_sub(state.last_hit) > 300
         {
@@ -565,22 +597,22 @@ impl Game {
         self.swing(index, Hand::Main);
         let health = target.health(self);
         let extra = if whole { knockback } else { 0. };
-        // Only the primary victim gets their old motion back after the
-        // knockback packet. A sweep keeps its impulse on the server too.
-        let previous = match target {
-            Living::Player(i) => Some((self.players[i].conn, self.players[i].motion.velocity)),
-            _ => None,
-        };
-        if !self.melee_hit(index, target, part, kind, damage, Some(extra), &weapon) {
+        if !self.melee_hit(
+            index,
+            target,
+            part,
+            kind,
+            damage,
+            Knockback::Direct(extra),
+            &weapon,
+        ) {
             self.dull_thud(pos);
             return;
         }
-        if let Some((conn, velocity)) = previous
-            && let Some(player) = self.players.iter_mut().find(|p| p.conn == conn)
-        {
-            player.motion.velocity = velocity;
-        }
         if knockback > 0.0 {
+            let [x, _, z] = &mut self.players[index].motion.velocity;
+            *x *= 0.6;
+            *z *= 0.6;
             self.set_sprinting(index, false);
         }
         let sound = if critical {
@@ -622,7 +654,7 @@ impl Game {
                         context,
                         None,
                     );
-                if self.melee_hit(index, other, 0, kind, collateral, Some(0.4), &weapon) {
+                if self.melee_hit(index, other, 0, kind, collateral, Knockback::Sweep, &weapon) {
                     self.melee_thorns(index, other);
                     self.weapon_effects(other, &weapon, other.melee_context(self), true);
                 }
@@ -702,14 +734,18 @@ impl Game {
         part: u8,
         kind: DamageKind,
         damage: f32,
-        knockback: Option<f64>,
+        knockback: Knockback,
         weapon: &ItemStack,
     ) -> bool {
         let player = &self.players[index];
         let mut hit = HitSource::melee(Some((player.entity_id, player.position)));
         hit.part = part;
-        hit.melee_knockback = knockback.unwrap_or_default();
-        hit.sync_motion = Some(knockback.is_some());
+        hit.melee_knockback = match knockback {
+            Knockback::Direct(extra) => extra,
+            Knockback::Sweep => 0.4,
+            Knockback::None => 0.,
+        };
+        hit.direct_melee = matches!(knockback, Knockback::Direct(_));
         hit.thrust = Some(player.forward());
         self.apply_melee_hit(target, kind, damage, hit, weapon)
     }

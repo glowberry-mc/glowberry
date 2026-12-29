@@ -670,6 +670,10 @@ impl Game {
                 let boost = f64::from(player.effects.level("minecraft:jump_boost"));
                 let jump = dy.min(0.42 + 0.1 * boost);
                 player.motion.velocity[1] = player.motion.velocity[1].max(jump as f32);
+                if player.sprinting {
+                    let [x, z] = player.forward();
+                    player.nudge([0.2 * x, 0., 0.2 * z]);
+                }
                 player.peer_impulse(true);
             }
             self.moved(index, from, was_on_ground);
@@ -702,6 +706,7 @@ impl Game {
     }
 
     pub(super) fn tick_movement(&mut self, index: usize) {
+        self.sync_hit_motion(index);
         let p = &mut self.players[index];
         // Prediction can land a tick before the client reports touching down.
         if p.motion.packets != 0
@@ -773,13 +778,14 @@ impl Game {
                 } else {
                     0.91
                 };
-                for speed in [vx, vz] {
-                    *speed = if speed.abs() < 0.003 {
-                        0.
-                    } else {
-                        *speed * drag
-                    };
-                }
+                // A small component survives while the combined speed is high enough.
+                let factor = if *vx * *vx + *vz * *vz < 0.003 * 0.003 {
+                    0.
+                } else {
+                    drag
+                };
+                *vx *= factor;
+                *vz *= factor;
             }
             let vy = &mut p.motion.velocity[1];
             let climbing = terrain.climbing(block_at(p.position));

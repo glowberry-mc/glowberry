@@ -51,8 +51,8 @@ pub(crate) struct HitSource<'a> {
     pub direction: Option<[f64; 2]>,
     pub push: [f64; 3],
     pub melee_knockback: f64,
-    /// Player attacks explicitly request or suppress the victim's motion packet.
-    pub sync_motion: Option<bool>,
+    /// Send the impulse to the victim without replacing their server motion.
+    pub direct_melee: bool,
     /// Which way that pushes, if not the way the attacker faces.
     pub thrust: Option<[f64; 2]>,
     /// Where it came from, if that isn't where whoever did it stands.

@@ -1816,7 +1816,8 @@ impl Game {
                 .0;
             player.combat.credit = 100;
         }
-        let mut motion = attack.push;
+        let mut motion = player.motion.velocity();
+        let mut pushed = false;
         let scale = player.knockback_scale();
         if animate && blocked == 0. {
             let source_type = kind.id();
@@ -1850,13 +1851,14 @@ impl Game {
                 // The horizontal impulse is the same for a quarter and a
                 // half block. Only the damage and wear follow the fraction.
                 let horizontal = if blocked > 0. { 0.15 * scale } else { strength };
-                motion[0] += dx * horizontal / dx.hypot(dz);
-                motion[1] += if player.on_ground {
-                    strength.min(0.4)
-                } else {
-                    0.0
-                };
-                motion[2] += dz * horizontal / dx.hypot(dz);
+                if scale > 0. {
+                    pushed = true;
+                    motion[0] = motion[0] * 0.5 + dx * horizontal / dx.hypot(dz);
+                    motion[2] = motion[2] * 0.5 + dz * horizontal / dx.hypot(dz);
+                    if player.on_ground {
+                        motion[1] = (motion[1] * 0.5 + strength).min(0.4);
+                    }
+                }
                 if blocked == 0. {
                     player.send(&play::HurtAnimation {
                         entity_id: player.entity_id,
@@ -1886,6 +1888,7 @@ impl Game {
             && attack.melee_knockback > 0.0
             && scale > 0.0
         {
+            pushed = true;
             let extra = attack.melee_knockback * scale;
             motion[0] = motion[0] * 0.5 + x * extra;
             motion[2] = motion[2] * 0.5 + z * extra;
@@ -1966,10 +1969,22 @@ impl Game {
                 attack.direct.is_some(),
             );
         }
-        if attack.sync_motion.unwrap_or(motion != [0.; 3]) {
-            self.players[index].set_motion(motion);
-        } else if motion != [0.; 3] {
-            self.players[index].nudge(motion);
+        let player = &mut self.players[index];
+        if attack.direct_melee {
+            // A successful hit during immunity can deal excess damage without
+            // launching the victim again. Full resistance still echoes motion.
+            if animate || pushed {
+                player.send(&play::SetEntityMotion {
+                    entity_id: player.entity_id,
+                    velocity: motion,
+                });
+                if pushed {
+                    player.peer_impulse(false);
+                }
+            }
+        } else if pushed || attack.push != [0.; 3] {
+            player.motion.velocity = std::array::from_fn(|i| (motion[i] + attack.push[i]) as f32);
+            player.mark_hit_motion();
         }
         true
     }

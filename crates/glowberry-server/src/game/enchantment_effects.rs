@@ -384,10 +384,9 @@ impl Game {
         true
     }
 
-    /// Reflected damage nudges the attacker without a separate velocity packet.
+    /// Reflected damage reaches the attacker on the tracking pass.
     pub(super) fn reflect_thorns(&mut self, player: usize, damage: f32, defender: (i32, [f64; 3])) {
-        let mut hit = HitSource::melee(Some(defender));
-        hit.sync_motion = Some(false);
+        let hit = HitSource::melee(Some(defender));
         self.hurt_with_source(player, DamageKind::Thorns, damage, hit);
     }
 

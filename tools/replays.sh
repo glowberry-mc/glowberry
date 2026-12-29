@@ -155,6 +155,7 @@ mob burning GLOWBERRY_BURN_TRACE burning_matches_vanilla
 mob local-rain GLOWBERRY_LOCAL_RAIN local_rain_matches_vanilla
 mob sweeps GLOWBERRY_SWEEP_TRACE sweeps_match_vanilla
 mob hit-motion GLOWBERRY_HIT_MOTION hit_motion_matches_vanilla
+mob hit-tracking GLOWBERRY_HIT_TRACKING hit_tracking_matches_vanilla
 mob player-fields GLOWBERRY_FIELD_TRACE player_fields_match_vanilla
 mob combat GLOWBERRY_COMBAT_TRACE replay_vanilla_combat
 mob tools GLOWBERRY_MINING_TOOL_TRACE replay_vanilla_tools
