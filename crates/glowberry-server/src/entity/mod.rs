@@ -1544,6 +1544,9 @@ impl Entities {
     pub fn file(&mut self, slot: Slot, from: [f64; 3], to: [f64; 3]) {
         let (from, to) = (section_of(from), section_of(to));
         if from != to {
+            if slot.is_projectile() {
+                self.tracking_mut(slot).entered_section();
+            }
             unfile(&mut self.sections, from, slot);
             self.sections.entry(to).or_default().push(slot);
         }

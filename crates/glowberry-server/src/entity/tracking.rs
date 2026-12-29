@@ -13,7 +13,8 @@ pub(crate) struct Tracking {
     pub base: [f64; 3],
     pub velocity: [f32; 3],
     pub angles: [u8; 2],
-    pub phase: u8,
+    // Six bits for the 60-tick cycle, two for section changes due this tick and next.
+    pub(super) cycle: u8,
     pub grounded: bool,
     pub urgent: bool,
     pub powder: bool,
@@ -25,6 +26,31 @@ pub(crate) struct Tracking {
 }
 
 impl Tracking {
+    const CHECK_RANGE: u8 = 1 << 6;
+    const CHANGED_SECTION: u8 = 1 << 7;
+
+    pub fn phase(&self) -> u8 {
+        self.cycle & (Self::CHECK_RANGE - 1)
+    }
+
+    pub fn entered_section(&mut self) {
+        self.cycle |= Self::CHANGED_SECTION;
+    }
+
+    pub fn changed_section(&self) -> bool {
+        self.cycle & Self::CHANGED_SECTION != 0
+    }
+
+    pub fn check_range(&self) -> bool {
+        self.cycle & Self::CHECK_RANGE != 0
+    }
+
+    pub fn advance(&mut self) -> u8 {
+        let phase = self.phase();
+        self.cycle = ((phase + 1) % 60) | ((self.cycle & Self::CHANGED_SECTION) >> 1);
+        phase
+    }
+
     pub fn rotation(&self) -> [f32; 2] {
         self.angles.map(|a| f32::from(a as i8) * (360. / 256.))
     }
@@ -40,7 +66,7 @@ impl Tracking {
             velocity: velocity.map(|v| v as f32),
             angles: rotation.map(glowberry_protocol::packets::play::pack_angle),
             grounded,
-            phase: 0,
+            cycle: 0,
             urgent: false,
             powder: false,
             burning: false,

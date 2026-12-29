@@ -2108,3 +2108,95 @@ fn mount_crash_random_transfers() {
         },
     );
 }
+
+#[test]
+fn a_projectile_waits_at_the_edge_and_resumes_once_after_a_restart() {
+    for kind in ["arrow", "snowball", "fireball", "firework_rocket"] {
+        let dir = world("shot-edge");
+        let mut game = open_game(&dir.0);
+        let start = ChunkPos { x: 2, z: 0 };
+        let edge = ChunkPos { x: 3, z: 0 };
+        load(&mut game, start);
+        let _packets = join_probe(&mut game, [8.5, -60., 8.5]);
+        game.shared.config.simulation_distance.set(2);
+        let tag = Compound::new()
+            .with(
+                "Motion",
+                vec![Tag::Double(3.), Tag::Double(0.), Tag::Double(0.)],
+            )
+            .with("LifeTime", 200);
+        let slot = game
+            .summon_command(&format!("minecraft:{kind}"), [47., 100., 8.5], Some(tag))
+            .unwrap();
+        game.tick_entities();
+        let (_, uuid, pos) = game.entities.identity(slot);
+        assert!(pos[0] >= 48., "{kind}: {pos:?}");
+        let speed = game.entities.velocity(slot);
+        for _ in 0..3 {
+            game.tick_entities();
+            assert_eq!(game.entities.identity(slot).2, pos, "{kind}");
+            assert!(!game.entities.removed(slot), "{kind}");
+        }
+        game.unload_chunks();
+        assert_eq!(game.entities.len(), 0);
+        load(&mut game, edge);
+        game.players[0].view.radius = 6;
+        game.tick_entities();
+        assert_eq!(game.entities.len(), 1, "{kind}");
+        let restored = game.entities.at(0);
+        assert_eq!(game.entities.identity(restored).1, uuid);
+        assert_eq!(game.entities.identity(restored).2, pos, "{kind}");
+        assert_eq!(game.entities.velocity(restored), speed, "{kind}");
+        game.shared.config.simulation_distance.set(3);
+        game.tick_entities();
+        let resumed = game.entities.identity(restored).2;
+        assert!(resumed[0] > pos[0], "{kind}");
+        let speed = game.entities.velocity(restored);
+        game.shutdown_entities();
+        game.world.shutdown();
+
+        let mut game = open_game(&dir.0);
+        load(&mut game, start);
+        load(&mut game, edge);
+        assert_eq!(game.entities.len(), 1, "{kind}");
+        let restored = game.entities.at(0);
+        assert_eq!(game.entities.identity(restored).1, uuid);
+        assert_eq!(game.entities.identity(restored).2, resumed, "{kind}");
+        assert_eq!(game.entities.velocity(restored), speed, "{kind}");
+        let _viewer = join_probe(&mut game, [49., -60., 8.5]);
+        game.tick_entities();
+        assert!(game.entities.identity(restored).2[0] > resumed[0], "{kind}");
+        game.world.shutdown();
+    }
+}
+
+#[test]
+fn a_fast_fireball_saved_beyond_loaded_terrain_returns_once_at_rest() {
+    let dir = world("fast-fireball");
+    let mut game = open_game(&dir.0);
+    let start = ChunkPos { x: 0, z: 0 };
+    let destination = ChunkPos { x: 4, z: 0 };
+    load(&mut game, start);
+    let slot = game
+        .summon_command("minecraft:fireball", [15.5, 120., 14.5], None)
+        .unwrap();
+    game.entities.set_velocity(slot, 0, 54.);
+    game.tick_entities();
+    let (_, uuid, pos) = game.entities.identity(slot);
+    assert!((pos[0] - 66.895).abs() < 1e-6);
+    assert!(!game.world.has_entity_chunk(destination));
+    game.tick_entities();
+    game.shutdown_entities();
+    game.world.shutdown();
+
+    let mut game = open_game(&dir.0);
+    load(&mut game, start);
+    load(&mut game, destination);
+    assert_eq!(game.entities.len(), 1);
+    let restored = game.entities.at(0);
+    assert_eq!(game.entities.identity(restored).1, uuid);
+    assert_eq!(game.entities.identity(restored).2, pos);
+    // The disk reader clears motion components above ten blocks per tick.
+    assert_eq!(game.entities.velocity(restored), [0.; 3]);
+    game.world.shutdown();
+}

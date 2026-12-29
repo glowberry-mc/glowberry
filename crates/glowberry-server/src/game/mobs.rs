@@ -415,6 +415,25 @@ impl Game {
         self.world.live_shade()
     }
 
+    /// The client may have terrain beyond the last simulated chunk.
+    /// A shot keeps its position and momentum there until a ticket reaches it.
+    pub(super) fn projectile_ticks(&self, pos: ChunkPos) -> bool {
+        if !self.world.has_entity_chunk(pos) {
+            return false;
+        }
+        let radius = u32::from(self.shared.config.simulation_distance.get());
+        self.players.is_empty()
+            || self.players.iter().any(|player| {
+                let centre = player.view.center;
+                centre.x.abs_diff(pos.x).max(centre.z.abs_diff(pos.z)) <= radius
+                    && player.loads_chunks(self.spectators_generate_chunks())
+            })
+            || self.world.forced.contains(pos)
+            || self.entities.held_by_pearl(pos)
+            || self.entities.exit_views().any(|view| view.contains(pos))
+            || self.fight_view().is_some_and(|view| view.contains(pos))
+    }
+
     pub(super) fn tick_entities(&mut self) {
         self.tick_shoulders();
         self.world.raids.has_hero = false;

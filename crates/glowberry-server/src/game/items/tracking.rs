@@ -57,8 +57,7 @@ impl Game {
         dirty: bool,
     ) {
         let track = self.entities.tracking_mut(slot);
-        let phase = track.phase;
-        track.phase = (phase + 1) % 60;
+        let phase = track.advance();
         let powder = std::mem::take(&mut track.powder);
         let urgent = std::mem::take(&mut track.urgent);
         if !urgent && !dirty && !powder && !phase.is_multiple_of(interval) {

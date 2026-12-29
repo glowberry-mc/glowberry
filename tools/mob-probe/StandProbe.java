@@ -419,6 +419,16 @@ final class StandProbe {
                 EventProbe.matrix(world, clients.get("Alice").player, words[1]);
             }
             case "join" -> join(words[1]);
+            case "force_square" -> MobProbe.forceArea(world, Integer.parseInt(words[1]));
+            case "simulation" -> world.getChunkSource().setSimulationDistance(Integer.parseInt(words[1]));
+            case "limits" -> {
+                for (var client : clients.values()) sendChunks(client);
+                for (int x = 0; x <= 10; x++) {
+                    var pos = new BlockPos(x * 16, 80, 8);
+                    out.printf("chunk %d %b %b %b%n", x, world.isPositionEntityTicking(pos),
+                        world.getChunkSource().getChunkNow(x, 0) != null, clients.get("Alice").sent.contains(x));
+                }
+            }
             // view 20: how many chunks each player sees, for tracking ranges
             case "view" -> {
                 int distance = Integer.parseInt(words[1]);
@@ -778,9 +788,11 @@ final class StandProbe {
         Map<String, Integer> counts = Map.of();
         /** Its last step came with the end of its tick. */
         boolean moved;
+        final java.util.Set<Integer> sent = new java.util.HashSet<>();
 
         @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
             switch (packet) {
+                case ClientboundLevelChunkWithLightPacket chunk -> { if (chunk.z() == 0) sent.add(chunk.x()); }
                 case ClientboundBundlePacket bundle -> bundle.subPackets().forEach(this::send);
                 case ClientboundSoundPacket p -> add("sound", ClientboundSoundPacket.STREAM_CODEC, p, 0, 8,
                     p.getSound().value().location().getPath() + " " + p.getSource() + " " + p.getX() + "," + p.getY() + "," + p.getZ() + " " + p.getVolume() + " " + p.getPitch());

@@ -8,6 +8,18 @@ fn contacts_match_vanilla() {
         return;
     };
     let trace = std::fs::read_to_string(std::path::Path::new(&dir).join("movement.txt")).unwrap();
+    replay_contacts(&trace);
+}
+
+#[test]
+fn flight_edge_matches_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_FLIGHT_EDGE") else {
+        return;
+    };
+    replay_contacts(&std::fs::read_to_string(path).unwrap());
+}
+
+fn replay_contacts(trace: &str) {
     let cart_steps = trace.lines().any(|line| line == "cart_steps");
     let mut replay = Replay::new();
     let mut plot = "";
@@ -22,6 +34,7 @@ fn contacts_match_vanilla() {
         .map(|path| std::fs::File::create(path).unwrap());
     let mut watch = false;
     let mut failed = false;
+    let mut limits = false;
     let lines: Vec<_> = trace.lines().collect();
     for step in lines.chunk_by(|_, next| !next.starts_with("> ")) {
         let action = &step[0][2..];
@@ -32,7 +45,47 @@ fn contacts_match_vanilla() {
             watch = true;
             continue;
         }
-        if let Some(frozen) = action.strip_prefix("freeze ") {
+        if action == "limits" {
+            limits = true;
+            let game = &mut replay.game;
+            // The probe forces a square of radius two independently of its viewers.
+            for line in &step[1..] {
+                let Some(row) = line.strip_prefix("chunk ") else {
+                    continue;
+                };
+                let mut fields = row.split_whitespace();
+                let pos = ChunkPos {
+                    x: fields.next().unwrap().parse().unwrap(),
+                    z: 0,
+                };
+                let ticking = fields.next().unwrap() == "true";
+                let loaded = fields.next().unwrap() == "true";
+                let sent = fields.next().unwrap() == "true";
+                if ticking {
+                    game.world.forced.set(pos, true);
+                }
+                if loaded {
+                    entity_chunks::tests::load(game, pos);
+                }
+                if sent {
+                    for player in &mut game.players {
+                        player.chunks.sent.insert(pos);
+                    }
+                }
+            }
+            game.shared.config.simulation_distance.set(2);
+        } else if let Some(distance) = action.strip_prefix("simulation ") {
+            replay
+                .game
+                .shared
+                .config
+                .simulation_distance
+                .set(distance.parse().unwrap());
+        } else if let Some(distance) = action.strip_prefix("view ") {
+            for player in &mut replay.game.players {
+                player.view.radius = distance.parse().unwrap();
+            }
+        } else if let Some(frozen) = action.strip_prefix("freeze ") {
             replay.game.set_frozen(frozen.parse().unwrap());
         } else if action == "improved" {
             replay.game.world.set_cart_experiment(true);
@@ -150,6 +203,7 @@ fn contacts_match_vanilla() {
                 while client.packets.try_recv().is_ok() {}
             }
             let mut placed = None;
+            let mut tracking = true;
             for tick in step[1..].split_inclusive(|line| line.starts_with("end ")) {
                 let Some(number) = tick.last().and_then(|line| line.strip_prefix("end ")) else {
                     continue;
@@ -160,6 +214,16 @@ fn contacts_match_vanilla() {
                     player.keep_alive_pending = None;
                 }
                 game.tick();
+                if limits && plot == "floor rocket" {
+                    tracking &= !tick.iter().any(|line| line.ends_with(" remove e1"));
+                    for player in &game.players {
+                        assert_eq!(
+                            player.tracking.contains(&target.unwrap()),
+                            tracking,
+                            "rocket tracking at {number}"
+                        );
+                    }
+                }
                 if watch {
                     for line in tick {
                         if let Some(state) = line.strip_prefix(&format!("B {number} 8 86 8 ")) {
@@ -267,9 +331,12 @@ fn contacts_match_vanilla() {
                     fields.next()?;
                     (fields.next()? == label).then_some(fields)
                 });
-                let live = target
-                    .and_then(|id| game.entities.by_id(id))
-                    .filter(|&s| !game.entities.removed(s));
+                let live = target.and_then(|id| game.entities.by_id(id)).filter(|&s| {
+                    // The probe enumerates only entities in loaded chunks.
+                    let [x, _, z] = game.entities.identity(s).2;
+                    !game.entities.removed(s)
+                        && (!limits || game.world.loaded(ChunkPos::containing(x, z)).is_some())
+                });
                 if failed {
                     continue;
                 }
@@ -647,6 +714,43 @@ fn powder_keeps_sending_positions_after_the_vehicle_stops_accelerating() {
             );
         }
     }
+}
+
+#[test]
+fn a_rocket_leaves_both_viewers_after_its_last_section_change() {
+    let mut replay = Replay::new();
+    replay.step("plot");
+    let game = &mut replay.game;
+    game.shared.config.simulation_distance.set(2);
+    game.world.forced.set(ChunkPos { x: 2, z: 0 }, true);
+    for x in 2..=3 {
+        let pos = ChunkPos { x, z: 0 };
+        entity_chunks::tests::load(game, pos);
+        for player in &mut game.players {
+            player.chunks.sent.insert(pos);
+        }
+    }
+    replay.step("cmd summon firework_rocket 6.5 80 8.5 {LifeTime:200,Motion:[0.3d,-0.2d,0d]}");
+    let id = replay.entity("last");
+    for tick in 1..=25 {
+        replay.game.tick();
+        for (player, client) in replay.game.players.iter().zip(&mut replay.clients) {
+            let packets = updates(client, id);
+            if tick == 21 {
+                assert_eq!(
+                    packets,
+                    [
+                        clientbound::SET_ENTITY_MOTION,
+                        clientbound::ENTITY_POSITION_SYNC
+                    ]
+                );
+            }
+            assert_eq!(player.tracking.contains(&id), tick < 23, "tick {tick}");
+        }
+    }
+    let entities = &replay.game.entities;
+    let slot = entities.by_id(id).unwrap();
+    assert!((entities.identity(slot).2[0] - 53.982915).abs() < 1e-6);
 }
 
 #[test]

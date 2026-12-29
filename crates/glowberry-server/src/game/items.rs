@@ -271,8 +271,16 @@ impl Game {
             if slot.pool() == PROPS && self.entities.prop(slot).is_marker() {
                 continue;
             }
-            let (id, _, _) = self.entities.identity(slot);
+            let (id, _, [x, _, z]) = self.entities.identity(slot);
             let has_viewers = self.pair_visible(slot, id, percentage);
+            // The last step into a waiting chunk still reaches its viewers.
+            // After that even periodic movement refreshes stop.
+            if slot.is_projectile()
+                && !self.entities.tracking(slot).changed_section()
+                && !self.projectile_ticks(ChunkPos::containing(x, z))
+            {
+                continue;
+            }
             match slot.pool() {
                 ITEMS => {
                     for body in changes(self.entities.item_mut(slot)) {
@@ -579,6 +587,22 @@ pub(super) fn visible(
         || entities.removed(slot)
     {
         return false;
+    }
+    // A stationary viewer keeps a shot until the tracking pass after it
+    // enters another section. Delivery and view changes still take precedence.
+    if slot.is_projectile()
+        && player.tracking.contains(&id)
+        && !entities.tracking(slot).check_range()
+        && player
+            .chunks
+            .peer_view
+            .is_some_and(|(at, radius, scale, _)| {
+                at == [player.position[0], player.position[2]]
+                    && radius == player.view.radius
+                    && scale == percentage
+            })
+    {
+        return true;
     }
     // The client resolves a fishing line's owner when it receives the spawn.
     if slot.pool() == BOBBERS {

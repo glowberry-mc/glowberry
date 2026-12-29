@@ -1,0 +1,12 @@
+affected
+cmd gamemode creative @a
+limits
+plot floor rocket
+put firework_rocket{LifeTime:200} 6.5 80 8.5
+speed 0.3 -0.2 0
+travel 25
+simulation 2
+view 6
+limits
+each arrow snowball fireball | plot edge $ ; put $ 44.5 100 8.5 ; speed 7 0 0 ; travel 65
+each arrow snowball fireball | plot leap $ ; put $ 44.5 100 8.5 ; speed 160 0 0 ; travel 7
