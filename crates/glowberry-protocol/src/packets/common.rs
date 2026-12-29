@@ -231,10 +231,14 @@ mod tests {
 
     #[test]
     fn client_updates_match_the_stock_packet_codecs() {
-        let Some(path) = std::env::var_os("GLOWBERRY_CLIENT_PACKETS") else {
-            return;
-        };
-        let expected = std::fs::read_to_string(path).unwrap();
+        let expected: [&[u8]; 6] = [
+            b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x2a\x15https://example.org/a\0\x01\0",
+            b"\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x2a",
+            b"\0",
+            b"\x08demo:key\x02\0\xff",
+            b"\x08demo:key",
+            b"\x01\x05Build\x0242",
+        ];
         let id = uuid::Uuid::from_u128(42);
         let details = [("Build".into(), "42".into())];
         let updates = [
@@ -251,21 +255,34 @@ mod tests {
             ClientUpdate::Request("demo:key"),
             ClientUpdate::Details(&details),
         ];
-        for configuring in [false, true] {
-            let mut payload = BytesMut::new();
-            for update in &updates {
+        use configuration::clientbound as config;
+        use play::clientbound as game;
+        let ids = [
+            [game::RESOURCE_PACK_PUSH, config::RESOURCE_PACK_PUSH],
+            [game::RESOURCE_PACK_POP, config::RESOURCE_PACK_POP],
+            [game::RESOURCE_PACK_POP, config::RESOURCE_PACK_POP],
+            [game::STORE_COOKIE, config::STORE_COOKIE],
+            [game::COOKIE_REQUEST, config::COOKIE_REQUEST],
+            [game::CUSTOM_REPORT_DETAILS, config::CUSTOM_REPORT_DETAILS],
+        ];
+        for ((update, expected), [play, config]) in updates.iter().zip(expected).zip(ids) {
+            for (configuring, id) in [(false, play), (true, config)] {
                 let body = update.encode(configuring);
                 let mut reader = Reader::new(&body);
-                reader.varint().unwrap();
-                payload.extend_from_slice(reader.bytes(reader.remaining()).unwrap());
+                assert_eq!(reader.varint().unwrap(), id);
+                assert_eq!(reader.bytes(reader.remaining()).unwrap(), expected);
             }
-            StartConfiguration.write(&mut payload);
+        }
+        let mut start = BytesMut::new();
+        StartConfiguration.write(&mut start);
+        assert!(start.is_empty());
+        if let Some(path) = std::env::var_os("GLOWBERRY_CLIENT_PACKETS") {
             let mut hex = String::new();
-            for byte in payload {
+            for byte in expected.concat() {
                 use std::fmt::Write;
                 write!(hex, "{byte:02x}").unwrap();
             }
-            assert_eq!(hex, expected.trim());
+            assert_eq!(hex, std::fs::read_to_string(path).unwrap().trim());
         }
     }
 }

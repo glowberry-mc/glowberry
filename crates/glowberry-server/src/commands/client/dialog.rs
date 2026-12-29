@@ -324,17 +324,23 @@ fn input(value: &Tag) -> Checked<Tag> {
 }
 
 fn components(value: &Tag) -> Checked<Compound> {
-    patch(value).map_err(|reason| {
-        // The same bad input can appear in the error at several nesting levels.
-        if reason.len() > 32_000 {
-            return "Invalid item component".into();
-        }
-        let budget = 32_000_usize.saturating_sub(reason.len() + 15);
-        match snbt::write(value, budget) {
-            Some(input) => format!("{reason} missed input: {input}"),
-            None => reason,
-        }
-    })
+    patch(value).map_err(|reason| missed_input(reason, value))
+}
+
+// Vanilla repeats the enclosing input at each level. Keep the innermost
+// explanation and only append complete inputs that fit the shared budget.
+fn missed_input(mut reason: String, value: &Tag) -> String {
+    const LIMIT: usize = 32_000;
+    const PREFIX: &str = " missed input: ";
+    if reason.len() > LIMIT {
+        return "Invalid item component".into();
+    }
+    let budget = LIMIT.saturating_sub(reason.len() + PREFIX.len());
+    if let Some(input) = snbt::write(value, budget) {
+        reason.push_str(PREFIX);
+        reason.push_str(&input);
+    }
+    reason
 }
 
 fn patch(value: &Tag) -> Checked<Compound> {

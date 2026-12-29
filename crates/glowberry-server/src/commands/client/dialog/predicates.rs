@@ -12,10 +12,7 @@ pub(super) fn encode(input: &Tag) -> Checked<Tag> {
         if out.contains(&id) {
             return Err("Duplicate predicate".into());
         }
-        let test = partial(&id, value).map_err(|reason| {
-            let raw = snbt::write(input, 32000).unwrap_or_default();
-            format!("{reason} missed input: {raw}")
-        })?;
+        let test = partial(&id, value).map_err(|reason| missed_input(reason, input))?;
         out.insert(id.as_ref(), test);
     }
     Ok(out.into())
@@ -252,4 +249,17 @@ fn collection(value: &Tag, codec: Codec) -> Checked<Tag> {
         out.insert("size", whole(size)?);
     }
     Ok(out.into())
+}
+
+#[test]
+fn nested_errors_keep_the_cause_when_the_outer_input_wont_fit() {
+    let input = r#"{container:{items:{contains:[{predicates:{damage:{damage:{min:3,max:2}},custom_data:{data:"DATA"}}}]}}}"#
+        .replace("DATA", &"界".repeat(6000));
+    let Ok(fields) = snbt::parse_compound(&mut Cursor::new(&input, 0)) else {
+        panic!("invalid fixture")
+    };
+    let error = encode(&fields.into()).unwrap_err();
+    assert!(error.starts_with("Swapped bounds in range"));
+    assert_eq!(error.matches(" missed input: ").count(), 1);
+    assert!(error.len() <= 32_000);
 }
