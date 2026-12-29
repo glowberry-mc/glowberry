@@ -269,6 +269,7 @@ fn death_and_end_returns_match_vanilla() {
             .set_respawn(Some(&point));
         while packets.try_recv().is_ok() {}
         if death {
+            game.acknowledge_spawn(0);
             game.kill(0);
             game.respawn(0);
             game.respawn(0);
@@ -452,6 +453,7 @@ fn die(game: &mut Game) {
         game.dimension().id(),
         crate::entity::mob::block_at(game.players[0].position),
     );
+    game.acknowledge_spawn(0);
     game.kill(0);
     game.handle_packet(
         0,

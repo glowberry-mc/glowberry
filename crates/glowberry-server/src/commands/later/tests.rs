@@ -241,6 +241,7 @@ fn a_waiting_spread_leaves_the_dead_where_they_are() {
     let mut alice = join(&mut game, 1, "Alice");
     let _bob = join(&mut game, 2, "Bob");
     load(&mut game, ChunkPos { x: 0, z: 0 });
+    game.acknowledge_spawn(1);
     let away = "execute in minecraft:the_nether run spreadplayers 0 0 0 20 under 100 false Bob";
     for command in [away, "spreadplayers 9000 9000 0 20 false Bob"] {
         run(&mut game, 1, command);

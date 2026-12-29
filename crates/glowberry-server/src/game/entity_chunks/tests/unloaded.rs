@@ -2238,6 +2238,7 @@ fn hardcore_respawn_invalidates_parked_spectators() {
     game.enter(Dimension::Nether);
     game.enter(Dimension::Overworld);
     let _packets = join_probe(&mut game, [8., -60., 8.]);
+    game.acknowledge_spawn(0);
     game.kill(0);
     for parked in &mut game.parked {
         parked.views_changed = false;

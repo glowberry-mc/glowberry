@@ -470,6 +470,7 @@ impl Game {
         let origin = self.players[index].position;
         let mut player = self.take_player(index, dimension);
         player.credits_pending = false;
+        player.changing_dimension = true;
         let level = self.commands.permission(&self.shared, player.uuid);
         player.send(&play::Respawn {
             spawn: self.spawn_info_for(&player),

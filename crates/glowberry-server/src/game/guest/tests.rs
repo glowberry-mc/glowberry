@@ -170,6 +170,7 @@ fn death_hook_cannot_invalidate_the_dying_players_index() {
     let mut game = open_game(dir.path());
     join_probe(&mut game, [0.0; 3]);
     game.guest = Some(travelling_guest());
+    game.acknowledge_spawn(0);
     game.kill(0);
     assert_eq!(game.players.len(), 1);
     game.finish_guest_transfers();

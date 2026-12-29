@@ -738,11 +738,15 @@ def dead(server, place, pigs, others):
         seen(label)
 
     def die(label):
-        # A player can't be hurt until their client has the new dimension.
+        server.row("loaded", "Bob")
         bob.send("player_loaded")
         server.wait(1)
         server.do("tp Bob 5.5 -60 5.5")
         seen(f"{label} waits")
+        # The first list can precede the acknowledgement of the latest position.
+        bob.send("ping_request", bytes(8))
+        bob.until("pong_response")
+        server.row("confirmed", "Bob")
         server.do("kill Bob")
 
     server.do("gamemode survival Bob")

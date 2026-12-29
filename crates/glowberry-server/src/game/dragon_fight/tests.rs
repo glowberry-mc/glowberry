@@ -40,7 +40,7 @@ pub(in crate::game) fn visit(dir: &TestWorld, view_distance: u8) -> (Game, Outbo
     let pos = [100.5, 49., 0.5];
     let packets = join_probe(&mut game, pos);
     game.change_dimension(0, Dimension::End, pos, [90., 0.], false);
-    game.players[0].awaiting_teleport = None;
+    game.acknowledge_spawn(0);
     (game, packets)
 }
 
