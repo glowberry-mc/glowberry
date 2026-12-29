@@ -30,7 +30,8 @@ use smallvec::SmallVec;
 pub(super) struct Controls {
     pub input: PlayerInput,
     pub paddles: [bool; 2],
-    pub rowing: bool,
+    /// A new driver has yet to send either steering input or a position.
+    pub awaiting_drive: bool,
     pub vehicle: i32,
     jump: Option<u8>,
     pub reported: bool,
@@ -135,6 +136,7 @@ impl Player {
     /// The client moved its vehicle, so the server no longer drives it.
     /// Steering one counts as being there, sitting in one doesn't.
     pub(super) fn reported_vehicle(&mut self, delta: [f64; 3]) {
+        self.controls.awaiting_drive = false;
         self.controls.reported = true;
         if delta != [0.; 3] {
             self.last_active = Instant::now();
@@ -352,8 +354,9 @@ impl Game {
         self.board_player(index, id);
         if let Some(Vehicle::Mob(slot)) = self.vehicle(index) {
             let mob = self.entities.mob(slot);
+            let player = &mut self.players[index];
+            player.controls.awaiting_drive = controls(player, mob);
             if mob.ty.hooks.mount.is_some() {
-                let player = &mut self.players[index];
                 [player.yaw, player.pitch] = [mob.yaw, mob.pitch];
             }
         }
@@ -452,6 +455,7 @@ impl Game {
             .board(mount, id, player.entity_id, first);
         player.controls.vehicle = id;
         player.controls.reported = false;
+        player.controls.awaiting_drive = mount.pool() == BOATS;
         let vehicle = Vehicle::of(mount).expect("supported mount");
         self.world.caused_event(
             &self.rules,
@@ -671,6 +675,12 @@ impl Game {
             player.controls.reported = false;
             return None;
         }
+        // Leave the last driver's movement behind on the first driven turn.
+        // A seat taken and released between turns never interrupts travel.
+        if player.controls.input.0 & 31 != 0 || player.controls.jump.is_some() {
+            player.controls.awaiting_drive = false;
+        }
+        let client_moves = player.controls.reported || player.controls.awaiting_drive;
         if mob.ty.riding.swims() {
             let key = |mask| f64::from(u8::from(player.controls.input.0 & mask != 0));
             let ahead = key(1) - key(2);
@@ -683,7 +693,7 @@ impl Game {
             let charge = player.controls.jump.take().map(jump_power);
             let reported = player.controls.reported;
             self.rein(slot, &reins, charge, reported);
-            if reported {
+            if client_moves {
                 return Some(Drive::Reported);
             }
             let mob = self.entities.mob(slot);
@@ -700,7 +710,7 @@ impl Game {
             mob.yaw += turn * 0.08;
             mob.head_yaw = mob.yaw;
             mob.pitch = player.pitch * 0.5;
-            if player.controls.reported {
+            if client_moves {
                 return Some(Drive::Reported);
             }
             soar(mob, player);
@@ -753,7 +763,7 @@ impl Game {
         };
         // Once the client has taken over, a tick without a report means
         // there was no movement. Predicting it would move the mount twice.
-        Some(if player.controls.reported {
+        Some(if client_moves {
             Drive::Reported
         } else {
             Drive::Input {
