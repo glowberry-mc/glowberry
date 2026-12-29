@@ -149,6 +149,16 @@ impl Context {
     }
 
     pub fn matches(&self, condition: Condition, level: u8, rng: &mut Option<&mut Rng>) -> bool {
+        self.matches_with_tool(condition, level, rng, None)
+    }
+
+    fn matches_with_tool(
+        &self,
+        condition: Condition,
+        level: u8,
+        rng: &mut Option<&mut Rng>,
+        tool: Option<&ItemStack>,
+    ) -> bool {
         let event = &self.event;
         match condition {
             Condition::Always => true,
@@ -173,7 +183,9 @@ impl Context {
             Condition::MinSpeed(min) => event.speed >= f64::from(min),
             Condition::Period(period) => event.tick.is_multiple_of(u64::from(period)),
             Condition::Food(min) => event.food >= min,
-            Condition::Any(terms) => terms.iter().any(|&term| self.matches(term, level, rng)),
+            Condition::Any(terms) => terms
+                .iter()
+                .any(|&term| self.matches_with_tool(term, level, rng, tool)),
             Condition::Entity(target, set) => {
                 let name = match target {
                     Target::Victim => self.target,
@@ -196,11 +208,22 @@ impl Context {
                     .iter()
                     .all(|&(set, expected)| id.is_some_and(|id| set.contains(id, name)) == expected)
             }),
+            Condition::ToolDamage(expected) => tool.is_some_and(|stack| {
+                let name = "minecraft:damage";
+                match component(stack, name) {
+                    Some(Some(Component::Integer(value))) => *value == expected,
+                    Some(_) => false,
+                    None => stack
+                        .item()
+                        .default_component(name)
+                        .is_some_and(|value| value == expected),
+                }
+            }),
             Condition::Tool(set) => self.item.is_some_and(|item| set.contains_item(item)),
             Condition::All(conditions) => conditions
                 .iter()
-                .all(|&condition| self.matches(condition, level, rng)),
-            Condition::Not(condition) => !self.matches(*condition, level, rng),
+                .all(|&condition| self.matches_with_tool(condition, level, rng, tool)),
+            Condition::Not(condition) => !self.matches_with_tool(*condition, level, rng, tool),
             Condition::Chance(chance) => rng
                 .as_mut()
                 .is_some_and(|rng| rng.next_f32() < chance.value(level)),
@@ -234,14 +257,17 @@ pub fn modify(
     while let Some((level, effect)) = effects.next() {
         let Action::Value(component, operation, amount) = effect.action else {
             if let Action::ValueGroup(component, count) = effect.action
-                && (component != kind || !context.matches(effect.condition, level, &mut rng))
+                && (component != kind
+                    || !context.matches_with_tool(effect.condition, level, &mut rng, Some(stack)))
                 && count != 0
             {
                 effects.nth(usize::from(count) - 1);
             }
             continue;
         };
-        if component != kind || !context.matches(effect.condition, level, &mut rng) {
+        if component != kind
+            || !context.matches_with_tool(effect.condition, level, &mut rng, Some(stack))
+        {
             continue;
         }
         let amount = amount.value(level);

@@ -108,6 +108,7 @@ impl Predicate {
     const DIRECT: u8 = 3;
     const DAMAGE_TAGS: u8 = 4;
     const TOOL: u8 = 5;
+    const TOOL_DAMAGE: u8 = 14;
     const ALL: u8 = 6;
     const NOT: u8 = 7;
     const CHANCE: u8 = 8;
@@ -337,6 +338,7 @@ impl Decoder<'_> {
                 Condition::Damage(tags)
             }
             Predicate::TOOL => Condition::Tool(self.set(raw.set)),
+            Predicate::TOOL_DAMAGE => Condition::ToolDamage(raw.amount.values[0].to_bits() as i32),
             Predicate::ALL | Predicate::ANY | Predicate::NOT => {
                 let key = raw.terms.raw();
                 let terms = if let Some(&terms) = self.terms.get(&key) {
@@ -686,6 +688,7 @@ struct Inputs {
     living: bool,
     combat: bool,
     tool: bool,
+    tool_stack: bool,
     random: bool,
     block_hit: bool,
     active: bool,
@@ -711,6 +714,7 @@ impl Inputs {
                     }
                     ValueKind::ItemDamage => {
                         inputs.tool = true;
+                        inputs.tool_stack = true;
                         inputs.random = true;
                     }
                     ValueKind::FishingTimeReduction | ValueKind::FishingLuckBonus => {
@@ -1199,13 +1203,41 @@ impl Baker<'_> {
                 Predicate::ALL
             }
             "minecraft:match_tool" if inputs.tool => {
-                self.only("a tool predicate", &json["predicate"], &["items"])?;
-                let items = &json["predicate"]["items"];
-                if items.is_null() {
-                    return Err(file.invalid("a tool predicate without items isn't supported"));
+                let predicate = &json["predicate"];
+                let fields = ["items", "components"];
+                self.only(
+                    "a tool predicate",
+                    predicate,
+                    &fields[..1 + usize::from(inputs.tool_stack)],
+                )?;
+                if let Some(items) = predicate.get("items") {
+                    if items.is_null() {
+                        return Err(file.invalid("missing tool items"));
+                    }
+                    raw.kind = Predicate::TOOL;
+                    raw.set = self.set(items, ITEM)?;
                 }
-                raw.set = self.set(items, ITEM)?;
-                Predicate::TOOL
+                if let Some(components) = predicate.get("components") {
+                    self.only("tool components", components, &["minecraft:damage"])?;
+                    let damage: i32 =
+                        file.integer(&components["minecraft:damage"], "tool damage")?;
+                    if damage < 0 {
+                        return Err(file.invalid("negative tool damage"));
+                    }
+                    let mut check = Predicate::zeroed();
+                    check.kind = Predicate::TOOL_DAMAGE;
+                    check.amount.values[0] = f32::from_bits(damage as u32);
+                    if raw.kind != Predicate::TOOL {
+                        return Ok(check);
+                    }
+                    self.spend()?;
+                    raw.terms = self.out.slice_shared(&[raw, check]);
+                    Predicate::ALL
+                } else if raw.kind == Predicate::TOOL {
+                    Predicate::TOOL
+                } else {
+                    return Err(file.invalid("missing tool items or components"));
+                }
             }
             "minecraft:all_of" | "minecraft:any_of" => {
                 let terms = file

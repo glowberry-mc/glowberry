@@ -504,7 +504,7 @@ The enchantment baker still refuses these cases.
 
 * `exponential` multiplies by the base raised to the exponent. To avoid undefined powers, it needs a positive constant, linear, squared or clamped base at all levels, or a constant non-negative integer exponent.
 * Entity and location actions outside the supported shapes, such as arbitrary summons, disks, explosions and nested action sequences, need their own targets, ordering and limits. The existing actions handle specific forms such as Channeling and Frost Walker.
-* Requirements can only use inputs supplied by their effect. For example, the weather input tracks thunder but lacks rain, and a tool check only sees the item id. Other loot conditions, providers and entity fields need a richer event context before they can be evaluated reliably.
+* Requirements can only use inputs supplied by their effect. For example, the weather input tracks thunder but lacks rain, and only `item_damage` can check the tool’s exact `minecraft:damage` component. Other tool checks see the item id. Other loot conditions, providers and entity fields need a richer event context before they can be evaluated reliably.
 
 **Worldgen packs** are deferred. Terrain and features already parse vanilla's JSON when a generator is built, so an override is a merge before parsing, but the parsers trust their input, types vanilla doesn't use aren't written, biome placement is baked from the generator's report, and structures are static tables with hand-written pieces.
 
