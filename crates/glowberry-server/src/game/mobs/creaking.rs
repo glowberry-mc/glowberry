@@ -375,13 +375,14 @@ impl Game {
             self.mob_event(slot, glowberry_data::game_event::ENTITY_ACTION, [x, y, z]);
         }
         let mob = self.entities.mob_mut(slot);
+        let was_active = mob.state[1] != 0;
         mob.sync.dirty |= mob.state[..2] != flags;
         mob.state[..2].copy_from_slice(&flags);
         mob.goal_target = nearest
             .filter(|_| active)
             .map_or(0, |i| self.players[i].entity_id);
         if !active {
-            creaking::idle(mob, &mut self.rng);
+            creaking::idle(mob, &mut self.rng, was_active);
             return None;
         }
         if watched {

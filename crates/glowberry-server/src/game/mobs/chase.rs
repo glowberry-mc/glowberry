@@ -649,3 +649,75 @@ fn walk_edges_match_vanilla() {
     }
     assert_eq!(rides, 32);
 }
+
+#[test]
+fn creakings_can_rest_before_their_first_walk_and_after_a_chase() {
+    let (_dir, mut game) = arena();
+    for x in -1..=1 {
+        for z in -1..=1 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    for x in -8..=24 {
+        for z in -8..=24 {
+            for y in 92..100 {
+                game.world.set_block(BlockPos::new(x, y, z), block::STONE);
+            }
+        }
+    }
+    game.rng = crate::rng::Rng::seeded(527);
+    let mut first = [0; 2];
+    game.players[0].game_mode = GameMode::Spectator;
+    for _ in 0..384 {
+        game.entities.remove_where(|_, _| true);
+        let slot = game
+            .summon("minecraft:creaking", [8.5, 100., 8.5], Compound::new())
+            .unwrap();
+        game.entities.mob_mut(slot).on_ground = true;
+        for tick in 1..=34 {
+            game.tick_mob(slot, 11);
+            let mob = game.entities.mob(slot);
+            if (mob.pos[0] - 8.5).hypot(mob.pos[2] - 8.5) > 0.01 {
+                assert_eq!(tick, 4);
+                first[mob.id as usize % 2] += 1;
+                break;
+            }
+        }
+    }
+    assert!(first.into_iter().all(|n| n > 0));
+    assert!(rate_matches(686, 1536, first.iter().sum(), 384));
+
+    let mut soon = 0;
+    game.players[0].position = [8.5, 100., 0.5];
+    for _ in 0..384 {
+        game.entities.remove_where(|_, _| true);
+        game.players[0].game_mode = GameMode::Survival;
+        game.players[0].yaw = 0.;
+        let slot = game
+            .summon("minecraft:creaking", [8.5, 100., 8.5], Compound::new())
+            .unwrap();
+        game.entities.mob_mut(slot).on_ground = true;
+        for _ in 0..40 {
+            game.tick_mob(slot, 11);
+        }
+        game.players[0].yaw = 180.;
+        for _ in 0..10 {
+            game.tick_mob(slot, 11);
+        }
+        assert!(game.entities.mob(slot).has_path());
+        game.players[0].game_mode = GameMode::Spectator;
+        for t in 1..=30 {
+            game.tick_mob(slot, 11);
+            if game.entities.mob(slot).has_path() {
+                assert!(t >= 3);
+                soon += 1;
+                break;
+            }
+        }
+    }
+    eprintln!(
+        "tick four by id parity {first:?}, walking within 30 turns of losing a target {soon}/384"
+    );
+    // In two groups of 384 chases, 140 and 161 chose a route within 30 turns.
+    assert!(rate_matches(301, 768, soon, 384));
+}

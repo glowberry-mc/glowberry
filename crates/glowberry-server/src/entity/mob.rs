@@ -900,6 +900,8 @@ pub struct MobHooks {
     pub land_stroll: LandStroll,
     /// One chance per this many goal updates, unless a goal forces the walk.
     pub stroll_interval: u32,
+    /// Checks for a new walk independently of the alternating goal turns.
+    pub stroll_every_tick: bool,
     /// Gains the bright light bonus even in darkness.
     pub always_bright: bool,
     /// The speed modifier for an idle stroll, 1 unless the type says.
@@ -1334,6 +1336,7 @@ impl MobHooks {
         baby_dimensions: None,
         land_stroll: LandStroll::Other,
         stroll_interval: 60,
+        stroll_every_tick: false,
         always_bright: false,
         stroll_speed: None,
         partial_visits: false,

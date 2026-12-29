@@ -1077,7 +1077,9 @@ impl Game {
     }
 
     pub(super) fn unseat(&mut self, id: i32) {
-        if let Some(parent) = self.detach_rider(id) {
+        if let Some(parent) = self.detach_rider(id)
+            && !self.entities.links.previous_seats.contains_key(&parent)
+        {
             self.send_seats(parent);
         }
     }
@@ -1089,6 +1091,10 @@ impl Game {
         {
             return;
         }
+        self.release_seats(slot);
+    }
+
+    pub(super) fn release_seats(&mut self, slot: Slot) {
         let (vehicle, _, pos) = self.entities.identity(slot);
         let riders: SmallVec<[_; 2]> = self.entities.links.riders(vehicle).collect();
         for rider in riders {
@@ -1257,6 +1263,7 @@ impl Game {
             pos[1] = self.entities.identity(slot).2[1];
         }
         self.entities.put(slot, pos);
+        self.entities.links.remember_seats(vehicle);
         self.entities.link_rider(mount, slot);
         self.manned(mount, true);
         // A horse has its rider look where it is going.
@@ -1271,7 +1278,6 @@ impl Game {
             false,
             self.entity_cause(slot),
         );
-        self.send_seats(vehicle);
         true
     }
 

@@ -1158,7 +1158,10 @@ impl Mob {
         // A target acquired before setting off keeps it on the bed. Otherwise
         // it starts the walk as soon as it enters the water after dark.
         let beach = shore && goal == Intent::Stroll && entering;
-        let update = beach || first_swim || self.goal_update();
+        let update = beach
+            || first_swim
+            || self.goal_update()
+            || (goal == Intent::Stroll && self.ty.hooks.stroll_every_tick);
         let should_search = if recomputed || !update || self.nav_delay != 0 {
             false
         } else if let Some(path) = &self.path {
