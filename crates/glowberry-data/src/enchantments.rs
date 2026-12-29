@@ -100,6 +100,7 @@ pub enum Condition {
     /// Whether the damage type is in each of these sets.
     Damage(&'static [(Set, bool)]),
     Tool(Set),
+    ToolDamage(i32),
     All(&'static [Self]),
     Not(&'static Self),
     Chance(Amount),

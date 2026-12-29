@@ -558,3 +558,37 @@ fn pack_enchantment_values() {
         }
     }
 }
+
+#[test]
+fn pack_enchantment_actions() {
+    use crate::{enchantments, rng::Rng};
+    use glowberry_data::ItemId;
+    use glowberry_protocol::item::{Component, ComponentType, Enchantment, ItemStack};
+
+    if !alone() {
+        return;
+    }
+    let server = Server::new("enchantment-actions");
+    server.pack(
+        "world/datapacks/actions",
+        &[(
+            "data/test/enchantment/actions.json",
+            include_str!("../../../../../tools/enchantment-probe/actions.json"),
+        )],
+    );
+    let _world = open_world(&server.config().world);
+    let id = SyncedRegistry::get("minecraft:enchantment")
+        .unwrap()
+        .id_of("test:actions")
+        .unwrap() as i32;
+    let bow = ItemStack::new(ItemId::from_name("bow").unwrap(), 1, None);
+    let bow = enchantments::with_list(&bow, false, &[Enchantment { id, level: 1 }]);
+    let kind = ComponentType::from_name("minecraft:damage").unwrap();
+    for (damage, expected) in [(0, 3), (1, 8), (2, 3)] {
+        let stack = bow.with_component(kind, Some(Component::Integer(damage)));
+        assert_eq!(
+            enchantments::durability(&stack, 3, &mut Rng::seeded(7)),
+            expected
+        );
+    }
+}
