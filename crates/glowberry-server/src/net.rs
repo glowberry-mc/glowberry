@@ -1289,11 +1289,14 @@ async fn write_play(
         .map_err(|_| ConnError::TimedOut)??;
     let mut release = false;
     while let Some(body) = next {
-        encoder.encode(&body, buf);
-        // Batch whatever else is already queued into the same write.
-        while buf.len() < 64 * 1024 {
-            let Some(body) = queue.pop()? else { break };
-            encoder.encode(&body, buf);
+        // Release compression storage before a socket write can block.
+        {
+            let mut batch = encoder.batch();
+            batch.encode(&body, buf);
+            while buf.len() < 64 * 1024 {
+                let Some(body) = queue.pop()? else { break };
+                batch.encode(&body, buf);
+            }
         }
         // write_buf hides consumed capacity. Remember a large allocation
         // even when the next batch fits in its small remaining tail.
