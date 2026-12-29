@@ -35,11 +35,25 @@ def record(work, binary):
             for biome, y, block in (("sulfur_caves", -60, "sulfur"), ("crimson_forest", 132, "crimson_nylium")):
                 if y > 0:
                     p.do("execute in the_nether run tp @s 152 132 152")
+                    # Game rules belong to the level. Keep the caves from
+                    # filling the cap while the platform chunks load.
+                    p.do("gamerule spawn_mobs false")
                     step(p, 150)
-                p.do(f"fill 104 {y-1} 104 199 {y-1} 199 {block}")
+                # The Nether can still be generating after the teleport.
+                for _ in range(120):
+                    if all(p.number(f"execute if loaded {x} {y} {z}") for x in (104, 199) for z in (104, 199)):
+                        break
+                    step(p, 50)
+                else:
+                    raise AssertionError(f"{biome} platform never loaded")
+                filled = p.number(f"fill 104 {y-1} 104 199 {y-1} 199 {block}")
+                if filled != 96 * 96:
+                    raise AssertionError((biome, filled))
                 for x in (104, 152):
                     for z in (104, 152):
                         p.do(f"fillbiome {x} {y} {z} {x+47} {y+7} {z+47} {biome}")
+                        if not p.number(f"execute if biome {x+24} {y} {z+24} {biome}"):
+                            raise AssertionError((biome, x, z))
                 p.do("gamerule spawn_mobs true")
                 p.do("gamerule spawn_monsters false")
                 p.do("gamerule spawn_monsters true")
