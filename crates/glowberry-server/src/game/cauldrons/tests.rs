@@ -539,6 +539,7 @@ fn a_straddling_burning_mob_spends_a_level_in_both_cauldrons() {
 #[test]
 fn a_fast_burning_arrow_touches_water_on_its_path_out_of_a_cauldron() {
     let (_dir, mut game) = test_world();
+    game.world.forced.set(ORIGIN, true);
     let pos = BlockPos::new(3, -60, 4);
     game.world
         .set_block(pos, block::WATER_CAULDRON.with(LEVEL, 2).unwrap())

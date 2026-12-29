@@ -2177,6 +2177,7 @@ fn a_fast_fireball_saved_beyond_loaded_terrain_returns_once_at_rest() {
     let start = ChunkPos { x: 0, z: 0 };
     let destination = ChunkPos { x: 4, z: 0 };
     load(&mut game, start);
+    game.world.forced.set(start, true);
     let slot = game
         .summon_command("minecraft:fireball", [15.5, 120., 14.5], None)
         .unwrap();

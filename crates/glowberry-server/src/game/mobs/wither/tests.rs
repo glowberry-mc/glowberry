@@ -892,6 +892,7 @@ fn breaking_free_empties_chests_and_packs_shulkers() {
 
 fn fatal_hit(plot: &str) -> (String, i32, i32) {
     let (_dir, mut game) = setup();
+    game.world.forced.set(ChunkPos { x: 0, z: 0 }, true);
     game.world.set_difficulty(Difficulty::Normal);
     rule(&mut game, "mob_griefing", false);
     let pos = [12.5, 100., 8.5];

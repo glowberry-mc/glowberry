@@ -26,7 +26,6 @@ use crate::{
         projectile::{self, ProjectileType, length_squared},
     },
     vitals::DamageKind,
-    world::chunk::ChunkPos,
 };
 
 pub(super) struct Shot {
@@ -312,7 +311,7 @@ impl Game {
     pub(super) fn tick_arrow(&mut self, slot: Slot) {
         let arrow = self.entities.arrow(slot);
         let (before, stuck) = (arrow.pos, arrow.in_ground);
-        if arrow.removed || !self.projectile_ticks(ChunkPos::containing(before[0], before[2])) {
+        if arrow.removed {
             return;
         }
         let flying = if self.tick_loyalty(slot) {
