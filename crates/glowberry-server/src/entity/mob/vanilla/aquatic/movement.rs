@@ -19,6 +19,8 @@ pub(in crate::entity::mob::vanilla) struct Water {
     pub first: bool,
     /// Try a second set of destinations when every sample fell outside the pool.
     pub retry_dry: bool,
+    /// Follows a partial route towards dry targets when no water was drawn.
+    pub dives: bool,
 }
 
 /// What the amphibious make of dry land. Water is ground to them, so a route
@@ -42,6 +44,7 @@ impl Water {
         settles: false,
         first: false,
         retry_dry: false,
+        dives: false,
     };
     /// Wide, steep legs through open water.
     pub const SEA: Self = Self {
@@ -168,6 +171,12 @@ impl Navigation for Water {
             let below = BlockPos::new(at.x, at.y - 1, at.z);
             return Some(if open(view, below) { below } else { at });
         }
+        if self.dives {
+            // Rounding down would drop a course a block whenever the swimmer
+            // dips just below its waypoint. It can start above the surface.
+            let [x, y, z] = mob.pos;
+            return Some(block_at([x, y + 0.5, z]));
+        }
         self.project(view, block_at(mob.pos))
     }
 
@@ -217,7 +226,7 @@ impl Navigation for Water {
         }
         [
             f64::from(at.x) + 0.5,
-            f64::from(at.y) + if self.settles { 0. } else { 0.25 },
+            f64::from(at.y) + if self.settles || self.dives { 0. } else { 0.25 },
             f64::from(at.z) + 0.5,
         ]
     }
@@ -333,6 +342,10 @@ impl Navigation for Water {
                 at.y + rng.between(-deep, deep) as i32,
                 at.z + rng.between(-far, far) as i32,
             );
+            if self.dives && attempt == 9 && view.loaded(pos) {
+                points.push(pos);
+                break;
+            }
             if pos != at && open(view, pos) {
                 points.push(pos);
                 if self.first {
@@ -348,7 +361,8 @@ impl Navigation for Water {
     }
 
     fn sees(&self, terrain: &dyn Terrain, mob: &Mob, node: BlockPos) -> bool {
-        if !self.amphibious || mob.travel_fluid(terrain) != Some(TravelFluid::Water) {
+        if !(self.amphibious || self.dives) || mob.travel_fluid(terrain) != Some(TravelFluid::Water)
+        {
             return false;
         }
         let to = self.waypoint(terrain, mob, node);

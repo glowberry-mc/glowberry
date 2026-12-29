@@ -22,6 +22,8 @@ const TOYS: f64 = 8.;
 /// Goal updates between looks for a toy or tries at a leap, on average.
 const TOY_CHANCE: u32 = 60;
 const LEAP_CHANCE: u32 = 50;
+/// Goal updates left before choosing another waypoint ahead of the boat.
+const BOAT_WAIT: usize = 1;
 const RUNWAY: i32 = 6;
 const ARRIVED: f64 = 4.;
 /// On the way to a landmark the next waypoint is up to `LEG` away, within
@@ -182,20 +184,43 @@ impl Game {
                 (driver.is_some() || distance <= 36.).then_some((id, boat, distance))
             })
             .min_by(|a, b| a.2.total_cmp(&b.2))?;
-        let ahead = if ahead {
-            distance < 144.
-        } else {
-            distance < 20.
-        };
         let [x, y, z] = boat.pos;
-        let (sin, cos) = f64::from(boat.rotation[0]).to_radians().sin_cos();
-        let lead = if ahead { 10. } else { -1. };
-        let feet = [x - sin * lead, y.floor() - 1., z + cos * lead];
+        let yaw = boat.rotation[0];
         let mob = self.entities.mob_mut(slot);
         mob.goal_target = id;
         set(mob, dolphin::BOAT, true);
         set(mob, dolphin::AHEAD, ahead);
-        Some(swim_to(&self.world, mob, feet, 1.))
+        if mob.goal_update() {
+            // The boat goal adds a move along the previous heading before
+            // normal steering, even on turns where it keeps the same route.
+            let before = mob.pos;
+            if mob.has_path() {
+                dolphin::propel(mob, if ahead { 0.01 } else { 0.015 });
+            }
+            let moved = crate::entity::physics::collide(&self.world, &mob.bbox(), mob.vel);
+            for axis in 0..3 {
+                mob.pos[axis] += moved.delta[axis];
+                if moved.collided[axis] {
+                    mob.vel[axis] = 0.;
+                }
+            }
+            self.entities.refile(slot, before);
+            let mob = self.entities.mob_mut(slot);
+            if driver.is_none() || mob.state[BOAT_WAIT] == 0 {
+                let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
+                let lead = if ahead { 10. } else { -1. };
+                let to = block_at([x - sin * lead, y - 1., z + cos * lead]);
+                mob.set_off(&self.world, &mut self.pathfinder, to, Errand::Beside);
+                // Reconsider the course every five goal updates, or on the
+                // next one when switching between catching up and leading.
+                let lead_next = distance < if ahead { 144. } else { 16. };
+                set(mob, dolphin::AHEAD, lead_next);
+                mob.state[BOAT_WAIT] = if lead_next == ahead { 4 } else { 0 };
+            } else {
+                mob.state[BOAT_WAIT] -= 1;
+            }
+        }
+        Some(wander::walk(self.entities.mob(slot), 1.))
     }
 
     fn leap_out(&mut self, slot: Slot) {

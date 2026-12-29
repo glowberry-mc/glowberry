@@ -13,6 +13,10 @@ pub(super) const AMPHIBIOUS: movement::Water = movement::Water::AXOLOTL;
 pub(super) const UNDEAD: movement::Water = movement::Water::DROWNED;
 pub(super) const ON_SHORE: movement::Water = movement::Water::SHORE;
 pub(super) const OFF_BEACH: movement::Water = movement::Water::BEACH;
+pub(super) const DIVING: movement::Water = movement::Water {
+    dives: true,
+    ..movement::Water::SEA
+};
 pub(super) const OPEN_SEA: movement::Water = movement::Water::SEA;
 use super::*;
 

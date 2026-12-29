@@ -1338,7 +1338,14 @@ final class WildlifeProbe {
         var server = world.getServer();
         var profile = new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "Driver");
         var driver = new ServerPlayer(server, world, profile, net.minecraft.server.level.ClientInformation.createDefault());
-        var link = new Connection(PacketFlow.SERVERBOUND);
+        // On a busy host a course can outlast the connection timeout.
+        var link = new Connection(PacketFlow.SERVERBOUND) {
+            @Override public void send(net.minecraft.network.protocol.Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {
+                if (packet instanceof net.minecraft.network.protocol.common.ClientboundKeepAlivePacket ping) {
+                    wire.writeInbound(new net.minecraft.network.protocol.common.ServerboundKeepAlivePacket(ping.getId()));
+                } else super.send(packet, listener, flush);
+            }
+        };
         wire = new EmbeddedChannel(new io.netty.channel.ChannelInitializer<io.netty.channel.Channel>() {
             protected void initChannel(io.netty.channel.Channel channel) {
                 Connection.configureInMemoryPipeline(channel.pipeline(), PacketFlow.SERVERBOUND);
