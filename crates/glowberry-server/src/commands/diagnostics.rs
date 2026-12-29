@@ -842,10 +842,11 @@ mod tests {
             }
         }
         assert!(brain);
+        // Vanilla's villager may not have claimed the bell on subscription.
         let mut expected = rows
             .lines()
             .filter_map(|line| {
-                let body = hex(line.strip_prefix("subscribe\tdebug/block_value\t")?);
+                let body = hex(line.strip_prefix("village\tdebug/block_value\t")?);
                 (i32::from(body[8]) == debug::VILLAGE_SECTIONS).then_some(body)
             })
             .collect::<Vec<_>>();
