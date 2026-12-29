@@ -63,14 +63,7 @@ pub(in crate::block) fn craft(level: &mut BlockWorld<'_>, pos: BlockPos, state: 
         if conditions
             .as_ref()
             .and_then(|c| c.str("recipes"))
-            .is_some_and(|r| {
-                !r.starts_with('#')
-                    && if r.contains(':') {
-                        r != id
-                    } else {
-                        id.strip_prefix("minecraft:") != Some(r)
-                    }
-            })
+            .is_some_and(|r| !crate::recipe_book::may_match_recipe(r, id))
         {
             continue;
         }

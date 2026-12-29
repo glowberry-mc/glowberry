@@ -18,6 +18,11 @@ use tracing::error;
 
 pub use place::{Grid, Placed, Pockets, place};
 
+/// Tags and lists need the full advancement predicate after crafting.
+pub(crate) fn may_match_recipe(filter: &str, id: &str) -> bool {
+    filter.starts_with('#') || filter == id || id.strip_prefix("minecraft:") == Some(filter)
+}
+
 fn words() -> usize {
     usize::from(learnable_recipe_count()).div_ceil(64)
 }
@@ -86,7 +91,7 @@ impl RecipeBook {
                 l.conditions()
                     .as_ref()
                     .and_then(|c| c.str("recipes"))
-                    .is_none_or(|r| r == id)
+                    .is_none_or(|r| may_match_recipe(r, id))
             })
         {
             self.crafted.push((id, inputs.into()));

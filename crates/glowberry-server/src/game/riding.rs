@@ -348,7 +348,7 @@ impl Game {
             self.unseat(player.entity_id);
         }
         self.board_player(index, id);
-        self.send_seats(id);
+        self.boarded(index, id);
         let player = &mut self.players[index];
         player.last_tick_position = player.position;
         player.known_movement = [0.; 3];
@@ -999,6 +999,20 @@ impl Game {
     }
 
     pub(super) fn send_seats(&self, vehicle: i32) {
+        self.broadcast_seats(vehicle, None);
+    }
+
+    pub(super) fn boarded(&self, index: usize, vehicle: i32) {
+        let rider = &self.players[index];
+        if let Some(packet) = self.broadcast_seats(vehicle, Some(rider.entity_id)) {
+            rider.send_bytes(packet);
+        }
+    }
+
+    /// The rider also gets a personal copy, after the position correction.
+    /// Reuse exactly the passenger list that this viewer can see.
+    fn broadcast_seats(&self, vehicle: i32, rider: Option<i32>) -> Option<bytes::Bytes> {
+        let mut personal = None;
         let passengers: SmallVec<[_; 2]> = self.entities.links.riders(vehicle).collect();
         let seats = |passengers: &[i32]| {
             encode(&play::SetPassengers {
@@ -1021,13 +1035,18 @@ impl Game {
                         .iter()
                         .any(|p| p.entity_id == id && p.game_mode == GameMode::Spectator)
             };
-            if passengers.iter().all(known) {
-                viewer.send_bytes(full.get_or_insert_with(|| seats(&passengers)).clone());
+            let packet = if passengers.iter().all(known) {
+                full.get_or_insert_with(|| seats(&passengers)).clone()
             } else {
                 let seen: SmallVec<[_; 2]> = passengers.iter().copied().filter(known).collect();
-                viewer.send_bytes(seats(&seen));
+                seats(&seen)
+            };
+            if rider == Some(viewer.entity_id) {
+                personal = Some(packet.clone());
             }
+            viewer.send_bytes(packet);
         }
+        personal
     }
 
     fn dismounted(&mut self, vehicle: Slot, cause: Cause) {
@@ -1050,6 +1069,11 @@ impl Game {
             };
             self.dismounted(body, cause);
         }
+    }
+
+    pub(super) fn unseat_player(&mut self, id: i32) -> Option<bytes::Bytes> {
+        let parent = self.detach_rider(id)?;
+        self.broadcast_seats(parent, Some(id))
     }
 
     pub(super) fn unseat(&mut self, id: i32) {
@@ -1212,7 +1236,7 @@ impl Game {
             player.known_movement = [0.; 3];
             player.vitals.fall_distance = 0.;
             player.send_teleport(player.position, [0.; 2], KEEP_ANGLES);
-            self.send_seats(vehicle);
+            self.boarded(index, vehicle);
             return true;
         }
         let Some(slot) = self.entities.by_id(id).filter(|&slot| {

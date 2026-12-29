@@ -90,7 +90,7 @@ fn manage(
     calls: Vec<crate::remote::Call>,
     looked_up: Option<(u64, Vec<profiles::Profile>)>,
 ) -> crate::remote::Outcome {
-    use super::management::{Action, unknown_profiles};
+    use super::management::{Action, lists, unknown_profiles};
     use crate::remote::Outcome;
     game.note_command();
     game.enter(Dimension::Overworld);
@@ -106,11 +106,14 @@ fn manage(
             return Outcome::Unknown(calls, unknown, game.profiles.joins);
         }
     }
+    lists(game, |admin| admin.batch(true));
     let run = |call: &crate::remote::Call| match call.method.action {
         Action::Call(run) | Action::CallWithProfiles(run) => run(game, &call.param),
         Action::Notice => unreachable!("refused before it got here"),
     };
-    Outcome::Done(calls.iter().map(run).collect())
+    let results = calls.iter().map(run).collect();
+    lists(game, |admin| admin.batch(false));
+    Outcome::Done(results)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

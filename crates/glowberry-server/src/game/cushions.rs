@@ -263,7 +263,7 @@ impl Game {
         let rider = player.entity_id;
         self.unseat(rider);
         self.board_player(index, id);
-        self.send_seats(id);
+        self.boarded(index, id);
         let player = &mut self.players[index];
         player.last_tick_position = player.position;
         player.known_movement = [0.; 3];

@@ -36,6 +36,13 @@ pub(super) trait Listed: Serialize + DeserializeOwned {
     fn key(&self) -> Self::Key<'_>;
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+enum Writes {
+    Immediate,
+    Deferred,
+    Pending,
+}
+
 pub(super) struct List<T> {
     entries: Vec<T>,
     /// Entries that can't be used, as they are in the file, each with how many
@@ -43,6 +50,8 @@ pub(super) struct List<T> {
     unused: Vec<(usize, Box<RawValue>)>,
     /// Nothing in the file could be read, so the next write keeps a copy.
     unreadable: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    writes: Writes,
 }
 
 impl<T> Default for List<T> {
@@ -51,6 +60,8 @@ impl<T> Default for List<T> {
             entries: Vec::new(),
             unused: Vec::new(),
             unreadable: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            writes: Writes::Immediate,
         }
     }
 }
@@ -192,9 +203,24 @@ impl<T: Listed> List<T> {
         }
     }
 
+    pub fn batch(&mut self, dir: Option<&Path>, defer: bool) {
+        if defer {
+            self.writes = Writes::Deferred;
+        } else if matches!(
+            std::mem::replace(&mut self.writes, Writes::Immediate),
+            Writes::Pending
+        ) {
+            self.save(dir);
+        }
+    }
+
     /// Does nothing without a folder.
     pub fn save(&mut self, dir: Option<&Path>) {
         let Some(dir) = dir else { return };
+        if !matches!(self.writes, Writes::Immediate) {
+            self.writes = Writes::Pending;
+            return;
+        }
         let path = dir.join(T::FILE);
         match serde_json::to_vec_pretty(self)
             .map_err(io::Error::from)

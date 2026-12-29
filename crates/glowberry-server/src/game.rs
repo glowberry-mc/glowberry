@@ -2912,7 +2912,7 @@ impl Game {
         relative: [bool; 5],
         also: i32,
     ) {
-        self.unseat(self.players[index].entity_id);
+        let seats = self.unseat_player(self.players[index].entity_id);
         if self.players[index].sleep.bed.is_some() {
             self.leave_bed(index);
             self.sleep_progress(true);
@@ -2932,6 +2932,9 @@ impl Game {
         // Relative position also retains the client's velocity along that axis.
         let relative_flags = relative_flags | ((relative_flags & 7) << 5) | also;
         player.send_teleport(delta, angles, relative_flags);
+        if let Some(packet) = seats {
+            player.send_bytes(packet);
+        }
         player.wind_origin = None;
         player.position = position;
         player.last_tick_position = position;
