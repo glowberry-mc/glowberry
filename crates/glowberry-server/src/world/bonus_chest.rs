@@ -119,7 +119,15 @@ mod tests {
         }
         let mut count = 0;
         let chunk = world.loaded(at).unwrap();
-        chunk.block_positions(at, block::CHEST.block(), |_| count += 1);
+        chunk.block_positions(at, block::CHEST.block(), |pos| {
+            // All four torches must fit before neighbouring chunks load.
+            assert!(
+                [pos.x, pos.z]
+                    .into_iter()
+                    .all(|n| (1..=14).contains(&(n & 15)))
+            );
+            count += 1;
+        });
         count
     }
 
