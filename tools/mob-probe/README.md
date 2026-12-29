@@ -2233,10 +2233,11 @@ Use `reload e1` to save and recreate the entity in the same scene. Its
 new label is `e2`. Put plots that use `improved` last, as it enables
 experimental minecart movement for the rest of the run.
 
-The replay checks motion packet values when both trackers send on the
-same tick. Their update schedules differ. Set `GLOWBERRY_CONTACT_PACKETS`
-to a fresh file path to list every missing or extra motion packet per
-viewer. The per-tick physical checks run independently of that schedule.
+The replay checks the order and type of movement and velocity packets on
+each tick for both viewers, including the velocity values. Recordings with
+the `cart_steps` marker also cover improved minecart steps. Pairing before
+`travel` must leave the tracker clock alone. Use `GLOWBERRY_CONTACT_PACKETS`
+with a fresh file path to list packet differences by plot, tick and viewer.
 
 The `hazards` replay uses the same two clients. Run
 `tools/replays.sh record "$ref" hazards` twice with separate directories,

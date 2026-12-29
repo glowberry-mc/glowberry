@@ -285,6 +285,7 @@ final class StandProbe {
                 for (int i = 0; i < Integer.parseInt(words[1]); i++) tick();
             }
             case "improved" -> {
+                out.println("cart_steps");
                 var data = world.getServer().getWorldData();
                 data.setDataConfiguration(data.getDataConfiguration().expandFeatures(
                     FeatureFlagSet.of(FeatureFlags.MINECART_IMPROVEMENTS)));
@@ -818,6 +819,12 @@ final class StandProbe {
                 }
                 case ClientboundAnimatePacket p -> lines.add("animate " + name(p.getId()) + " " + p.getAction());
                 case ClientboundTeleportEntityPacket p -> add("teleport " + name(p.id()), ClientboundTeleportEntityPacket.STREAM_CODEC, p, p.id(), 0, p.change().toString());
+                case ClientboundMoveMinecartPacket p -> {
+                    var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), world.registryAccess());
+                    ClientboundMoveMinecartPacket.STREAM_CODEC.encode(buffer, p);
+                    lines.add("steps " + name(buffer.readVarInt()) + " " + ByteBufUtil.hexDump(buffer));
+                    buffer.release();
+                }
                 case ClientboundMoveEntityPacket p -> {
                     var entity = p.getEntity(world);
                     if (entity != null && !mine(entity.getId())) lines.add("move " + name(entity.getId()) + " " + p.getPositionDelta()

@@ -8,6 +8,7 @@ fn contacts_match_vanilla() {
         return;
     };
     let trace = std::fs::read_to_string(std::path::Path::new(&dir).join("movement.txt")).unwrap();
+    let cart_steps = trace.lines().any(|line| line == "cart_steps");
     let mut replay = Replay::new();
     let mut plot = "";
     let mut target = None;
@@ -117,13 +118,8 @@ fn contacts_match_vanilla() {
                         std::sync::Arc::make_mut(all.extra_mut(slot).get_or_insert_default())
                             .insert("Motion", value.map(Tag::Double).to_vec());
                     }
-                    _ => {}
-                }
-                for (i, v) in speed.split_whitespace().enumerate() {
-                    replay
-                        .game
-                        .entities
-                        .set_velocity(slot, i, v.parse().unwrap());
+                    // Like the probe, set the vector without flagging an impulse.
+                    _ => *all.velocity_mut(slot).unwrap() = value,
                 }
             }
         } else if action.starts_with("travel ") {
@@ -142,7 +138,11 @@ fn contacts_match_vanilla() {
             }
             // Pairing is part of the summon. Only a world tick advances tracking.
             if let Some(slot) = target.and_then(|id| game.entities.by_id(id)) {
-                game.pair_visible(slot, game.entities.identity(slot).0, game.shared.config.entity_broadcast_range.get());
+                game.pair_visible(
+                    slot,
+                    game.entities.identity(slot).0,
+                    game.shared.config.entity_broadcast_range.get(),
+                );
             }
             for client in &mut replay.clients {
                 while client.packets.try_recv().is_ok() {}
@@ -181,15 +181,31 @@ fn contacts_match_vanilla() {
                         .filter_map(|line| line.strip_prefix(&prefix).map(vector))
                         .collect();
                     let viewer = format!("{} {number} ", client.name);
-                    let expected_packets: Vec<_> = tick.iter().filter_map(|line| {
-                        let mut fields = line.strip_prefix(&viewer)?.split_whitespace();
-                        let kind = fields.next()?;
-                        if fields.next()? != label {return None;}
-                        match kind {
-                            "move" | "sync" | "motion" => Some(kind),
-                            _ => None,
-                        }
-                    }).collect();
+                    let expected_packets: Vec<_> = tick
+                        .iter()
+                        .filter_map(|line| {
+                            let mut fields = line.strip_prefix(&viewer)?.split_whitespace();
+                            let kind = fields.next()?;
+                            if fields.next()? != label {
+                                return None;
+                            }
+                            match kind {
+                                "move" => {
+                                    let mut tail = fields.rev().skip(1);
+                                    let turns = tail.next().unwrap() == "true";
+                                    let moves = tail.next().unwrap() == "true";
+                                    Some(match (moves, turns) {
+                                        (true, true) => "move_rot",
+                                        (true, false) => "move",
+                                        (false, true) => "rot",
+                                        _ => panic!("empty movement {line}"),
+                                    })
+                                }
+                                "sync" | "motion" | "steps" => Some(kind),
+                                _ => None,
+                            }
+                        })
+                        .collect();
                     let mut packets = Vec::new();
                     let mut got = Vec::new();
                     let mut particles = 0;
@@ -199,13 +215,18 @@ fn contacts_match_vanilla() {
                         particles += usize::from(packet_id == clientbound::LEVEL_PARTICLES);
                         let kind = match packet_id {
                             clientbound::SET_ENTITY_MOTION => "motion",
-                            clientbound::MOVE_ENTITY_POS | clientbound::MOVE_ENTITY_POS_ROT | clientbound::MOVE_ENTITY_ROT => "move",
+                            clientbound::MOVE_ENTITY_POS => "move",
+                            clientbound::MOVE_ENTITY_POS_ROT => "move_rot",
+                            clientbound::MOVE_ENTITY_ROT => "rot",
                             clientbound::ENTITY_POSITION_SYNC => "sync",
+                            clientbound::MOVE_MINECART_ALONG_TRACK if cart_steps => "steps",
                             _ => continue,
                         };
                         if Some(reader.varint().unwrap()) == target {
                             packets.push(kind);
-                            if kind == "motion" {got.push(reader.packed_vector().unwrap());}
+                            if kind == "motion" {
+                                got.push(reader.packed_vector().unwrap());
+                            }
                         }
                     }
                     if matches!(
@@ -230,7 +251,11 @@ fn contacts_match_vanilla() {
                         packet_faults += 1;
                         if let Some(file) = &mut audit {
                             use std::io::Write;
-                            writeln!(file, "{plot} | {viewer}{expected_packets:?} got {packets:?}").unwrap();
+                            writeln!(
+                                file,
+                                "{plot} | {viewer}{expected_packets:?} got {packets:?}"
+                            )
+                            .unwrap();
                         }
                     }
                 }
@@ -462,5 +487,161 @@ fn a_grounded_drop_straddling_two_blocks_uses_the_higher_x_contact() {
         replay.game.tick();
         let all = &replay.game.entities;
         assert!((all.item(all.at(0)).pos[0] - x).abs() < 1e-6, "{right}");
+    }
+}
+
+/// Return both movement and velocity in the order the viewer received them.
+fn updates(client: &mut Client, id: i32) -> Vec<i32> {
+    std::iter::from_fn(|| client.packets.try_recv().ok())
+        .filter_map(|packet| {
+            let mut r = Reader::new(&packet);
+            let kind = r.varint().unwrap();
+            (matches!(
+                kind,
+                clientbound::SET_ENTITY_MOTION
+                    | clientbound::MOVE_ENTITY_POS
+                    | clientbound::MOVE_ENTITY_POS_ROT
+                    | clientbound::MOVE_ENTITY_ROT
+                    | clientbound::ENTITY_POSITION_SYNC
+            ) && r.varint().unwrap() == id)
+                .then_some(kind)
+        })
+        .collect()
+}
+
+#[test]
+fn flight_updates_start_at_insertion_and_keep_their_phase_through_powder() {
+    use clientbound::{
+        ENTITY_POSITION_SYNC as SYNC, MOVE_ENTITY_POS_ROT as BOTH, SET_ENTITY_MOTION as SPEED,
+    };
+    let mut replay = Replay::new();
+    for delay in [0, 7, 19] {
+        replay.step("plot");
+        for _ in 0..delay {
+            replay.game.tick();
+        }
+        replay.step("cmd summon arrow 8.5 150 8.5");
+        let id = replay.entity("last");
+        for tick in 1..=21 {
+            replay.game.tick();
+            let expected: &[i32] = match tick {
+                1 => &[SPEED, BOTH],
+                21 => &[SPEED, SYNC],
+                _ => &[],
+            };
+            for client in &mut replay.clients {
+                assert_eq!(updates(client, id), expected, "delay {delay} tick {tick}");
+            }
+        }
+    }
+    replay.step("plot");
+    replay.step("cmd setblock 8 85 8 powder_snow");
+    replay.step("cmd summon snowball 8.5 86 8.5");
+    let id = replay.entity("last");
+    for tick in 1..=11 {
+        replay.game.tick();
+        let expected: &[i32] = if tick == 10 { &[] } else { &[SPEED, BOTH] };
+        assert_eq!(updates(&mut replay.clients[0], id), expected, "tick {tick}");
+    }
+}
+
+#[test]
+fn a_new_viewer_gets_the_base_of_the_next_relative_move() {
+    let mut replay = Replay::new();
+    replay.step("plot");
+    replay.game.players[1].position[0] = 200.;
+    replay.step("cmd summon snowball 8.5 110 8.5");
+    let id = replay.entity("last");
+    replay.game.tick();
+    let slot = replay.game.entities.by_id(id).unwrap();
+    let first = replay.game.entities.identity(slot).2;
+    for _ in 2..=6 {
+        replay.game.tick();
+    }
+    replay.game.players[1].position[0] = 8.5;
+    replay.game.tick();
+    let mut paired = false;
+    while let Ok(body) = replay.clients[1].packets.try_recv() {
+        let mut r = Reader::new(&body);
+        if r.varint().unwrap() == clientbound::ADD_ENTITY && r.varint().unwrap() == id {
+            r.uuid().unwrap();
+            r.varint().unwrap();
+            assert_eq!(std::array::from_fn(|_| r.f64().unwrap()), first);
+            paired = true;
+        }
+    }
+    assert!(paired);
+    updates(&mut replay.clients[0], id);
+    for tick in 8..=11 {
+        replay.game.tick();
+        let expected: &[i32] = if tick == 11 {
+            &[
+                clientbound::SET_ENTITY_MOTION,
+                clientbound::MOVE_ENTITY_POS_ROT,
+            ]
+        } else {
+            &[]
+        };
+        for client in &mut replay.clients {
+            assert_eq!(updates(client, id), expected);
+        }
+    }
+}
+
+#[test]
+fn stationary_bodies_refresh_position_without_repeating_launch_speed() {
+    use clientbound::{MOVE_ENTITY_POS as POS, MOVE_ENTITY_POS_ROT as BOTH};
+    let mut replay = Replay::new();
+    for (kind, ticks, packet) in [
+        ("snowball", &[1, 61][..], POS),
+        ("arrow", &[1, 21, 41, 61], BOTH),
+        ("end_crystal", &[1], POS),
+        ("area_effect_cloud", &[1], POS),
+    ] {
+        replay.step("plot");
+        let speed = if matches!(kind, "end_crystal" | "area_effect_cloud") {
+            0.1
+        } else {
+            0.
+        };
+        replay.step(&format!(
+            "cmd summon {kind} 8.5 110 8.5 {{NoGravity:1b,Motion:[{speed}d,0d,0d]}}"
+        ));
+        let id = replay.entity("last");
+        for tick in 1..=61 {
+            replay.game.tick();
+            let expected = ticks.contains(&tick).then_some(packet);
+            assert_eq!(
+                updates(&mut replay.clients[0], id),
+                expected.as_slice(),
+                "{kind} tick {tick}"
+            );
+        }
+    }
+}
+
+#[test]
+fn powder_keeps_sending_positions_after_the_vehicle_stops_accelerating() {
+    use clientbound::{MOVE_ENTITY_POS as POS, SET_ENTITY_MOTION as SPEED};
+    let mut replay = Replay::new();
+    for kind in ["minecart", "oak_boat", "item", "experience_orb"] {
+        replay.step("plot");
+        replay.step("cmd setblock 8 85 8 powder_snow");
+        replay.step(&format!(
+            "cmd summon {kind} 8.5 85.5 8.5 {{Item:{{id:diamond,count:1}},Motion:[0d,0d,0d]}}"
+        ));
+        let all = &mut replay.game.entities;
+        let slot = all.at(0);
+        let id = all.identity(slot).0;
+        *all.velocity_mut(slot).unwrap() = [0.1, 0., 0.];
+        for tick in 1..=5 {
+            replay.game.tick();
+            let expected: &[i32] = if tick <= 2 { &[SPEED, POS] } else { &[POS] };
+            assert_eq!(
+                updates(&mut replay.clients[0], id),
+                expected,
+                "{kind} tick {tick}"
+            );
+        }
     }
 }
