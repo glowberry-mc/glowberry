@@ -600,7 +600,7 @@ fn a_sprint_reports_and_leaves_the_world_frozen_again() {
     for _ in 0..3 {
         replay.tick();
     }
-    assert_eq!(replay.game.world.game_time(), began + 5);
+    assert_eq!(replay.game.world.game_time(), began + 6);
     assert!(plain(&replay.chat()[0]).contains("Sprint completed with"));
     replay.game.shutdown();
 }

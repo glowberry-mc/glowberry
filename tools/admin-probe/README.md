@@ -443,3 +443,13 @@ Some arguments accept arbitrary text, so those cases can succeed.
 `command-perf` groups start and stop requests in two permission level
 four functions. It checks only the six stored callbacks, ignoring any
 profiling data the server writes in its disposable world.
+
+## Sprint boundaries
+
+Record with `tools/replays.sh record "$ref" command-sprints` and replay with
+`tools/replays.sh run "$ref" command-sprints`. A tick function sends a marker
+for each world tick. Count markers from the first state packet to the sprint
+report, before another regular tick can slip in. The log retains the measured
+speed and the JSON compares the report position, state and step packets and
+stored results. Stop, replacement and pending steps use functions to issue
+both commands in the same tick.

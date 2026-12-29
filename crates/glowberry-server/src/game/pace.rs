@@ -27,6 +27,8 @@ pub(super) struct Pace {
 
 struct Sprint {
     left: i32,
+    /// A stopped clock has to start before the timed ticks begin.
+    starting: bool,
     ran: u32,
     began: Instant,
     /// The world was frozen, and will be again.
@@ -105,6 +107,10 @@ impl Pace {
         self.still = self.frozen && self.steps == 0;
         self.steps = (self.steps - 1).max(0);
         if let Some(sprint) = &mut self.sprint {
+            if std::mem::take(&mut sprint.starting) {
+                sprint.began = Instant::now();
+                return;
+            }
             sprint.left -= 1;
             sprint.ran += 1;
         }
@@ -181,6 +187,13 @@ impl Game {
     pub(super) fn sprint(&mut self, ticks: i32) -> bool {
         let sprint = Sprint {
             left: ticks,
+            starting: self
+                .pace
+                .sprint
+                .as_ref()
+                .map_or(self.pace.frozen && self.pace.steps == 0, |previous| {
+                    previous.starting
+                }),
             ran: 0,
             began: Instant::now(),
             refreeze: self.pace.frozen,
