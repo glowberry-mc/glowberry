@@ -126,6 +126,30 @@ pub(crate) fn tidy_text(tag: &Tag) -> Option<Tag> {
     Some(text)
 }
 
+pub(super) fn command_style(value: Tag) -> Result<Compound, String> {
+    let Tag::Compound(fields) = value else {
+        let shown = snbt::write(&value, 32_000).unwrap_or_else(|| "<...>".into());
+        return Err(format!("Not a map: {shown}"));
+    };
+    validate_colour(&fields)?;
+    Ok(*fields)
+}
+
+fn validate_colour(fields: &Compound) -> Result<(), String> {
+    if let Some(color) = fields.get("color") {
+        let color = color.as_str().ok_or("Not a string")?;
+        if glowberry_protocol::text::parse_color(color).is_none() {
+            let kind = if color.starts_with('#') {
+                "value"
+            } else {
+                "name"
+            };
+            return Err(format!("Invalid color {kind}: {color}"));
+        }
+    }
+    Ok(())
+}
+
 /// Check the component before dispatch, including when a function is loaded.
 /// Selectors and data lookups still belong to the eventual sender.
 pub(super) fn command_text(tag: &mut Tag) -> Result<(), String> {
@@ -217,17 +241,7 @@ pub(super) fn command_text(tag: &mut Tag) -> Result<(), String> {
         if !content {
             return Err(invalid(tag));
         }
-        if let Some(color) = fields.get("color") {
-            let color = color.as_str().ok_or("Not a string")?;
-            if glowberry_protocol::text::parse_color(color).is_none() {
-                let kind = if color.starts_with('#') {
-                    "value"
-                } else {
-                    "name"
-                };
-                return Err(format!("Invalid color {kind}: {color}"));
-            }
-        }
+        validate_colour(fields)?;
         if let Some(font) = fields.get_mut("font") {
             let id = font.as_str().ok_or("Not a string")?;
             let full = arguments::normalise_id(id);

@@ -295,21 +295,24 @@ pub(super) fn waypoint(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultO
                 ),
                 ("color", name) => {
                     let (rgb, label) = if name == "hex" {
-                        let s = r.token();
+                        let Some(&Argument::Int(rgb)) = ctx.get("color") else {
+                            unreachable!()
+                        };
                         (
-                            i32::from_str_radix(s.trim_start_matches('#'), 16)
-                                .ok()
-                                .filter(|n| (0..=0xffffff).contains(n)),
-                            s,
+                            rgb,
+                            Text::plain(format!("{rgb:06X}")).color(format!("#{rgb:06X}")),
                         )
                     } else {
-                        (colour(name), name)
+                        (
+                            colour(name).ok_or_else(syntax)?,
+                            Text::plain(name.to_owned()).color(name.to_owned()),
+                        )
                     };
                     (
                         "color",
-                        Some(Tag::from(rgb.ok_or_else(syntax)?)),
+                        Some(Tag::from(rgb)),
                         "commands.waypoint.modify.color",
-                        vec![Text::plain(label.to_owned()).color(label.to_owned()).into()],
+                        vec![label.into()],
                     )
                 }
                 ("style", "reset" | "set") => {

@@ -372,6 +372,14 @@ impl Step {
             Some('[') => {
                 reader.read();
                 let step = match reader.peek() {
+                    None => {
+                        let end = reader.input.encode_utf16().count();
+                        return Err(CommandError::with_args(
+                            "command.exception",
+                            [format!("Index {end} out of bounds for length {end}").into()],
+                            Some(reader.pos),
+                        ));
+                    }
                     Some(']') => Self::All,
                     Some('{') => Self::Filter(snbt::parse_compound(reader)?),
                     _ => Self::One(reader.whole()?),

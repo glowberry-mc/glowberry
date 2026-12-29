@@ -1585,6 +1585,7 @@ impl<'a> Context<'a> {
 
 enum Argument<'a> {
     Bool(bool),
+    Heightmap(usize),
     Int(i32),
     Range(std::ops::RangeInclusive<i32>),
     DoubleRange(Option<f64>, Option<f64>),
@@ -1795,7 +1796,17 @@ fn parse_arg<'a>(
                 return Err(reader.error("parsing.string.expected"));
             }
             reader.pos += text.len();
-            Argument::String(Cow::Borrowed(text))
+            let Some(index) = crate::world::chunk::HEIGHTMAPS
+                .iter()
+                .position(|(name, _)| name.to_ascii_lowercase() == text)
+            else {
+                return Err(CommandError::with_args(
+                    "argument.enum.invalid",
+                    [text.to_owned().into()],
+                    Some(reader.pos),
+                ));
+            };
+            Argument::Heightmap(index)
         }
         CommandArgument::ItemPredicate => {
             Argument::ItemPredicate(item_test::ItemTest::parse(reader)?)
@@ -1805,11 +1816,17 @@ fn parse_arg<'a>(
             false => Argument::IntProvider(definitions::Given::parse(reader, context)?),
         },
         CommandArgument::SlotSource => slots::parse(reader)?,
-        CommandArgument::Style => Argument::NbtCompound(snbt::parse_compound(reader)?),
+        CommandArgument::Style => {
+            let start = reader.pos;
+            let value = snbt::parse(reader)?;
+            Argument::NbtCompound(writing::command_style(value).map_err(|why| {
+                CommandError::with_args("argument.style.invalid", [why.into()], Some(start))
+            })?)
+        }
+        CommandArgument::HexColor => Argument::Int(scoreboard::parse_hex(reader)?),
         CommandArgument::ScoreHolder { .. }
         | CommandArgument::Criteria
         | CommandArgument::Operation
-        | CommandArgument::HexColor
         | CommandArgument::Team
         | CommandArgument::TeamColor
         | CommandArgument::Objective

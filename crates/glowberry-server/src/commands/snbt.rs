@@ -91,6 +91,13 @@ fn list(reader: &mut Cursor<'_>, depth: usize) -> Parsed<Tag> {
     expect(reader, '[')?;
     reader.skip_whitespace();
     let start = reader.pos;
+    if reader.rest().is_empty() {
+        return Err(CommandError::with_args(
+            "argument.literal.incorrect",
+            ["B".to_owned().into()],
+            Some(start),
+        ));
+    }
     if let Some(kind @ ('B' | 'I' | 'L')) = reader.read() {
         reader.skip_whitespace();
         if reader.eat(';') {

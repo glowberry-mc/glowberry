@@ -20,6 +20,35 @@ pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(Builder::literal("tm").redirect(team));
 }
 
+pub(super) fn parse_hex(reader: &mut Cursor<'_>) -> ResultOf<i32> {
+    let text = reader.word();
+    let width = match text.len() {
+        3 => 1,
+        6 => 2,
+        _ => {
+            return Err(CommandError::with_args(
+                "argument.hexcolor.invalid",
+                [text.to_owned().into()],
+                Some(reader.pos),
+            ));
+        }
+    };
+    let mut rgb = 0;
+    for start in (0..text.len()).step_by(width) {
+        let channel = &text[start..start + width];
+        if let Some(index) = channel.find(|ch: char| !ch.is_ascii_hexdigit()) {
+            return Err(CommandError::with_args(
+                "command.exception",
+                [format!("Error at index {index} in: \"{channel}\"").into()],
+                Some(reader.pos),
+            ));
+        }
+        let n = i32::from_str_radix(channel, 16).unwrap();
+        rgb = (rgb << 8) | if width == 1 { n * 17 } else { n };
+    }
+    Ok(rgb)
+}
+
 const OPERATIONS: [&str; 9] = ["=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"];
 
 /// Bad arguments invalidate the whole line, before a store or a function can run.
