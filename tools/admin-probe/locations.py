@@ -110,7 +110,7 @@ class Server:
         """Wait until the world ticks. A login before that can be lost."""
         while True:
             log = (self.work / "console.log").read_bytes()[self.began:]
-            if b"Done (" in log or b"listening on" in log:
+            if b"Done (" in log or f"listening on 127.0.0.1:{self.port}".encode() in log:
                 return
             if self.process.poll() is not None:
                 raise RuntimeError(f"startup failed, see {self.work}/console.log")

@@ -494,12 +494,7 @@ impl Cycle {
         if world.terrain.game_time().rem_euclid(CREATURE_INTERVAL) != 0 {
             categories &= !(1 << Category::Creature as usize);
         }
-        if world.terrain.difficulty() == Difficulty::Peaceful
-            || !world
-                .terrain
-                .game_rules()
-                .get_bool("minecraft:spawn_monsters", true)
-        {
+        if world.terrain.difficulty() == Difficulty::Peaceful || !world.terrain.spawn_monsters() {
             categories &= !(1 << Category::Monster as usize);
         }
 

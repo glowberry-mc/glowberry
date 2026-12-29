@@ -292,6 +292,10 @@ impl TestSettings {
     }
 }
 
+fn monsters_enabled(rules: &GameRules) -> bool {
+    rules.get_bool("minecraft:spawn_mobs", true) && rules.get_bool("minecraft:spawn_monsters", true)
+}
+
 /// What every dimension of a world shares: `level.dat`, rules, maps,
 /// clocks and weather. One game thread works in one dimension at a
 /// time, so this travels with the dimension it is in (see
@@ -323,6 +327,9 @@ struct LevelState {
     #[cfg(not(target_arch = "wasm32"))]
     worldgen_threads: usize,
     game_rules: GameRules,
+    // Natural monsters sample spawn_mobs only at startup, on difficulty
+    // changes and when spawn_monsters changes. Shared by all dimensions.
+    spawn_monsters: bool,
     fluid_sources: fluid::Sources,
     clocks: Box<[ClockState]>,
     clocks_extra: Option<Box<WorldClocks>>,
@@ -1052,6 +1059,7 @@ impl World {
             others: preset::others(sources),
             generate_structures,
             worldgen_threads: config.worldgen_threads,
+            spawn_monsters: monsters_enabled(&game_rules),
             fluid_sources: fluid::Sources::from_rules(&game_rules),
             game_rules,
             clocks,
@@ -1155,6 +1163,7 @@ impl World {
             others: None,
             generate_structures: structures,
             worldgen_threads: 0,
+            spawn_monsters: monsters_enabled(&game_rules),
             fluid_sources: fluid::Sources::from_rules(&game_rules),
             game_rules,
             sky_darken: sky::darken(clocks[overworld_clock_id].total_ticks, 0.0, 0.0),
@@ -1520,10 +1529,17 @@ impl World {
         &self.state().game_rules
     }
 
+    pub(crate) fn spawn_monsters(&self) -> bool {
+        self.state().spawn_monsters
+    }
+
     pub fn set_game_rule(&mut self, rule: &RuleDef, value: RuleValue) -> bool {
         let state = self.state_mut();
         if !state.game_rules.set(rule, value) {
             return false;
+        }
+        if rule.name == "spawn_monsters" {
+            state.spawn_monsters = monsters_enabled(&state.game_rules);
         }
         state.fluid_sources = fluid::Sources::from_rules(&state.game_rules);
         self.save_file(LevelFile::GameRules(Box::new(
@@ -1745,7 +1761,9 @@ impl World {
     /// Sets the level's difficulty. The caller tells the other open
     /// dimensions through [`Self::difficulty_changed`].
     pub fn set_difficulty(&mut self, difficulty: Difficulty) {
-        self.state_mut().level.set_difficulty(difficulty);
+        let state = self.state_mut();
+        state.level.set_difficulty(difficulty);
+        state.spawn_monsters = monsters_enabled(&state.game_rules);
         self.difficulty_changed(self.difficulty());
         self.save_level();
     }

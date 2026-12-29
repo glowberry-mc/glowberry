@@ -122,6 +122,11 @@ player moves away, including changes to block interaction range.
 
 ## Game rules
 
+The `monster-rules` replay counts fresh night spawns after commands, management
+updates and a restart. It runs difficulty changes from all three dimensions.
+It compares presence across 40 steps, since pack sizes vary and killing
+slimes during setup can leave smaller slimes.
+
 Run `python3 tools/admin-probe/gamerules.py "$ref"` in the repository root with a fresh directory outside the checkout. This accepts the Minecraft EULA for two temporary offline servers on loopback: a stock world (58 active rules) and a world with `minecraft:minecart_improvements` enabled (all 59 rules). Set `GLOWBERRY_SERVER_JAR` to select another bundled jar. Replay both recordings with `GLOWBERRY_GAMERULE_TRACE="$ref" python3 tools/admin-probe/gamerules.py target/debug/glowberry`.
 
 The probe records defaults, bounds, permission checks across levels 0 to 4, `/gamerule` query and set feedback (bare and namespaced forms) and `execute store result` values, reactive client packets on rule changes, authorised and unauthorised `set_game_rule` client packets and persistence across a restart.

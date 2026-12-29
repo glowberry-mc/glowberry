@@ -3011,3 +3011,41 @@ fn guardian_review_sky_matches_vanilla() {
     assert_eq!(rows, 10);
     game.world.shutdown();
 }
+fn night(simulation: u8) -> (Game, TestWorld, crate::net::OutboundReceiver) {
+    let (mut game, dir) = flat_game();
+    game.shared.config.simulation_distance.set(simulation);
+    game.world.set_day_time(18000);
+    let packets = join_probe(&mut game, [8.5, -60., 8.5]);
+    game.players[0].game_mode = GameMode::Creative;
+    (game, dir, packets)
+}
+
+#[test]
+fn difficulty_samples_the_mob_rule_until_monsters_are_toggled() {
+    let (mut game, _dir, _packets) = night(2);
+    let mobs = find_rule("spawn_mobs").unwrap();
+    let monsters = find_rule("spawn_monsters").unwrap();
+    game.world.set_game_rule(mobs, RuleValue::Bool(false));
+    game.change_difficulty(Difficulty::Hard);
+    game.world.set_game_rule(mobs, RuleValue::Bool(true));
+    game.world.set_game_rule(monsters, RuleValue::Bool(true));
+    let count = |game: &Game| {
+        game.entities
+            .mob_slots()
+            .filter(|&slot| {
+                spawns::category(game.entities.mob(slot).type_id) == Some(Category::Monster)
+            })
+            .count()
+    };
+    for _ in 0..20 {
+        game.tick();
+    }
+    assert_eq!(count(&game), 0);
+    game.world.set_game_rule(monsters, RuleValue::Bool(false));
+    game.world.set_game_rule(monsters, RuleValue::Bool(true));
+    for _ in 0..20 {
+        game.tick();
+    }
+    assert!(count(&game) > 0);
+    game.world.shutdown();
+}
