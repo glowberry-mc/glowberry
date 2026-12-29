@@ -66,6 +66,17 @@ pub(super) fn interact(bot: &Client, mob: &EntityRef) -> eyre::Result<()> {
     Ok(())
 }
 
+/// Has the server steer the mount. It waits for a new driver's client to
+/// either move the mount or press a key, and Azalea never moves one itself.
+pub(super) async fn take_reins(bot: &Client) {
+    bot.write_packet(ServerboundPlayerInput {
+        forward: true,
+        ..Default::default()
+    });
+    bot.wait_ticks(2).await;
+    bot.write_packet(ServerboundPlayerInput::default());
+}
+
 async fn ride(bot: &Client) -> eyre::Result<()> {
     wait_for_spawn(bot).await?;
     bot.write_command_packet("gamerule spawn_mobs false");
@@ -89,6 +100,7 @@ async fn ride(bot: &Client) -> eyre::Result<()> {
         Ok(VEHICLE.load(Relaxed) == pig.minecraft_id()?.0)
     })
     .await?;
+    take_reins(bot).await;
     bot.write_packet(ServerboundUseItem {
         hand: InteractionHand::MainHand,
         y_rot: 0.,
