@@ -217,7 +217,9 @@ impl SharedBody {
             } else {
                 encoder.frame(&self.body, out);
                 let frame = &out[start..];
-                if Arc::strong_count(&self) > 1 && frame.len() < self.body.len() {
+                // A slow queue can retain at most a quarter of its body
+                // budget in extra frame bytes, including both length fields.
+                if frame.len() <= self.body.len() / 4 && Arc::strong_count(&self) > 1 {
                     *compressed = Some(Box::from(frame));
                 }
             }
@@ -399,6 +401,22 @@ mod tests {
         compare(None, false, 5);
         let _busy = shared.compressed.lock().unwrap();
         compare(Some(256), true, 6);
+    }
+
+    #[test]
+    fn shared_frames_over_a_quarter_of_the_body_are_sent_without_retaining_a_copy() {
+        let shared = Arc::new(SharedBody::new(Bytes::from(vec![7; 32])));
+        let mut encoder = FrameEncoder::default();
+        encoder.enable_compression(0);
+        let mut wire = BytesMut::new();
+        shared.clone().encode(&mut encoder, &mut wire);
+        assert!(wire.len() < shared.body.len());
+        assert!(wire.len() > shared.body.len() / 4);
+        assert!(shared.compressed.lock().unwrap().is_none());
+
+        let mut decoder = FrameDecoder::default();
+        decoder.enable_compression(0);
+        assert_eq!(decoder.decode(&mut wire).unwrap().unwrap(), shared.body);
     }
 
     #[test]

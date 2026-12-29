@@ -6,7 +6,7 @@ use std::{
     collections::{HashMap, VecDeque},
     net::IpAddr,
     sync::{
-        Arc,
+        Arc, Weak,
         mpsc::{Receiver, TryRecvError},
     },
     time::{Duration, SystemTime},
@@ -889,6 +889,25 @@ impl Player {
             data: 0,
             velocity: [0.0; 3],
         }
+    }
+}
+
+/// Keep the raw body for later players this tick. Only queued packets and
+/// active writers keep a compressed frame alive.
+struct TickChunk {
+    pos: ChunkPos,
+    body: Bytes,
+    writers: Weak<SharedBody>,
+}
+
+impl TickChunk {
+    fn for_writer(&mut self) -> Arc<SharedBody> {
+        if let Some(packet) = self.writers.upgrade() {
+            return packet;
+        }
+        let packet = Arc::new(SharedBody::new(self.body.clone()));
+        self.writers = Arc::downgrade(&packet);
+        packet
     }
 }
 
@@ -3909,7 +3928,7 @@ impl Game {
 
     /// Sends the next batch of chunks if the client is keeping up. Chunks
     /// still loading wait for a later tick; the nearest ready ones go first.
-    fn send_chunks(&mut self, index: usize, shared: &mut Vec<(ChunkPos, Arc<SharedBody>)>) {
+    fn send_chunks(&mut self, index: usize, shared: &mut Vec<TickChunk>) {
         let more_players = index + 1 < self.players.len();
         let player = &self.players[index];
         if player.chunks.pending.is_empty()
@@ -3936,15 +3955,20 @@ impl Game {
                 if batch_size == 0 {
                     out.send(encode(&play::ChunkBatchStart));
                 }
-                if let Some((_, body)) = shared.iter().find(|(at, _)| *at == pos) {
-                    out.send_chunk(body.clone());
+                if let Some(entry) = shared.iter_mut().find(|entry| entry.pos == pos) {
+                    out.send_chunk(entry.for_writer());
                 } else {
                     let body = encode(&ChunkPacket { pos, chunk });
                     // Bound both the search and the bytes held for disjoint views.
                     if more_players && shared.len() < 32 && body.len() <= 128 * 1024 {
-                        let body = Arc::new(SharedBody::new(body));
-                        shared.push((pos, body.clone()));
-                        out.send_chunk(body);
+                        let mut entry = TickChunk {
+                            pos,
+                            body,
+                            writers: Weak::new(),
+                        };
+                        let packet = entry.for_writer();
+                        shared.push(entry);
+                        out.send_chunk(packet);
                     } else {
                         out.send(body);
                     }
@@ -4472,6 +4496,37 @@ pub(crate) mod tests {
         game.finish_dimension_tick();
         drop_stack(&mut game);
         assert_eq!(game.entities.len(), 76);
+    }
+
+    #[test]
+    fn tick_chunks_reuse_raw_bytes_after_the_last_queue_drains() {
+        let (_dir, mut game, alice) = joined_game();
+        let bob = join_reader(&mut game, 2, "bob");
+        let late = join_reader(&mut game, 3, "late");
+        let pos = game.players[0].view.center;
+        entity_chunks::tests::load(&mut game, pos);
+        for player in &mut game.players {
+            player.chunks.chunks_per_tick = 1.0;
+        }
+
+        let mut shared = Vec::new();
+        game.send_chunks(0, &mut shared);
+        assert_eq!(shared.len(), 1);
+        let writers = shared[0].writers.clone();
+        assert_eq!(writers.strong_count(), 1);
+        game.send_chunks(1, &mut shared);
+        assert_eq!(writers.strong_count(), 2);
+        let (first, _) = alice.drain().unwrap();
+        drop(bob);
+        assert!(writers.upgrade().is_none());
+
+        game.send_chunks(2, &mut shared);
+        assert_eq!(shared[0].writers.strong_count(), 1);
+        let (last, _) = late.drain().unwrap();
+        let raw = shared[0].body.as_ptr();
+        assert!(first.iter().any(|body| body.as_ptr() == raw));
+        assert!(last.iter().any(|body| body.as_ptr() == raw));
+        assert!(shared[0].writers.upgrade().is_none());
     }
 
     #[test]

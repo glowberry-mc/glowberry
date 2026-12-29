@@ -2142,24 +2142,32 @@ mod tests {
         let chunk = Arc::new(SharedBody::new(body.clone()));
         let weak = Arc::downgrade(&chunk);
         send.send_chunk(chunk.clone());
-        other.send_chunk(chunk);
+        other.send_chunk(chunk.clone());
         drop(send);
 
-        let (mut writer, _reader) = tokio::io::duplex(1);
+        // A faster writer populates the frame while both queues still own it.
         let mut encoder = FrameEncoder::default();
         encoder.enable_compression(256);
+        let mut frame = BytesMut::new();
+        chunk.encode(&mut encoder, &mut frame);
+        assert!(frame.len() <= body.len() / 4);
+
+        let (mut writer, _reader) = tokio::io::duplex(1);
         let mut buf = BytesMut::new();
-        let write = write_play(&mut writer, &mut buf, &mut encoder, &queue, true);
-        tokio::pin!(write);
-        tokio::select! {
-            biased;
-            _ = &mut write => panic!("the frame cannot fit in one byte"),
-            () = std::future::ready(()) => {}
+        {
+            let write = write_play(&mut writer, &mut buf, &mut encoder, &queue, true);
+            tokio::pin!(write);
+            tokio::select! {
+                biased;
+                _ = &mut write => panic!("the frame cannot fit in one byte"),
+                () = std::future::ready(()) => {}
+            }
+            assert_eq!(weak.strong_count(), 1);
+            let (packets, _) = pending.drain().unwrap();
+            assert_eq!(packets, [body]);
+            assert!(weak.upgrade().is_none());
         }
-        assert_eq!(weak.strong_count(), 1);
-        let (packets, _) = pending.drain().unwrap();
-        assert_eq!(packets, [body]);
-        assert!(weak.upgrade().is_none());
+        assert_eq!(&buf[..], &frame[1..]);
     }
 
     #[tokio::test]
