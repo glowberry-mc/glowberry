@@ -653,6 +653,7 @@ pub(crate) static METHODS: &[Method] = {
                     |c| &c.simulation_distance,
                     distance,
                 );
+                game.refresh_player_areas();
                 game.broadcast(&play::SetSimulationDistance(distance.into()));
                 Ok(distance.into())
             },

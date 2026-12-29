@@ -350,6 +350,7 @@ probe[tick]=${probe[tick]/\/tree /\/trees }
 probe[tick]+='; python3 tools/admin-probe/diagnostics.py $D/perms'
 add monster-rules 'python3 tools/admin-probe/monster_rules.py $D' 'GLOWBERRY_MONSTER_RULES=$D/rules.json' 'drive tools/admin-probe/monster_rules.py'
 add peaceful-spawns 'python3 tools/admin-probe/peaceful_spawns.py $D' 'GLOWBERRY_PEACEFUL_SPAWNS=$D/peaceful.json' 'drive tools/admin-probe/peaceful_spawns.py'
+add spawn-area 'python3 tools/admin-probe/spawn_area.py $D' 'GLOWBERRY_SPAWN_AREA=$D/area.json' 'drive tools/admin-probe/spawn_area.py'
 add command-arguments 'python3 tools/admin-probe/command_arguments.py $D' 'GLOWBERRY_COMMAND_ARGUMENTS=$D/arguments.json' 'drive tools/admin-probe/command_arguments.py'
 add command-perf 'python3 tools/admin-probe/command_perf.py $D' 'GLOWBERRY_COMMAND_PERF=$D/perf.json' 'drive tools/admin-probe/command_perf.py'
 add command-fill-limits 'python3 tools/admin-probe/fill_limits.py $D' 'GLOWBERRY_FILL_LIMITS=$D/limits.json' 'drive tools/admin-probe/fill_limits.py'

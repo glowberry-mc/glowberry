@@ -28,7 +28,8 @@ impl Game {
     }
 
     fn for_each_random_tick_chunk(&mut self, mut tick: impl FnMut(&mut Self, ChunkPos)) {
-        let radius = i32::from(self.shared.config.simulation_distance.get()).min(8);
+        let area = self.player_area();
+        let radius = i32::from(area.simulation.min(area.view + 1)).min(8);
         let mut nearby = Vec::new();
         for index in 0..self.players.len() {
             let player = &self.players[index];

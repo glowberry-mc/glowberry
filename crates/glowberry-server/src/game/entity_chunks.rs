@@ -46,6 +46,7 @@ impl EntityChunkState {
 /// ones it handed to the disk.
 struct Holds {
     spectators: bool,
+    area: crate::world::forced::PlayerArea,
     dimension: Dimension,
     fight: Option<View>,
     crossings: Vec<Crossing>,
@@ -58,7 +59,7 @@ impl Holds {
     fn contain(&self, players: &[Player], entities: &Entities, pos: ChunkPos) -> bool {
         players
             .iter()
-            .any(|p| p.loads_chunks(self.spectators) && p.view.contains(pos))
+            .any(|p| p.loads_chunks(self.spectators) && self.area.contains(p.view, pos))
             || self.forced.holds(pos)
             || self.commands.iter().any(|view| view.contains(pos))
             || entities.guide_view.is_some_and(|view| view.contains(pos))
@@ -438,6 +439,7 @@ impl Game {
         let commands = self.later.iter().flat_map(|c| c.views(dimension));
         let holds = Holds {
             spectators: self.spectators_generate_chunks(),
+            area: self.player_area(),
             dimension,
             fight: self.fight_view(),
             commands: commands.chain(self.sleeping_joins()).collect(),

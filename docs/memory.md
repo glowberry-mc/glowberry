@@ -40,7 +40,10 @@ Total: about **55 KB per full chunk** before block entities.
 
 ### How many chunks stay loaded
 
-Players hold a loading ticket at entity-ticking level on every chunk within VD. Ticket levels fall off by one per chunk, so chunks stay fully loaded out to VD + 2: 25 x 25 = **625 full chunks per isolated player** at VD 10, against the 441 the client can see. Beyond that, lighter chunk holders exist for roughly ten more rings (the generation pyramid's dependency radius); they only hold data while terrain is generating.
+Vanilla's player tickets follow the **server** view distance. With VD 10 a
+player can keep a 25 by 25 square of full chunks including two outer rings.
+The client receives a rounded view, at most 385 chunks at VD 10. Reducing
+the client distance alone does not shrink vanilla's simulation area.
 
 Other ticket types: forced chunks, portal (300 ticks), ender pearl (40 ticks), dragon fight, player spawn search, and a one-tick "unknown" ticket for any chunk game logic touches. An empty server keeps only forced chunks.
 
@@ -550,9 +553,19 @@ An exploration map uses a temporary 2 KiB bitmap on the worldgen worker's stack 
 
 ### Chunk residency
 
-Kept, because behaviour depends on it: the simulation area and every other simulation ticket (forced, portal, ender pearl, dragon) with the same timeouts, the one-tick ticket for chunks game logic touches, and every chunk inside a player's view distance.
+The network view follows the client request, clamped to the server view
+distance. Terrain also covers a rounded view out to the smaller of the
+server view and simulation distances. To cover spawn attempts and nearby
+block work, take the union with a square of radius
+`min(server view + 2, 8)`. Players share the same loaded chunks.
 
-Dropped: the two extra full rings at VD + 1 and VD + 2, and the outer holders. Glowberry loads `max(VD, simulation distance + 1)` around each player, since a ticking chunk needs its eight neighbours present. That is 441 chunks per player against 625.
+With both server distances at 10 this keeps 385 chunks whether the client
+asks for 2 or 10. The eight-chunk square fits inside the rounded view.
+This saves the outer corners and support rings of vanilla's full square.
+Beyond that square a scheduled tick can still wait for a missing neighbour
+and a distant mob can be unloaded earlier than on vanilla. At shorter
+distances a player can hold terrain beyond the last entity or block tick.
+Only those configurations keep a separate list of views for tick checks.
 
 Unloading happens at the end of the tick in which the last reason to stay loaded goes away: the chunk is serialised and handed to the IO task. A read that arrives before the write lands is served from the pending write, as vanilla's IO worker does.
 
@@ -597,7 +610,7 @@ During a flush or shutdown the IO thread can share those two syncs across up to 
 
 **Partial chunks.** A new chunk is only finished once its eight neighbours are decorated, so generation holds a ring of partial chunks around the finished ones (see `world/pipeline.rs`). A partial chunk is kept while some wanted chunk still needs it, and up to 64 more stay cached within two chunks of a player's view, nearest first, so a player walking on doesn't regenerate them. Moving a view cancels queued jobs it no longer needs. When a partial chunk leaves, if decoration advanced its stage or wrote into it, the pipeline saves it at vanilla's `terrain` or `features` status and reads it back when needed. Untouched terrain can be regenerated and unchanged copies of saved partials can be dropped. When the game takes a finished chunk, the pipeline keeps its position until the full save reaches disk. Features read the surface and ocean floor heightmaps as they were when terrain finished, so a partial chunk also keeps those two (592 B, boxed). They are saved as `WORLD_SURFACE_WG` and `OCEAN_FLOOR_WG` with a partial chunk, as vanilla does, and dropped when it is finished.
 
-**Cold tier (deferred).** Chunks loaded only for viewing never tick. They could be held as one LZ4 blob and thawed on first access. With VD 10 and simulation 8 only 80 of 441 chunks per player qualify, so this waits until the simple layout has been measured. At VD 24 it would cover most loaded chunks and should be revisited.
+**Cold tier (deferred).** Chunks loaded only for viewing never tick. They could be held as one LZ4 blob and thawed on first access. With VD 10 and simulation 8 only the parts of the rounded view beyond the ninth ring qualify, so this waits until the simple layout has been measured. At VD 24 it would cover most loaded chunks and should be revisited.
 
 ### Dimensions
 

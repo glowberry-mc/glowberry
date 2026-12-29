@@ -58,8 +58,9 @@ impl Anchor {
         dx * dx + dz * dz < RANGE * RANGE
     }
 
-    fn ticks(self, chunk: ChunkPos, simulation: u32) -> bool {
-        self.centre.x.abs_diff(chunk.x) < simulation && self.centre.z.abs_diff(chunk.z) < simulation
+    fn ticks(self, chunk: ChunkPos, view_distance: u32) -> bool {
+        self.centre.x.abs_diff(chunk.x) <= view_distance
+            && self.centre.z.abs_diff(chunk.z) <= view_distance
     }
 }
 
@@ -468,7 +469,7 @@ impl Game {
                 entity_chunks: &self.entity_chunks,
             },
             &self.players,
-            u32::from(self.shared.config.simulation_distance.get()),
+            u32::from(self.shared.config.view_distance.get()),
         );
     }
 }
@@ -483,12 +484,12 @@ struct SpawnWorld<'a> {
 struct SpawnPass<'a> {
     shade: u8,
     spawn: [f64; 3],
-    simulation: u32,
+    view_distance: u32,
     bounds: SpawnBoundsCache<'a>,
 }
 
 impl Cycle {
-    fn run(&mut self, world: &mut SpawnWorld<'_>, players: &[Player], simulation: u32) {
+    fn run(&mut self, world: &mut SpawnWorld<'_>, players: &[Player], view_distance: u32) {
         // Even a wholly dormant category consumes its pack and walk draws.
         let mut categories = (1u8 << Category::ALL.len()) - 1;
         if world.terrain.game_time().rem_euclid(CREATURE_INTERVAL) != 0 {
@@ -519,7 +520,7 @@ impl Cycle {
             .extend(self.cap_chunks.iter().copied().filter(|&chunk| {
                 self.anchors
                     .iter()
-                    .any(|anchor| anchor.in_range(chunk) && anchor.ticks(chunk, simulation))
+                    .any(|anchor| anchor.in_range(chunk) && anchor.ticks(chunk, view_distance))
                     && world.can_spawn_in(chunk)
             }));
         for i in (1..self.candidates.len()).rev() {
@@ -527,7 +528,7 @@ impl Cycle {
             self.candidates.swap(i, j);
         }
 
-        self.run_candidates(world, simulation, &mut total, caps);
+        self.run_candidates(world, view_distance, &mut total, caps);
     }
 
     fn limits(&self, categories: u8) -> Counts {
@@ -543,14 +544,14 @@ impl Cycle {
     fn run_candidates(
         &mut self,
         world: &mut SpawnWorld<'_>,
-        simulation: u32,
+        view_distance: u32,
         total: &mut Counts,
         caps: Counts,
     ) {
         let mut pass = SpawnPass {
             shade: current_shade(world.terrain),
             spawn: world.terrain.spawn().pos.map(|axis| f64::from(axis) + 0.5),
-            simulation,
+            view_distance,
             bounds: SpawnBoundsCache::default(),
         };
         // Only the anchors may move. The cap set and shuffled chunks determine RNG order.
@@ -622,7 +623,7 @@ impl Cycle {
                     && (!self
                         .anchors
                         .iter()
-                        .any(|anchor| anchor.ticks(destination, pass.simulation))
+                        .any(|anchor| anchor.ticks(destination, pass.view_distance))
                         || !world.can_spawn_in(destination))
                 {
                     continue;

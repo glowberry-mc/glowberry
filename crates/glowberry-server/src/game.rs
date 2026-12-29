@@ -1281,6 +1281,20 @@ impl Game {
         }
     }
 
+    fn refresh_player_areas(&mut self) {
+        self.views_changed = true;
+        for parked in &mut self.parked {
+            parked.views_changed = true;
+        }
+    }
+
+    fn player_area(&self) -> crate::world::forced::PlayerArea {
+        crate::world::forced::PlayerArea {
+            view: self.shared.config.view_distance.get(),
+            simulation: self.shared.config.simulation_distance.get(),
+        }
+    }
+
     fn view_for(&self, center: ChunkPos, requested: u8) -> View {
         let radius = i32::from(requested.clamp(2, self.shared.config.view_distance.get()));
         View { center, radius }
@@ -2352,12 +2366,7 @@ impl Game {
         self.notices
             .send_with("gamerules/updated", || management::game_rule(rule, value));
         match (rule.name, value) {
-            ("spectators_generate_chunks", _) => {
-                self.views_changed = true;
-                for parked in &mut self.parked {
-                    parked.views_changed = true;
-                }
-            }
+            ("spectators_generate_chunks", _) => self.refresh_player_areas(),
             ("advance_time", _) => self.broadcast_time(),
             ("reduced_debug_info", glowberry_anvil::RuleValue::Bool(reduced)) => {
                 let event = if reduced { 22 } else { 23 };
@@ -3412,6 +3421,7 @@ impl Game {
     /// Fits everyone's view to a new `view-distance`.
     #[cfg(not(target_arch = "wasm32"))]
     fn view_distance_changed(&mut self) {
+        self.refresh_player_areas();
         let distance = self.shared.config.view_distance.get();
         self.broadcast(&play::SetChunkCacheRadius(distance.into()));
         let here = self.dimension();
@@ -3786,12 +3796,15 @@ impl Game {
                 .filter(|draw| draw.dimension == self.dimension())
                 .filter_map(|draw| draw.load_view());
             let spectators = self.spectators_generate_chunks();
-            let views = self
+            let area = self.player_area();
+            let mut views: Vec<_> = self
                 .players
                 .iter()
                 .filter(|player| player.loads_chunks(spectators))
                 .map(|player| player.view)
-                .chain(pearls)
+                .collect();
+            let count = views.len();
+            let other = pearls
                 .chain(self.entities.exit_views())
                 .chain(maps)
                 .chain(self.later.iter().flat_map(|c| c.views(self.dimension())))
@@ -3804,9 +3817,12 @@ impl Game {
                 .chain(guide)
                 .chain(self.world.chest_views());
             // Keep the fight's outstanding requests through player view changes.
-            let mut views: Vec<_> = views.chain(fight).collect();
+            views.extend(other.chain(fight));
             if changed {
-                self.world.forced.refresh(&views);
+                self.world.forced.refresh_players(area, &views, count);
+            }
+            for view in &mut views[..count] {
+                *view = area.cover(*view);
             }
             views.extend(self.world.forced.load_views());
             self.world.set_views(views);
@@ -3818,6 +3834,18 @@ impl Game {
             self.send_chunks(i, &mut shared);
         }
         drop(shared);
+        if changed {
+            let area = self.player_area();
+            let spectators = self.spectators_generate_chunks();
+            let mut batch = self.world.chunk_batch(true);
+            for player in &self.players {
+                if player.loads_chunks(spectators) && area.cover(player.view) != player.view {
+                    for pos in area.extra(player.view) {
+                        batch.chunk(pos);
+                    }
+                }
+            }
+        }
         self.send_debug_values();
 
         let now = Instant::now();
