@@ -122,6 +122,33 @@ fn flight_matches_vanilla() {
     }
 }
 
+#[test]
+fn a_circling_dragon_chooses_its_next_phase_at_the_waypoint() {
+    // First two rounds from the four-crystal choices plot, starting clockwise.
+    let points = Waypoints::over(|_, _| 0);
+    let scene = Scene {
+        crystals: 4,
+        points: &points,
+        perch: SPOT,
+        players: &quarry([40.5, 66., 0.5]),
+        sight: true,
+    };
+    for (seed, expected) in [(0, Phase::Approaching), (7919, Phase::Strafing)] {
+        let mut dragon = Dragon::default();
+        dragon.wake(|| seed);
+        dragon.enter(Phase::Circling);
+        dragon.clockwise[0] = true;
+        let mut pose = resting(points.at(0).map(f64::from));
+        for _ in 0..3 {
+            dragon.follow_phase(&mut pose, &scene);
+            assert_eq!(dragon.phase, Phase::Circling);
+            pose.pos = dragon.target.unwrap();
+        }
+        dragon.follow_phase(&mut pose, &scene);
+        assert_eq!(dragon.phase, expected);
+    }
+}
+
 /// Puts the dragon on a waypoint and moves it to each new target.
 #[test]
 fn choices_match_vanilla() {

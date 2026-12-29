@@ -132,7 +132,13 @@ async fn has(bot: &Client, item: ItemKind) -> Result<()> {
 }
 
 async fn wait_contents(bot: &Client, scale: &str) -> Result<()> {
-    wait_data(bot, EntityKind::BlockDisplay, CONTENT, "minecraft:gold_block").await?;
+    wait_data(
+        bot,
+        EntityKind::BlockDisplay,
+        CONTENT,
+        "minecraft:gold_block",
+    )
+    .await?;
     wait_data(bot, EntityKind::BlockDisplay, SCALE, scale).await?;
     wait_data(bot, EntityKind::ItemDisplay, CONTENT, "minecraft:diamond").await?;
     wait_data(bot, EntityKind::TextDisplay, CONTENT, "Hello alice").await?;

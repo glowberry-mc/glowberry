@@ -164,6 +164,7 @@ async fn prime(bot: &Client, command: &str) -> eyre::Result<MinecraftEntityId> {
         if let Some(creeper) = bot.nearest_entity_by::<(), With<Creeper>>(|_| true)?
             && creeper.component::<SwellDir>()?.0 == 1
         {
+            bot.write_command_packet("tick step stop");
             return Ok(creeper.minecraft_id()?);
         }
         // Target acquisition is random. Advance in batches shorter than the fuse.

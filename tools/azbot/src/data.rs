@@ -81,7 +81,10 @@ fn note(packet: &Packet) {
             }
         }
         Packet::UpdateAttributes(update) => {
-            let health = update.values.iter().find(|v| v.attribute == Attribute::MaxHealth);
+            let health = update
+                .values
+                .iter()
+                .find(|v| v.attribute == Attribute::MaxHealth);
             if let Some(health) = health {
                 *BASE.lock().unwrap() = Some(health.base);
             }
@@ -92,7 +95,9 @@ fn note(packet: &Packet) {
         Packet::PlayerRotation(turn) => {
             *TURN.lock().unwrap() = Some([turn.y_rot, turn.x_rot]);
         }
-        Packet::SwingAnimation(swing) if pig.as_ref().is_some_and(|p| p.id == swing.entity_id.0) => {
+        Packet::SwingAnimation(swing)
+            if pig.as_ref().is_some_and(|p| p.id == swing.entity_id.0) =>
+        {
             *SWUNG.lock().unwrap() = true;
         }
         Packet::EntityPositionSync(sync) => {
@@ -173,9 +178,10 @@ async fn edit(bot: &Client) -> Result<()> {
     );
     wait_for(bot, "the open chest never filled", || {
         let slots = chest.contents();
-        Ok(slots.is_some_and(|slots| {
-            slots[4].kind() == ItemKind::Emerald && slots[4].count() == 9
-        }))
+        Ok(
+            slots
+                .is_some_and(|slots| slots[4].kind() == ItemKind::Emerald && slots[4].count() == 9),
+        )
     })
     .await?;
     chest.shift_click(4_usize);
@@ -198,7 +204,9 @@ async fn edit(bot: &Client) -> Result<()> {
     holds(bot, ItemKind::Diamond, 1).await?;
     run(bot, &["clear @s"]);
     wait_for(bot, "slots weren't cleared", || {
-        Ok(bot.menu()?.slots()[1..46].iter().all(|stack| stack.is_empty()))
+        Ok(bot.menu()?.slots()[1..46]
+            .iter()
+            .all(|stack| stack.is_empty()))
     })
     .await?;
     println!("Storage written and slots cleared");
@@ -228,7 +236,10 @@ async fn command_entities(bot: &Client) -> Result<()> {
             "attribute @s max_health base set 24",
         ],
     );
-    wait_for(bot, "health stayed above its maximum", || Ok(bot.health()? == 24.)).await?;
+    wait_for(bot, "health stayed above its maximum", || {
+        Ok(bot.health()? == 24.)
+    })
+    .await?;
 
     run(bot, &["rotate @s 90 20"]);
     wait_for(bot, "never turned", || {
@@ -241,7 +252,10 @@ async fn command_entities(bot: &Client) -> Result<()> {
     })
     .await?;
     run(bot, &["ride @s dismount"]);
-    wait_for(bot, "never got off the pig", || Ok(*ABOARD.lock().unwrap() == 0)).await?;
+    wait_for(bot, "never got off the pig", || {
+        Ok(*ABOARD.lock().unwrap() == 0)
+    })
+    .await?;
 
     run(
         bot,
@@ -262,7 +276,9 @@ async fn check(bot: &Client) -> Result<()> {
     wait_for_spawn(bot).await?;
     run(
         bot,
-        &["execute if data storage bot:kit {name:\"Kit\",sum:5} if data entity @n[tag=p] {Glowing:1b} if data entity @s attributes[{id:\"minecraft:max_health\",base:24d}] run give @s nether_star"],
+        &[
+            "execute if data storage bot:kit {name:\"Kit\",sum:5} if data entity @n[tag=p] {Glowing:1b} if data entity @s attributes[{id:\"minecraft:max_health\",base:24d}] run give @s nether_star",
+        ],
     );
     holds(bot, ItemKind::NetherStar, 1).await?;
     println!("Storage, the edited pig and an attribute survived restart");

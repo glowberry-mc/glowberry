@@ -136,8 +136,10 @@ async fn dress(bot: &Client) -> Result<()> {
     let (x, z) = PLACED;
     super::farm::click(bot, BlockPos::new(x, -61, z), Direction::Up, 1);
     wait_for(bot, "the stand was not placed", || {
-        Ok(bot.menu()?.slots()[slot].is_empty()
-            && stands().as_ref().unwrap().contains_key(&PLACED))
+        Ok(
+            bot.menu()?.slots()[slot].is_empty()
+                && stands().as_ref().unwrap().contains_key(&PLACED),
+        )
     })
     .await?;
     for (item, slot, kind) in [

@@ -370,6 +370,48 @@ def plants(p):
             for i, crop in enumerate(CROPS)}
 
 
+def animal_pack():
+    setup = ["kill @e[type=!player]", "fill -4 16 -4 14 24 4 air", "time set noon",
+             "fill -1 19 -1 1 22 1 glass hollow", "setblock 0 19 0 hopper",
+             "fill 4 19 -1 6 22 1 glass hollow", "setblock 5 19 0 hopper",
+             "setblock 5 20 0 smooth_stone_slab[type=bottom]", "setblock 5 21 0 lava",
+             "fill 8 19 -2 12 19 2 grass_block", "fill 9 20 -1 11 22 1 glass hollow", "setblock 10 20 0 air",
+             "setblock 10 17 0 hopper", "setblock 10 18 0 rail",
+             "summon hopper_minecart 10.5 18 0.5",
+             "setblock 10 19 -1 observer[facing=south]", "setblock 10 19 -2 stone",
+             "setblock 10 20 -2 redstone_wire[north=side,south=side,east=side,west=side]",
+             'setblock 10 20 -1 dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:shears",count:1}]}',
+             "summon sheep 10.5 20 0.5 {Color:0b}", "kill @e[type=item]"]
+    setup += ["summon cow 0.5 20 0.5"] * 32
+    setup += [f"summon chicken 5.5 20.5 0.5 {{Age:{-100-i*80}}}" for i in range(10)]
+    return {"farm": {"farm:animals": "\n".join(setup)}}
+
+
+def animals(p):
+    p.do("function farm:animals")
+    # Force the first grass change so even a sheep that never grazes tests the circuit.
+    p.do("setblock 10 19 0 dirt")
+    step(p, 2)
+    assert p.number("execute if block 10 19 -1 observer[powered=true]")
+    assert p.number("execute if block 10 20 -1 dispenser[triggered=true]")
+    step(p, 4)
+    assert p.number("execute if entity @e[type=sheep,nbt={Sheared:1b}]")
+    p.do("gamerule random_tick_speed 3")
+    advance(p, 6000)
+    p.do("gamerule random_tick_speed 0")
+    wool = p.number("execute if items block 10 17 0 container.* white_wool")
+    assert wool > 0, "no wool reached the hopper"
+    return dict(cows=p.number("execute if entity @e[type=cow]"),
+                beef=p.number("execute if items block 0 19 0 container.* beef"),
+                leather=p.number("execute if items block 0 19 0 container.* leather"),
+                chickens=p.number("execute if entity @e[type=chicken]"),
+                cooked=p.number("execute if items block 5 19 0 container.* cooked_chicken"),
+                feathers=p.number("execute if items block 5 19 0 container.* feather"),
+                wool=wool,
+                grass=p.number("execute if block 10 19 0 grass_block"),
+                lava=p.number("execute if block 5 21 0 lava"))
+
+
 def inventory(item, count, slot=0):
     return f'{{Slot:{slot}b, id:"minecraft:{item}",count:{count}}}'
 
@@ -517,7 +559,10 @@ def record(p, runs, mode):
     results = []
     for _ in range(runs):
         row = {}
-        if mode == "plants":
+        if mode == "animals":
+            row[mode] = animals(p)
+            print(mode, row[mode], flush=True)
+        elif mode == "plants":
             row = plants(p)
             print(mode, row, flush=True)
         elif mode in ("slime", "end"):
@@ -546,6 +591,8 @@ def run(binary, mode, runs):
     pack = PACK
     if mode == "grinders":
         pack = grinder_pack()
+    elif mode == "animals":
+        pack = animal_pack()
     elif mode == "plants":
         pack = plant_pack()
     elif mode == "slime":
@@ -567,7 +614,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path, help="recording folder, or server binary when replaying")
     parser.add_argument("--runs", type=int, default=5)
-    parser.add_argument("--mode", default="farms", choices=("farms", "wheat", "grinders", "machines", "pickup", "slime", "end", "plants"))
+    parser.add_argument("--mode", default="farms", choices=("farms", "wheat", "grinders", "machines", "pickup", "slime", "end", "plants", "animals"))
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("at least one run is required")

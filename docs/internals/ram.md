@@ -23,8 +23,10 @@ the first minute's status line can supply the idle chunk count.
 Bots start at y 320, twelve chunks apart. The fall gives terrain time to
 load. Sampling waits for each inner 13 by 13 square, four edge chunks and
 ten seconds without a new chunk. A death, disconnect or wrong final
-Glowberry player count invalidates the trial. Exit or interrupt the runner
-normally so it can stop its children and remove the worlds.
+Glowberry player count invalidates the trial. A lost connection stops the
+heap search because it gives no evidence about the heap cap. Exit or
+interrupt the runner normally so it can stop its children and remove the
+worlds.
 
 ## Reading the numbers
 

@@ -651,16 +651,7 @@ impl Benchmark {
             for (index, (bot, path, last_chunks)) in bots.iter_mut().enumerate() {
                 let log = fs::read_to_string(path)?;
                 if let Some(error) = workload_error(bot, &log)? {
-                    if stock_fabric
-                        && !log.contains("ram chunk")
-                        && log.contains("Disconnect(None)")
-                    {
-                        return Err(format!(
-                            "Fabric closed RamBot{index} before chunk delivery: {error}"
-                        )
-                        .into());
-                    }
-                    return Ok(Err(format!("RamBot{index}: {error}")));
+                    return Ok(Err(bot_failure(index, &log, &error)?));
                 }
                 positioned &= log.contains("ram ready") && log.contains("ram view ready");
                 let received_chunks = log.lines().filter(|line| *line == "ram chunk").count();
@@ -746,6 +737,31 @@ fn glowberry_status(line: &str) -> Option<(usize, u64)> {
         players.parse().ok()?,
         fields.split_whitespace().next()?.parse().ok()?,
     ))
+}
+
+// A lost connection invalidates the run but tells us nothing about the heap.
+// Check the full log even when the process has already exited.
+fn bot_failure(index: usize, log: &str, error: &str) -> Result<String> {
+    let message = format!("RamBot{index}: {error}");
+    if log.contains("benchmark bot failed: Disconnect(")
+        || log.contains("benchmark bot failed: ConnectionFailed(")
+    {
+        return Err(message.into());
+    }
+    Ok(message)
+}
+
+#[test]
+fn a_lost_connection_cannot_raise_the_heap_floor() {
+    for event in [
+        "Disconnect(None)",
+        "Disconnect(Some(reason))",
+        "ConnectionFailed(timeout)",
+    ] {
+        let log = format!("ram chunk\nbenchmark bot failed: {event}");
+        assert!(bot_failure(1, &log, "process exited").is_err());
+    }
+    assert!(bot_failure(1, "benchmark bot failed: Death(None)", "died").is_ok());
 }
 
 fn workload_error(process: &mut Process, log: &str) -> Result<Option<String>> {

@@ -113,7 +113,11 @@ async fn meet(bot: &Client) -> eyre::Result<()> {
             break;
         }
         // Footsteps for it to follow.
-        bot.look_at(Vec3::new(96.5, -59., if tick / 20 % 2 == 0 { 52. } else { 40. }));
+        bot.look_at(Vec3::new(
+            96.5,
+            -59.,
+            if tick / 20 % 2 == 0 { 52. } else { 40. },
+        ));
         bot.walk(WalkDirection::Forward);
         bot.wait_ticks(1).await;
     }

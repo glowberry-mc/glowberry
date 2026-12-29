@@ -376,6 +376,11 @@ Use the same record and run commands with these names.
   as well as pearls. For a longer sample, record with
   `python3 tools/farm-probe/farms.py DIR --mode end --runs 24` and replay
   with `GLOWBERRY_PLAYER_FARMS=DIR/end.json python3 tools/farm-probe/farms.py SERVER`.
+* `farm-animals` measures cow cramming, chicken cooking and wool collection.
+  Changing grass to dirt starts the first shear. Place the dust as a cross
+  because a dot powers the block beneath it but misses the dispenser beside it.
+  Check the observer and dispenser on tick 2, the sheared sheep on tick 6
+  and wool in the hopper after 6,000 more ticks with random ticks enabled.
 * `farm-plants` measures items reaching hoppers from eight columns each of
   cane, bamboo, cactus, kelp, melon and pumpkin over 6,000 random ticking
   game ticks plus 100 ticks to drain. Cane and cactus start near maturity.
