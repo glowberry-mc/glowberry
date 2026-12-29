@@ -783,9 +783,10 @@ mod tests {
             game.tick_entities();
             game.run_crossings();
             game.enter(Dimension::Overworld);
-            assert_eq!(game.entities.len(), usize::from(tick == 1));
+            game.sweep_entities();
+            assert_eq!(game.entities.len(), usize::from(tick == 1) * (1 + usize::from(fence)));
         }
-        assert!(game.entities.links.knots().is_empty());
+        assert!(game.entities.knots().next().is_none());
         game.enter(Dimension::Nether);
         let drop_tick = drop_tick + if reload { 50 } else { 0 };
         for tick in 2..=drop_tick {
@@ -808,6 +809,7 @@ mod tests {
                 game.install_entity(restored, id);
             }
             game.tick_entities();
+            game.sweep_entities();
             let cow = game.entities.mob(game.entities.by_id(id).unwrap());
             assert_eq!(
                 cow.flags.leashed(),
@@ -816,7 +818,7 @@ mod tests {
             );
             let links = &game.entities.links;
             assert_eq!(
-                links.knots().len(),
+                game.entities.knots().count(),
                 usize::from(fence && tick < drop_tick - 1),
                 "tick {tick}"
             );
@@ -830,7 +832,7 @@ mod tests {
             }
             assert_eq!(
                 game.entities.len(),
-                1 + usize::from(tick == drop_tick),
+                1 + usize::from(tick == drop_tick) + game.entities.knots().count(),
                 "tick {tick}"
             );
         }

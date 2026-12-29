@@ -109,10 +109,7 @@ pub struct Links {
     // A boat ride needn't send every loose item looking for passengers.
     root_seats: usize,
     pub leads: Vec<Lead>,
-    // Keep the send order of network ids. Saved leads find the same knot
-    // by position even when a whole herd loads in one tick.
-    knots: Vec<Knot>,
-    fences: BTreeMap<BlockPos, i32>,
+
 }
 
 #[derive(Clone, Copy)]
@@ -167,14 +164,6 @@ impl LeadTarget {
     }
 }
 
-pub struct Knot {
-    pub support_grace: u8,
-    pub id: i32,
-    pub pos: BlockPos,
-    pub uuid: uuid::Uuid,
-    pub mobs: smallvec::SmallVec<[i32; 2]>,
-}
-
 pub(crate) fn knot_position(pos: BlockPos) -> [f64; 3] {
     [
         f64::from(pos.x) + 0.5,
@@ -216,73 +205,10 @@ impl Links {
             .any(|link| link.mob == id || link.holder == id)
     }
 
-    pub fn knots(&self) -> &[Knot] {
-        &self.knots
-    }
-
-    pub fn knots_mut(&mut self) -> &mut [Knot] {
-        &mut self.knots
-    }
-
-    fn knot_index(&self, id: i32) -> Option<usize> {
-        self.knots.binary_search_by_key(&id, |k| k.id).ok()
-    }
-
-    pub fn knot(&self, id: i32) -> Option<&Knot> {
-        self.knot_index(id).map(|i| &self.knots[i])
-    }
-
-    pub fn tie(&mut self, pos: BlockPos, mob: i32, next_id: &mut i32) -> i32 {
-        let id = *self.fences.entry(pos).or_insert_with(|| {
-            let id = *next_id;
-            *next_id += 1;
-            self.knots.push(Knot {
-                // Creation tick, 100 full ticks, then the survival check.
-                support_grace: 102,
-                id,
-                pos,
-                uuid: crate::host::uuid(),
-                mobs: Default::default(),
-            });
-            id
-        });
-        let index = self.knot_index(id).expect("fence has a knot");
-        self.knots[index].mobs.push(mob);
-        id
-    }
-
-    pub fn remove_knot(&mut self, id: i32) {
-        if let Some(i) = self.knot_index(id) {
-            let knot = self.knots.remove(i);
-            self.fences.remove(&knot.pos);
-        }
-    }
-
-    /// A punched knot can already be gone when its leads come off.
-    pub fn untie(&mut self, lead: Lead) -> Option<i32> {
-        if !matches!(lead.target, LeadTarget::Fence(_)) {
-            return None;
-        }
-        let i = self.knot_index(lead.holder)?;
-        let mobs = &mut self.knots[i].mobs;
-        mobs.retain(|id| *id != lead.mob);
-        if !mobs.is_empty() {
-            return None;
-        }
-        self.remove_knot(lead.holder);
-        Some(lead.holder)
-    }
-
-    pub fn set_lead(&mut self, lead: Lead) -> Option<i32> {
+    pub fn set_lead(&mut self, lead: Lead) {
         match self.leads.binary_search_by_key(&lead.mob, |link| link.mob) {
-            Ok(i) => {
-                let old = std::mem::replace(&mut self.leads[i], lead);
-                self.untie(old)
-            }
-            Err(i) => {
-                self.leads.insert(i, lead);
-                None
-            }
+            Ok(i) => self.leads[i] = lead,
+            Err(i) => self.leads.insert(i, lead),
         }
     }
 
@@ -816,7 +742,7 @@ impl Entities {
         Some(StoredEntity::Mob(mob))
     }
 
-    pub(super) fn prune_links(&mut self, gone: &mut Vec<i32>) {
+    pub(super) fn prune_links(&mut self, gone: &[i32]) {
         for i in 0..self.links.seats.len() {
             let (parent, rider) = self.links.seats[i];
             if self.by_id(parent).is_none()
@@ -840,11 +766,14 @@ impl Entities {
             true
         });
         self.links.root_seats = root_seats;
-        for i in 0..gone.len() {
-            if let Some(index) = self.links.lead(gone[i]) {
+        for &id in gone {
+            if let Some(index) = self.links.lead(id) {
                 let lead = self.links.leads.remove(index);
-                if let Some(knot) = self.links.untie(lead) {
-                    gone.push(knot);
+                if let Some(knot) = self.by_id(lead.holder)
+                    && self.is_knot(knot)
+                    && !self.links.leashed(lead.holder)
+                {
+                    self.discard(knot);
                 }
             }
         }

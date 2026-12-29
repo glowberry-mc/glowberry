@@ -799,8 +799,8 @@ impl super::Game {
                 })
             })
             .collect();
-        for knot in self.entities.links.knots() {
-            let [x, y, z] = super::leads::knot_position(knot.pos);
+        for knot in self.entities.knots() {
+            let [x, y, z] = knot.pos;
             lines.push(format!("n leash_knot {x} {} {z}", y - f64::from(base)));
         }
         lines.sort();

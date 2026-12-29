@@ -6,12 +6,12 @@ use crate::{
         Entities, Slot,
         mob::{Pursuit, Target, block_at},
         physics,
-        riding::{Knot, Lead, LeadTarget, Post},
+        riding::{Lead, LeadTarget, Post},
     },
     loot,
     world::chunk::ChunkPos,
 };
-use glowberry_data::{EntityTypeId, game_event, tags};
+use glowberry_data::{game_event, tags};
 use smallvec::SmallVec;
 
 /// A taut lead slows what it pulls and swings it round.
@@ -104,15 +104,13 @@ impl Game {
     fn attach(&mut self, slot: Slot, holder: i32, target: LeadTarget) {
         let id = self.entities.identity(slot).0;
         self.show_leashed(slot, true);
-        if let Some(knot) = self.entities.links.set_lead(Lead {
+        self.entities.links.set_lead(Lead {
             mob: id,
             holder,
             unresolved_ticks: 0,
             target,
             spin: 0.,
-        }) {
-            self.untrack_entities(&[knot]);
-        }
+        });
         self.send_link(id, holder);
     }
 
@@ -134,9 +132,6 @@ impl Game {
 
     fn detach(&mut self, index: usize, drop: bool) {
         let link = self.entities.links.leads.remove(index);
-        if let Some(knot) = self.entities.links.untie(link) {
-            self.untrack_entities(&[knot]);
-        }
         if matches!(link.target, LeadTarget::Fence(_)) {
             self.remove_empty_knot(link.holder);
         }
@@ -268,7 +263,7 @@ impl Game {
 
     // A command can put a tagged knot on a fence before the first lead.
     // Keep it in its own pool so selectors and tracking retain its identity.
-    fn fence_holder(&mut self, pos: BlockPos, mob: i32) -> i32 {
+    fn fence_holder(&mut self, pos: BlockPos) -> i32 {
         let at = knot_position(pos);
         let mut found = None;
         self.entities
@@ -280,17 +275,25 @@ impl Game {
                     }
                 }
             });
-        found.unwrap_or_else(|| self.entities.links.tie(pos, mob, &mut self.next_entity_id))
+        found.unwrap_or_else(|| {
+            use crate::entity::prop::{Kind, Prop};
+            let mut knot = Prop::new(Kind::Knot { age: 0 }, crate::host::uuid().as_u128(), at);
+            let id = self.next_entity_id;
+            self.next_entity_id += 1;
+            knot.id = id;
+            self.entities.add_prop(knot);
+            id
+        })
     }
 
-    fn summoned_knot(&self, id: i32) -> Option<Slot> {
+    fn live_knot(&self, id: i32) -> Option<Slot> {
         self.entities
             .by_id(id)
             .filter(|&s| self.entities.is_knot(s) && !self.entities.removed(s))
     }
 
     fn remove_empty_knot(&mut self, id: i32) {
-        if let Some(slot) = self.summoned_knot(id)
+        if let Some(slot) = self.live_knot(id)
             && !self.entities.links.leashed(id)
         {
             self.end_prop(slot);
@@ -314,7 +317,7 @@ impl Game {
                 && squared(between(self.entities.identity(slot).2, centre(pos)))
                     <= leash.snap.powi(2)
             {
-                let knot = self.fence_holder(pos, link.mob);
+                let knot = self.fence_holder(pos);
                 self.attach(slot, knot, LeadTarget::Fence(pos));
                 tied = true;
             }
@@ -327,7 +330,7 @@ impl Game {
 
     pub(super) fn use_knot(&mut self, index: usize, id: i32, attack: bool) -> bool {
         let p = &self.players[index];
-        let pos = if let Some(slot) = self.summoned_knot(id) {
+        let pos = if let Some(slot) = self.live_knot(id) {
             let prop = self.entities.prop(slot);
             let reachable = if attack {
                 p.attack_reaches(prop.bounds())
@@ -338,11 +341,6 @@ impl Game {
                 return true;
             }
             block_at(prop.pos)
-        } else if let Some(knot) = self.entities.links.knot(id) {
-            if !p.actor().can_reach(knot.pos) {
-                return true;
-            }
-            knot.pos
         } else {
             return false;
         };
@@ -395,21 +393,10 @@ impl Game {
 
     /// Takes a knot off its fence. Returns whether there was one.
     pub(super) fn break_knot(&mut self, id: i32) -> bool {
-        let pos = if let Some(knot) = self.entities.links.knot(id) {
-            let pos = knot.pos;
-            self.entities.links.remove_knot(id);
-            pos
-        } else if let Some(slot) = self.entities.by_id(id)
-            && self.entities.is_knot(slot)
-            && !self.entities.removed(slot)
-        {
-            let pos = block_at(self.entities.prop(slot).pos);
-            self.unseat(id);
-            self.entities.discard(slot);
-            pos
-        } else {
-            return false;
-        };
+        let Some(slot) = self.live_knot(id) else { return false };
+        let pos = block_at(self.entities.prop(slot).pos);
+        self.unseat(id);
+        self.entities.discard(slot);
         self.untrack_entities(&[id]);
         self.entity_sound("minecraft:item.lead.untied", knot_position(pos), 1., 1.);
         true
@@ -441,10 +428,10 @@ impl Game {
         }
         let (holder, post) = match link.target {
             LeadTarget::Fence(mut pos) => {
-                if let Some(slot) = self.summoned_knot(link.holder) {
+                if let Some(slot) = self.live_knot(link.holder) {
                     pos = block_at(self.entities.prop(slot).pos);
                     self.entities.links.leads[i].target = LeadTarget::Fence(pos);
-                } else if link.holder != 0 && self.entities.links.knot(link.holder).is_none() {
+                } else if link.holder != 0 {
                     self.detach(i, true);
                     return;
                 }
@@ -452,7 +439,7 @@ impl Game {
                     return;
                 }
                 let id = if link.holder == 0 {
-                    self.fence_holder(pos, link.mob)
+                    self.fence_holder(pos)
                 } else {
                     link.holder
                 };
@@ -605,72 +592,6 @@ impl Game {
         })
     }
 
-    // A shared knot checks its support after the mobs tick. Its leads
-    // come off on their next tick, just as when a player punches it.
-    pub(super) fn tick_knots(&mut self) {
-        for i in (0..self.entities.links.knots().len()).rev() {
-            let knot = &mut self.entities.links.knots_mut()[i];
-            let (id, pos) = (knot.id, knot.pos);
-            if !self.world.has_entity_chunk(ChunkPos::of_block(pos)) {
-                continue;
-            }
-            // A restored knot can start without a fence. Once supported,
-            // breaking its fence removes it without another grace period.
-            if tags::block::FENCES.contains(self.world.block(pos).block().0) {
-                knot.support_grace = 0;
-            } else if knot.support_grace <= 1 {
-                self.entities.links.remove_knot(id);
-                self.untrack_entities(&[id]);
-            } else {
-                knot.support_grace -= 1;
-            }
-        }
-    }
-
-    pub(super) fn sync_knots(&mut self, percentage: u16) {
-        for knot in self.entities.links.knots() {
-            let mut packet = None;
-            for player in &mut self.players {
-                if !player.tracking.contains(&knot.id)
-                    && knot_visible(knot, player, percentage)
-                    && player.out.can_send_bulk()
-                    && !player.body_gone()
-                {
-                    player.tracking.insert(knot.id);
-                    let body = packet.get_or_insert_with(|| {
-                        encode(&play::AddEntity {
-                            entity_id: knot.id,
-                            uuid: knot.uuid,
-                            kind: i32::from(
-                                EntityTypeId::from_name("minecraft:leash_knot").unwrap().0,
-                            ),
-                            position: knot_position(knot.pos),
-                            yaw: 0.,
-                            pitch: 0.,
-                            head_yaw: 0.,
-                            data: 0,
-                            velocity: [0.; 3],
-                        })
-                    });
-                    let mut links = SmallVec::<[_; 2]>::new();
-                    for &entity in &knot.mobs {
-                        if player.tracking.contains(&entity) {
-                            links.push(encode(&play::SetEntityLink {
-                                entity,
-                                holder: knot.id,
-                            }));
-                        }
-                    }
-                    player.out.bundle(std::slice::from_ref(body), &links);
-                }
-            }
-        }
-    }
-}
-
-pub(super) fn knot_visible(knot: &Knot, player: &Player, percentage: u16) -> bool {
-    player.chunks.sent.contains(&ChunkPos::of_block(knot.pos))
-        && super::items::in_range(player, centre(knot.pos), 160., percentage)
 }
 
 pub(super) fn knows(entities: &Entities, p: &Player, id: i32) -> bool {

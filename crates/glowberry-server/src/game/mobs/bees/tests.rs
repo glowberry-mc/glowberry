@@ -960,7 +960,7 @@ fn matches_vanilla_hive_entry_with_leads_and_passengers() {
                 "{line}"
             );
         }
-        assert!(game.entities.links.knots().is_empty());
+        assert!(game.entities.knots().next().is_none());
         game.sweep_entities();
         assert_eq!(game.entities.mob_slots().count(), 1);
         cases += 1;

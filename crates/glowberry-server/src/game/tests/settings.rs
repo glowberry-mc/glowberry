@@ -286,15 +286,12 @@ fn vehicles_and_knots_are_heard_of_as_far_as_vanillas() {
         game.tick();
         let mut slots = (0..game.entities.len()).map(|index| game.entities.at(index));
         let entity = slots.find(|slot| slot.is_mob()).unwrap();
-        let knot = game.entities.links.knots().first();
+        let entity = slots.find(|&s| game.entities.is_knot(s)).unwrap_or(entity);
         let ranges = [100, 50, 10].map(|percentage| {
             let player = &mut game.players[0];
             (0..500).rfind(|&away| {
                 player.position = [8.5 + f64::from(away), 100., 8.5];
-                match knot {
-                    Some(knot) => leads::knot_visible(knot, player, percentage),
-                    None => items::visible(&game.entities, entity, player, percentage),
-                }
+                items::visible(&game.entities, entity, player, percentage)
             })
         });
         console(&mut game, "kill @e[type=!player]");

@@ -240,10 +240,6 @@ impl Game {
                 if !entities
                     .by_id(id)
                     .is_some_and(|slot| visible(entities, slot, player_view, percentage))
-                    && !entities
-                        .links
-                        .knot(id)
-                        .is_some_and(|k| super::leads::knot_visible(k, player_view, percentage))
                 {
                     gone.push(id);
                 }
@@ -269,7 +265,6 @@ impl Game {
             }
         }
 
-        self.sync_knots(percentage);
         self.sync_seats();
         for index in 0..self.entities.len() {
             let slot = self.entities.at(index);
