@@ -93,6 +93,28 @@ impl Client {
 }
 
 #[tokio::test]
+async fn login_advertises_experimental_redstone() {
+    let mut logins = Logins::default();
+    logins.features.wires = true;
+    let (mut client, server) = start(offline(), logins).await;
+    client.log_in(2).await;
+    client.select_core_pack();
+    client.flush().await;
+    assert_eq!(client.next().await.0, ids::CUSTOM_PAYLOAD);
+    let (id, body) = client.next().await;
+    assert_eq!(id, ids::UPDATE_ENABLED_FEATURES);
+    let mut flags = glowberry_protocol::Reader::new(&body);
+    assert_eq!(flags.varint().unwrap(), 2);
+    assert_eq!(flags.string(64).unwrap(), "minecraft:vanilla");
+    assert_eq!(flags.string(64).unwrap(), "minecraft:redstone_experiments");
+    assert_eq!(client.next().await.0, ids::SELECT_KNOWN_PACKS);
+    assert_eq!(client.next().await.0, ids::FINISH_CONFIGURATION);
+    client.send(config_ids::FINISH_CONFIGURATION, |_| {});
+    client.flush().await;
+    assert!(server.await.unwrap().unwrap().is_some());
+}
+
+#[tokio::test]
 async fn questions_come_one_at_a_time_before_the_join() {
     let (mut client, server) = start(offline(), asking(true, true)).await;
     assert_eq!(client.question().await, ids::CODE_OF_CONDUCT);

@@ -432,7 +432,10 @@ impl World {
             terrain,
             seed,
             Arc::new(MobRegistry::vanilla()),
-            Arc::new(crate::block::Rules::vanilla()),
+            Arc::new(crate::block::Rules::for_world(crate::packs::has_feature(
+                &level,
+                crate::packs::WIRES,
+            ))),
             Homes::new(Dimension::Overworld),
         )
         .with_level(

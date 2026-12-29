@@ -1110,7 +1110,7 @@ impl World {
             dir.to_owned(),
             io,
             mobs,
-            Arc::new(crate::block::Rules::vanilla()),
+            Arc::new(crate::block::Rules::for_world(features.wires)),
             Default::default(),
             homes,
         );

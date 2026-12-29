@@ -89,6 +89,14 @@ fn id(name: &str) -> BlockId {
     BlockId::from_name(name).unwrap()
 }
 impl Rules {
+    pub(crate) fn for_world(wires: bool) -> Self {
+        let mut rules = Self::vanilla();
+        if wires {
+            rules.enable_experimental_redstone();
+        }
+        rules
+    }
+
     /// Every vanilla block and block item, registered the way a mod would
     /// register its own.
     pub fn vanilla() -> Self {

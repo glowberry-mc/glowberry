@@ -308,6 +308,7 @@ pub fn launch(mods: &[&glowberry_mod_api::Mod], linked: Option<LinkedBuild>) -> 
     let features = packs::Features {
         carts: world.cart_speed_limit().is_some(),
         trades: world.has_feature(packs::TRADES),
+        wires: world.has_feature(packs::WIRES),
     };
     let game_shared = shared.clone();
     let weak_bell = Arc::downgrade(&bell);

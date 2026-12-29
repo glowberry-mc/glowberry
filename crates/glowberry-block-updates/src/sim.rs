@@ -317,18 +317,22 @@ fn rising_bubbles_queue_kelp_water_in_shape_order() {
 
 #[test]
 fn experimental_fork_writes_each_distance_left_first() {
-    let mut sim=Sim::experimental_redstone(Pos::new(0,0,0),Pos::new(6,3,6));
-    sim.fill(Pos::new(0,0,0),Pos::new(6,0,6),"stone").unwrap();
-    let order=[(2,3),(3,3),(3,2),(3,4),(3,1),(3,5)].map(|(x,z)| Pos::new(x,1,z));
+    let mut sim = Sim::experimental_redstone(Pos::new(0, 0, 0), Pos::new(6, 3, 6));
+    sim.fill(Pos::new(0, 0, 0), Pos::new(6, 0, 6), "stone")
+        .unwrap();
+    let order = [(2, 3), (3, 3), (3, 2), (3, 4), (3, 1), (3, 5)].map(|(x, z)| Pos::new(x, 1, z));
     for pos in order.into_iter().rev() {
-        sim.place(pos,"redstone_wire").unwrap();
+        sim.place(pos, "redstone_wire").unwrap();
     }
     sim.drain_changes();
-    let source=Pos::new(1,1,3);
-    for state in ["redstone_block","air"] {
-        sim.set(source,state).unwrap();
-        let writes=sim.drain_changes();
-        assert_eq!(writes[0].pos,source);
-        assert!(writes[1..].iter().map(|write| write.pos).eq(order),"{writes:?}");
+    let source = Pos::new(1, 1, 3);
+    for state in ["redstone_block", "air"] {
+        sim.set(source, state).unwrap();
+        let writes = sim.drain_changes();
+        assert_eq!(writes[0].pos, source);
+        assert!(
+            writes[1..].iter().map(|write| write.pos).eq(order),
+            "{writes:?}"
+        );
     }
 }
