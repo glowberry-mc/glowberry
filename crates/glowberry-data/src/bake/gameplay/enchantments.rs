@@ -1289,7 +1289,7 @@ impl Baker<'_> {
         let mut raw = EffectRecord::zeroed();
         match component {
             "minecraft:crossbow_charge_time" | "minecraft:trident_spin_attack_strength" => {
-                self.value_effects(out, component, value, 0)?
+                self.flatten_effects(out, component, value, 0)?
             }
             "minecraft:prevent_armor_change" | "minecraft:prevent_equipment_drop" => {
                 self.spend()?;
@@ -1345,7 +1345,7 @@ impl Baker<'_> {
                         };
                         self.only(component, entry, fields)?;
                         if entry["requirements"].is_null() {
-                            self.value_effects(out, component, action, 0)?;
+                            self.flatten_effects(out, component, action, 0)?;
                         } else {
                             let start = out.len();
                             let mut gate = EffectRecord::zeroed();
@@ -1354,11 +1354,16 @@ impl Baker<'_> {
                             gate.predicate =
                                 self.predicate(&entry["requirements"], Inputs::for_effect(&gate))?;
                             out.push(gate);
-                            self.value_effects(out, component, action, 0)?;
+                            self.flatten_effects(out, component, action, 0)?;
                             // MAX_STEPS bounds the leaf count. Reuse the two unused bytes.
                             let count = u16::try_from(out.len() - start - 1).unwrap();
                             [out[start].op, out[start].padding] = count.to_le_bytes();
                         }
+                    } else if component == "minecraft:projectile_spawned"
+                        && action["type"] == "minecraft:all_of"
+                    {
+                        self.only(component, entry, &["effect"])?;
+                        self.flatten_effects(out, component, action, 0)?;
                     } else if component == "minecraft:location_changed"
                         && matches!(
                             action["type"].as_str(),
@@ -1425,7 +1430,7 @@ impl Baker<'_> {
     }
 
     /// Only the outer entry has requirements. Its children run in file order.
-    fn value_effects(
+    fn flatten_effects(
         &mut self,
         out: &mut Vec<EffectRecord>,
         component: &str,
@@ -1434,16 +1439,16 @@ impl Baker<'_> {
     ) -> Result<(), Error> {
         if action["type"] == "minecraft:all_of" {
             if depth >= 32 {
-                return Err(self.file.invalid("more than 32 nested value groups"));
+                return Err(self.file.invalid("more than 32 nested effect groups"));
             }
             self.spend()?;
             self.only(component, action, &["type", "effects"])?;
-            let children = self.file.array(&action["effects"], "value effects")?;
+            let children = self.file.array(&action["effects"], "group effects")?;
             if children.len() > (MAX_STEPS - self.spent.steps) as usize {
-                return Err(self.file.invalid("too many nested value effects"));
+                return Err(self.file.invalid("too many nested effects"));
             }
             for child in children {
-                self.value_effects(out, component, child, depth + 1)?;
+                self.flatten_effects(out, component, child, depth + 1)?;
             }
         } else if matches!(
             component,
@@ -1930,6 +1935,10 @@ fn unsupported_conditions_and_nested_actions_identify_the_resource() {
         (
             "minecraft:damage",
             json!([{"effect":{"type":"minecraft:all_of","effects":[]},"requirements":{"type":"minecraft:random_chance","chance":0.5}}]),
+        ),
+        (
+            "minecraft:projectile_spawned",
+            json!([{"effect":{"type":"minecraft:all_of","effects":[{"type":"minecraft:all_of","effects":[{"type":"test:unknown"}]}]}}]),
         ),
         ("test:unknown", json!([{}])),
     ] {

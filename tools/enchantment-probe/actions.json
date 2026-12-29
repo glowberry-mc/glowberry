@@ -8,6 +8,15 @@
   "anvil_cost": 1,
   "slots": ["mainhand"],
   "effects": {
+    "minecraft:projectile_spawned": [
+      {"effect": {"type": "minecraft:all_of", "effects": [
+        {"type": "minecraft:ignite", "duration": 1},
+        {"type": "minecraft:all_of", "effects": [
+          {"type": "minecraft:ignite", "duration": 4},
+          {"type": "minecraft:ignite", "duration": 2}
+        ]}
+      ]}}
+    ],
     "minecraft:item_damage": [
       {
         "effect": {"type": "minecraft:add", "value": 5},

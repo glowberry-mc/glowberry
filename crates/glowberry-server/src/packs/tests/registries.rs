@@ -584,11 +584,15 @@ fn pack_enchantment_actions() {
     let bow = ItemStack::new(ItemId::from_name("bow").unwrap(), 1, None);
     let bow = enchantments::with_list(&bow, false, &[Enchantment { id, level: 1 }]);
     let kind = ComponentType::from_name("minecraft:damage").unwrap();
+    let mut trace = String::new();
     for (damage, expected) in [(0, 3), (1, 8), (2, 3)] {
         let stack = bow.with_component(kind, Some(Component::Integer(damage)));
-        assert_eq!(
-            enchantments::durability(&stack, 3, &mut Rng::seeded(7)),
-            expected
-        );
+        let fire = enchantments::projectile_fire_ticks(&stack);
+        let wear = enchantments::durability(&stack, 3, &mut Rng::seeded(7));
+        assert_eq!((fire, wear), (80, expected));
+        trace.push_str(&format!("{damage}\t{fire}\t{wear}.0\n"));
+    }
+    if let Some(file) = std::env::var_os("GLOWBERRY_ENCHANTMENT_ACTIONS") {
+        assert_eq!(trace, fs::read_to_string(file).unwrap());
     }
 }

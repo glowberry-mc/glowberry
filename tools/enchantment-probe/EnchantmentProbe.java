@@ -62,6 +62,8 @@ public final class EnchantmentProbe {
             try (var out = new PrintWriter("vanilla.tsv")) {
                 if (args.length > 0 && args[0].equals("values")) {
                     values(out, world, Path.of(args[1]));
+                } else if (args.length > 0 && args[0].equals("actions")) {
+                    actions(out, world, player, Path.of(args[1]));
                 } else if (args.length > 0 && args[0].equals("frost-walker")) {
                     frostWalker(out, world, player);
                 } else if (args.length > 0 && args[0].equals("effects")) {
@@ -83,10 +85,28 @@ public final class EnchantmentProbe {
         System.exit(0);
     }
 
-    private static void values(PrintWriter out, ServerLevel world, Path file) throws Exception {
+    private static net.minecraft.world.item.enchantment.Enchantment decode(ServerLevel world, Path file) throws Exception {
         var ops = world.registryAccess().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
         var json = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(file));
-        var enchantment = net.minecraft.world.item.enchantment.Enchantment.DIRECT_CODEC.parse(ops, json).getOrThrow();
+        return net.minecraft.world.item.enchantment.Enchantment.DIRECT_CODEC.parse(ops, json).getOrThrow();
+    }
+
+    private static void actions(PrintWriter out, ServerLevel world, ServerPlayer player, Path file) throws Exception {
+        var enchantment = decode(world, file);
+        var bow = new ItemStack(Items.BOW);
+        var held = new net.minecraft.world.item.enchantment.EnchantedItemInUse(bow, EquipmentSlot.MAINHAND, player);
+        for (int damage = 0; damage <= 2; damage++) {
+            bow.setDamageValue(damage);
+            var arrow = EntityTypes.ARROW.create(world, EntitySpawnReason.COMMAND);
+            enchantment.onProjectileSpawned(world, 1, held, arrow);
+            var wear = new org.apache.commons.lang3.mutable.MutableFloat(3f);
+            enchantment.modifyDurabilityChange(world, 1, bow, wear);
+            out.println(damage + "\t" + arrow.getRemainingFireTicks() + "\t" + wear.floatValue());
+        }
+    }
+
+    private static void values(PrintWriter out, ServerLevel world, Path file) throws Exception {
+        var enchantment = decode(world, file);
         var sword = new ItemStack(Items.DIAMOND_SWORD);
         var random = world.getRandom();
         for (int level = 1; level <= 3; level++) {
