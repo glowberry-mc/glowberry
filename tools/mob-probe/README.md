@@ -785,6 +785,14 @@ checks that rain reaches the player. An active pig repeats the stationary
 case. Compare the increments during prolonged fire contact across runs,
 as each player draws independently.
 
+## Sweep targets
+
+The `sweeps` replay puts a pig, skeleton, spider, cod and Bob in one
+swing. Each row gives the weapon, whether Alice took retaliation damage,
+then health, fire and velocity for each target in that order. The last
+column gives the motion sent to Bob. The 11 tick swing still sweeps.
+The 9 tick swing and the critical hit do not.
+
 ## Player combat
 
 Record combat on 26.4 with two survival players and a pig or zombie in a
