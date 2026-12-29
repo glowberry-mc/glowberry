@@ -14,7 +14,8 @@ use bytes::{Buf, BufMut};
 use glowberry_data::{BLOCK_STATE_COUNT, BlockState};
 
 use crate::{
-    Channel, Height, LitChunk, SectionLight,
+    Channel, Height, LitChunk,
+    SectionLight::Uniform,
     chunk::local_index,
     engine::{Direction, block_in},
     occlusion,
@@ -29,8 +30,7 @@ const HORIZONTAL: [Direction; 4] = [
 
 #[derive(Clone, Debug)]
 pub(crate) enum FaceSection {
-    /// Every voxel on this face section holds the same sky light level (0..=15)
-    /// and has no occluding face geometry.
+    /// Every voxel holds the same level and no geometry can affect its spread.
     Uniform(u8),
     /// Two 4-bit sky levels per byte (low nibble for even `along`, high for odd),
     /// indexed by `((ly << 4) | along) >> 1`, plus only those voxels with
@@ -82,6 +82,16 @@ impl BorderFaces {
                     {
                         return FaceSection::Uniform(0);
                     }
+                    let block = saved.as_ref().map(|_| light.layer(Channel::Block, index));
+                    let uniform_level = match (light.layer(Channel::Sky, index), block) {
+                        (Uniform(sky), None) => Some(*sky),
+                        (Uniform(sky), Some(Uniform(block))) => Some(*sky.max(block)),
+                        _ => None,
+                    };
+                    // Levels below two cannot spread across the border, even through air.
+                    if let Some(level @ 0..=1) = uniform_level {
+                        return FaceSection::Uniform(level);
+                    }
                     let block_section = index.checked_sub(1).filter(|&s| s < height.sections);
                     let no_occluders = block_section.is_none_or(|s| {
                         chunk.is_section_empty(s)
@@ -89,15 +99,8 @@ impl BorderFaces {
                                 .uniform_block(s)
                                 .is_some_and(|st| !occlusion::has_geometry(st))
                     });
-                    if no_occluders
-                        && (saved.is_none()
-                            || matches!(
-                                light.layer(Channel::Block, index),
-                                SectionLight::Uniform(0)
-                            ))
-                        && let SectionLight::Uniform(sky) = light.layer(Channel::Sky, index)
-                    {
-                        return FaceSection::Uniform(*sky);
+                    if no_occluders && let Some(level) = uniform_level {
+                        return FaceSection::Uniform(level);
                     }
                     let bottom = min_light_y + index as i32 * 16;
                     let mut sky_bytes = [0u8; 128];
