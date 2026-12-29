@@ -393,7 +393,9 @@ impl Game {
 
     /// Takes a knot off its fence. Returns whether there was one.
     pub(super) fn break_knot(&mut self, id: i32) -> bool {
-        let Some(slot) = self.live_knot(id) else { return false };
+        let Some(slot) = self.live_knot(id) else {
+            return false;
+        };
         let pos = block_at(self.entities.prop(slot).pos);
         self.unseat(id);
         self.entities.discard(slot);
@@ -591,7 +593,6 @@ impl Game {
             pursuit: Some(pursuit),
         })
     }
-
 }
 
 pub(super) fn knows(entities: &Entities, p: &Player, id: i32) -> bool {

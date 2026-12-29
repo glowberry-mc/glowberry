@@ -296,7 +296,9 @@ pub enum Kind {
         clicks: Option<Box<Clicks>>,
     },
     Marker,
-    Lightning { visual: bool },
+    Lightning {
+        visual: bool,
+    },
     // A summoned knot has its own UUID and tags even without any leads.
     Knot {
         age: u8,
@@ -344,7 +346,10 @@ impl Prop {
         // A new display has clients start interpolating once more on its
         // first tick.
         let dirty = match kind {
-            Kind::Interaction { .. } | Kind::Marker | Kind::Lightning { .. } | Kind::Knot { .. } => 0,
+            Kind::Interaction { .. }
+            | Kind::Marker
+            | Kind::Lightning { .. }
+            | Kind::Knot { .. } => 0,
             _ => 1 << play::DISPLAY_START,
         };
         Self {
@@ -396,7 +401,10 @@ impl Prop {
     }
 
     pub fn carries(&self) -> bool {
-        !matches!(self.kind, Kind::Marker | Kind::Lightning { .. } | Kind::Knot { .. })
+        !matches!(
+            self.kind,
+            Kind::Marker | Kind::Lightning { .. } | Kind::Knot { .. }
+        )
     }
 
     pub fn anchored(&self, pos: [f64; 3]) -> [f64; 3] {
@@ -808,7 +816,9 @@ impl Prop {
             }
             4 => Kind::Marker,
             5 => Kind::Knot { age: 0 },
-            _ => Kind::Lightning { visual: flag("visual") },
+            _ => Kind::Lightning {
+                visual: flag("visual"),
+            },
         };
         let mut prop = Self::new(kind, uuid, pos);
         prop.pos = prop.anchored(pos);

@@ -6,7 +6,7 @@ use glowberry_anvil::{RuleValue, gamerules::find_rule};
 use glowberry_data::{BlockState, ItemId, block, property::POWERED};
 use glowberry_features::random::CarverRandom;
 use glowberry_nbt::Compound;
-use glowberry_protocol::{packets::play, Clientbound, Reader, item::ItemStack};
+use glowberry_protocol::{Clientbound, Reader, item::ItemStack, packets::play};
 
 use super::*;
 use crate::{

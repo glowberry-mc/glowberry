@@ -74,11 +74,17 @@ fn summoned_lightning_is_selectable_until_its_last_flash() {
     console(&mut game, "summon lightning_bolt 10 30 10 {Tags:[b]}");
     console(&mut game, "tag @e[type=lightning_bolt,tag=b] add check");
     console(&mut game, "tp @e[tag=check] 12 32 11");
-    console(&mut game, "data merge entity @e[tag=check,limit=1] {Glowing:1b}");
+    console(
+        &mut game,
+        "data merge entity @e[tag=check,limit=1] {Glowing:1b}",
+    );
     let slot = slots(&game)[0];
     let (id, _, pos) = game.entities.identity(slot);
-    assert_eq!(pos, [12.5,32.,11.5]);
-    assert_eq!(game.entities.snapshot_data(slot).unwrap().bool("Glowing"), Some(true));
+    assert_eq!(pos, [12.5, 32., 11.5]);
+    assert_eq!(
+        game.entities.snapshot_data(slot).unwrap().bool("Glowing"),
+        Some(true)
+    );
     assert!(game.entities.snapshot(slot).is_none());
     for tick in 1..=40 {
         game.tick();
@@ -102,7 +108,10 @@ fn commands_move_a_restored_fence_knot_and_its_lead() {
     console(&mut game, "summon cow 3 -60 4 {NoAI:1b,leash:[I;4,-60,4]}");
     game.tick();
     console(&mut game, "tag @e[type=leash_knot] add tied");
-    console(&mut game, "data merge entity @e[tag=tied,limit=1] {Glowing:1b}");
+    console(
+        &mut game,
+        "data merge entity @e[tag=tied,limit=1] {Glowing:1b}",
+    );
     console(&mut game, "tp @e[tag=tied,nbt={Glowing:1b}] 6 -60 4");
     let cow = game.entities.mob_slots().next().unwrap();
     let data = game.entities.snapshot_data(cow).unwrap();

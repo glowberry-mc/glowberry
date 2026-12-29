@@ -526,14 +526,16 @@ fn replay_lines(mode: &str, text: &str) -> Vec<String> {
                 let mut expected = json(&expected);
                 // A fence tie creates a fresh UUID in each world. Bind it once
                 // so both teleports must still address the very same knot.
-                if mode == "leads" && command.starts_with("tp @e[type=leash_knot]")
+                if mode == "leads"
+                    && command.starts_with("tp @e[type=leash_knot]")
                     && let Some(knot) = trace.replay.game.entities.knots().next()
                 {
                     let name = &mut expected["with"][0];
                     let original = Uuid::parse_str(name["insertion"].as_str().unwrap()).unwrap();
                     let id = *knot_ids.entry(original).or_insert(knot.uuid);
                     name["insertion"] = Uuid::from_u128(id).to_string().into();
-                    name["hover_event"]["uuid"] = [96,64,32,0].map(|shift| (id >> shift) as i32).into();
+                    name["hover_event"]["uuid"] =
+                        [96, 64, 32, 0].map(|shift| (id >> shift) as i32).into();
                 }
                 let expected = expected.to_string();
                 let expected = (1..=2).fold(expected, |text, n| {

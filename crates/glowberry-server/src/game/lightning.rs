@@ -3,12 +3,7 @@
 
 use glowberry_anvil::Difficulty;
 use glowberry_data::{Aabb, property::Direction, tags};
-use glowberry_protocol::{
-    packets::{
-        block::BlockPos,
-        play::GameMode,
-    },
-};
+use glowberry_protocol::packets::{block::BlockPos, play::GameMode};
 use glowberry_terrain::random::{Legacy, Rng};
 use smallvec::SmallVec;
 
@@ -16,12 +11,12 @@ use super::{Game, fixtures::Force};
 use crate::{
     block::{Precipitation, burning_at, flags, relative, strike_rod},
     entity::{
-        prop::{Kind, Prop},
         ARROWS, BOATS, CARTS, CRYSTALS, FALLING_BLOCKS, ITEMS, ORBS, Slot, TNT, intersects,
         mob::{
             block_at, nether,
             vanilla::{copper, creeper, storm},
         },
+        prop::{Kind, Prop},
     },
     vitals::DamageKind,
     world::chunk::ChunkPos,
@@ -156,7 +151,11 @@ impl Game {
     }
 
     pub(super) fn strike(&mut self, position: [f64; 3], visual: bool, cause: Option<i32>) -> i32 {
-        let mut prop = Prop::new(Kind::Lightning { visual }, crate::host::uuid().as_u128(), position);
+        let mut prop = Prop::new(
+            Kind::Lightning { visual },
+            crate::host::uuid().as_u128(),
+            position,
+        );
         prop.id = self.next_entity_id;
         self.next_entity_id += 1;
         let id = prop.id;
@@ -186,7 +185,11 @@ impl Game {
     pub(super) fn tick_lightning(&mut self) {
         let mut bolts = std::mem::take(&mut self.bolts);
         bolts.retain_mut(|bolt| {
-            let Some(slot) = self.entities.by_id(bolt.id).filter(|&s| !self.entities.removed(s)) else {
+            let Some(slot) = self
+                .entities
+                .by_id(bolt.id)
+                .filter(|&s| !self.entities.removed(s))
+            else {
                 return false;
             };
             bolt.position = self.entities.prop(slot).pos;
@@ -253,10 +256,11 @@ impl Game {
         // on the next tick of the flash, never in place of its predecessor.
         let mut victims = SmallVec::<[Slot; 8]>::new();
         self.entities.visit_sections(&area, |slot| {
-            if self.entities.identity(slot).0 != bolt.id && self
-                .entities
-                .bounds(slot)
-                .is_some_and(|bounds| intersects(&bounds, &area))
+            if self.entities.identity(slot).0 != bolt.id
+                && self
+                    .entities
+                    .bounds(slot)
+                    .is_some_and(|bounds| intersects(&bounds, &area))
             {
                 victims.push(slot);
             }

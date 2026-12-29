@@ -109,7 +109,6 @@ pub struct Links {
     // A boat ride needn't send every loose item looking for passengers.
     root_seats: usize,
     pub leads: Vec<Lead>,
-
 }
 
 #[derive(Clone, Copy)]
@@ -674,7 +673,11 @@ impl Entities {
     }
 
     fn temporary(&self, slot: Slot) -> bool {
-        slot.pool() == super::PROPS && matches!(self.prop(slot).kind, super::prop::Kind::Knot { .. } | super::prop::Kind::Lightning { .. })
+        slot.pool() == super::PROPS
+            && matches!(
+                self.prop(slot).kind,
+                super::prop::Kind::Knot { .. } | super::prop::Kind::Lightning { .. }
+            )
     }
 
     fn with_riders(&self, id: i32, entity: StoredEntity, include_dying: bool) -> EntityTree {
