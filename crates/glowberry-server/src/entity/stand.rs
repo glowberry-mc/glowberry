@@ -747,7 +747,6 @@ pub(super) fn fold(hash: u64, value: u64) -> u64 {
     hash ^ hash >> 29
 }
 
-/// How much a body slows down across and up in the blocks it is stuck in.
 pub(super) fn acts_inside(state: glowberry_data::BlockState) -> bool {
     if state == block::AIR {
         return false;
