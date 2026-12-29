@@ -626,7 +626,10 @@ impl crate::entity::mob::Mob {
     pub(super) fn saved_attributes(&self, mut send: impl FnMut(bytes::Bytes)) {
         for name in names(self.extra.as_deref().and_then(|nbt| nbt.get("attributes"))) {
             // The movement update immediately following pairing carries this base.
-            if name == "minecraft:movement_speed" && self.speed_changed() && self.movement_due() {
+            if name == "minecraft:movement_speed"
+                && self.pending_speed_change().is_some()
+                && self.movement_due()
+            {
                 continue;
             }
             if let Some(usual) = self.default_attribute(name) {

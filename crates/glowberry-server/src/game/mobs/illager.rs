@@ -609,7 +609,7 @@ impl Game {
         false
     }
 
-    pub(super) fn ravager_collision(&mut self, slot: Slot) {
+    pub(crate) fn ravager_collision(&mut self, slot: Slot) {
         let mob = self.entities.mob(slot);
         if mob.no_ai
             || !self
