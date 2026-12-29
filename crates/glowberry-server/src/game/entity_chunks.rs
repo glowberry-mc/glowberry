@@ -254,7 +254,7 @@ impl Game {
                 }
                 self.prepare_loaded_bastion_mob(&mut mob);
                 mob.id = id;
-                let parts = mob.ty.hooks.parts.map_or(0, |parts| parts.count);
+                let parts = mob.ty.hooks.parts.map_or(0, |parts| parts.count());
                 self.next_entity_id = self.next_entity_id.max(id + 1 + i32::from(parts));
                 self.entities.add_mob(mob, self.world.mob_registry())
             }

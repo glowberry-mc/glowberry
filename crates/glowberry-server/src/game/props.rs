@@ -152,6 +152,9 @@ impl Game {
         let now = self.world.game_time();
         let player = &mut self.players[index];
         let prop = self.entities.prop_mut(slot);
+        if prop.is_part() {
+            return false;
+        }
         // A hit reaches the exact boundary. A use must be inside it.
         if prop.is(flag::REMOVED) || !player.attack_reaches(prop.bounds()) {
             return true;

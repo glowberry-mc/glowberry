@@ -461,3 +461,12 @@ that stores success and result for empty, single, multiple and repeated
 selections. The first Speed refresh runs in the original function. The
 next runs after players have ticked. The final two rows record which
 messages reached the operator before the following list reply.
+
+## Multipart command targets
+
+Run `tools/replays.sh record "$ref" command-parts` and
+`tools/replays.sh run "$ref" command-parts`. A frozen flat world holds one
+tagged dragon with AI disabled. Its parts start at the origin. The probe
+reads a part UUID from chat and tries it as a selector. It compares counts,
+stored results, feedback keys, positions and the body's health. The raw log
+keeps the per-session UUIDs and the full data reply.

@@ -119,6 +119,7 @@ impl Game {
             // Its crystals can't save it now.
             mob.health = 1.;
         }
+        self.entities.place_parts(slot);
         self.clear_breath(cloud);
         act
     }
@@ -543,6 +544,7 @@ impl Game {
         let dragon = mob.data_mut::<Dragon>().unwrap();
         dragon.arrange(&pose);
         let cloud = std::mem::take(&mut dragon.cloud);
+        self.entities.place_parts(slot);
         self.clear_breath(cloud);
         if fading >= FADE {
             self.dragon_pays(slot, 0.2);

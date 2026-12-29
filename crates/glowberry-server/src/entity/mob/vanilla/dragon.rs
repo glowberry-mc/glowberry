@@ -760,7 +760,7 @@ pub(super) static DRAGON: MobType = MobType {
         turn: Some(crate::game::Game::dragon_turn),
         suffer: Some(crate::game::Game::hurt_dragon),
         parts: Some(&Parts {
-            count: PARTS as u8,
+            sizes: &SIZES,
             boxes: |mob| mind(mob).boxes(),
         }),
         shakes_off_effects: true,

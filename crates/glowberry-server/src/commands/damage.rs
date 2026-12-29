@@ -114,6 +114,16 @@ impl Game {
                     return false;
                 };
                 self.enter(dimension);
+                if let Some((owner, part)) = self.entities.by_part(id) {
+                    return self.damage_mob_from(
+                        owner,
+                        amount,
+                        kind.registry_name(),
+                        HitSource { part, ..hit },
+                        0,
+                        false,
+                    );
+                }
                 self.damage_thing(slot, amount, kind, hit)
             }
         }

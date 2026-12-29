@@ -803,9 +803,15 @@ impl NeutralAnger {
 /// A body made of parts, each with an id of its own to be hit by. Their ids
 /// follow the mob's.
 pub struct Parts {
-    pub count: u8,
+    pub sizes: &'static [(f64, f64)],
     /// Where they are, in the order of their ids.
     pub boxes: fn(&Mob) -> &[Aabb],
+}
+
+impl Parts {
+    pub fn count(&self) -> u8 {
+        u8::try_from(self.sizes.len()).expect("too many body parts")
+    }
 }
 
 pub struct Anchor {
