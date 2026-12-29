@@ -242,26 +242,18 @@ impl Stand {
         }
     }
 
-    // A caught stand cannot sleep. Reserve two values of the surroundings
+    // A caught stand cannot sleep. Reserve three values of the surroundings
     // hash for the next move, keeping the stand at 208 bytes.
     pub fn resting(&self) -> bool {
-        self.rest.is_some_and(|hash| hash.get() > 2)
+        self.rest.is_some_and(|hash| hash.get() > 3)
     }
 
     pub(super) fn snare(&self) -> physics::Snare {
-        match self.rest.map(std::num::NonZeroU64::get) {
-            Some(1) => physics::Snare::Web,
-            Some(2) => physics::Snare::Powder,
-            _ => physics::Snare::Free,
-        }
+        physics::Snare::from_code(self.rest.map_or(0, std::num::NonZeroU64::get))
     }
 
     pub(super) fn set_snare(&mut self, snare: physics::Snare) {
-        self.rest = std::num::NonZeroU64::new(match snare {
-            physics::Snare::Web => 1,
-            physics::Snare::Powder => 2,
-            physics::Snare::Free => 0,
-        });
+        self.rest = std::num::NonZeroU64::new(snare as u64);
     }
 
     pub fn removed(&self) -> bool {
@@ -549,27 +541,16 @@ impl Stand {
             self.vel[1] = self.vel[1].max(-0.15);
         }
         let bounds = self.bounds();
-        let mut wanted = self.vel;
-        // The last of these a body is in sets the pace, then stops it dead.
-        let drag = match self.snare() {
-            physics::Snare::Web => {
-                let [x, y, _] = self.effects.web_motion([1.; 3]);
-                Some([x, y])
-            }
-            physics::Snare::Powder => Some([f64::from(0.9_f32), 1.5]),
-            physics::Snare::Free => world
-                .in_berry_bush(bounds)
-                .then_some([f64::from(0.8_f32), 0.75]),
+        let drag = self.snare();
+        let wanted = match drag {
+            physics::Snare::Web => self.effects.web_motion(self.vel),
+            _ => drag.scale(self.vel),
         };
-        if let Some([across, down]) = drag {
-            wanted = [wanted[0] * across, wanted[1] * down, wanted[2] * across];
-            self.vel = wanted;
-        }
         let moved = physics::collide_body(world, &bounds, wanted, self.fall, false);
         let landed = moved.landed(wanted[1]);
         self.pos = std::array::from_fn(|axis| self.pos[axis] + moved.delta[axis]);
         for axis in 0..3 {
-            if drag.is_some() || moved.collided[axis] {
+            if drag != physics::Snare::Free || moved.collided[axis] {
                 self.vel[axis] = 0.0;
             }
         }
@@ -585,13 +566,7 @@ impl Stand {
         let splashed = (dy < 0.0 || self.fall > 0.0)
             && Immersion::splashes(world, bounds, moved.delta, wanted);
         let descent = if splashed { 0.0 } else { dy };
-        if wet
-            || splashed
-            || slow
-            || levitation > 0
-            || holding
-            || self.fall > 0.0 && world.in_berry_bush(self.bounds())
-        {
+        if wet || splashed || slow || levitation > 0 || holding {
             self.fall = 0.0;
         }
         if landed {
@@ -606,7 +581,7 @@ impl Stand {
                 result.landing = Some(Landing { distance, rule });
             }
             let gravity = if slow { 0.01 } else { self.gravity };
-            if drag.is_none() && wanted[1] <= -gravity {
+            if drag == physics::Snare::Free && wanted[1] <= -gravity {
                 let rebound = rule.rebound(wanted[1], dy, gravity);
                 if rebound > 0.0 {
                     self.vel[1] = rebound;
@@ -670,9 +645,14 @@ impl Stand {
             landed,
             &mut self.vel,
         );
-        let mut snare = contact.snare;
+        let mut snare = if contact.bush {
+            physics::Snare::Bush
+        } else {
+            contact.snare
+        };
         if snare == physics::Snare::Powder
             && (landed
+                || self.fall + dy > 2.5
                 || world.landing_rule(world.block(super::mob::block_at(self.pos)))
                     != crate::block::LandingRule::Powder)
         {
@@ -680,7 +660,7 @@ impl Stand {
         }
         self.set_snare(snare);
         if contact.slid || snare != physics::Snare::Free {
-            self.fall = -moved.delta[1];
+            self.fall = (-moved.delta[1]).max(0.);
         }
         if contact.submerged {
             self.fall = 0.0;
@@ -709,7 +689,7 @@ impl Stand {
             return;
         }
         self.rest = if still {
-            self.surroundings(world).filter(|hash| hash.get() > 2)
+            self.surroundings(world).filter(|hash| hash.get() > 3)
         } else {
             None
         };

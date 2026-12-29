@@ -403,6 +403,9 @@ impl Cart {
         if self.touch(world) {
             self.fall = descent;
         }
+        if self.snare == physics::Snare::Powder {
+            path.landed = 0.;
+        }
         if !self.on_ground {
             self.velocity = self.velocity.map(|v| v * drag);
         }
@@ -455,7 +458,10 @@ impl Cart {
         let [x, z] = [0, 2].map(|i| track.ends[exit][i] - track.ends[1 - exit][i]);
         let dir = [x, z].map(|v| v / x.hypot(z));
         let distance = speed * if occupied { 0.75 } else { 1. };
-        let wanted = dir.map(|v| (v * distance).clamp(-course.cap, course.cap));
+        let [x, z] = dir.map(|v| (v * distance).clamp(-course.cap, course.cap));
+        let caught = std::mem::take(&mut self.snare);
+        let [x, _, z] = caught.scale([x, 0., z]);
+        let wanted = [x, z];
         self.pos = origin;
         let [dx, dz] = course.sweep(self.bounds(), &track, wanted, path);
         self.pos = [
@@ -487,6 +493,10 @@ impl Cart {
             self.pos[1] = track.ends[exit][1].floor();
         }
         self.turn(start);
+        if caught != physics::Snare::Free {
+            self.velocity = [0.; 3];
+            return;
+        }
         let rolling = if path.impact { 0. } else { speed };
         let mut out = self.engine(rolling, dir, incoming[1]) * course.drag + drop * 0.05;
         if power == Some(true) {

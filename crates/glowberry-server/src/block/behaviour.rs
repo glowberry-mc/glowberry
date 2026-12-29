@@ -28,6 +28,8 @@ pub enum LandingRule {
     Powder,
     /// Catches a moving body on its next move.
     Web,
+    /// Breaks a fall and slows living bodies.
+    Bush,
     /// Add 2.5 blocks to the fall and double the damage.
     Stalagmite,
 }
