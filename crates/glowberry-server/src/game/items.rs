@@ -710,7 +710,7 @@ fn changes(item: &mut DroppedItem) -> Vec<Bytes> {
         let moved: f64 = (0..3).map(|i| (item.pos[i] - sync.base[i]).powi(2)).sum();
         // Counted before this tick's increment, as vanilla counts it.
         let send_position = moved >= MIN_MOVE_SQ || (sync.ticks - 1).is_multiple_of(60);
-        let movement = if (item.on_ground && send_position)
+        let movement = if (item.on_ground && moved >= MIN_MOVE_SQ)
             || sync.since_teleport > 400
             || sync.on_ground != item.on_ground
         {
