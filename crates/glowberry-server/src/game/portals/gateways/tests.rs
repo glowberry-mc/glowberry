@@ -393,9 +393,9 @@ fn a_crossing_holds_its_gateway() {
     game.shutdown();
 }
 
-/// Speed and passengers come along, and nothing gets in while it rests.
+/// Passengers come along, and nothing gets in while the gateway rests.
 #[test]
-fn a_gateway_carries_speed_and_passengers() {
+fn a_gateway_carries_passengers_and_stops_an_ownerless_pearl() {
     let dir = test_world();
     let mut game = island(&dir);
     put_gate(&mut game, GATE, Some(EXIT), true);
@@ -427,8 +427,7 @@ fn a_gateway_carries_speed_and_passengers() {
     // Projectiles don't wait for their next turn.
     assert_eq!(wait_to_go(&mut game, id), 0);
     let slot = game.entities.by_id(id).unwrap();
-    let [x, y, z] = game.entities.velocity(slot);
-    assert!((x - 0.1).abs() < 0.01 && y > 0.1 && z == 0., "{x} {y} {z}");
+    assert_eq!(game.entities.velocity(slot), [0.; 3]);
     game.shutdown();
 }
 

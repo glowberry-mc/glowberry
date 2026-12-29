@@ -373,7 +373,12 @@ fn lightning_breaks_vehicles_and_detonates_crystals() {
         r.step(&format!("cmd summon {kind} 8.5 80 8.5"));
         r.step("cmd summon lightning_bolt 8.5 80 8.5");
         r.game.tick();
-        let mut slots = r.game.entities.all_slots();
+        let bolt = r.game.bolts.last().unwrap().id;
+        let mut slots = r
+            .game
+            .entities
+            .all_slots()
+            .filter(|&slot| r.game.entities.identity(slot).0 != bolt);
         let stack = &r.game.entities.item(slots.next().unwrap()).stack;
         assert_eq!((stack.item().name(), stack.count()), (drop, 1), "{kind}");
         assert!(slots.next().is_none());
