@@ -158,10 +158,16 @@ impl Chunk {
     }
 }
 
+pub(super) type Diagonal = (ChunkPos, Arc<BorderFaces>);
+
 impl super::World {
     /// A diagonal can shine through either unfinished side. Send unsaved
     /// edits with the load request, before IO lends out that side.
-    pub(super) fn live_diagonals(&self, pos: ChunkPos) -> Vec<(ChunkPos, Arc<BorderFaces>)> {
+    pub(super) fn live_diagonals(
+        &self,
+        pos: ChunkPos,
+        recent: &mut [Option<Diagonal>],
+    ) -> Vec<Diagonal> {
         if self.staged.is_none() || !self.height.sky {
             return Vec::new();
         }
@@ -178,8 +184,16 @@ impl super::World {
                 {
                     return None;
                 }
+                if let Some(hit) = recent.iter().flatten().find(|(at, _)| *at == corner) {
+                    return Some(hit.clone());
+                }
                 let faces = BorderFaces::saved(chunk, self.height, i32::MIN..=i32::MAX);
-                Some((corner, Arc::new(faces)))
+                let diagonal = (corner, Arc::new(faces));
+                if !recent.is_empty() {
+                    recent.rotate_right(1);
+                    recent[0] = Some(diagonal.clone());
+                }
+                Some(diagonal)
             })
             .collect()
     }
@@ -649,6 +663,51 @@ mod tests {
             .unwrap()
             .id_of(name)
             .unwrap() as u16
+    }
+
+    #[test]
+    fn live_diagonals_share_faces_only_within_a_chunk_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut world = World::open(&Config {
+            world: dir.path().to_owned(),
+            level_type: LevelType::Normal,
+            generate_structures: false,
+            seed: Some(42),
+            inline_io: true,
+            ..Config::default()
+        })
+        .unwrap();
+        let corner = ChunkPos { x: 0, z: 0 };
+        world.add_test_chunk(corner, biome_id("minecraft:plains"));
+        let edge = BlockPos::new(0, 64, 0);
+        let snapshot = |world: &mut World, z| {
+            let mut batch = world.chunk_batch(true);
+            for x in [-1, 1] {
+                assert!(batch.chunk(ChunkPos { x, z }).is_none());
+            }
+            let (at, faces) = batch.diagonals.into_iter().flatten().next().unwrap();
+            assert_eq!(at, corner);
+            // Inline IO has not run yet. Both queued loads must own this same snapshot.
+            assert_eq!(Arc::strong_count(&faces), 3);
+            let mut bytes = Vec::new();
+            faces.write(&mut bytes);
+            let mut expected = Vec::new();
+            BorderFaces::saved(
+                world.loaded(corner).unwrap(),
+                world.height,
+                i32::MIN..=i32::MAX,
+            )
+            .write(&mut expected);
+            assert_eq!(bytes, expected);
+            bytes
+        };
+        world.set_block(edge, block::STONE);
+        world.settle_test_light();
+        let before = snapshot(&mut world, -1);
+        world.set_block(edge, block::AIR);
+        world.settle_test_light();
+        assert_ne!(snapshot(&mut world, 1), before);
+        world.shutdown();
     }
 
     fn flat(stripes: bool, ground: glowberry_data::BlockState) -> Chunk {

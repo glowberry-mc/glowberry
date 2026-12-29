@@ -3916,6 +3916,7 @@ impl Game {
             return;
         }
         let load = player.game_mode != GameMode::Spectator || self.spectators_generate_chunks();
+        let mut batch = self.world.chunk_batch(load);
         let player = &mut self.players[index];
         let Player { chunks, out, .. } = player;
         let count = (chunks.chunks_per_tick.floor() as i32).max(1);
@@ -3924,12 +3925,7 @@ impl Game {
         while i > 0 && batch_size < count && out.can_send_bulk() {
             i -= 1;
             let pos = chunks.pending[i];
-            let chunk = if load {
-                self.world.chunk(pos)
-            } else {
-                self.world.loaded(pos)
-            };
-            if let Some(chunk) = chunk {
+            if let Some(chunk) = batch.chunk(pos) {
                 if batch_size == 0 {
                     out.send(encode(&play::ChunkBatchStart));
                 }
@@ -3955,7 +3951,7 @@ impl Game {
         // Ask for the rest too, so the IO thread can work ahead.
         if load {
             for &pos in &chunks.pending[..i] {
-                self.world.chunk(pos);
+                batch.chunk(pos);
             }
         }
         if batch_size != 0 {

@@ -710,6 +710,24 @@ impl<'a> SpawnBoundsCache<'a> {
     }
 }
 
+/// One player's send pass. Borrowing the world keeps the snapshots valid
+/// until the last request, even when IO runs on the game thread.
+pub(crate) struct ChunkBatch<'a> {
+    world: &'a mut World,
+    load: bool,
+    diagonals: [Option<population::Diagonal>; 16],
+}
+
+impl ChunkBatch<'_> {
+    pub(crate) fn chunk(&mut self, pos: ChunkPos) -> Option<&Chunk> {
+        if self.load {
+            self.world.chunk_with(pos, &mut self.diagonals)
+        } else {
+            self.world.loaded(pos)
+        }
+    }
+}
+
 /// One dimension of a world: its chunks, light, pending ticks and IO.
 pub struct World {
     dimension: Dimension,
@@ -3272,9 +3290,26 @@ impl World {
 
     /// The chunk if it is loaded. If not, starts loading it.
     pub fn chunk(&mut self, pos: ChunkPos) -> Option<&Chunk> {
+        self.chunk_with(pos, &mut [])
+    }
+
+    pub(crate) fn chunk_batch(&mut self, load: bool) -> ChunkBatch<'_> {
+        ChunkBatch {
+            world: self,
+            load,
+            diagonals: Default::default(),
+        }
+    }
+
+    fn chunk_with(
+        &mut self,
+        pos: ChunkPos,
+        diagonals: &mut [Option<population::Diagonal>],
+    ) -> Option<&Chunk> {
         let chunk = self.chunks.get(&pos);
         if chunk.is_none() && self.loading.insert(pos) {
-            self.io.send(Request::Load(pos, self.live_diagonals(pos)));
+            let faces = self.live_diagonals(pos, diagonals);
+            self.io.send(Request::Load(pos, faces));
         }
         chunk
     }
