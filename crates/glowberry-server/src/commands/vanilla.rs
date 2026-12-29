@@ -625,13 +625,13 @@ fn kick(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, C
         let player = &game.players[i];
         let name = display_name(game.world.board(), player);
         player.send(&play::Disconnect(&reason));
-        game.leave(conn, None);
-        game.enter(home);
         let text = Text::translate(
             "commands.kick.success",
             [name.into(), reason.clone().into()],
         );
         feedback_from(game, source, &sender, text);
+        game.leave(conn, None);
+        game.enter(home);
     }
     Ok(count)
 }
