@@ -565,8 +565,7 @@ fn replay(folder: &str, mode: &'static str) {
             // Kinds that aren't simulated can't be summoned.
             "do" if (row[1].strip_prefix("summon ")).is_some_and(|rest| {
                 let kind = rest.split(' ').next().unwrap();
-                (mode.starts_with("attribute_bases") || kind == "minecraft:leash_knot")
-                    && replay.game.summonable_name(kind).is_none()
+                mode.starts_with("attribute_bases") && replay.game.summonable_name(kind).is_none()
             }) =>
             {
                 while rows

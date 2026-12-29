@@ -1,4 +1,4 @@
-//! Displays, interactions and markers. None of them does anything by itself.
+//! Displays, interactions, markers and summoned leash knots.
 //! They answer clicks and commands, and tell players what changed.
 use bytes::Bytes;
 use glowberry_data::{EntityTypeId, game_event};
@@ -49,7 +49,10 @@ pub(super) fn pairing(prop: &Prop) -> SmallVec<[Bytes; 3]> {
         entity_id: prop.id,
         uuid: uuid::Uuid::from_u128(prop.uuid),
         kind: i32::from(kind.0),
-        position: prop.sent_pos(),
+        position: match prop.kind {
+            Kind::Knot { .. } => prop.pos.map(f64::floor),
+            _ => prop.sent_pos(),
+        },
         yaw,
         pitch,
         head_yaw: 0.0,
@@ -95,6 +98,28 @@ impl Game {
         }
     }
 
+    pub(super) fn tick_prop(&mut self, slot: Slot) {
+        let prop = self.entities.prop_mut(slot);
+        let Kind::Knot { age } = &mut prop.kind else {
+            return;
+        };
+        let pos = crate::entity::mob::block_at(prop.pos);
+        if !self
+            .world
+            .has_entity_chunk(crate::world::chunk::ChunkPos::of_block(pos))
+        {
+            return;
+        }
+        *age += 1;
+        if *age == 101 {
+            *age = 0;
+            if !glowberry_data::tags::block::FENCES.contains(self.world.block(pos).block().0) {
+                let id = prop.id;
+                self.break_knot(id);
+            }
+        }
+    }
+
     /// Takes one out of the world on command.
     pub(super) fn end_prop(&mut self, slot: Slot) {
         if self.entities.removed(slot) {
@@ -124,6 +149,7 @@ impl Game {
         player.last_attack = Some(self.ticks);
         let pos = player.position;
         let heard = match &mut prop.kind {
+            Kind::Knot { .. } => return self.break_knot(id),
             Kind::Interaction {
                 response, clicks, ..
             } => {

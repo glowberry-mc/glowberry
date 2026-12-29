@@ -179,7 +179,7 @@ impl EntityTree {
         }
         let mut passengers = Vec::new();
         // Vanilla lets nothing ride a marker, even in a save.
-        let seats = !matches!(&entity, StoredEntity::Prop(prop) if prop.is_marker());
+        let seats = !matches!(&entity, StoredEntity::Prop(prop) if !prop.carries());
         if seats && nbt.contains("Passengers") {
             for child in nbt.list("Passengers")? {
                 passengers.push(Self::read(child.as_compound()?, mobs, depth + 1)?);

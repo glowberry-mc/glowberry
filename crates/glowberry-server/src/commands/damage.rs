@@ -5,7 +5,7 @@ use super::{
     vanilla::ENTITY,
     *,
 };
-use crate::entity::{BOATS, CARTS, CRYSTALS, ITEMS, ORBS, Slot};
+use crate::entity::{BOATS, CARTS, CRYSTALS, ITEMS, ORBS, PROPS, Slot};
 use crate::game::{effects::Living, fixtures::Force, projectiles::HitSource};
 use crate::loot::enchantment_level;
 use crate::vitals::DamageKind;
@@ -163,6 +163,9 @@ impl Game {
                 };
                 let blow = self.blow_by(hit.cause.map(|(id, _)| id), force);
                 self.knock(slot, blow)
+            }
+            PROPS if self.entities.prop(slot).is_knot() => {
+                self.break_knot(self.entities.prop(slot).id)
             }
             CRYSTALS if fire => false,
             CRYSTALS if blast => {

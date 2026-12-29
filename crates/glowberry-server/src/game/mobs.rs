@@ -498,7 +498,7 @@ impl Game {
             crate::entity::OMINOUS_ITEMS => self.tick_ominous_item(slot),
             crate::entity::FANGS => self.tick_fangs(slot),
             crate::entity::STANDS => self.tick_armor_stand(slot),
-            crate::entity::PROPS => {}
+            crate::entity::PROPS => self.tick_prop(slot),
             crate::entity::CUSHIONS => self.tick_cushion(slot),
             _ => self.tick_mob(slot, shade),
         }
