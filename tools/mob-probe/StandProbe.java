@@ -261,6 +261,11 @@ final class StandProbe {
                     blocks();
                     for (var entity : entities()) {
                         var tag = saved(entity);
+                        var metadata = entity.getEntityData().getNonDefaultValues();
+                        byte flags = 0;
+                        if (metadata != null) for (var field : metadata)
+                            if (field.id() == 0) flags = (byte)field.value();
+                        out.println("late " + name(entity.getId()) + " " + flags);
                         out.println("D " + now + " " + name(entity.getId()) + " " + MobProbeName.of(entity)
                             + " " + tag.get("Health") + " " + tag.get("Fire") + " " + motion(entity)
                             + " " + tag.get("Item"));

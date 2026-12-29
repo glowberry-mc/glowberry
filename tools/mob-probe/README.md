@@ -2188,7 +2188,10 @@ order so the fire spread rule carries over. Each `hazards N` step adds a
 `D` row per live entity per tick, including loose stacks, and an `end`
 row even when nothing survives. Read health, fire ticks, position, motion,
 fall distance and item data after the entity type. Bob's packets distinguish
-a saved fire timer from flames a client can see.
+a saved fire timer from flames a client can see. The `late` row records
+the shared flags in the non-default metadata used for a new viewer.
+The stuck arrow and returning trident plots check these against the
+server’s pairing packets each tick.
 
 The replay follows the first subject through destruction, checks the
 initial drop order before scatter moves the stacks, and checks fire flag

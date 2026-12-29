@@ -19,8 +19,8 @@ use super::{
 use crate::{
     effects::EffectId,
     entity::{
-        ARROWS, BOBBERS, CARTS, CRYSTALS, CUSHIONS, Entities, FIREBALLS, FRAMES, ITEMS,
-        LARGE_FIREBALLS, PAINTINGS, PEARLS, PROPS, ROCKETS, STANDS, Slot, TNT, edit::Edited,
+        ARROWS, BOATS, BOBBERS, CARTS, CRYSTALS, CUSHIONS, Entities, FIREBALLS, FRAMES, ITEMS,
+        LARGE_FIREBALLS, ORBS, PAINTINGS, PEARLS, PROPS, ROCKETS, STANDS, Slot, TNT, edit::Edited,
         fireball::Blast, riding::Vehicle,
     },
 };
@@ -56,8 +56,10 @@ impl Common {
         let on = |key| extra.is_some_and(|data| data.bool(key) == Some(true));
         let burning = on("HasVisualFire")
             || match slot.pool() {
-                ITEMS => entities.item(slot).saved.fire > 0,
-                ARROWS => entities.arrow(slot).fire > 0,
+                ITEMS => entities.item(slot).saved.fire_visible,
+                ORBS => entities.orb(slot).saved.fire_visible,
+                BOATS => entities.boat(slot).cargo.saved.fire_visible,
+                ARROWS => entities.arrow(slot).fire_visible,
                 FIREBALLS | LARGE_FIREBALLS => {
                     let ball = entities.fireball(slot);
                     !ball.guided()
