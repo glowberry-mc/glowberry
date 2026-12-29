@@ -197,17 +197,13 @@ fn heightmap_matches(state: BlockState) -> [bool; 4] {
 pub struct Heightmap(pub [u64; HEIGHTMAP_WORDS]);
 
 impl Heightmap {
-    fn packing(sections: usize) -> (usize, usize) {
-        let bits = (sections * 16).ilog2() as usize + 1;
-        (bits, 64 / bits)
-    }
-
     /// The ordinary dimensions can send the resident words unchanged.
     pub(super) fn packed<T>(&self, sections: usize, write: impl FnOnce(&[u64]) -> T) -> T {
         if sections >= 16 {
             return write(&self.0);
         }
-        let (bits, per) = Self::packing(sections);
+        let bits = (sections * 16).ilog2() as usize + 1;
+        let per = 64 / bits;
         let mut words = [0; 32];
         for i in 0..256 {
             words[i / per] |= u64::from(self.get(i % 16, i / 16)) << (bits * (i % per));
@@ -1250,35 +1246,6 @@ impl Clientbound for ChunkPacket<'_> {
 
     fn write(&self, out: &mut BytesMut) {
         let chunk = self.chunk;
-        let light = chunk
-            .light
-            .packet_data([chunk.light.height().light_mask(); 2]);
-        let sections_len: usize = chunk
-            .sections
-            .iter()
-            .map(|section| 4 + section.blocks.wire_len() + section.biomes.wire_len())
-            .sum();
-
-        // Only block entities have variable NBT to encode before we know
-        // the packet size. Most chunks just send a zero count.
-        let mut entities = BytesMut::new();
-        let entities: &[u8] = if chunk.block_entities.is_empty() {
-            &[0]
-        } else {
-            block_entity::write_chunk_block_entities(&chunk.block_entities, &mut entities);
-            &entities
-        };
-        // The heightmap count, type ids and word counts are one byte each.
-        let (_, per_word) = Heightmap::packing(chunk.sections.len());
-        let header_len = 8 + 1 + CLIENT_HEIGHTMAPS.len() * (2 + 8 * 256usize.div_ceil(per_word));
-        let packet_len = header_len
-            + varint_len(sections_len as i32)
-            + sections_len
-            + entities.len()
-            + light.wire_len();
-        let start = out.len();
-        out.reserve(packet_len);
-
         out.put_i32(self.pos.x);
         out.put_i32(self.pos.z);
 
@@ -1291,7 +1258,25 @@ impl Clientbound for ChunkPacket<'_> {
             });
         }
 
+        let light = chunk
+            .light
+            .packet_data([chunk.light.height().light_mask(); 2]);
+        let sections_len: usize = chunk
+            .sections
+            .iter()
+            .map(|section| 4 + section.blocks.wire_len() + section.biomes.wire_len())
+            .sum();
+
+        // Without block entities the rest of the packet has a known size.
+        // Otherwise let the buffer grow for their variable NBT as usual.
+        let tail = if chunk.block_entities.is_empty() {
+            1 + light.wire_len()
+        } else {
+            0
+        };
+        out.reserve(varint_len(sections_len as i32) + sections_len + tail);
         out.put_varint(sections_len as i32);
+        let start = out.len();
         for section in &chunk.sections {
             out.put_u16(section.non_air);
             out.put_u16(section.fluids);
@@ -1299,9 +1284,9 @@ impl Clientbound for ChunkPacket<'_> {
             // 26.4: Finished sections send one biome per block.
             section.biomes.write(out);
         }
-        out.put_slice(entities);
+        debug_assert_eq!(out.len() - start, sections_len);
+        block_entity::write_chunk_block_entities(&chunk.block_entities, out);
         light.write_light(out);
-        debug_assert_eq!(out.len() - start, packet_len);
     }
 }
 
