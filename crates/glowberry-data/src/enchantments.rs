@@ -157,6 +157,8 @@ pub enum Action {
         playback: &'static [FloatProvider; 2],
         sounds: &'static [&'static str],
     },
+    /// A single condition gates the next N arithmetic operations.
+    ValueGroup(ValueKind, u16),
     Value(ValueKind, Operation, Amount),
     Attribute(u8, &'static str, &'static str, u8, Amount),
     Ignite(Amount),

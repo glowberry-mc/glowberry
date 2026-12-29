@@ -491,3 +491,59 @@ fn pack_level_uses_its_own_type_and_folder() {
             .exists()
     );
 }
+
+#[test]
+fn pack_enchantment_values() {
+    use crate::{
+        enchantments::{self, ANY, Context},
+        rng::Rng,
+    };
+    use glowberry_data::{ItemId, enchantments::ValueKind};
+    use glowberry_protocol::item::{Enchantment, ItemStack};
+
+    if !alone() {
+        return;
+    }
+    let server = Server::new("enchantment-values");
+    server.pack(
+        "world/datapacks/values",
+        &[(
+            "data/test/enchantment/values.json",
+            include_str!("../../../../../tools/enchantment-probe/values.json"),
+        )],
+    );
+    let _world = open_world(&server.config().world);
+    let id = SyncedRegistry::get("minecraft:enchantment")
+        .unwrap()
+        .id_of("test:values")
+        .unwrap() as i32;
+    let sword = ItemStack::new(ItemId::from_name("diamond_sword").unwrap(), 1, None);
+    let check = |level, draws: &str, expected: f32| {
+        let stack = enchantments::with_list(&sword, false, &[Enchantment { id, level }]);
+        // The two games use different generators. Match the recorded decisions
+        // and check the next draw so a skipped or repeated roll cannot hide.
+        let (mut rng, mut after) = (0..10_000)
+            .find_map(|seed| {
+                let rng = Rng::seeded(seed);
+                let mut after = rng.clone();
+                draws
+                    .bytes()
+                    .all(|bit| (after.next_f32() < 0.5) == (bit == b'1'))
+                    .then_some((rng, after))
+            })
+            .unwrap();
+        let result = enchantments::modify(
+            &stack,
+            ANY,
+            ValueKind::ItemDamage,
+            2.,
+            Context::default(),
+            Some(&mut rng),
+        );
+        assert_eq!(result, expected, "level {level}, draws {draws}");
+        assert_eq!(rng.next_u64(), after.next_u64(), "draws {draws}");
+    };
+    // The empty group still rolls. Only the second draw gates all three operations.
+    check(1, "10", 2.);
+    check(1, "01011001", 3.);
+}

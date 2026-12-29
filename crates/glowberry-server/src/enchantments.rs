@@ -230,8 +230,15 @@ pub fn modify(
     mut rng: Option<&mut Rng>,
 ) -> f32 {
     let mut rolls = MAX_ROLLS;
-    for (level, effect) in effects(stack, slot) {
+    let mut effects = effects(stack, slot);
+    while let Some((level, effect)) = effects.next() {
         let Action::Value(component, operation, amount) = effect.action else {
+            if let Action::ValueGroup(component, count) = effect.action
+                && (component != kind || !context.matches(effect.condition, level, &mut rng))
+                && count != 0
+            {
+                effects.nth(usize::from(count) - 1);
+            }
             continue;
         };
         if component != kind || !context.matches(effect.condition, level, &mut rng) {
@@ -286,7 +293,7 @@ pub fn enabled(stack: &ItemStack, slot: u8, flag: Action) -> bool {
 
 pub fn supports_value(stack: &ItemStack, slot: u8, kind: ValueKind) -> bool {
     effects(stack, slot).any(
-        |(_, effect)| matches!(effect.action, Action::Value(component, ..) if component == kind),
+        |(_, effect)| matches!(effect.action, Action::Value(component, ..) | Action::ValueGroup(component, _) if component == kind),
     )
 }
 
