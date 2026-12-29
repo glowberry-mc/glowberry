@@ -91,6 +91,22 @@ pub trait Host:
     fn tip_age() -> u8;
     /// A direct notification or shape update reached this block.
     fn debug_neighbour(&mut self, _pos: BlockPos) {}
+    fn orientation_roll(
+        &mut self,
+        _pos: BlockPos,
+        _source: glowberry_data::BlockId,
+        _start: super::orientation::Start,
+    ) -> u8 {
+        Self::block_roll(self.block_random(), 24) as u8
+    }
+    fn wire_orientations(&mut self, _changes: &[(BlockPos, super::orientation::Frame)]) {}
+    fn oriented_neighbour(
+        &mut self,
+        _pos: BlockPos,
+        _source: glowberry_data::BlockId,
+        _frame: Option<super::orientation::Frame>,
+    ) {
+    }
     /// Attribute the event to whoever is acting only for direct interactions.
     /// A block losing support can still dampen its own vibration.
     fn block_event_source(

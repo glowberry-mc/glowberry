@@ -151,6 +151,8 @@ mod random_ticks;
 pub(crate) mod ray;
 mod recipes;
 mod redstone;
+#[cfg(test)]
+pub(crate) use redstone::tests::wires as wire_replay;
 mod reload;
 pub(crate) use redstone::Present;
 mod respawn;

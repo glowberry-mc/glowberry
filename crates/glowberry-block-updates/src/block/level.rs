@@ -16,6 +16,7 @@ use super::{Host, fluid};
 use crate::scheduled::{ChunkPos, HEIGHT, MIN_Y};
 use glowberry_data::property::Direction;
 
+use super::orientation::{Frame, Start};
 use super::redstone;
 use super::vanilla::redstone::Structure;
 
@@ -48,6 +49,15 @@ pub const RIPPLE_BUDGET: u32 = 512;
 /// default for `max-chained-neighbor-updates`.
 const MAX_CHAINED_UPDATES: u32 = 1_000_000;
 
+// Decide once per fan. A random frame belongs to the first callback,
+// which can run after other fans already queued in the same change.
+#[derive(Clone, Copy)]
+enum Fan {
+    Plain,
+    Draw,
+    Oriented(Frame),
+}
+
 /// One neighbour's turn to hear about a change.
 #[derive(Clone, Copy)]
 enum Update {
@@ -56,11 +66,24 @@ enum Update {
     Neighbours {
         pos: BlockPos,
         skip: Option<Direction>,
+        frame: Fan,
         next: u8,
         source: BlockId,
     },
     /// `pos` alone hears that a neighbour changed.
-    Neighbour { pos: BlockPos, source: BlockId },
+    Neighbour {
+        pos: BlockPos,
+        source: BlockId,
+        frame: Option<Frame>,
+    },
+    /// Dust captures the receiver while collecting the walk. Another arm
+    /// may change it before this call runs (the probe's open_* trapdoor).
+    Wire {
+        pos: BlockPos,
+        state: BlockState,
+        frame: Frame,
+        source: BlockId,
+    },
     /// `pos` hears that its neighbour towards `direction` became `neighbour`.
     Shape {
         pos: BlockPos,
@@ -71,11 +94,14 @@ enum Update {
     },
 }
 
+const _: () = assert!(size_of::<Update>() == 24);
+
 impl Update {
     fn pos(&self) -> BlockPos {
         match *self {
             Self::Neighbours { pos, .. }
             | Self::Neighbour { pos, .. }
+            | Self::Wire { pos, .. }
             | Self::Shape { pos, .. } => pos,
         }
     }
@@ -520,6 +546,7 @@ pub struct BlockWorld<'a, W: Host> {
     changes: &'a mut Changes,
     generating: bool,
     source: BlockId,
+    pub(crate) incoming: Option<Frame>,
     pub(super) entities: Option<W::Entities<'a>>,
     pub effects: Vec<Effect<W::Dispense>>,
 }
@@ -538,6 +565,7 @@ impl<'a, W: Host> BlockWorld<'a, W> {
             changes,
             generating: false,
             source: BlockId(0),
+            incoming: None,
             entities: None,
             effects: Vec::new(),
         }
@@ -794,12 +822,49 @@ impl<'a, W: Host> BlockWorld<'a, W> {
     /// order. `source` is the block that says so: the one that was there,
     /// or the one whose power changed.
     pub fn notify_neighbours(&mut self, pos: BlockPos, source: BlockId) {
+        self.fan(pos, source, None, None);
+    }
+
+    pub(crate) fn draw_frame(&mut self, pos: BlockPos, source: BlockId, start: Start) -> Frame {
+        let roll = self
+            .live_mut()
+            .map_or(0, |w| w.orientation_roll(pos, source, start));
+        Frame::from_roll(roll)
+    }
+
+    pub(crate) fn fan(
+        &mut self,
+        pos: BlockPos,
+        source: BlockId,
+        skip: Option<Direction>,
+        frame: Option<Frame>,
+    ) {
+        let next = u8::from(Some(fluid::NOTIFY_ORDER[0]) == skip);
+        let frame = match frame {
+            Some(frame) => Fan::Oriented(frame),
+            None if self.rules.experimental => Fan::Draw,
+            None => Fan::Plain,
+        };
         self.queue(Update::Neighbours {
             pos,
-            skip: None,
-            next: 0,
+            skip,
+            next,
             source,
+            frame,
         });
+    }
+
+    pub(crate) fn notify_from_wire(&mut self, pos: BlockPos, source: BlockId, frame: Frame) {
+        self.queue(Update::Wire {
+            pos,
+            source,
+            frame,
+            state: self.block(pos),
+        });
+    }
+
+    pub(crate) fn directed(&mut self, pos: BlockPos, source: BlockId, frame: Option<Frame>) {
+        self.queue(Update::Neighbour { pos, source, frame });
     }
 
     /// The block behind the neighbour update being handled. Rails and doors
@@ -811,18 +876,12 @@ impl<'a, W: Host> BlockWorld<'a, W> {
     /// Tells the neighbours of `pos` that it changed, all but the one
     /// towards `skip`.
     pub fn notify_neighbours_except(&mut self, pos: BlockPos, skip: Direction, source: BlockId) {
-        let first = u8::from(fluid::NOTIFY_ORDER[0] == skip);
-        self.queue(Update::Neighbours {
-            pos,
-            skip: Some(skip),
-            next: first,
-            source,
-        });
+        self.fan(pos, source, Some(skip), None);
     }
 
     /// Tells the block at `pos` alone that a neighbour changed.
     pub fn notify(&mut self, pos: BlockPos, source: BlockId) {
-        self.queue(Update::Neighbour { pos, source });
+        self.directed(pos, source, None);
     }
 
     /// Tells `pos` that its neighbour towards `direction` is now `neighbour`,
@@ -954,7 +1013,17 @@ impl<'a, W: Host> BlockWorld<'a, W> {
                 skip,
                 next,
                 source,
+                frame,
             } => {
+                let side = fluid::NOTIFY_ORDER[usize::from(next)];
+                let (frame, incoming) = match frame {
+                    Fan::Plain => (Fan::Plain, None),
+                    Fan::Draw => {
+                        let f = self.draw_frame(pos, source, Start::Around(skip));
+                        (Fan::Oriented(f), Some(f.turn(side)))
+                    }
+                    Fan::Oriented(f) => (frame, Some(f.turn(side))),
+                };
                 let mut following = next + 1;
                 if fluid::NOTIFY_ORDER.get(usize::from(following)).copied() == skip
                     && skip.is_some()
@@ -967,20 +1036,29 @@ impl<'a, W: Host> BlockWorld<'a, W> {
                         pos,
                         skip,
                         next: following,
+                        frame,
                         source,
                     };
                 } else {
                     self.changes.updates.stack.pop();
                 }
-                self.neighbour_changed(
-                    relative(pos, fluid::NOTIFY_ORDER[usize::from(next)]),
-                    source,
-                );
+                let at = relative(pos, side);
+                self.neighbour_changed(at, source, incoming, self.block(at));
                 more
             }
-            Update::Neighbour { pos, source } => {
+            Update::Neighbour { pos, source, frame } => {
                 self.changes.updates.stack.pop();
-                self.neighbour_changed(pos, source);
+                self.neighbour_changed(pos, source, frame, self.block(pos));
+                false
+            }
+            Update::Wire {
+                pos,
+                source,
+                frame,
+                state,
+            } => {
+                self.changes.updates.stack.pop();
+                self.neighbour_changed(pos, source, Some(frame), state);
                 false
             }
             Update::Shape {
@@ -997,12 +1075,21 @@ impl<'a, W: Host> BlockWorld<'a, W> {
         }
     }
 
-    fn neighbour_changed(&mut self, at: BlockPos, source: BlockId) {
+    fn neighbour_changed(
+        &mut self,
+        at: BlockPos,
+        source: BlockId,
+        frame: Option<Frame>,
+        state: BlockState,
+    ) {
+        self.incoming = frame;
         if let Access::Live(world) = &mut self.world {
             world.debug_neighbour(at);
+            if self.rules.experimental {
+                world.oriented_neighbour(at, source, frame);
+            }
         }
         self.source = source;
-        let state = self.block(at);
         // A solidifying block notifies lava further along the seam.
         if self.quench_lava(at, state, RIPPLE_BUDGET - 1) {
             return;

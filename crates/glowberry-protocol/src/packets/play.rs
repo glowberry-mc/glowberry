@@ -248,6 +248,7 @@ impl Serverbound {
                         debug::VILLAGE_SECTIONS => subscriptions.villages = true,
                         debug::BREEZES => subscriptions.breezes = true,
                         debug::BEE_HIVES => subscriptions.hives = true,
+                        debug::REDSTONE_WIRE_ORIENTATIONS => subscriptions.wires = true,
                         debug::NEIGHBOR_UPDATES => subscriptions.neighbours = true,
                         debug::GAME_EVENTS => subscriptions.events = true,
                         _ => {}
@@ -895,6 +896,7 @@ pub struct DebugSubscriptions {
     pub raids: bool,
     pub listeners: bool,
     pub neighbours: bool,
+    pub wires: bool,
     pub events: bool,
 }
 
@@ -990,6 +992,20 @@ impl Clientbound for DebugBrain<'_> {
         if let Some(pos) = brain.potential {
             out.put_i64(pos.packed());
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct DebugWire(pub BlockPos, pub u8);
+
+impl Clientbound for DebugWire {
+    const ID: i32 = clientbound::DEBUG_BLOCK_VALUE;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_i64(self.0.packed());
+        out.put_varint(debug::REDSTONE_WIRE_ORIENTATIONS);
+        out.put_bool(true);
+        out.put_u8(self.1);
     }
 }
 

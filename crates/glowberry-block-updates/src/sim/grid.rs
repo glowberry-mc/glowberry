@@ -114,16 +114,21 @@ pub(super) struct Grid {
     block_random: u64,
 }
 impl Grid {
-    pub(super) fn new(bounds: Bounds) -> Self {
+    pub(super) fn new(bounds: Bounds, experimental: bool) -> Self {
         // Preserve the embedded world's seed order. The gameplay stream
         // drives coral and dripleaf, the 48-bit stream drives block actions.
         let mut seeds = Rng::seeded(42);
         Self {
             rules: {
-                static TABLE: std::sync::OnceLock<crate::block::Table<Grid>> =
-                    std::sync::OnceLock::new();
-                TABLE.get_or_init(|| {
-                    crate::block::Table::vanilla(crate::block::vanilla::Family::behaviour)
+                static TABLES: [std::sync::OnceLock<crate::block::Table<Grid>>; 2] =
+                    [const { std::sync::OnceLock::new() }; 2];
+                TABLES[usize::from(experimental)].get_or_init(|| {
+                    let mut table =
+                        crate::block::Table::vanilla(crate::block::vanilla::Family::behaviour);
+                    if experimental {
+                        table.enable_experimental_redstone();
+                    }
+                    table
                 })
             },
             bounds,

@@ -55,6 +55,15 @@ pub struct Sim {
 impl Sim {
     /// Both corners are inclusive. Heights must fit in the overworld.
     pub fn new(min: Pos, max: Pos) -> Self {
+        Self::with_wires(min, max, false)
+    }
+
+    /// Use the same wire walk as a world created with redstone_experiments.
+    pub fn experimental_redstone(min: Pos, max: Pos) -> Self {
+        Self::with_wires(min, max, true)
+    }
+
+    fn with_wires(min: Pos, max: Pos, experimental: bool) -> Self {
         let bounds = Bounds { min, max };
         let height = Height::OVERWORLD;
         assert!(
@@ -62,7 +71,7 @@ impl Sim {
             "simulation corners must be ordered and within overworld height: {min:?} to {max:?}"
         );
         Self {
-            world: Grid::new(bounds),
+            world: Grid::new(bounds, experimental),
             changes: Changes::default(),
             events: Vec::new(),
         }
@@ -304,4 +313,22 @@ fn rising_bubbles_queue_kelp_water_in_shape_order() {
     assert_eq!(sim.world.block(tip).block(), block::KELP.block());
     sim.step();
     assert_eq!(sim.world.block(tip), block::WATER);
+}
+
+#[test]
+fn experimental_fork_writes_each_distance_left_first() {
+    let mut sim=Sim::experimental_redstone(Pos::new(0,0,0),Pos::new(6,3,6));
+    sim.fill(Pos::new(0,0,0),Pos::new(6,0,6),"stone").unwrap();
+    let order=[(2,3),(3,3),(3,2),(3,4),(3,1),(3,5)].map(|(x,z)| Pos::new(x,1,z));
+    for pos in order.into_iter().rev() {
+        sim.place(pos,"redstone_wire").unwrap();
+    }
+    sim.drain_changes();
+    let source=Pos::new(1,1,3);
+    for state in ["redstone_block","air"] {
+        sim.set(source,state).unwrap();
+        let writes=sim.drain_changes();
+        assert_eq!(writes[0].pos,source);
+        assert!(writes[1..].iter().map(|write| write.pos).eq(order),"{writes:?}");
+    }
 }

@@ -252,6 +252,9 @@ fn update_power<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: Bl
     };
     level.set_block(pos, lit, flags::DEFAULT);
     level.notify_neighbours(relative(pos, Direction::Down), state.block());
+    if level.rules.experimental {
+        notify_track(level, pos, state, false);
+    }
     if rise(state).is_some() {
         level.notify_neighbours(relative(pos, Direction::Up), state.block());
     }
@@ -293,11 +296,27 @@ pub fn detect<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: Bloc
     crate::block::redstone::notify_comparators(level, pos);
 }
 
+fn notify_track<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    state: BlockState,
+    moved: bool,
+) {
+    if !moved && carries_power(state) {
+        level.notify_neighbours(pos, state.block());
+        level.notify_neighbours(relative(pos, Direction::Down), state.block());
+    }
+}
+
 fn output(state: BlockState) -> u8 {
     15 * u8::from(state.block() == block::DETECTOR_RAIL.block() && state.get(POWERED) == Some(true))
 }
 
 impl<W: Host> Behaviour<W> {
+    pub(crate) const EXPERIMENTAL_RAIL: Self = Behaviour {
+        after_replacement: notify_track,
+        ..Self::RAIL
+    };
     pub const RAIL: Self = Behaviour {
         power: |_, _, state, _| output(state),
         strong_power: |_, _, state, towards| {

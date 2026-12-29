@@ -3,6 +3,7 @@ pub mod bubble;
 mod host;
 pub mod interact;
 pub mod level;
+pub mod orientation;
 mod place;
 pub mod redstone;
 pub mod shape;
