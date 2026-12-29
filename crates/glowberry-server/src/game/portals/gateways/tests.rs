@@ -431,3 +431,68 @@ fn a_gateway_carries_speed_and_passengers() {
     assert!((x - 0.1).abs() < 0.01 && y > 0.1 && z == 0., "{x} {y} {z}");
     game.shutdown();
 }
+
+#[test]
+fn travellers_move_on_the_turn_they_leave_a_gateway() {
+    use crate::game::entity_chunks::tests::{load, open_game};
+    let dir = test_world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    for (x, kind, fall) in [
+        (2, "item", 0.0792),
+        (6, "armor_stand", 0.0784),
+        (10, "minecart", 0.078),
+    ] {
+        put_gate(&mut game, BlockPos::new(x, 100, 5), Some([x, 120, 5]), true);
+        let mut tag = Compound::new();
+        if kind == "item" {
+            tag.insert(
+                "Item",
+                Compound::new()
+                    .with("id", "minecraft:stone")
+                    .with("count", 1),
+            );
+        }
+        let slot = game
+            .summon_command(
+                &format!("minecraft:{kind}"),
+                [f64::from(x) + 0.5, 100.4, 5.5],
+                Some(tag),
+            )
+            .unwrap();
+        let id = game.entities.identity(slot).0;
+        for _ in 0..2 {
+            game.world.tick();
+            game.tick_entities();
+            game.run_crossings();
+        }
+        assert!(
+            (place(&game, id)[1] - (120. - fall)).abs() < 1e-6,
+            "{kind} {:?}",
+            place(&game, id)
+        );
+    }
+    game.shutdown();
+}
+
+#[test]
+fn void_discards_eyes_and_clouds_before_their_normal_turn() {
+    use crate::game::entity_chunks::tests::{load, open_game};
+    let dir = test_world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    for kind in ["minecraft:area_effect_cloud", "minecraft:eye_of_ender"] {
+        let slot = game
+            .summon_command(
+                kind,
+                [4., -134., 4.],
+                Some(Compound::new().with("Duration", 1000)),
+            )
+            .unwrap();
+        assert!(!game.entities.removed(slot));
+        game.world.tick();
+        game.tick_entities();
+        assert!(game.entities.removed(slot), "{kind}");
+    }
+    game.shutdown();
+}
