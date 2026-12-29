@@ -189,10 +189,14 @@ impl EntityTree {
     }
 
     pub fn into_nbt(self) -> glowberry_anvil::Result<Compound> {
+        self.encode(false)
+    }
+
+    pub(crate) fn into_disk_nbt(self) -> glowberry_anvil::Result<Compound> {
         self.encode(true)
     }
 
-    pub(super) fn encode(self, disk: bool) -> glowberry_anvil::Result<Compound> {
+    fn encode(self, disk: bool) -> glowberry_anvil::Result<Compound> {
         let mut nbt = if disk {
             self.entity.into_disk_nbt()?
         } else {
@@ -409,6 +413,9 @@ impl StoredEntity {
     /// Contact affects the next tick even if the body is already clear of
     /// the block. Save it on disk without exposing it to entity commands.
     pub(crate) fn into_disk_nbt(self) -> glowberry_anvil::Result<Compound> {
+        if let Self::Tree(tree) = self {
+            return tree.into_disk_nbt();
+        }
         let snare = match &self {
             Self::Item(body) => body.snare,
             Self::Orb(body) => body.snare,
@@ -593,6 +600,7 @@ impl Bobber {
             },
         );
         nbt.remove("Health");
+        nbt.insert("fall_distance", self.fall);
         nbt
     }
 
@@ -610,6 +618,8 @@ impl Bobber {
         self.pos = base.pos;
         self.velocity = base.velocity;
         self.set_grounded(base.on_ground);
+        self.fall = fall_distance(&data);
+        data.remove("fall_distance");
         for key in ["id", "UUID", "Pos", "Motion", "OnGround", "Owner", "Item"] {
             data.remove(key);
         }
@@ -916,7 +926,6 @@ fn read_arrow(nbt: &Compound, base: Base, name: &str) -> Arrow {
     arrow.owner = read_uuid(nbt, "Owner").unwrap_or(0);
     arrow.left_owner = nbt.bool("LeftOwner").unwrap_or(false);
     arrow.has_been_shot = nbt.bool("HasBeenShot").unwrap_or(false);
-    arrow.flight_ticks = u8::from(arrow.has_been_shot);
     arrow.life = nbt.short("life").unwrap_or(0);
     arrow.shake = nbt.byte("shake").unwrap_or(0) as u8;
     arrow.in_ground = nbt.bool("inGround").unwrap_or(false);
@@ -1930,7 +1939,6 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     entity.owner = read_uuid(nbt, "Owner").unwrap_or(0);
     entity.left_owner = nbt.bool("LeftOwner").unwrap_or(false);
     entity.has_been_shot = nbt.bool("HasBeenShot").unwrap_or(false);
-    entity.flight_ticks = u8::from(entity.has_been_shot);
     let mut thrown =
         glowberry_data::ItemId::from_name(name).and_then(projectile::Thrown::from_item);
     if name == projectile::SPIT.name {

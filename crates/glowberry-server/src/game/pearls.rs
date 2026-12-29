@@ -177,7 +177,7 @@ impl Game {
             {
                 let mut nbt = entities
                     .pearl_tree(pearl, false)
-                    .into_nbt()
+                    .into_disk_nbt()
                     .expect("live pearl tree");
                 nbt.insert("ender_pearl_dimension", dimension.id());
                 entries.push(Tag::compound(nbt));

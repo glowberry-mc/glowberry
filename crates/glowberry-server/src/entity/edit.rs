@@ -281,7 +281,7 @@ impl Entities {
             }
             (StoredEntity::Arrow(old), StoredEntity::Arrow(new)) => {
                 let live = self.arrow_mut(slot);
-                take!(live, old, new; portal_cooldown, owner, pos, velocity, base_damage,
+                take!(live, old, new; portal_cooldown, owner, pos, velocity, fall, base_damage,
                     rotation, last_block, fire, fire_visible, life, shake, pierce, pickup, in_ground,
                     on_ground, critical, no_gravity, left_owner, has_been_shot);
                 if ["item", "DealtDamage", "Duration"]

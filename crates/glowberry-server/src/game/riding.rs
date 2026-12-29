@@ -498,7 +498,7 @@ impl Game {
         let attach = entities.identity(seat).1;
         let tree = entities
             .snapshot_tree(root)?
-            .into_nbt()
+            .into_disk_nbt()
             .expect("live vehicle tree");
         Some((
             root,
