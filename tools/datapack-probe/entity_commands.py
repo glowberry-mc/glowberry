@@ -597,6 +597,11 @@ def damage_kinds(which):
         """The same few blows on all sorts of things."""
         it = "@e[tag=it,limit=1]"
         for kind, nbt in VICTIMS[which::3]:
+            if kind == "enderman":
+                # Match the replay's view so even a 32 block escape stays in sight.
+                for viewer in p.viewers:
+                    viewer.client.send("client_information", string("en_us") + bytes([5, 0, 1, 0, 1, 0, 1, 0]))
+                p.see()
             for tail in ("3 generic", "3 mob_attack by Alice", "3 in_fire", "3 arrow by Alice", "3 out_of_world", "3 magic", "3 explosion at 9 -60 4", "100 generic"):
                 p.layout(f"{kind} {nbt} {tail}")
                 p.add("it", kind, "4 -60 4" if "block_pos" in nbt else "4.5 -60 4.5", ",".join(filter(None, [STILL if kind in LIVING else "NoGravity:1b", nbt])))
@@ -964,10 +969,15 @@ def rotate(p):
         hanging = "block_pos" in nbt
         if hanging:
             p.do("setblock 4 -60 3 stone")
+        if kind == "shulker":
+            # Without support it may teleport in between turns.
+            p.do("setblock 4 -60 4 stone")
         p.add("it", kind, "4.5 -59.5 4.5", ",".join(filter(None, [nbt, "" if hanging else "NoGravity:1b,Rotation:[30f,10f],Motion:[0.1d,0d,0d]"])))
         for tail in ("100 -20", "facing 0 -60 0", "~5 ~5"):
             p.tp(f"rotate {p.at('it')} {tail}", "it", keys=(*keys, "Motion", "Facing", "facing"), ticks=1)
         p.do("setblock 4 -60 3 air")
+        if kind == "shulker":
+            p.do("setblock 4 -60 4 air")
 
 
 # ---- /enchant and /swing -------------------------------------------------
