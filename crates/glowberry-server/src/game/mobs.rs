@@ -636,7 +636,11 @@ impl Game {
         }
         let mob = self.entities.mob(slot);
         // Burns use the position and damage cooldown from before the move.
-        if mob.fire > 0 || mob.ty.hostile.is_some() || mob.ty.hooks.sunshade.is_some() {
+        if mob.fire > 0
+            || mob.ty.hostile.is_some()
+            || mob.ty.hooks.sunshade.is_some()
+            || mob.ty.hooks.before_tick.is_some()
+        {
             if mob.health > 0.0
                 && let Some(before_tick) = mob.ty.hooks.before_tick
             {
