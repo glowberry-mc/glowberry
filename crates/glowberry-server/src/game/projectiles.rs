@@ -329,6 +329,20 @@ impl Game {
         } else if let Some((wet, end)) = self.prepare_arrow(slot) {
             let mut portal = None;
             while self.move_arrow_step(slot, before, end, &mut portal) {}
+            // A piercing arrow can have several impacts in a single move.
+            // A column along that move acts only once.
+            let arrow = self.entities.arrow_mut(slot);
+            if !arrow.in_ground && !arrow.removed {
+                let delta = std::array::from_fn(|i| arrow.pos[i] - before[i]);
+                let contact = physics::BlockContact::flight(
+                    &self.world,
+                    arrow.hitbox(),
+                    delta,
+                    &mut arrow.velocity,
+                );
+                arrow.fall = contact.after_flight(arrow.fall, delta[1]);
+                self.bubble_particles(contact.surfaces);
+            }
             let crossing = self.entity_portal(slot, portal);
             let arrow = self.entities.arrow(slot);
             if !crossing && !arrow.has_been_shot {
@@ -341,6 +355,9 @@ impl Game {
             }
             if !stuck {
                 let around = Immersion::of(&self.world, arrow.hitbox());
+                if around.water().is_some() {
+                    arrow.fall = 0.;
+                }
                 if !arrow.in_ground {
                     around.carry(&mut arrow.velocity);
                 }
@@ -462,6 +479,7 @@ impl Game {
         // displacement measured before drag.
         let end = arrow.next_position();
         projectile::turn_towards(&mut arrow.rotation, arrow.velocity);
+        let wet = wet && arrow.flight_ticks != 0;
         if wet {
             if matches!(arrow.kind, Kind::Trident { .. }) {
                 arrow.velocity = arrow.velocity.map(|v| v * f64::from(0.99_f32));
@@ -487,7 +505,7 @@ impl Game {
         let block = if origin == end {
             None
         } else {
-            ray.collision_face(&self.world)
+            ray.projectile_face(&self.world, arrow.fall)
         };
         let border = ray.border_exit(
             self.world.border().bounds(),
@@ -615,10 +633,6 @@ impl Game {
 
         // Contact can light or douse the arrow before this very impact.
         arrow.pos = hit.map_or(stop, |(_, time, _)| path.point(time));
-        let delta = std::array::from_fn(|i| arrow.pos[i] - origin[i]);
-        let contact =
-            physics::BlockContact::flight(&self.world, arrow.hitbox(), delta, &mut arrow.velocity);
-        self.bubble_particles(contact.surfaces);
         self.press_in_flight(slot, before);
         *portal = portal.or(self.arrow_contact(slot, origin));
 
@@ -646,6 +660,11 @@ impl Game {
             arrow.changed = true;
         } else if let Some((pos, face, _)) = block {
             let arrow = self.entities.arrow_mut(slot);
+            if projectile::touches_water(&self.world, arrow.hitbox()) {
+                arrow.fall = 0.;
+            } else {
+                arrow.fall -= (stop[1] - before[1]).min(0.);
+            }
             let velocity_sign = |v: f64| if v == 0.0 { 0.0 } else { v.signum() };
             arrow.pos = std::array::from_fn(|axis| {
                 stop[axis] - velocity_sign(arrow.velocity[axis]) * f64::from(0.05_f32)

@@ -1596,6 +1596,8 @@ impl Entities {
         };
         let mut up = before;
         match slot.pool() {
+            ARROWS => rule(&mut up, &mut self.arrow_mut(slot).fall),
+            BOBBERS => rule(&mut up, &mut self.bobber_mut(slot).fall),
             ITEMS => rule(&mut up, &mut self.item_mut(slot).fall),
             ORBS => rule(&mut up, &mut self.orb_mut(slot).fall),
             TNT => rule(&mut up, &mut self.tnt_mut(slot).fall),

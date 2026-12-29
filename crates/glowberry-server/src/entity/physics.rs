@@ -451,6 +451,16 @@ fn submerged(terrain: &dyn Terrain, point: [f64; 3], eyes: bool) -> Option<bool>
     (point[1] - f64::from(y) < f64::from(open_level(fluid)) || covered()).then(|| fluid.is_water())
 }
 
+pub fn enclosed(terrain: &dyn Terrain, bounds: Aabb) -> bool {
+    let min = bounds.min.map(cell);
+    let max = bounds.max.map(cell);
+    (min[1]..=max[1]).all(|y| {
+        (min[2]..=max[2]).all(|z| {
+            (min[0]..=max[0]).all(|x| !terrain.block(BlockPos::new(x, y, z)).data().is_air())
+        })
+    })
+}
+
 pub fn touches_block(terrain: &dyn Terrain, bounds: Aabb, state: BlockState) -> bool {
     let min = bounds.min.map(|a| cell(a + 0.000_001));
     let max = bounds.max.map(|a| cell(a - 0.000_001));
@@ -701,15 +711,33 @@ const INSET: f64 = 1.0e-5_f32 as f64;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Snare {
     #[default]
-    Free,
-    Web,
-    Powder,
+    Free = 0,
+    Web = 1,
+    Powder = 2,
+    Bush = 3,
 }
 
 impl Snare {
+    pub(super) fn from_code(value: u64) -> Self {
+        match value {
+            1 => Self::Web,
+            2 => Self::Powder,
+            3 => Self::Bush,
+            _ => Self::Free,
+        }
+    }
+    pub fn after_landing(self, grounded: bool) -> Self {
+        if grounded && self == Self::Powder {
+            Self::Free
+        } else {
+            self
+        }
+    }
+
     pub fn scale(self, [x, y, z]: [f64; 3]) -> [f64; 3] {
         let (across, down) = match self {
             Self::Free => return [x, y, z],
+            Self::Bush => (f64::from(0.8_f32), 0.75),
             Self::Web => (0.25, f64::from(0.05_f32)),
             Self::Powder => (f64::from(0.9_f32), 1.5),
         };
@@ -728,6 +756,7 @@ impl Snare {
 #[derive(Debug, Default, PartialEq)]
 pub struct BlockContact {
     pub snare: Snare,
+    pub bush: bool,
     /// Inside a bubble column, under more water.
     pub submerged: bool,
     /// Bubble columns it broke the surface of.
@@ -741,11 +770,24 @@ pub struct BlockContact {
 enum Touch {
     /// A bubble column, and whether it pulls down.
     Column(bool),
+    Jet(bool),
+    Bush,
     Snare(Snare),
     Honey,
 }
 
 impl BlockContact {
+    pub fn breaks_fall(&self) -> bool {
+        self.bush || self.slid || self.snare != Snare::Free
+    }
+
+    pub fn after_flight(&self, fall: f64, dy: f64) -> f64 {
+        if self.submerged {
+            return 0.;
+        }
+        fall_after(if self.breaks_fall() { 0. } else { fall }, dy, false)
+    }
+
     /// Applies each block touched on the way, once a body has moved by `delta`
     /// of what it `wanted`. It can span several column blocks, each with an
     /// impulse of its own.
@@ -759,6 +801,12 @@ impl BlockContact {
         Floor::new(terrain, &bounds, delta, grounded).contact::<true>(wanted, velocity)
     }
 
+    pub fn columns(terrain: &dyn Terrain, bounds: Aabb, velocity: &mut [f64; 3]) {
+        Self::touch::<false>(terrain, bounds, [[0.; 3]; 2], velocity, |state| {
+            crate::block::bubble::drag(state).map(Touch::Jet)
+        });
+    }
+
     /// Projectiles fly through webs but still take each column impulse.
     pub fn flight(
         terrain: &dyn Terrain,
@@ -767,8 +815,11 @@ impl BlockContact {
         velocity: &mut [f64; 3],
     ) -> Self {
         let falls = velocity[1] < SLIDE_FROM;
-        Self::touch::<false>(terrain, bounds, [delta, delta], velocity, |state| {
-            column_or_honey(terrain, state, falls)
+        Self::touch::<true>(terrain, bounds, [delta, delta], velocity, |state| {
+            crate::block::bubble::drag(state)
+                .map(Touch::Jet)
+                .or_else(|| snag(terrain, state))
+                .or_else(|| honey(terrain, state, falls))
         })
     }
 
@@ -808,6 +859,20 @@ impl BlockContact {
                 cell(bounds.max[i] - INSET - delta[i].min(0.)).saturating_add(1)
             }),
         ];
+        // A resting drop or a shot in open air usually occupies one cell.
+        // Read it once, without building a list of blocks along the path.
+        if SNARES && around[0].map(|n| n.saturating_add(1)) == around[1] {
+            let [x, y, z] = around[0];
+            let pos = BlockPos::new(x, y, z);
+            let state = terrain.block(pos);
+            let mut contact = Self::default();
+            if !state.data().is_air()
+                && let Some(effect) = touch(state)
+            {
+                contact.push(terrain, &bounds, pos, effect, velocity);
+            }
+            return contact;
+        }
         if !Self::nears(
             &mut blocks,
             around,
@@ -816,7 +881,46 @@ impl BlockContact {
         ) {
             return Self::default();
         }
-        Self::along(terrain, bounds, path, velocity, |pos| touch(blocks.at(pos)))
+        let mut contact = Self::along(terrain, bounds, path, velocity, |pos| {
+            let effect = touch(blocks.at(pos))?;
+            // A short flight goes straight to its destination. An intermediate
+            // axis of the box sweep must not add another column impulse.
+            if matches!(effect, Touch::Jet(_))
+                && delta.into_iter().all(|v| v.abs() < 1.)
+                && [pos.x, pos.y, pos.z].into_iter().enumerate().any(|(i, n)| {
+                    n < cell(bounds.min[i] + INSET) || n > cell(bounds.max[i] - INSET)
+                })
+            {
+                return None;
+            }
+            Some(effect)
+        });
+        if SNARES && delta != [0.; 3] {
+            let start = Aabb {
+                min: std::array::from_fn(|i| bounds.min[i] - delta[i]),
+                max: std::array::from_fn(|i| bounds.max[i] - delta[i]),
+            };
+            // A bush checks the feet. Web and powder also catch the trailing
+            // edge of a body on the move that takes it clear.
+            if contact.bush {
+                let [x, z] = [0, 2].map(|i| cell((start.min[i] + start.max[i]) / 2.));
+                let y = cell(start.min[1]);
+                contact.bush =
+                    matches!(touch(blocks.at(BlockPos::new(x, y, z))), Some(Touch::Bush));
+            }
+            if contact.snare == Snare::Free
+                && !contact.slid
+                && !contact.submerged
+                && contact.surfaces.is_empty()
+            {
+                let leaving = Self::along(terrain, start, [[0.; 3]; 2], velocity, |pos| {
+                    touch(blocks.at(pos)).filter(|t| matches!(t, Touch::Snare(_) | Touch::Honey))
+                });
+                contact.snare = leaving.snare;
+                contact.slid = leaving.slid;
+            }
+        }
+        contact
     }
 
     /// A body moves one axis at a time, down or up first. It touches what it
@@ -921,7 +1025,11 @@ impl BlockContact {
         velocity: &mut [f64; 3],
     ) {
         let drag = match touch {
-            Touch::Column(drag) => drag,
+            Touch::Column(drag) | Touch::Jet(drag) => drag,
+            Touch::Bush => {
+                self.bush = true;
+                return;
+            }
             Touch::Snare(snare) => {
                 self.snare = snare;
                 return;
@@ -940,6 +1048,16 @@ impl BlockContact {
             self.surfaces.push(pos);
         } else {
             self.submerged = true;
+        }
+        if matches!(touch, Touch::Jet(_)) {
+            *y_speed += if drag {
+                -0.03
+            } else if surface {
+                0.1
+            } else {
+                0.06
+            };
+            return;
         }
         *y_speed = match (drag, surface) {
             (true, true) => (*y_speed - 0.03).max(-0.9),
@@ -981,6 +1099,7 @@ fn snag(terrain: &dyn Terrain, state: BlockState) -> Option<Touch> {
         return None;
     }
     match terrain.landing_rule(state) {
+        LandingRule::Bush => Some(Touch::Bush),
         LandingRule::Web => Some(Touch::Snare(Snare::Web)),
         LandingRule::Powder => Some(Touch::Snare(Snare::Powder)),
         _ => None,

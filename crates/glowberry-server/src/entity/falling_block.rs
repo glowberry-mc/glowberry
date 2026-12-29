@@ -27,6 +27,9 @@ pub struct FallingBlock {
     pub age: i32,
     pub snare: super::physics::Snare,
     pub fall_distance: f64,
+    /// Even after a column launches it clear of the water, a falling
+    /// block never starts accumulating fall distance again.
+    pub soaked: bool,
     pub damage_per_block: f32,
     pub max_damage: i32,
     pub hurt_entities: bool,
@@ -54,6 +57,7 @@ impl FallingBlock {
             age: 0,
             snare: Default::default(),
             fall_distance: 0.0,
+            soaked: false,
             damage_per_block: 0.0,
             max_damage: 40,
             hurt_entities: false,
@@ -117,10 +121,15 @@ impl FallingBlock {
             &mut self.velocity,
         );
         self.snare = contact.snare;
-        if contact.submerged {
+        if !self.soaked {
+            self.soaked = super::current::Immersion::still(terrain, bounds)
+                .water()
+                .is_some();
+        }
+        if self.soaked {
             self.fall_distance = 0.;
-        } else if contact.slid || self.snare != physics::Snare::Free {
-            self.fall_distance = -moved.delta[1];
+        } else if contact.breaks_fall() {
+            self.fall_distance = (-moved.delta[1]).max(0.);
         }
     }
 

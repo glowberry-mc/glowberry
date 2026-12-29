@@ -577,13 +577,24 @@ impl Game {
     }
 
     pub(super) fn crystal_contact(&mut self, slot: Slot) {
-        if let Some(bounds) = self.entities.bounds(slot)
-            && self
-                .world
-                .block_contact(bounds, false)
-                .damage
-                .iter()
-                .any(|&(kind, _)| kind == DamageKind::Cactus)
+        let Some(bounds) = self.entities.bounds(slot) else {
+            return;
+        };
+        let crystal = self.entities.crystal_mut(slot);
+        let contact = physics::BlockContact::apply(
+            &self.world,
+            bounds,
+            [[0.; 3]; 2],
+            false,
+            &mut crystal.velocity,
+        );
+        self.bubble_particles(contact.surfaces);
+        if self
+            .world
+            .block_contact(bounds, false)
+            .damage
+            .iter()
+            .any(|&(kind, _)| kind == DamageKind::Cactus)
         {
             self.hit_crystal(slot, None, false);
         }

@@ -35,6 +35,7 @@ pub enum Ripple {
 }
 
 pub struct Bobber {
+    pub fall: f64,
     pub snare: physics::Snare,
     pub extra: Option<std::sync::Arc<glowberry_nbt::Compound>>,
     pub uuid: u128,
@@ -63,6 +64,7 @@ impl Bobber {
         let slope = -f64::from(pitch).to_radians().tan().clamp(-5.0, 5.0);
         let scale = 0.5 + 0.6 / slope.hypot(1.0);
         Self {
+            fall: 0.,
             snare: Default::default(),
             uuid: crate::host::uuid().as_u128(),
             pos: [eye[0] - sin * 0.3, eye[1], eye[2] + cos * 0.3],
@@ -242,14 +244,19 @@ impl Bobber {
             0
         };
         movement.apply_to(&mut self.pos, wanted);
-        self.snare = physics::BlockContact::apply(
+        let contact = physics::BlockContact::apply(
             terrain,
             self.bounds(),
             [movement.delta, wanted],
             self.grounded(),
             &mut self.velocity,
-        )
-        .snare;
+        );
+        self.snare = contact.snare;
+        self.fall = if self.grounded() || wet || !contact.surfaces.is_empty() {
+            0.
+        } else {
+            contact.after_flight(self.fall, movement.delta[1])
+        };
         for i in 0..3 {
             self.velocity[i] = if movement.collided[i] {
                 0.0

@@ -19,6 +19,7 @@ const HIGH_FACES: [Direction; 3] = [Direction::East, Direction::Up, Direction::S
 #[derive(PartialEq)]
 enum Shape {
     Collision,
+    Heavy,
     Selection,
     Visual,
     Vibration,
@@ -164,6 +165,22 @@ impl Ray {
         self.trace(world, Fluids::Ignore, Shape::Collision)
     }
 
+    /// A projectile starting against a face advances a thousandth of its
+    /// step into the block before the impact is reported.
+    pub(super) fn projectile_face(
+        &self,
+        world: &block::BlockView<'_>,
+        fall: f64,
+    ) -> Option<(BlockPos, Direction, f64)> {
+        let shape = if fall > 2.5 {
+            Shape::Heavy
+        } else {
+            Shape::Collision
+        };
+        self.trace(world, Fluids::Ignore, shape)
+            .map(|(pos, face, time)| (pos, face, time.max(0.001)))
+    }
+
     pub(super) fn point(&self, time: f64) -> [f64; 3] {
         std::array::from_fn(|axis| self.origin[axis] + self.direction[axis] * time)
     }
@@ -235,6 +252,13 @@ impl Ray {
                 } else {
                     state.data().collision.boxes()
                 }
+            } else if shape == Shape::Heavy
+                && world
+                    .world()
+                    .is_some_and(|w| w.block_rules.landing(state) == block::LandingRule::Powder)
+            {
+                snow.max[1] = f64::from(0.9_f32);
+                std::slice::from_ref(&snow)
             } else if shape == Shape::Selection && state == blocks::POWDER_SNOW {
                 std::slice::from_ref(&UNIT_BOX)
             } else {

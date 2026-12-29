@@ -401,10 +401,9 @@ impl Game {
         // A thrown item already in a column gets a push before its launch
         // step as well as the one where that step ends.
         if first && !rocket && !spit && fireball.thrown().is_some_and(|kind| !kind.is_wind()) {
-            crate::entity::physics::BlockContact::flight(
+            crate::entity::physics::BlockContact::columns(
                 &self.world,
                 fireball.body(),
-                [0.; 3],
                 &mut fireball.velocity,
             );
         }
@@ -424,7 +423,7 @@ impl Game {
         let end: [f64; 3] = std::array::from_fn(|axis| before[axis] + fireball.velocity[axis]);
 
         let ray = Ray::between(before, end);
-        let block = ray.collision_face(&self.world);
+        let block = ray.projectile_face(&self.world, fireball.fall);
         let border = ray.border_exit(
             self.world.border().bounds(),
             block.map_or(1., |(_, _, time)| time),
@@ -548,7 +547,8 @@ impl Game {
         let fireball = self.entities.fireball_mut(slot);
         fireball.has_been_shot = true;
         if spit {
-            fireball.accelerate(wet);
+            fireball
+                .accelerate(wet || crate::entity::physics::enclosed(&self.world, fireball.body()));
         }
         // Whether it has pressed what it is in, for those that fly on.
         let mut arrived = false;
@@ -571,14 +571,24 @@ impl Game {
             let wanted = fireball.snare.scale(fireball.velocity);
             let movement = crate::entity::physics::collide(&self.world, &bounds, wanted);
             fireball.pos = std::array::from_fn(|i| before[i] + movement.delta[i]);
-            fireball.snare = crate::entity::physics::BlockContact::slides(
+            fireball.on_ground = movement.landed(wanted[1]);
+            fireball.fall = crate::entity::physics::fall_after(
+                fireball.fall,
+                movement.delta[1],
+                fireball.on_ground,
+            );
+            let mut speed = fireball.velocity;
+            let contact = crate::entity::physics::BlockContact::slides(
                 &self.world,
                 fireball.body(),
                 [movement.delta, wanted],
                 false,
-                &mut fireball.velocity,
-            )
-            .snare;
+                &mut speed,
+            );
+            fireball.snare = contact.snare;
+            if contact.breaks_fall() {
+                fireball.fall = (-movement.delta[1]).max(0.);
+            }
             let hit_rocket = hit.is_some() || (block.is_some() && fireball.stars() != 0);
             arrived = true;
             self.ball_arrives(slot, first, before);
@@ -701,15 +711,8 @@ impl Game {
         if !fireball.removed && !rocket && !guided {
             let immersion = Immersion::of(&self.world, fireball.hitbox());
             immersion.carry(&mut fireball.velocity);
-            if matches!(
-                slot.pool(),
-                crate::entity::ICE_BALLS..=crate::entity::LINGERING_POTIONS
-            ) {
-                fireball.fall = crate::entity::physics::fall_after(
-                    fireball.fall,
-                    fireball.pos[1] - before[1],
-                    immersion.water().is_some(),
-                );
+            if immersion.water().is_some() {
+                fireball.fall = 0.;
             }
         }
         let fireball = self.entities.fireball(slot);
@@ -742,9 +745,7 @@ impl Game {
                 delta,
                 &mut fireball.velocity,
             );
-            if contact.submerged || !contact.surfaces.is_empty() {
-                fireball.fall = 0.;
-            }
+            fireball.fall = contact.after_flight(fireball.fall, delta[1]);
             self.bubble_particles(contact.surfaces);
         }
         let fireball = self.entities.fireball_mut(slot);
@@ -759,6 +760,9 @@ impl Game {
             return;
         }
         let wet = projectile::touches_water(&self.world, fireball.body());
+        if wet {
+            fireball.fall = 0.;
+        }
         if fireball.soaked.enters(wet) && !first {
             self.body_splashes(slot);
         }

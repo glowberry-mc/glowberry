@@ -669,7 +669,6 @@ impl SavedFields {
                 | ("Invulnerable", Tag::Byte(0))
                 | ("PortalCooldown", Tag::Int(_))
                 | ("fall_distance", Tag::Double(0.0)) => true,
-                (SNARE, Tag::Byte(1 | 2)) if specific.contains(&"fall_distance") => true,
                 _ => specific.contains(&key),
             };
             if !covered {
@@ -728,20 +727,13 @@ const SNARE: &str = "glowberry:snare";
 
 impl Snare {
     fn read(nbt: &Compound) -> Self {
-        match nbt.byte(SNARE) {
-            Some(1) => Self::Web,
-            Some(2) => Self::Powder,
-            _ => Self::Free,
-        }
+        Self::from_code(nbt.byte(SNARE).unwrap_or_default() as u64)
     }
 
     fn write(self, nbt: &mut Compound) {
-        let value = match self {
-            Self::Free => return,
-            Self::Web => 1_i8,
-            Self::Powder => 2,
-        };
-        nbt.insert(SNARE, value);
+        if self != Self::Free {
+            nbt.insert(SNARE, self as i8);
+        }
     }
 }
 
@@ -792,7 +784,14 @@ fn read_item(nbt: &Compound, base: Base, summoned: bool) -> Option<DroppedItem> 
         },
         saved: SavedFields::read(
             nbt,
-            &["Item", "PickupDelay", "Owner", "Thrower", "fall_distance"],
+            &[
+                "Item",
+                "PickupDelay",
+                "Owner",
+                "Thrower",
+                SNARE,
+                "fall_distance",
+            ],
             Some(item_extra),
         ),
     })
@@ -850,7 +849,7 @@ fn read_orb(nbt: &Compound, base: Base) -> Orb {
         on_ground: base.on_ground,
         snare: Snare::read(nbt),
         fall: fall_distance(nbt),
-        saved: SavedFields::read(nbt, &["Value", "Count", "fall_distance"], None),
+        saved: SavedFields::read(nbt, &["Value", "Count", SNARE, "fall_distance"], None),
     }
 }
 
@@ -883,11 +882,13 @@ fn saved_hit_sound(arrow: &Arrow) -> &'static str {
 fn read_arrow(nbt: &Compound, base: Base, name: &str) -> Arrow {
     let mut arrow = Arrow::new(base.uuid, base.pos, base.velocity);
     arrow.portal_cooldown = portal_cooldown(nbt);
+    arrow.fall = fall_distance(nbt);
     arrow.rotation = base.rotation;
     arrow.on_ground = base.on_ground;
     arrow.owner = read_uuid(nbt, "Owner").unwrap_or(0);
     arrow.left_owner = nbt.bool("LeftOwner").unwrap_or(false);
     arrow.has_been_shot = nbt.bool("HasBeenShot").unwrap_or(false);
+    arrow.flight_ticks = u8::from(arrow.has_been_shot);
     arrow.life = nbt.short("life").unwrap_or(0);
     arrow.shake = nbt.byte("shake").unwrap_or(0) as u8;
     arrow.in_ground = nbt.bool("inGround").unwrap_or(false);
@@ -944,6 +945,7 @@ fn read_arrow(nbt: &Compound, base: Base, name: &str) -> Arrow {
             "damage",
             "pickup",
             "crit",
+            "fall_distance",
             "PierceLevel",
             "Fire",
             "item",
@@ -993,6 +995,7 @@ fn write_arrow(arrow: Arrow) -> Compound {
         },
     );
     nbt.remove("Health");
+    nbt.insert("fall_distance", arrow.fall);
     nbt.insert("HasBeenShot", arrow.has_been_shot);
     nbt.insert("life", arrow.life);
     nbt.insert("shake", arrow.shake as i8);
@@ -1054,6 +1057,7 @@ fn read_falling_block(nbt: &Compound, base: Base) -> Option<FallingBlock> {
     entity.rotation = base.rotation;
     entity.on_ground = base.on_ground;
     entity.age = nbt.int("Time").unwrap_or(0);
+    entity.soaked = nbt.bool("glowberry:soaked").unwrap_or(false);
     entity.snare = Snare::read(nbt);
     entity.fall_distance = nbt
         .double("fall_distance")
@@ -1075,6 +1079,8 @@ fn read_falling_block(nbt: &Compound, base: Base) -> Option<FallingBlock> {
         &[
             "BlockState",
             "Time",
+            "glowberry:soaked",
+            SNARE,
             "fall_distance",
             "DropItem",
             "CancelDrop",
@@ -1101,7 +1107,8 @@ fn read_boat(kind: boat::Kind, nbt: &Compound, base: Base) -> Boat {
         .double("fall_distance")
         .filter(|d| d.is_finite() && *d > 0.)
         .unwrap_or_default();
-    boat.cargo.saved = SavedFields::read(nbt, &["Passengers", "fall_distance", "Items"], None);
+    boat.cargo.saved =
+        SavedFields::read(nbt, &["Passengers", SNARE, "fall_distance", "Items"], None);
     boat.cargo.load(nbt);
     boat
 }
@@ -1146,6 +1153,7 @@ fn read_cart(kind: Kind, nbt: &Compound, base: Base) -> Cart {
             "Passengers",
             "HasTicked",
             "FlippedRotation",
+            SNARE,
             "fall_distance",
             "Items",
             "Fuel",
@@ -1240,7 +1248,11 @@ fn read_tnt(nbt: &Compound, base: Base) -> PrimedTnt {
     entity.on_ground = base.on_ground;
     entity.snare = Snare::read(nbt);
     entity.fall = fall_distance(nbt);
-    let saved = SavedFields::read(nbt, &["fuse", "fall_distance", "explosion_power"], None);
+    let saved = SavedFields::read(
+        nbt,
+        &["fuse", SNARE, "fall_distance", "explosion_power"],
+        None,
+    );
     let floats = saved.no_gravity;
     entity.fire = saved.fire;
     entity.extra = saved.extra;
@@ -1894,6 +1906,7 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     entity.owner = read_uuid(nbt, "Owner").unwrap_or(0);
     entity.left_owner = nbt.bool("LeftOwner").unwrap_or(false);
     entity.has_been_shot = nbt.bool("HasBeenShot").unwrap_or(false);
+    entity.flight_ticks = u8::from(entity.has_been_shot);
     let mut thrown =
         glowberry_data::ItemId::from_name(name).and_then(projectile::Thrown::from_item);
     if name == projectile::SPIT.name {
@@ -1965,6 +1978,7 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     entity.fall = fall_distance(nbt);
     let fields: &[&str] = if entity.guided() {
         &[
+            SNARE,
             "fall_distance",
             "Owner",
             "LeftOwner",
@@ -1981,6 +1995,7 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
             "Owner",
             "LeftOwner",
             "HasBeenShot",
+            SNARE,
             "fall_distance",
             "Passengers",
             "ender_pearl_dimension",
@@ -2128,6 +2143,9 @@ fn write_falling_block(entity: FallingBlock) -> Compound {
         crate::world::block_entry(entity.state).into_tag(),
     );
     nbt.insert("Time", entity.age);
+    if entity.soaked {
+        nbt.insert("glowberry:soaked", true);
+    }
     entity.snare.write(&mut nbt);
     nbt.insert("fall_distance", entity.fall_distance);
     nbt.insert("DropItem", entity.drop_item);

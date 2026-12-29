@@ -106,8 +106,8 @@ impl PrimedTnt {
             self.on_ground,
             &mut self.velocity,
         );
-        self.snare = contact.snare;
-        if self.snare != physics::Snare::Free || contact.slid {
+        self.snare = contact.snare.after_landing(self.on_ground);
+        if contact.breaks_fall() {
             self.fall = 0.;
         }
         self.velocity = self.velocity.map(|v| v * f64::from(0.98_f32));

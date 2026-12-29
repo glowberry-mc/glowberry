@@ -202,11 +202,9 @@ impl DroppedItem {
         let resting = can_rest
             && self.vel[0] * self.vel[0] + self.vel[2] * self.vel[2] <= f64::from(1.0e-5f32);
         let bubbles = if resting && !stuck {
-            {
-                let contact = floor.contact::<true>([0.; 3], &mut self.vel);
-                self.snare = contact.snare;
-                contact.surfaces
-            }
+            let contact = floor.contact::<true>([0.; 3], &mut self.vel);
+            self.snare = contact.snare;
+            contact.surfaces
         } else if !resting {
             self.step(terrain, stuck)
         } else {
@@ -285,8 +283,8 @@ impl DroppedItem {
             BubbleSurfaces::new()
         } else {
             let contact = floor.contact::<true>(wanted, &mut self.vel);
-            self.snare = contact.snare;
-            if self.snare != physics::Snare::Free {
+            self.snare = contact.snare.after_landing(self.on_ground);
+            if contact.breaks_fall() {
                 self.fall = 0.;
             }
             contact.surfaces

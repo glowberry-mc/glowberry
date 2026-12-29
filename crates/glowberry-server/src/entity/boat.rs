@@ -221,7 +221,9 @@ impl Water {
                         water.under = true;
                         water.flowing |= !fluid.is_source();
                     }
-                    if let Some(down) = crate::block::bubble::drag(state) {
+                    if let Some(down) = crate::block::bubble::drag(state)
+                        && f64::from(y) < bounds.max[1] - 1e-5
+                    {
                         if above.fluid.is_empty() && above.collision.boxes().is_empty() {
                             water.column = Some(down);
                             water.bubbling += 1;
@@ -317,6 +319,13 @@ impl Boat {
                     &mut self.velocity,
                 );
             }
+            if self.on_ground && (self.velocity[0] != 0. || self.velocity[2] != 0.) {
+                let factor = f64::from(physics::grip(world, self.pos, || {
+                    physics::footing(world, &hull, Some(moved.delta), physics::REACH)
+                }));
+                self.velocity[0] *= factor;
+                self.velocity[2] *= factor;
+            }
             let contact = Water::sample(world, hull, Some(&mut self.velocity[1]));
             self.record_fall(
                 moved.delta[1],
@@ -329,10 +338,12 @@ impl Boat {
             let path = slides([moved.delta, wanted]);
             let end = slides([[0.; 3]; 2]);
             self.snare = path.snare;
-            if end.snare != physics::Snare::Free {
+            if end.bush || end.snare != physics::Snare::Free {
                 self.snare = end.snare;
                 self.fall = 0.;
-            } else if path.slid || end.slid || path.snare != physics::Snare::Free {
+            } else if path.snare != physics::Snare::Free {
+                self.fall = 0.;
+            } else if path.slid || end.slid {
                 self.fall = -moved.delta[1];
             }
             if around.lava().is_some() {
