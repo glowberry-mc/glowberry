@@ -26,9 +26,6 @@ impl Kind {
     pub fn pack(self) -> bool {
         self.chest_sound().is_some()
     }
-    pub fn pack_item(self, item: glowberry_data::ItemId) -> bool {
-        self.pack() && item.name() == "minecraft:chest"
-    }
     pub fn chest_sound(self) -> Option<&'static str> {
         match self {
             Donkey => Some("minecraft:entity.donkey.chest"),
@@ -49,6 +46,10 @@ impl Kind {
             0.7
         }
     }
+}
+
+pub fn pack_item(item: glowberry_data::ItemId) -> bool {
+    item.name() == "minecraft:chest"
 }
 
 pub fn tame(mob: &Mob) -> bool {

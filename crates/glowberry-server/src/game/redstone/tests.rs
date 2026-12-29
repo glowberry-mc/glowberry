@@ -2584,18 +2584,21 @@ fn animal_gear_matches_vanilla() {
 
 #[test]
 fn animal_gear_on_young_mounts() {
-    animal_gear(
-        "donkey chest 3 box true 1 0 true false 1
+    let smoke_then_click = "level:2000, level:1000";
+    let pack_flag = "data:19=true";
+    let body_slot = "equipment:[(BODY, 1 minecraft:diamond_horse_armor)]";
+    animal_gear(&format!(
+        "donkey chest 3 box true 1 0 true false 1 | [entity.donkey.chest:BLOCKS, {smoke_then_click}, {pack_flag}]
 mule chest 3 hand true 1 0 true false 1
 horse saddle 3 box true 0 0 true false 0
 horse saddle 3 hand true 0 0 true false 0
-horse diamond_horse_armor 3 box true 0 0 true false 0
+horse diamond_horse_armor 3 box true 0 0 true false 0 | [entity.horse.armor:NEUTRAL, equip@animal, {smoke_then_click}, {body_slot}]
 horse diamond_horse_armor 3 hand true 1 0 false false 0
 llama red_carpet 3 box true 1 0 true false 0
 donkey saddle 3 box true 0 1 false false 0
 donkey chest 21 box false 1 0 true true 1
 zombie_nautilus diamond_nautilus_armor 1 box false 0 0 true false 1",
-    );
+    ));
 }
 
 fn animal_gear(rows: &str) {
@@ -2817,7 +2820,7 @@ fn check_gear_packets(
             _ => {}
         }
     }
-    let events = evidence.split_once(" | ").unwrap().0;
+    let events = evidence.split(" | ").next().unwrap();
     let expected = events[1..events.len() - 1]
         .split(", ")
         .filter(|e| !e.contains(".ambient") && !e.contains('@') && !e.starts_with("progress:"))
