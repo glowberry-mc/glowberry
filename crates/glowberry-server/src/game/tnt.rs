@@ -121,7 +121,7 @@ impl Game {
             entity.sync.velocity = entity.velocity;
             return;
         }
-        let update = if entity.on_ground {
+        let update = if entity.sync.impulse || entity.sync.on_ground != entity.on_ground {
             PositionUpdate::Absolute
         } else if distance_squared(entity.pos, entity.sync.base) >= MIN_MOVE_SQ {
             PositionUpdate::Relative

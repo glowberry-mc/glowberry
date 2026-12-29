@@ -103,7 +103,11 @@ impl Game {
             cart.sync.velocity = cart.velocity;
         }
         let impulse = std::mem::take(&mut cart.sync.impulse);
-        if !impulse && !cart.sync.dirty && cart.age % UPDATE_INTERVAL != 1 {
+        if cart.snare != crate::entity::physics::Snare::Powder
+            && !impulse
+            && !cart.sync.dirty
+            && cart.age % UPDATE_INTERVAL != 1
+        {
             return;
         }
         let mut out = SmallVec::<[Bytes; 4]>::new();
@@ -134,8 +138,9 @@ impl Game {
             sync.rotation = cart.rotation;
         } else {
             use super::super::riding::PositionUpdate;
-            let turned = cart.rotation.map(play::pack_angle) != sync.rotation.map(play::pack_angle);
-            let update = if !riding && (refresh || cart.pos != sync.base || turned) {
+            let update = if !riding && cart.on_ground != sync.on_ground {
+                PositionUpdate::Absolute
+            } else if !riding && (refresh || super::super::items::moved(sync.base, cart.pos)) {
                 PositionUpdate::Relative
             } else {
                 PositionUpdate::Skip

@@ -478,7 +478,11 @@ impl Game {
             boat.sync.rotation = boat.rotation;
             return;
         }
-        if !changed && !impulse && boat.age % 3 != 1 {
+        if boat.snare != crate::entity::physics::Snare::Powder
+            && !changed
+            && !impulse
+            && boat.age % 3 != 1
+        {
             return;
         }
         boat.sync.since_teleport += 1;

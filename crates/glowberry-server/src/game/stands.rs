@@ -22,7 +22,7 @@ use super::{
     bows::hand_slot,
     effects::Living,
     fixtures::item_data,
-    items::{moved, step_packet},
+    items::moved,
     mobs::{distance_squared, pickup::change_event, utility::name},
     projectiles::HitSource,
 };
@@ -101,6 +101,11 @@ pub(super) fn metadata(stand: &Stand, look: Look) -> Bytes {
         title.is_none(),
     );
     put(play::LIVING_HEALTH, EntityData::Float(stand.health), false);
+    put(
+        play::ENTITY_TICKS_FROZEN,
+        EntityData::VarInt(i32::from(stand.frozen_ticks)),
+        stand.frozen_ticks == 0,
+    );
     if look != Look::Changing {
         for (slot, on) in [
             (
@@ -112,11 +117,6 @@ pub(super) fn metadata(stand: &Stand, look: Look) -> Bytes {
         ] {
             put(slot, EntityData::Bool(on), !on);
         }
-        put(
-            play::ENTITY_TICKS_FROZEN,
-            EntityData::VarInt(i32::from(stand.frozen_ticks)),
-            stand.frozen_ticks == 0,
-        );
         let flags = stand.client_flags();
         put(play::STAND_FLAGS, EntityData::Byte(flags), flags == 0);
         for (part, (_, usual)) in stand::PARTS.into_iter().enumerate() {
@@ -793,7 +793,9 @@ impl Game {
             );
         }
         self.bubble_particles(moved.bubbles);
-        let powder = super::effects::in_powder_snow(&self.world, bounds);
+        let powder = moved.powder
+            || self.entities.stand(slot).stays_put()
+                && super::effects::in_powder_snow(&self.world, bounds);
         self.tick_stand_freezing(slot, powder);
         if self.entities.stand(slot).grounded() {
             self.step_on_block(pos, Living::Stand(slot));
@@ -962,7 +964,14 @@ impl Game {
             [0.0; 3]
         };
         let nudged = distance_squared(stand.sent_vel.map(f64::from), velocity) > 1.0e-7;
-        if !dirty && !urgent && !landed && !nudged && angles == stand.sent_angles && stand.resting()
+        if !dirty
+            && !urgent
+            && !landed
+            && !nudged
+            && angles == stand.sent_angles
+            && stand.resting()
+            && stand.sent_pos == stand.pos
+            && stand.ticks % 60 != 1
         {
             return;
         }
@@ -972,8 +981,10 @@ impl Game {
             updates.push(metadata(stand, Look::Changing));
         }
         if urgent || dirty || stand.ticks.saturating_sub(1).is_multiple_of(3) || !has_viewers {
-            let moving = moved(stand.sent_pos, pos);
-            let movement = step_packet(
+            let refresh = stand.ticks % 60 == 1;
+            let moving = moved(stand.sent_pos, pos) || refresh;
+            let movement = super::items::step_packet_with_refresh(
+                refresh,
                 id,
                 [stand.sent_pos, pos],
                 [stand.yaw, stand.pitch, stand.yaw],
@@ -981,9 +992,6 @@ impl Game {
                 ground,
                 landed,
             );
-            if has_viewers {
-                updates.extend(movement);
-            }
             if urgent || !has_viewers || nudged {
                 stand.sent_vel = velocity.map(|v| v as f32);
                 if has_viewers {
@@ -992,6 +1000,9 @@ impl Game {
                         velocity,
                     }));
                 }
+            }
+            if has_viewers {
+                updates.extend(movement);
             }
             if moving || landed || !has_viewers {
                 stand.sent_pos = pos;
