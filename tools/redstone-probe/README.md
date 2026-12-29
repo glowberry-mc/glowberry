@@ -42,6 +42,7 @@ ref=$(mktemp -d)
 python3 tools/redstone-probe/wires.py > "$ref/wires.txt"
 tools/redstone-probe/run.sh wires "$ref/one" "$ref/wires.txt"
 tools/redstone-probe/run.sh wires "$ref/two" "$ref/wires.txt"
+tools/redstone-probe/run.sh wires "$ref/cuts" tools/redstone-probe/wire-cuts.txt
 ```
 
 Each directory contains `vanilla.txt` with two extra kinds of row.
@@ -73,6 +74,11 @@ Keep the callback rows even where the wire writes agree. At tick 11 in
 `raised_east`, removing the support starts separate updates on the arms.
 At tick 9 in `bypass_east`, reconnecting the wire produces shape and power
 writes at the same position and debug values can follow neighbour calls.
+
+The `wire-cuts.txt` cases repeatedly break a powered wire on odd ticks and
+replace it on even ticks. Compare `rejoin` with `tee`. The orientation of
+the replaced wire varies in both, but only the junction has several
+downstream paths whose write order can vary.
 
 ## Container comparators
 

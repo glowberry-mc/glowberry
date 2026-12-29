@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the redstone layouts on vanilla. Usage:
 #   run.sh <working directory> [layouts file]         writes <work>/vanilla.txt
+#   run.sh wires <working directory> <layouts file>  adds callbacks and features.txt
 #   run.sh bench <working directory> <layouts file>   writes <work>/vanilla-bench.txt
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -51,6 +52,10 @@ probe() {
 # Each restart needs its own world and pair of JVMs. Keep the traces in
 # file order so the replay sees one continuous recording.
 if grep -q " restart$" "$layouts"; then
+    if [ "$mode" = wires ]; then
+        echo "The experimental wire probe needs a continuous layout without restarts" >&2
+        exit 1
+    fi
     count=$(awk '/^case / { n++ } n { print > ("case-" n ".txt") } END { print n }' "$layouts")
     : > "$output"
     for ((i=1; i<=count; i++)); do
