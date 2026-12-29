@@ -895,16 +895,20 @@ async fn fire(bot: &Client) -> eyre::Result<()> {
         Ok(bot.position()?.x >= 40.0 && kind(43, -61, 40).is_some())
     })
     .await?;
-    // Leave the front open so the bot can reach the netherrack.
+    // Fire can spread into air beside fuel. Leave room above three adjacent
+    // planks for sparks, and keep the front open to reach the netherrack.
     for command in [
         "weather clear",
         "difficulty hard",
         "gamerule spawn_mobs false",
         "gamerule random_tick_speed 0",
         "fill 42 -61 38 45 -61 42 oak_planks",
-        "fill 44 -60 38 44 -58 42 oak_planks",
-        "fill 42 -60 39 43 -58 39 oak_planks",
-        "fill 42 -60 41 43 -58 41 oak_planks",
+        "fill 45 -60 38 45 -58 42 oak_planks",
+        "fill 42 -60 38 44 -58 38 oak_planks",
+        "fill 42 -60 42 44 -58 42 oak_planks",
+        "setblock 44 -60 40 oak_planks",
+        "setblock 43 -60 39 oak_planks",
+        "setblock 43 -60 41 oak_planks",
         "fill 42 -57 38 45 -57 42 oak_planks",
         "setblock 43 -61 40 netherrack",
         "give @s flint_and_steel",
