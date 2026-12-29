@@ -285,7 +285,9 @@ fn nested_riders_and_a_shared_knot_survive_a_chunk_crossing() {
         assert_eq!(game.entities.mob(slot).ticks, ticks + 1);
     }
     game.world.set_block(fence, block::AIR);
-    for _ in 0..100 { game.tick_entities(); }
+    for _ in 0..100 {
+        game.tick_entities();
+    }
     game.tick_entities();
     assert!(game.entities.knots().next().is_none());
     assert_eq!(game.entities.links.leads.len(), 1);

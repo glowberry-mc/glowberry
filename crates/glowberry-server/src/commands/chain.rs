@@ -349,7 +349,8 @@ impl Branch {
                 .height(kind, (x & 15) as usize, (z & 15) as usize)
                 .into();
         } else if ctx.has_literal("summon") {
-            s.actor = Some(summon::spawn(game, ctx, s.pos)?);
+            let slot = summon::spawn(game, ctx, s.pos)?;
+            s.actor = Some(game.entities.identity(slot).0);
         }
         out.push(self);
         Ok(())

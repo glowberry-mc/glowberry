@@ -541,7 +541,9 @@ impl Game {
         // Keep the saved anchor and resolve it again when both chunks are back.
         if unload && !gone.is_empty() {
             for lead in &mut self.entities.links.leads {
-                if matches!(lead.target, crate::entity::riding::LeadTarget::Fence(_)) && gone.contains(&lead.holder) {
+                if matches!(lead.target, crate::entity::riding::LeadTarget::Fence(_))
+                    && gone.contains(&lead.holder)
+                {
                     lead.holder = 0;
                 }
             }

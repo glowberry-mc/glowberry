@@ -490,11 +490,22 @@ fn gateway_entry_preserves_each_travellers_motion_rules() {
     ] {
         put_gate(&mut game, BlockPos::new(x, 100, 5), Some([x, 120, 5]), true);
         let data = match kind {
-            "falling_block" => Compound::new().with("BlockState", Compound::new().with("Name", "minecraft:sand")).with("Time", 1),
-            "ender_pearl" => Compound::new().with("Motion", vec![Tag::Double(0.1),Tag::Double(0.2),Tag::Double(0.)]),
+            "falling_block" => Compound::new()
+                .with("BlockState", Compound::new().with("Name", "minecraft:sand"))
+                .with("Time", 1),
+            "ender_pearl" => Compound::new().with(
+                "Motion",
+                vec![Tag::Double(0.1), Tag::Double(0.2), Tag::Double(0.)],
+            ),
             _ => Compound::new(),
         };
-        let slot = game.summon_command(&format!("minecraft:{kind}"), [f64::from(x)+0.5,100.4,5.5], Some(data)).unwrap();
+        let slot = game
+            .summon_command(
+                &format!("minecraft:{kind}"),
+                [f64::from(x) + 0.5, 100.4, 5.5],
+                Some(data),
+            )
+            .unwrap();
         let id = game.entities.identity(slot).0;
         game.world.tick();
         game.tick_entities();
@@ -503,12 +514,15 @@ fn gateway_entry_preserves_each_travellers_motion_rules() {
             assert!(game.entities.removed(slot));
             continue;
         }
-        assert_eq!(place(&game,id)[1],120.,"{kind}");
-        assert!((game.entities.velocity(slot)[1] - speed).abs() < 1e-6, "{kind}");
+        assert_eq!(place(&game, id)[1], 120., "{kind}");
+        assert!(
+            (game.entities.velocity(slot)[1] - speed).abs() < 1e-6,
+            "{kind}"
+        );
         game.world.tick();
         game.tick_entities();
         game.run_crossings();
-        assert!((place(&game,id)[1] - (120. - fall)).abs() < 1e-6, "{kind}");
+        assert!((place(&game, id)[1] - (120. - fall)).abs() < 1e-6, "{kind}");
     }
     game.shutdown();
 }

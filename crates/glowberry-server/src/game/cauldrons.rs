@@ -591,7 +591,12 @@ impl Game {
         {
             self.hit_crystal(slot, None, false);
         } else {
-            self.entity_portal(slot, contact.portal.filter(|&at| self.world.block(at) == glowberry_data::block::END_GATEWAY));
+            self.entity_portal(
+                slot,
+                contact
+                    .portal
+                    .filter(|&at| self.world.block(at) == glowberry_data::block::END_GATEWAY),
+            );
         }
     }
 

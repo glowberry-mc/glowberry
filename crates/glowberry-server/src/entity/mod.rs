@@ -719,7 +719,9 @@ impl Entities {
 
     #[cfg(test)]
     pub(crate) fn knots(&self) -> impl Iterator<Item = &prop::Prop> {
-        self.all_slots().filter(|&s| self.is_knot(s) && !self.removed(s)).map(|s| self.prop(s))
+        self.all_slots()
+            .filter(|&s| self.is_knot(s) && !self.removed(s))
+            .map(|s| self.prop(s))
     }
 
     pub fn all_slots(&self) -> impl Iterator<Item = Slot> + '_ {

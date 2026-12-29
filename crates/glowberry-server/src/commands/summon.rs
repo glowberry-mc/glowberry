@@ -43,11 +43,8 @@ fn summon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         }
         _ => origin,
     };
-    let id = spawn(game, context, pos)?;
-    let name = game.entities.by_id(id).map_or_else(
-        || Text::translate("entity.minecraft.lightning_bolt", []),
-        |slot| entity_display_name(game.world.board(), &game.entities, slot),
-    );
+    let slot = spawn(game, context, pos)?;
+    let name = entity_display_name(game.world.board(), &game.entities, slot);
     feedback(
         game,
         source,
@@ -60,11 +57,12 @@ pub(super) fn spawn(
     game: &mut Game,
     context: &Context<'_>,
     pos: [f64; 3],
-) -> Result<i32, CommandError> {
+) -> Result<crate::entity::Slot, CommandError> {
     let Some(Argument::String(kind)) = context.get("entity") else {
         unreachable!("summon needs an entity type");
     };
-    let kind = game.summonable_name(kind)
+    let kind = game
+        .summonable_name(kind)
         .ok_or_else(|| CommandError::new("commands.summon.failed"))?;
     const LIMITS: [f64; 3] = [30_000_000.0, 20_000_000.0, 30_000_000.0];
     if pos
@@ -82,27 +80,27 @@ pub(super) fn spawn(
         }
         _ => None,
     };
-        let slot = game.summon_command(kind, pos, nbt).map_err(|error| {
-            CommandError::new(match error {
-                SummonError::InvalidData => "commands.summon.failed",
-                SummonError::DuplicateUuid => "commands.summon.failed.uuid",
-            })
-        })?;
-        if slot.pool() == crate::entity::PEARLS {
-            let owner = game.entities.fireball(slot).owner;
-            let player = game
-                .all_players()
-                .find(|p| p.uuid.as_u128() == owner)
-                .map(|p| p.entity_id);
-            if let Some(id) = player {
-                let pearl = game.entities.fireball_mut(slot);
-                pearl.owner_id = id;
-                pearl.player_pearl = true;
-                game.views_changed = true;
-            }
+    let slot = game.summon_command(kind, pos, nbt).map_err(|error| {
+        CommandError::new(match error {
+            SummonError::InvalidData => "commands.summon.failed",
+            SummonError::DuplicateUuid => "commands.summon.failed.uuid",
+        })
+    })?;
+    if slot.pool() == crate::entity::PEARLS {
+        let owner = game.entities.fireball(slot).owner;
+        let player = game
+            .all_players()
+            .find(|p| p.uuid.as_u128() == owner)
+            .map(|p| p.entity_id);
+        if let Some(id) = player {
+            let pearl = game.entities.fireball_mut(slot);
+            pearl.owner_id = id;
+            pearl.player_pearl = true;
+            game.views_changed = true;
         }
-        if context.get("nbt").is_none() {
-            game.finalise_raider(slot);
-        }
-        Ok(game.entities.identity(slot).0)
     }
+    if context.get("nbt").is_none() {
+        game.finalise_raider(slot);
+    }
+    Ok(slot)
+}

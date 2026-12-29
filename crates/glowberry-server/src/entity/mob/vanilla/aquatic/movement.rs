@@ -297,7 +297,9 @@ impl Navigation for Water {
                     // From land a guess can rise through the ground, but
                     // only a pool can draw an unsupported guess down.
                     settle(view, guess).filter(|at| {
-                        if dry { return bank(view, *at); }
+                        if dry {
+                            return bank(view, *at);
+                        }
                         wet || open(view, *at)
                             || open(view, BlockPos::new(at.x, at.y - 1, at.z))
                             || view

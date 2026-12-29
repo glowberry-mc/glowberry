@@ -797,7 +797,10 @@ mod tests {
             game.run_crossings();
             game.enter(Dimension::Overworld);
             game.sweep_entities();
-            assert_eq!(game.entities.len(), usize::from(tick == 1) * (1 + usize::from(fence)));
+            assert_eq!(
+                game.entities.len(),
+                usize::from(tick == 1) * (1 + usize::from(fence))
+            );
         }
         assert!(game.entities.knots().next().is_none());
         game.enter(Dimension::Nether);
