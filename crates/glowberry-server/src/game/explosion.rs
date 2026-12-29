@@ -398,8 +398,10 @@ impl Game {
                     }
                     self.entities.stand_mut(slot).push(impact.impulse);
                 }
-                crate::entity::PROPS if self.entities.is_knot(slot) && !wind && affect_items => {
-                    self.break_knot(id);
+                crate::entity::PROPS if self.entities.is_knot(slot) => {
+                    if !wind && affect_items {
+                        self.break_knot(id);
+                    }
                 }
                 crate::entity::PROPS if !self.entities.removed(slot) => {
                     let prop = self.entities.prop(slot);

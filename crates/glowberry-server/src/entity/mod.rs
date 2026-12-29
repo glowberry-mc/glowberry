@@ -1463,7 +1463,7 @@ impl Entities {
             pending.next();
         }
         self.order.truncate(kept);
-        self.prune_links(&gone);
+        self.prune_links(&mut gone);
         gone
     }
 
@@ -1664,6 +1664,14 @@ impl Entities {
         if up != before {
             if slot.pool() == EYES {
                 self.eye_mut(slot).velocity[1] = up;
+            } else if slot.pool() == PROPS && self.prop(slot).temporary() {
+                // A spring changes the saved speed silently. Keep any earlier blast pending.
+                let prop = self.prop_mut(slot);
+                let pushed = prop.is(prop::flag::PUSHED);
+                let mut velocity = prop.velocity();
+                velocity[1] = up;
+                prop.set_velocity(velocity);
+                prop.set(prop::flag::PUSHED, pushed);
             } else {
                 self.set_velocity(slot, 1, up);
             }
@@ -1918,7 +1926,7 @@ impl Entities {
             if self
                 .bounds(slot)
                 .is_some_and(|bounds| intersects(area, &bounds))
-                && !self.intangible(slot)
+                && (!self.intangible(slot) || self.is_knot(slot))
             {
                 lifted.push(slot);
             }
@@ -1928,6 +1936,10 @@ impl Entities {
             let Some(delta) = movement(self, slot, &bounds) else {
                 return false;
             };
+            // A shove takes a knot off its support instead of moving the anchor.
+            if self.is_knot(slot) {
+                return true;
+            }
             let Some(pos) = self.position_mut(slot) else {
                 return slot.is_fixture();
             };

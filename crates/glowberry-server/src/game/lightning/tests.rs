@@ -572,3 +572,61 @@ fn taiga_has_rain_on_the_flat_surface_and_snow_higher_up() {
     assert_eq!(game.world.block(P), block::SNOW);
     game.shutdown();
 }
+
+#[test]
+fn a_strike_needs_another_entity_for_a_bystander() {
+    let (_dir, mut game) = plot(Dimension::Overworld, "plains", 0);
+    game.players[0].position = [40., 180., 8.];
+    game.strike(foot(P), false, None);
+    assert!(game.lightning_bystanders(&game.bolts[0]).is_empty());
+    let cow = game
+        .summon("minecraft:cow", [8., 180., 8.], Compound::new())
+        .unwrap();
+    assert_eq!(
+        game.lightning_bystanders(&game.bolts[0]).as_slice(),
+        &[game.entities.identity(cow).0]
+    );
+}
+
+#[test]
+fn a_cosmetic_strike_stays_cosmetic_after_an_edit_and_transfer() {
+    let (_dir, mut game) = plot(Dimension::Overworld, "plains", 0);
+    let id = game.strike(foot(P), true, None);
+    let slot = game.entities.by_id(id).unwrap();
+    let edited = Prop::read(NAME, &Compound::new().with("Glowing", true), 0, foot(P)).unwrap();
+    game.entities.prop_mut(slot).become_edited(edited);
+    game.transfer_tree(
+        id,
+        Dimension::Overworld,
+        Dimension::Nether,
+        [8., 60., 8.],
+        None,
+    );
+    game.enter(Dimension::Nether);
+    assert!(game.bolts.iter().any(|bolt| bolt.id == id && bolt.visual));
+}
+
+#[test]
+fn springs_lift_silently_but_blasts_send_bolt_motion_and_wind_leaves_knots_still() {
+    use crate::entity::prop::flag;
+    use crate::game::explosion::{Explosion, Interaction};
+    let (_dir, mut game) = plot(Dimension::Overworld, "plains", 0);
+    let id = game.strike(foot(P), false, None);
+    let bolt = game.entities.by_id(id).unwrap();
+    let knot = game
+        .summon("minecraft:leash_knot", foot(P), Compound::new())
+        .unwrap();
+    game.entities.lift(bolt, |up, _| *up += 0.2);
+    assert_eq!(game.entities.prop(bolt).velocity()[1], 0.2);
+    assert!(!game.entities.prop(bolt).is(flag::PUSHED));
+    game.explode(Explosion {
+        centre: [14.5, 180., 8.5],
+        power: 1.2,
+        fire: false,
+        interaction: Interaction::Wind,
+        source: None,
+    });
+    assert_eq!(game.entities.prop(knot).velocity(), [0.; 3]);
+    assert!(!game.entities.removed(knot));
+    assert!(game.entities.prop(bolt).is(flag::PUSHED));
+}
