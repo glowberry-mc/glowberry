@@ -6,7 +6,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(Builder::literal("version").requires(2).executes(version));
 }
 
-fn version(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn version(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     use glowberry_data::{
         BUILD_TIME, DATA_PACK_VERSION, PROTOCOL_VERSION, RESOURCE_PACK_VERSION, SERIES, STABLE,
         VERSION_ID, VERSION_NAME, WORLD_VERSION,
@@ -43,6 +43,5 @@ fn version(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
     for line in lines {
         source.reply(game, line);
     }
-    ctx.result.set(Some(1));
-    Ok(())
+    Ok(1)
 }

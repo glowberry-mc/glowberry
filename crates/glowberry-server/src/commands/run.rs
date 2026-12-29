@@ -745,12 +745,9 @@ impl Run {
             }
             self.budget -= 1;
             let sender = branch.source.enter(game);
-            context.result.set(None);
             let outcome = match execute {
                 Execute::Condition => condition(game, sender, context, true),
-                Execute::Native(f) => {
-                    f(game, sender, context).map(|()| context.result.get().unwrap_or(1))
-                }
+                Execute::Native(f) => f(game, sender, context),
                 #[cfg(feature = "plugins")]
                 Execute::Plugin { slot, handler } => sender.player().map(|i| {
                     game.plugin_command(i, slot, handler);

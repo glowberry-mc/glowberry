@@ -114,13 +114,13 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
 }
 
-fn reload(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn reload(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     later::room(game)?;
     feedback(game, source, Text::translate("commands.reload.success", []));
     ask(game, context, Ask::Reload)
 }
 
-fn list(game: &mut Game, _: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn list(game: &mut Game, _: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let ask_for = Ask::List {
         enabled: !context.has_literal("available"),
         available: !context.has_literal("enabled"),
@@ -128,7 +128,7 @@ fn list(game: &mut Game, _: Sender, context: &Context<'_>) -> Result<(), Command
     ask(game, context, ask_for)
 }
 
-fn enable(game: &mut Game, _: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn enable(game: &mut Game, _: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let place = if context.has_literal("before") {
         Place::Before(context.word("existing").to_owned())
     } else if context.has_literal("after") {
@@ -142,12 +142,12 @@ fn enable(game: &mut Game, _: Sender, context: &Context<'_>) -> Result<(), Comma
     ask(game, context, Ask::Enable { id, place })
 }
 
-fn disable(game: &mut Game, _: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn disable(game: &mut Game, _: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let id = context.word("name").to_owned();
     ask(game, context, Ask::Disable { id })
 }
 
-fn create(game: &mut Game, _: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn create(game: &mut Game, _: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let Some(Argument::Component(description)) = context.get("description") else {
         unreachable!("the parser requires a description")
     };
@@ -179,7 +179,7 @@ fn json(tag: &Tag) -> serde_json::Value {
 }
 
 /// Lines a request up and leaves the command waiting for it.
-fn ask(game: &mut Game, context: &Context<'_>, ask: Ask) -> Result<(), CommandError> {
+fn ask(game: &mut Game, context: &Context<'_>, ask: Ask) -> Result<i32, CommandError> {
     later::room(game)?;
     let reloads = game.reloads.get_or_insert_default();
     reloads.last += 1;
@@ -187,7 +187,7 @@ fn ask(game: &mut Game, context: &Context<'_>, ask: Ask) -> Result<(), CommandEr
     reloads.waiting.push_back((id, ask));
     start(game);
     context.later.set(Some(later::Job::Packs(id)));
-    Ok(())
+    Ok(0)
 }
 
 /// Starts on the next request if nothing is under way.

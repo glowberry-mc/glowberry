@@ -53,17 +53,16 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
 }
 
-fn get(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn get(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     let size = game.world.border().packet.size.round() as i32;
-    ctx.result.set(Some(size));
     source.reply(
         game,
         Text::translate("commands.worldborder.get", [size.to_string().into()]),
     );
-    Ok(())
+    Ok(size)
 }
 
-fn size(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn size(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let Some(&Argument::Double(distance)) = ctx.get("distance") else {
         unreachable!()
     };
@@ -91,7 +90,7 @@ fn size(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comman
         _ => 0,
     };
     p.target = target;
-    ctx.result.set(Some((target - p.size) as i32));
+    let output = (target - p.size) as i32;
     // Java rounds ties away from zero when formatting a decimal.
     let width = format!("{:.1}", (target * 10.).round() / 10.);
     let message = if p.ticks > 0 {
@@ -115,10 +114,10 @@ fn size(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comman
     };
     game.world.set_border(border);
     feedback(game, source, message);
-    Ok(())
+    Ok(output)
 }
 
-fn center(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn center(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let Some(&Argument::Horizontal(pos)) = ctx.get("pos") else {
         unreachable!()
     };
@@ -139,7 +138,6 @@ fn center(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comm
     border.packet.center = center;
     game.world.set_border(border);
     game.broadcast_in(game.dimension(), &play::SetBorderCenter(center));
-    ctx.result.set(Some(0));
     feedback(
         game,
         source,
@@ -148,10 +146,10 @@ fn center(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comm
             center.map(|v| format!("{:.2}", (v * 100.).round() / 100.).into()),
         ),
     );
-    Ok(())
+    Ok(0)
 }
 
-fn damage(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn damage(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let mut border = game.world.border();
     let (name, field, failed, success) = if ctx.has_literal("amount") {
         (
@@ -176,7 +174,6 @@ fn damage(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comm
     }
     *field = f64::from(n);
     game.world.set_border(border);
-    ctx.result.set(Some(n as i32));
     feedback(
         game,
         source,
@@ -185,10 +182,10 @@ fn damage(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comm
             [format!("{:.2}", (f64::from(n) * 100.).round() / 100.).into()],
         ),
     );
-    Ok(())
+    Ok(n as i32)
 }
 
-fn warning(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn warning(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let mut border = game.world.border();
     let p = &mut border.packet;
     let (result, message) = match ctx.get("time") {
@@ -226,9 +223,8 @@ fn warning(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
         }
     };
     game.world.set_border(border);
-    ctx.result.set(Some(result));
     feedback(game, source, message);
-    Ok(())
+    Ok(result)
 }
 
 #[cfg(test)]

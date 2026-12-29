@@ -32,7 +32,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
 }
 
-fn fill(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn fill(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let from = resolve_block_pos(game, source, ctx, "from").expect("from argument");
     let to = resolve_block_pos(game, source, ctx, "to").expect("to argument");
     check_pos_loaded(game, from)?;

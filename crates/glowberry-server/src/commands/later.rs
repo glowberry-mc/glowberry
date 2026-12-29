@@ -148,20 +148,20 @@ pub(super) fn start(
     source: Sender,
     ctx: &Context<'_>,
     mut job: Job,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     // Moving a player can renumber the list a plain sender indexes.
     let source = Sender::Branch(chain::Source::new(game, source));
     let room = room(game);
     // Asks for nothing it won't be here to look at.
     let mut reads = room.as_ref().map_or(0, |()| reads_left(&game.later));
     match job.poll(game, source, &mut reads) {
-        Poll::Ready(outcome) => ctx.result.set(Some(outcome?)),
+        Poll::Ready(outcome) => return outcome,
         Poll::Pending => {
             room?;
             ctx.later.set(Some(job));
         }
     }
-    Ok(())
+    Ok(0)
 }
 
 /// Takes on a command that `ctx` was left waiting for.

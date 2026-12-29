@@ -237,7 +237,7 @@ pub(super) fn when_loaded(
     ctx: &Context<'_>,
     areas: &[(Dimension, Area)],
     work: impl FnOnce(&mut Game, Sender) -> Outcome + 'static,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let edit = Edit::new(game, areas, work)?;
     later::start(game, source, ctx, Job::Edit(edit))
 }
@@ -501,7 +501,7 @@ fn block_argument(ctx: &Context<'_>) -> arguments::BlockInput {
     }
 }
 
-fn setblock(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn setblock(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let pos = resolve_block_pos(game, source, ctx, "pos").expect("pos argument");
     let block = block_argument(ctx);
     check_pos_loaded(game, pos)?;
@@ -540,7 +540,7 @@ fn setblock(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Co
             [pos.x.into(), pos.y.into(), pos.z.into()],
         ),
     );
-    Ok(())
+    Ok(1)
 }
 
 /// What a fill does with the blocks that aren't on the outside of its box.
@@ -562,7 +562,7 @@ struct Fill {
     strict: bool,
 }
 
-fn fill(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn fill(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let from = resolve_block_pos(game, source, ctx, "from").expect("from argument");
     let to = resolve_block_pos(game, source, ctx, "to").expect("to argument");
     check_pos_loaded(game, from)?;
@@ -695,7 +695,7 @@ struct Copy {
     strict: bool,
 }
 
-fn clone(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn clone(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let home = game.dimension();
     let named = |key| Ok(ctx.dimension(key)?.unwrap_or(home));
     let (there, here) = (named("sourceDimension")?, named("targetDimension")?);

@@ -290,7 +290,7 @@ impl Sender {
     }
 }
 
-type NativeExecute = fn(&mut Game, Sender, &Context<'_>) -> Result<(), CommandError>;
+type NativeExecute = fn(&mut Game, Sender, &Context<'_>) -> Result<i32, CommandError>;
 
 #[derive(Clone, Copy)]
 enum Execute {
@@ -693,7 +693,7 @@ fn dispatch(game: &mut Game, source: Sender, input: &str, level: u8) {
             let sender = chain::Source::new(game, source);
             let result = run(game, source, &parsed.context);
             later::queue(game, sender, &parsed.context, input);
-            result
+            result.map(|_| ())
         }
         #[cfg(feature = "plugins")]
         Some(Execute::Plugin { slot, handler }) if parsed.cursor == input.len() => source
@@ -716,12 +716,12 @@ fn reload_plugin(
     game: &mut Game,
     source: Sender,
     context: &Context<'_>,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let Some(Argument::String(name)) = context.get("plugin") else {
         unreachable!("the parser requires a plugin name");
     };
     game.reload_plugin(source.player()?, name);
-    Ok(())
+    Ok(1)
 }
 
 pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
@@ -1490,8 +1490,6 @@ impl Parsed<'_> {
 #[derive(Default)]
 struct Context<'a> {
     next: Option<Box<Context<'a>>>,
-    /// The terminal runs once per branch. Unit commands default to one.
-    result: std::cell::Cell<Option<i32>>,
     /// What a command that returned early still has to do.
     later: std::cell::Cell<Option<later::Job>>,
     permission: u8,

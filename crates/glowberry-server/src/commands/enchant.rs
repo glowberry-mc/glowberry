@@ -51,7 +51,7 @@ fn enchanted(stack: &ItemStack, id: i32, level: u8) -> Option<ItemStack> {
     Some(with_list(stack, false, &now))
 }
 
-fn enchant(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn enchant(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let Some(Argument::String(name)) = context.get("enchantment") else {
         unreachable!()
     };
@@ -118,7 +118,6 @@ fn enchant(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(),
             None => CommandError::new("commands.enchant.failed"),
         });
     }
-    context.result.set(Some(done));
     let mut entry = registry().entry_nbt(id as usize);
     let description =
         glowberry_nbt::read_network_slice(&mut entry, glowberry_nbt::Limits::network())
@@ -146,5 +145,5 @@ fn enchant(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(),
         )
     };
     feedback(game, sender, text);
-    Ok(())
+    Ok(done)
 }

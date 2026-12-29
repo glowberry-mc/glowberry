@@ -60,7 +60,7 @@ fn on_target(
     sender: Sender,
     context: &Context<'_>,
     act: impl FnOnce(&mut Game, Living, &str, [TranslationArg; 2]) -> Result<(i32, Text), CommandError>,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let source = Source::new(game, sender);
     let id = pick(game, source, context.get("target"))?[0];
     let Some(Argument::String(name)) = context.get("attribute") else {
@@ -88,9 +88,8 @@ fn on_target(
     };
     game.enter(source.dimension());
     let (result, text) = done?;
-    context.result.set(Some(result));
     feedback(game, sender, text);
-    Ok(())
+    Ok(result)
 }
 
 fn id<'a>(context: &'a Context<'_>) -> Option<Cow<'a, str>> {
@@ -100,7 +99,7 @@ fn id<'a>(context: &'a Context<'_>) -> Option<Cow<'a, str>> {
     }
 }
 
-fn get(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn get(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let scale = match context.get("scale") {
         Some(&Argument::Double(scale)) => scale,
         _ => 1.,
@@ -138,7 +137,7 @@ fn get(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Com
     })
 }
 
-fn set(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn set(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     on_target(game, source, context, |game, target, name, [shown, who]| {
         let (value, key) = match context.get("value") {
             Some(&Argument::Double(value)) => (value, "commands.attribute.base_value.set.success"),
@@ -155,7 +154,7 @@ fn set(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Com
     })
 }
 
-fn modify(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn modify(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     on_target(game, source, context, |game, target, name, [shown, who]| {
         let id = id(context).expect("a modifier's id");
         let shown_id = || id.clone().into_owned().into();

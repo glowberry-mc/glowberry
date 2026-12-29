@@ -173,7 +173,6 @@ pub(super) fn select_players(
     if targets.is_empty() {
         return Err(CommandError::new("argument.entity.notfound.player"));
     }
-    context.result.set(Some(targets.len() as i32));
     targets.sort_unstable();
     Ok(targets)
 }
@@ -183,7 +182,7 @@ fn readers<'a>(game: &'a Game, targets: &'a [ConnId]) -> impl Iterator<Item = &'
         .filter(|p| targets.binary_search(&p.conn).is_ok())
 }
 
-fn tellraw(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn tellraw(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let targets = select_players(game, source, context, "targets")?;
     let Some(Argument::Component(text)) = context.get("message") else {
         unreachable!()
@@ -193,7 +192,8 @@ fn tellraw(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(),
             text,
             overlay: false,
         })
-    })
+    })?;
+    Ok(targets.len() as i32)
 }
 
 fn title_feedback(
@@ -212,7 +212,11 @@ fn title_feedback(
     feedback(game, source, response);
 }
 
-fn title_clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn title_clear(
+    game: &mut Game,
+    source: Sender,
+    context: &Context<'_>,
+) -> Result<i32, CommandError> {
     let targets = select_players(game, source, context, "targets")?;
     let packet = encode(&ClearTitles { reset: false });
     for player in readers(game, &targets) {
@@ -225,10 +229,14 @@ fn title_clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result
         "commands.title.cleared.single",
         "commands.title.cleared.multiple",
     );
-    Ok(())
+    Ok(targets.len() as i32)
 }
 
-fn title_reset(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn title_reset(
+    game: &mut Game,
+    source: Sender,
+    context: &Context<'_>,
+) -> Result<i32, CommandError> {
     let targets = select_players(game, source, context, "targets")?;
     let packet = encode(&ClearTitles { reset: true });
     for player in readers(game, &targets) {
@@ -241,10 +249,10 @@ fn title_reset(game: &mut Game, source: Sender, context: &Context<'_>) -> Result
         "commands.title.reset.single",
         "commands.title.reset.multiple",
     );
-    Ok(())
+    Ok(targets.len() as i32)
 }
 
-fn title_show(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn title_show(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let targets = select_players(game, source, context, "targets")?;
     let Some(Argument::Component(text)) = context.get("title") else {
         unreachable!()
@@ -271,10 +279,14 @@ fn title_show(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<
     };
     writing::tell(game, source, readers(game, &targets), text, show)?;
     title_feedback(game, source, &targets, single, multiple);
-    Ok(())
+    Ok(targets.len() as i32)
 }
 
-fn title_times(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn title_times(
+    game: &mut Game,
+    source: Sender,
+    context: &Context<'_>,
+) -> Result<i32, CommandError> {
     let targets = select_players(game, source, context, "targets")?;
     let Some(&Argument::Int(fade_in)) = context.get("fadeIn") else {
         unreachable!()
@@ -300,10 +312,10 @@ fn title_times(game: &mut Game, source: Sender, context: &Context<'_>) -> Result
         "commands.title.times.single",
         "commands.title.times.multiple",
     );
-    Ok(())
+    Ok(targets.len() as i32)
 }
 
-fn playsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn playsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let Some(Argument::String(raw_sound)) = context.get("sound") else {
         unreachable!()
     };
@@ -388,7 +400,6 @@ fn playsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(
     if heard == 0 {
         return Err(CommandError::new("commands.playsound.failed"));
     }
-    context.result.set(Some(heard as i32));
     let response = if heard == 1 {
         Text::translate(
             "commands.playsound.success.single",
@@ -404,10 +415,10 @@ fn playsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(
         )
     };
     feedback(game, source, response);
-    Ok(())
+    Ok(heard as i32)
 }
 
-fn stopsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn stopsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let targets = select_players(game, source, context, "targets")?;
     let sound_source = context
         .literals
@@ -444,10 +455,10 @@ fn stopsound(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(
         (None, None) => Text::translate("commands.stopsound.success.sourceless.any", []),
     };
     feedback(game, source, response);
-    Ok(())
+    Ok(targets.len() as i32)
 }
 
-fn particle(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn particle(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let Some(Argument::Particle(kind)) = context.get("name") else {
         unreachable!()
     };
@@ -511,13 +522,12 @@ fn particle(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     if sent == 0 {
         return Err(CommandError::new("commands.particle.failed"));
     }
-    context.result.set(Some(sent as i32));
     feedback(
         game,
         source,
         Text::translate("commands.particle.success", [kind.name.clone().into()]),
     );
-    Ok(())
+    Ok(sent as i32)
 }
 
 #[cfg(test)]

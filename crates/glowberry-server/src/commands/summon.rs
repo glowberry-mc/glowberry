@@ -31,7 +31,7 @@ pub(super) fn suggest_types(game: &Game, _: usize, prefix: &str) -> Vec<Suggesti
         .collect()
 }
 
-fn summon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn summon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let (origin, yaw, pitch) = source.location(game);
     let pos = match context.get("pos") {
         Some(Argument::Position(coords)) => {
@@ -50,7 +50,7 @@ fn summon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         source,
         Text::translate("commands.summon.success", [name.into()]),
     );
-    Ok(())
+    Ok(1)
 }
 
 pub(super) fn spawn(

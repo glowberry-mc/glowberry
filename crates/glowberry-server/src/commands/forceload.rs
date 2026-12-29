@@ -50,7 +50,7 @@ fn chunk([x, z]: [i32; 2]) -> ChunkPos {
     }
 }
 
-fn change(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn change(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let from = column(game, source, ctx, "from").expect("a corner");
     let to = column(game, source, ctx, "to").unwrap_or(from);
     if [from, to]
@@ -89,7 +89,6 @@ fn change(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comm
             "commands.forceload.removed.failure"
         }));
     };
-    ctx.result.set(Some(changed));
     let dimension = game.dimension().id().into();
     let message = if changed == 1 {
         let key = if add {
@@ -107,22 +106,21 @@ fn change(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comm
         Text::translate(key, [changed.into(), dimension, show(low), show(high)])
     };
     feedback(game, source, message);
-    Ok(())
+    Ok(changed)
 }
 
-fn clear(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn clear(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     game.world.forced.clear();
-    ctx.result.set(Some(0));
     let dimension = game.dimension().id();
     feedback(
         game,
         source,
         Text::translate("commands.forceload.removed.all", [dimension.into()]),
     );
-    Ok(())
+    Ok(0)
 }
 
-fn query(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn query(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let pos = chunk(column(game, source, ctx, "pos").expect("a position"));
     let args = [show(pos), game.dimension().id().into()];
     if !game.world.forced.contains(pos) {
@@ -136,13 +134,13 @@ fn query(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comma
         game,
         Text::translate("commands.forceload.query.success", args),
     );
-    Ok(())
+    Ok(1)
 }
 
-fn list(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn list(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     let chunks = game.world.forced.chunks();
     let dimension = game.dimension().id();
-    ctx.result.set(Some(chunks.len() as i32));
+    let output = chunks.len() as i32;
     let message = match chunks {
         [] => Text::default().color("red").append(Text::translate(
             "commands.forceload.added.none",
@@ -168,5 +166,5 @@ fn list(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comman
         }
     };
     source.reply(game, message);
-    Ok(())
+    Ok(output)
 }

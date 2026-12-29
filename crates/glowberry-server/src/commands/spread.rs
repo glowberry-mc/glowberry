@@ -89,7 +89,7 @@ pub(super) struct Spread {
     asked: Vec<ChunkPos>,
 }
 
-fn start(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn start(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let (
         Some(&Argument::Horizontal(center)),
         Some(&Argument::Float(apart)),

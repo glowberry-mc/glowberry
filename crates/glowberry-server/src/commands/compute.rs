@@ -141,7 +141,7 @@ pub(super) fn value(
     })
 }
 
-fn compute(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn compute(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let (name, (result, key, mut args)): (_, (_, _, Vec<TranslationArg>)) =
         match context.get("provider") {
             Some(Argument::FloatProvider(given)) => {
@@ -166,7 +166,6 @@ fn compute(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(),
             }
             _ => unreachable!(),
         };
-    context.result.set(Some(result));
     let named = match name {
         Some(name) => {
             args.insert(0, name.clone().into());
@@ -178,7 +177,7 @@ fn compute(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(),
     // the key. That is what it is sent.
     let key = format!("commands.compute.result.{named}.{key}");
     feedback(game, sender, Text::translate(key, args));
-    Ok(())
+    Ok(result)
 }
 
 fn invalid(name: Option<&str>, why: Cow<'static, str>) -> CommandError {

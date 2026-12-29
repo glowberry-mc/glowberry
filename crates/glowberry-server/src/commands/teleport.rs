@@ -71,7 +71,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(literal("tp").requires(2).redirect(teleport_node));
 }
 
-fn spectate(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn spectate(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let source = Source::new(game, sender);
     let viewer = match context.get("player") {
         Some(arg) => pick(game, source, Some(arg))?[0],
@@ -135,7 +135,7 @@ fn spectate(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<()
     };
     game.enter(source.dimension());
     feedback(game, Sender::Branch(source), result?);
-    Ok(())
+    Ok(1)
 }
 
 /// The ids of what an argument selects, players included. They outlast the
@@ -205,7 +205,7 @@ struct Destination {
     relative: [bool; 5],
 }
 
-fn teleport(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn teleport(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let source = Source::new(game, source);
     let targets = match context.get("targets") {
         None => vec![
@@ -255,7 +255,7 @@ fn teleport(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     };
     let there = going_to.map(|id| name_of(game, id));
     let sender_name = Sender::Branch(source).name(game);
-    context.result.set(Some(targets.len() as i32));
+    let output = targets.len() as i32;
     // What crosses on its mount has made its trip, even if it was picked too.
     let mut carried = Vec::new();
     for &target in &targets {
@@ -283,7 +283,7 @@ fn teleport(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
         None => teleport_location_response(single, who, to.position),
     };
     feedback_from(game, Sender::Branch(source), &sender_name, response);
-    Ok(())
+    Ok(output)
 }
 
 /// Moves one target. Returns the entities that crossed dimensions on it.

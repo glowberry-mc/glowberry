@@ -31,7 +31,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(literal("xp").requires(2).redirect(root));
 }
 
-fn run(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn run(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let Some(Argument::Entity(selector, _)) = context.get("targets") else {
         unreachable!()
     };
@@ -60,7 +60,7 @@ fn run(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Com
                 ),
             );
         }
-        return Ok(());
+        return Ok(value);
     };
     let set = context.has_literal("set");
     let mut changed = false;
@@ -101,5 +101,5 @@ fn run(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Com
             [(*amount).into(), target],
         ),
     );
-    Ok(())
+    Ok(targets.len() as i32)
 }

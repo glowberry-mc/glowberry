@@ -225,7 +225,7 @@ fn suggest_non_whitelisted(game: &Game, _: usize, prefix: &str) -> Vec<Suggestio
     )
 }
 
-fn op(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn op(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let targets = resolve_profiles(game, source, context)?;
     let mut changed = Vec::new();
     {
@@ -243,6 +243,7 @@ fn op(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Comm
     if changed.is_empty() {
         return Err(CommandError::new("commands.op.failed"));
     }
+    let count = changed.len() as i32;
     for (uuid, name) in changed {
         permissions_changed(game, uuid);
         feedback(
@@ -251,10 +252,10 @@ fn op(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Comm
             Text::translate("commands.op.success", [name.into()]),
         );
     }
-    Ok(())
+    Ok(count)
 }
 
-fn deop(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn deop(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let targets = resolve_profiles(game, source, context)?;
     let mut changed = Vec::new();
     {
@@ -268,6 +269,7 @@ fn deop(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
     if changed.is_empty() {
         return Err(CommandError::new("commands.deop.failed"));
     }
+    let count = changed.len() as i32;
     for (uuid, name) in changed {
         permissions_changed(game, uuid);
         feedback(
@@ -277,10 +279,10 @@ fn deop(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
         );
     }
     enforce_whitelist(game);
-    Ok(())
+    Ok(count)
 }
 
-fn ban(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn ban(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let targets = resolve_profiles(game, source, context)?;
     let reason = context.get("reason").map(|arg| match arg {
         Argument::Message(msg) => msg.raw.to_owned(),
@@ -306,6 +308,7 @@ fn ban(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Com
         return Err(CommandError::new("commands.ban.failed"));
     }
     let disconnect = Text::translate("multiplayer.disconnect.banned", []);
+    let count = banned.len() as i32;
     for entry in banned {
         let message = Text::translate(
             "commands.ban.success",
@@ -320,10 +323,10 @@ fn ban(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Com
             disconnect_player(game, conn, &disconnect);
         }
     }
-    Ok(())
+    Ok(count)
 }
 
-fn ban_ip(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn ban_ip(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let Some(Argument::String(raw)) = context.get("target") else {
         unreachable!()
     };
@@ -372,6 +375,7 @@ fn ban_ip(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         .filter(|p| p.ip.to_string() == entry.ip)
         .map(|p| (p.conn, display_name(game.world.board(), p)))
         .collect();
+    let count = affected.len() as i32;
     if !affected.is_empty() {
         let names = list_text(affected.iter().map(|(_, name)| name.clone()));
         feedback_from(
@@ -388,10 +392,10 @@ fn ban_ip(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
             disconnect_player(game, conn, &disconnect);
         }
     }
-    Ok(())
+    Ok(count)
 }
 
-fn pardon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn pardon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let targets = resolve_profiles(game, source, context)?;
     let mut pardoned = Vec::new();
     {
@@ -405,6 +409,7 @@ fn pardon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
     if pardoned.is_empty() {
         return Err(CommandError::new("commands.pardon.failed"));
     }
+    let count = pardoned.len() as i32;
     for name in pardoned {
         feedback(
             game,
@@ -412,10 +417,10 @@ fn pardon(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
             Text::translate("commands.pardon.success", [name.into()]),
         );
     }
-    Ok(())
+    Ok(count)
 }
 
-fn pardon_ip(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn pardon_ip(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let Some(Argument::String(raw)) = context.get("target") else {
         unreachable!()
     };
@@ -437,25 +442,22 @@ fn pardon_ip(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(
         source,
         Text::translate("commands.pardonip.success", [ip.into()]),
     );
-    Ok(())
+    Ok(1)
 }
 
-fn banlist_all(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
-    show_banlist(game, source, true, true);
-    Ok(())
+fn banlist_all(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
+    Ok(show_banlist(game, source, true, true))
 }
 
-fn banlist_ips(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
-    show_banlist(game, source, false, true);
-    Ok(())
+fn banlist_ips(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
+    Ok(show_banlist(game, source, false, true))
 }
 
-fn banlist_players(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
-    show_banlist(game, source, true, false);
-    Ok(())
+fn banlist_players(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
+    Ok(show_banlist(game, source, true, false))
 }
 
-fn show_banlist(game: &Game, source: Sender, include_players: bool, include_ips: bool) {
+fn show_banlist(game: &Game, source: Sender, include_players: bool, include_ips: bool) -> i32 {
     let mut rows = Vec::new();
     {
         let mut admin = game.shared.admin.write().expect("admin lock poisoned");
@@ -473,12 +475,13 @@ fn show_banlist(game: &Game, source: Sender, include_players: bool, include_ips:
 
     if rows.is_empty() {
         source.reply(game, Text::translate("commands.banlist.none", []));
-        return;
+        return 0;
     }
     source.reply(
         game,
         Text::translate("commands.banlist.list", [(rows.len() as i32).into()]),
     );
+    let count = rows.len() as i32;
     for (target, by, reason) in rows {
         source.reply(
             game,
@@ -488,6 +491,7 @@ fn show_banlist(game: &Game, source: Sender, include_players: bool, include_ips:
             ),
         );
     }
+    count
 }
 
 pub(super) fn disconnect_player(game: &mut Game, conn: ConnId, reason: &Text) {
@@ -516,7 +520,7 @@ pub(super) fn enforce_whitelist(game: &mut Game) {
     }
 }
 
-fn whitelist_on(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
+fn whitelist_on(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     let changed = game
         .shared
         .admin
@@ -536,10 +540,10 @@ fn whitelist_on(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), 
         Text::translate("commands.whitelist.enabled", []),
     );
     enforce_whitelist(game);
-    Ok(())
+    Ok(1)
 }
 
-fn whitelist_off(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
+fn whitelist_off(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     let changed = game
         .shared
         .admin
@@ -558,14 +562,14 @@ fn whitelist_off(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(),
         source,
         Text::translate("commands.whitelist.disabled", []),
     );
-    Ok(())
+    Ok(1)
 }
 
 fn whitelist_add(
     game: &mut Game,
     source: Sender,
     context: &Context<'_>,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let targets = resolve_profiles(game, source, context)?;
     let mut added = Vec::new();
     {
@@ -579,6 +583,7 @@ fn whitelist_add(
     if added.is_empty() {
         return Err(CommandError::new("commands.whitelist.add.failed"));
     }
+    let count = added.len() as i32;
     for name in added {
         feedback(
             game,
@@ -586,14 +591,14 @@ fn whitelist_add(
             Text::translate("commands.whitelist.add.success", [name.into()]),
         );
     }
-    Ok(())
+    Ok(count)
 }
 
 fn whitelist_remove(
     game: &mut Game,
     source: Sender,
     context: &Context<'_>,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let targets = resolve_profiles(game, source, context)?;
     let mut removed = Vec::new();
     {
@@ -607,6 +612,7 @@ fn whitelist_remove(
     if removed.is_empty() {
         return Err(CommandError::new("commands.whitelist.remove.failed"));
     }
+    let count = removed.len() as i32;
     for name in removed {
         feedback(
             game,
@@ -615,10 +621,10 @@ fn whitelist_remove(
         );
     }
     enforce_whitelist(game);
-    Ok(())
+    Ok(count)
 }
 
-fn whitelist_list(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
+fn whitelist_list(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     let names = game
         .shared
         .admin
@@ -637,10 +643,10 @@ fn whitelist_list(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<()
             ),
         );
     }
-    Ok(())
+    Ok(names.len() as i32)
 }
 
-fn whitelist_reload(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
+fn whitelist_reload(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     game.shared
         .admin
         .write()
@@ -652,13 +658,13 @@ fn whitelist_reload(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<
         Text::translate("commands.whitelist.reloaded", []),
     );
     enforce_whitelist(game);
-    Ok(())
+    Ok(1)
 }
 
-fn stop(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
+fn stop(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     feedback(game, source, Text::translate("commands.stop.stopping", []));
     stop_server(game);
-    Ok(())
+    Ok(1)
 }
 
 pub(super) fn stop_server(game: &mut Game) {
@@ -703,45 +709,45 @@ pub(super) fn permissions_changed(game: &mut Game, player: Uuid) {
     }
 }
 
-fn save_all(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
+fn save_all(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     source.reply(game, Text::translate("commands.save.saving", []));
     game.save();
     feedback(game, source, Text::translate("commands.save.success", []));
-    Ok(())
+    Ok(1)
 }
 
 /// `save-all flush` answers once the save is on disk, where a plain
 /// `save-all` answers as soon as the save has begun.
-fn save_all_flush(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
+fn save_all_flush(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     source.reply(game, Text::translate("commands.save.saving", []));
     game.save_and_flush();
     feedback(game, source, Text::translate("commands.save.success", []));
-    Ok(())
+    Ok(1)
 }
 
-fn save_on(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
+fn save_on(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     if game.autosave {
         return Err(CommandError::new("commands.save.alreadyOn"));
     }
     game.autosave = true;
     feedback(game, source, Text::translate("commands.save.enabled", []));
-    Ok(())
+    Ok(1)
 }
 
-fn save_off(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
+fn save_off(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     if !game.autosave {
         return Err(CommandError::new("commands.save.alreadyOff"));
     }
     game.autosave = false;
     feedback(game, source, Text::translate("commands.save.disabled", []));
-    Ok(())
+    Ok(1)
 }
 
 fn set_idle_timeout(
     game: &mut Game,
     source: Sender,
     context: &Context<'_>,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let Some(&Argument::Int(minutes)) = context.get("minutes") else {
         unreachable!("the parser requires an integer");
     };
@@ -763,11 +769,10 @@ fn set_idle_timeout(
         Text::translate("commands.setidletimeout.success.disabled", [])
     };
     feedback(game, source, message);
-    context.result.set(Some(minutes));
-    Ok(())
+    Ok(minutes)
 }
 
-fn seed(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
+fn seed(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     let value = game.world.seed().to_string();
     let copyable = Text::plain(value.clone())
         .color("green")
@@ -779,16 +784,11 @@ fn seed(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandE
         game,
         Text::translate("commands.seed.success", [bracketed.into()]),
     );
-    Ok(())
+    Ok(game.world.seed() as i32)
 }
 
-fn difficulty_query(
-    game: &mut Game,
-    source: Sender,
-    context: &Context<'_>,
-) -> Result<(), CommandError> {
+fn difficulty_query(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     let current = game.world.difficulty();
-    context.result.set(Some(current as i32));
     source.reply(
         game,
         Text::translate(
@@ -796,30 +796,38 @@ fn difficulty_query(
             [Text::translate(current.translation_key(), []).into()],
         ),
     );
-    Ok(())
+    Ok(current as i32)
 }
 
 fn difficulty_peaceful(
     game: &mut Game,
     source: Sender,
     _: &Context<'_>,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     set_difficulty(game, source, Difficulty::Peaceful)
 }
 
-fn difficulty_easy(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
+fn difficulty_easy(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     set_difficulty(game, source, Difficulty::Easy)
 }
 
-fn difficulty_normal(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
+fn difficulty_normal(
+    game: &mut Game,
+    source: Sender,
+    _: &Context<'_>,
+) -> Result<i32, CommandError> {
     set_difficulty(game, source, Difficulty::Normal)
 }
 
-fn difficulty_hard(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<(), CommandError> {
+fn difficulty_hard(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     set_difficulty(game, source, Difficulty::Hard)
 }
 
-fn set_difficulty(game: &mut Game, source: Sender, target: Difficulty) -> Result<(), CommandError> {
+fn set_difficulty(
+    game: &mut Game,
+    source: Sender,
+    target: Difficulty,
+) -> Result<i32, CommandError> {
     if game.world.difficulty() == target {
         return Err(CommandError::with_args(
             "commands.difficulty.failure",
@@ -836,7 +844,7 @@ fn set_difficulty(game: &mut Game, source: Sender, target: Difficulty) -> Result
             [Text::translate(target.translation_key(), []).into()],
         ),
     );
-    Ok(())
+    Ok(0)
 }
 
 #[cfg(test)]

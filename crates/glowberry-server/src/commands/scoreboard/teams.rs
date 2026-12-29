@@ -1,6 +1,6 @@
 use super::*;
 use wire::TeamChange;
-pub(super) fn message(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
+pub(super) fn message(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
     let Some(Argument::Message(message)) = ctx.get("message") else {
         unreachable!()
     };
@@ -12,11 +12,12 @@ pub(super) fn message(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
         .board()
         .team(&game.players[player].name)
         .ok_or_else(|| CommandError::new("commands.teammsg.failed.noteam"))?;
-    let players = game
+    let players: Vec<_> = game
         .all_players()
         .filter(|p| game.world.board().in_team(&p.name, team))
         .map(|p| p.conn)
         .collect();
+    let count = players.len() as i32;
     game.deliver(
         player,
         message.raw,
@@ -28,15 +29,18 @@ pub(super) fn message(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
         )),
         Some(title(&team.data)),
     );
-    Ok(())
+    Ok(count)
 }
-fn leave(game: &mut Game, name: &str) {
+fn leave(game: &mut Game, name: &str) -> bool {
     let board = game.world.board_mut();
     if let Some(id) = board.membership.remove(name) {
         let team = &board.teams[id];
         let body = encode(&wire::Team(team.name(), TeamChange::Leave(&[name])));
         board.changed = true;
-        send(game, body)
+        send(game, body);
+        true
+    } else {
+        false
     }
 }
 fn members(game: &Game, names: &[String]) -> (&'static str, TranslationArg) {
@@ -46,14 +50,15 @@ fn members(game: &Game, names: &[String]) -> (&'static str, TranslationArg) {
         ("multiple", (names.len() as i32).into())
     }
 }
-pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
+pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
     let mut r = args(ctx);
     let action = r.token();
     if action == "leave" {
         let names = r.holders(game, i)?;
         r.end()?;
+        let mut changed = 0;
         for name in &names {
-            leave(game, name)
+            changed += i32::from(leave(game, name));
         }
         let (count, value) = members(game, &names);
         reply(
@@ -62,7 +67,7 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
             format!("commands.team.leave.success.{count}"),
             [value],
         );
-        return Ok(());
+        return Ok(changed);
     }
     let key = r.token();
     let b = game.world.board();
@@ -73,7 +78,7 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
             "commands.team.list.teams",
             b.teams.iter().map(|t| title(&t.data)),
         );
-        return Ok(());
+        return Ok(b.teams.len() as i32);
     }
     if key.is_empty() {
         return Err(syntax());
@@ -104,12 +109,12 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
         let b = game.world.board_mut();
         b.changed = true;
         b.teams.push(team);
-        return Ok(());
+        return Ok(b.teams.len() as i32);
     }
     let id = id.ok_or_else(|| error("team.notFound", key))?;
     let team = &b.teams[id];
     let label = title(&team.data);
-    match action {
+    let result = match action {
         "list" => {
             r.end()?;
             let members: Vec<_> = b.members(id).collect();
@@ -132,7 +137,7 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
                     ],
                 )
             }
-            return Ok(());
+            return Ok(members.len() as i32);
         }
         "remove" => {
             r.end()?;
@@ -148,7 +153,8 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
                 true
             });
             game.broadcast(&wire::Team(key, TeamChange::Remove));
-            reply(game, i, "commands.team.remove.success", [label.into()])
+            reply(game, i, "commands.team.remove.success", [label.into()]);
+            game.world.board().teams.len() as i32
         }
         "empty" => {
             r.end()?;
@@ -168,7 +174,8 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
                 i,
                 "commands.team.empty.success",
                 [(names.len() as i32).into(), label.into()],
-            )
+            );
+            names.len() as i32
         }
         "join" => {
             let names = if r.rest().is_empty() {
@@ -191,7 +198,8 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
                 i,
                 format!("commands.team.join.success.{count}"),
                 [value, label.into()],
-            )
+            );
+            names.len() as i32
         }
         "modify" => {
             let option = r.token();
@@ -294,10 +302,11 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
             }
             let body = team.packet(None);
             send(game, body);
-            reply(game, i, format!("commands.team.option.{suffix}"), values)
+            reply(game, i, format!("commands.team.option.{suffix}"), values);
+            i32::from(matches!(option, "prefix" | "suffix"))
         }
         _ => return Err(syntax()),
-    }
+    };
     game.world.board_mut().changed = true;
-    Ok(())
+    Ok(result)
 }

@@ -154,7 +154,7 @@ fn format_scale(scale: f64) -> String {
     out
 }
 
-fn get(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn get(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let address = Address::bind(game, source, context, "target")?;
     let heard = source.is_heard();
     let path = path(context, "path");
@@ -179,9 +179,8 @@ fn get(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Com
         };
         Ok(((number * scale).floor() as i32, None))
     })??;
-    context.result.set(Some(result));
     if !heard {
-        return Ok(());
+        return Ok(result);
     }
     let (kind, mut args) = address.describe(game);
     if let (Some(path), Some(scale)) = (path, scale) {
@@ -199,7 +198,7 @@ fn get(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Com
         game,
         Text::translate(format!("commands.data.{kind}.{form}"), args),
     );
-    Ok(())
+    Ok(result)
 }
 
 /// Edits the target, then says what became of it.
@@ -208,13 +207,12 @@ fn edit(
     source: Sender,
     context: &Context<'_>,
     change: impl FnOnce(&mut Draft<'_>) -> Result<usize, CommandError>,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let address = Address::bind(game, source, context, "target")?;
     let changed = address.edit(game, change)?;
     if changed == 0 {
         return Err(CommandError::new("commands.data.merge.failed"));
     }
-    context.result.set(Some(changed as i32));
     if source.is_heard() {
         let (kind, args) = address.describe(game);
         feedback(
@@ -223,10 +221,10 @@ fn edit(
             Text::translate(format!("commands.data.{kind}.modified"), args),
         );
     }
-    Ok(())
+    Ok(changed as i32)
 }
 
-fn merge(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn merge(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let Some(Argument::NbtCompound(changes)) = context.get("nbt") else {
         unreachable!()
     };
@@ -238,7 +236,7 @@ fn merge(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), C
     })
 }
 
-fn remove(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn remove(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let path = path(context, "path").expect("required");
     edit(game, source, context, |draft| Ok(path.remove(draft)))
 }
@@ -309,7 +307,7 @@ pub(in crate::game) fn merge_into(data: &mut Compound, changes: &Compound) -> bo
     changed
 }
 
-fn modify(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn modify(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let path = path(context, "targetPath").expect("required");
     // The target comes first when neither is there.
     Address::bind(game, source, context, "target")?;
