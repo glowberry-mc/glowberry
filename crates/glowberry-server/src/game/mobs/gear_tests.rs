@@ -9,7 +9,7 @@ use crate::{
     game::trials::tests::{Plot, Replay, clear_plot, due, open_replay, plots},
 };
 
-/// What each slot holds, in the order of the counts. No loot table has them.
+/// What each slot holds, in the order of the counts. No tested mob drops them as ordinary loot.
 const WORN: [&str; 8] = [
     "clock",
     "compass",
@@ -18,7 +18,7 @@ const WORN: [&str; 8] = [
     "echo_shard",
     "nether_star",
     "recovery_compass",
-    "shulker_shell",
+    "trial_key",
 ];
 
 /// How many mobs of a group dropped each slot, and any loot of their own.
