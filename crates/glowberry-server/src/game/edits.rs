@@ -329,7 +329,12 @@ impl Game {
         }
         if moved {
             self.views_changed |= slot.pool() == PEARLS;
-            self.show_put(slot);
+            // A data edit is folded into the next move from the last sent base.
+            if let Some(track) = self.entities.flight_tracking_mut(slot) {
+                track.urgent = true;
+            } else {
+                self.show_put(slot);
+            }
             self.seat_riders(id, None);
         }
         if let Some(before) = before {
@@ -391,8 +396,8 @@ impl Game {
         if let Some(velocity) = after.velocity
             && before.velocity != after.velocity
         {
-            if !matches!(slot.pool(), TNT | CRYSTALS) {
-                self.entities.tracking_mut(slot).urgent = true;
+            if let Some(track) = self.entities.flight_tracking_mut(slot) {
+                track.urgent = true;
                 return;
             }
             self.broadcast_projectile_motion(slot, id, velocity);
