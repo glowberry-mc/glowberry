@@ -1810,6 +1810,15 @@ impl Entities {
             PROPS => {
                 let prop = self.prop_mut(slot);
                 *prop.pos_mut() = prop.anchored(to);
+                if prop.is_knot() {
+                    // A following data command sees the new fence even while frozen.
+                    let id = prop.id;
+                    for lead in &mut self.links.leads {
+                        if lead.holder == id {
+                            lead.target = riding::LeadTarget::Fence(mob::block_at(to));
+                        }
+                    }
+                }
             }
             CUSHIONS => self.cushion_mut(slot).move_to(to),
             CRYSTALS => self.crystal_mut(slot).pos = to,
