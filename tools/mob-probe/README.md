@@ -393,7 +393,9 @@ later counts as a single fight. A fight after a fright is timed from its end.
 
 The plots with `sample` in their names give each set of piglins 32 goes at
 spotting gold. The replay compares the mean start and duration on the first
-attempt at each. Gold picked up at their feet holds their attention for 120
+attempt at each. The voice samples put the piglin back beside the drop after
+warmup so a stroll cannot turn them into a test of navigation.
+Gold picked up at their feet holds their attention for 120
 ticks. Distant gold can take another look to spot and time to reach.
 
 ## Ghasts
