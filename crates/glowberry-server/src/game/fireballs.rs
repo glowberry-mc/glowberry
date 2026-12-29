@@ -575,6 +575,7 @@ impl Game {
             );
             fireball.pos = std::array::from_fn(|i| before[i] + movement.delta[i]);
             fireball.on_ground = movement.landed(wanted[1]);
+            fireball.hit_wall = movement.collided[0] || movement.collided[2];
             fireball.fall = crate::entity::physics::fall_after(
                 fireball.fall,
                 movement.delta[1],
