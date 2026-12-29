@@ -1120,3 +1120,23 @@ fn only_bounded_searches_find_body_parts() {
         assert_eq!(replay.value(command).1, ["1", result], "{command}");
     }
 }
+
+#[test]
+fn waypoint_edits_store_success_with_a_zero_result() {
+    let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+    replay.join("Alice");
+    replay.arrive();
+    for edit in [
+        "color hex aabbcc",
+        "color red",
+        "color reset",
+        "style set p:test",
+        "style reset",
+    ] {
+        assert_eq!(
+            replay.value(&format!("waypoint modify Alice {edit}")).1,
+            ["1", "0"],
+            "{edit}"
+        );
+    }
+}

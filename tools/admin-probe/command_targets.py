@@ -35,10 +35,14 @@ def record(work, binary):
     ):
         groups["targets"].extend(command.format(t) for t in
                                  ("@a[tag=absent]", "Bob", "@a[name=!Alice]", "@a[name=!Alice]"))
+    return run_groups(work, binary, groups, check_order=True)
+
+
+def run_groups(work, binary, groups, check_order=False):
     files = {}
     for group, commands in groups.items():
         files["p:" + group] = "\n".join(
-            f"execute store success storage p:s s{i} int 1 store result storage p:s n{i} int 1 run {line}"
+            f"execute store success storage p:{group} s{i} int 1 store result storage p:{group} n{i} int 1 run {line}"
             for i, line in enumerate(commands))
     pack(work / "world/datapacks", "targets", files)
     server = Server(work, io.StringIO(), binary, **FLAT, **{"function-permission-level": 4})
@@ -51,12 +55,14 @@ def record(work, binary):
         for group, commands in groups.items():
             print(group, [text(b) for b in server.run("function p:" + group)], flush=True)
             server.idle(0.5)
-            reply = text(server.run("data get storage p:s")[0])
+            replies = server.run(f"data get storage p:{group}")
+            reply, = [text(body) for body in replies if b"commands.data.storage.query" in body]
             fields = dict(pair.split(": ") for pair in flatten(reply["with"][-1]).strip("{}").split(", "))
             for i, command in enumerate(commands):
-                rows.append([group, command, fields[f"s{i}"], fields[f"n{i}"]])
+                rows.append([group, command, fields.get(f"s{i}"), fields.get(f"n{i}")])
                 print(rows[-1], flush=True)
-        for line in ("place template minecraft:igloo/top 5 -57 5", "kick Cal"):
+        order = ("place template minecraft:igloo/top 5 -57 5", "kick Cal") if check_order else ()
+        for line in order:
             replies = [text(b) for b in server.run(line)]
             rows.append(["order", line, [r.get("translate") for r in replies]])
             print(rows[-1], flush=True)

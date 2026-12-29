@@ -470,3 +470,9 @@ tagged dragon with AI disabled. Its parts start at the origin. The probe
 reads a part UUID from chat and tries it as a selector. It compares counts,
 stored results, feedback keys, positions and the body's health. The raw log
 keeps the per-session UUIDs and the full data reply.
+
+The companion `command-more` case covers advancement scopes, item sources,
+attributes, player and mob selectors, score displays and waypoint edits.
+Each group writes a separate storage key. A missing callback stays absent,
+including an empty execute branch. Single-entity arguments use an empty
+selector with a limit of one, then the same player twice.
