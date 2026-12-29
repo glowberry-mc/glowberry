@@ -1788,7 +1788,8 @@ fn parse_arg<'a>(
         }
         CommandArgument::Swizzle => {
             let start = reader.pos;
-            let axes = reader.word();
+            let axes = reader.rest().split(' ').next().unwrap_or_default();
+            reader.pos += axes.len();
             for (i, axis) in axes.char_indices() {
                 if !"xyz".contains(axis) || axes[..i].contains(axis) {
                     return Err(CommandError::at(
@@ -1847,11 +1848,7 @@ fn parse_arg<'a>(
         }
         CommandArgument::Function => Argument::String(arguments::parse_function(reader)?.into()),
         CommandArgument::Heightmap => {
-            let text = reader.rest().split(' ').next().unwrap_or_default();
-            if text.is_empty() {
-                return Err(reader.error("parsing.string.expected"));
-            }
-            reader.pos += text.len();
+            let text = reader.word();
             let Some(index) = crate::world::chunk::HEIGHTMAPS
                 .iter()
                 .position(|(name, _)| name.to_ascii_lowercase() == text)
@@ -1889,11 +1886,7 @@ fn parse_arg<'a>(
         CommandArgument::HexColor => Argument::Int(scoreboard::parse_hex(reader)?),
         CommandArgument::ScoreHolder { .. }
         | CommandArgument::Criteria
-        | CommandArgument::Operation
-        | CommandArgument::Team
-        | CommandArgument::TeamColor
-        | CommandArgument::Objective
-        | CommandArgument::ScoreboardSlot => {
+        | CommandArgument::Operation => {
             let text = reader.rest().split(' ').next().unwrap_or_default();
             if text.is_empty() {
                 return Err(CommandError::at("parsing.string.expected", reader.pos));
@@ -1910,12 +1903,13 @@ fn parse_arg<'a>(
                     .map_err(|_| CommandError::at("argument.uuid.invalid", start))?,
             )
         }
-        CommandArgument::Word => {
+        CommandArgument::Word | CommandArgument::Objective | CommandArgument::Team => {
+            Argument::String(Cow::Borrowed(reader.word()))
+        }
+        CommandArgument::TeamColor | CommandArgument::ScoreboardSlot => {
             let start = reader.pos;
             let text = reader.word();
-            if text.is_empty() {
-                return Err(CommandError::at("parsing.string.expected", start));
-            }
+            scoreboard::validate(kind, text, start, reader.pos)?;
             Argument::String(Cow::Borrowed(text))
         }
         CommandArgument::QuotedString => Argument::String(reader.string()?.into()),
@@ -1962,7 +1956,7 @@ fn parse_arg<'a>(
         CommandArgument::BlockPredicate => Argument::BlockPredicate(BlockPredicate::parse(reader)?),
         CommandArgument::ResourceOrTag(registry) => {
             let tag = reader.eat('#');
-            let id = arguments::normalise_id(arguments::parse_resource_location(reader)?);
+            let id = arguments::normalise_id(arguments::read_id(reader)?);
             let key = if tag {
                 Cow::Owned(format!("#{id}"))
             } else {
@@ -1989,7 +1983,7 @@ fn parse_arg<'a>(
             | "minecraft:damage_type"
             | "minecraft:enchantment"),
         ) => {
-            let raw = arguments::parse_resource_location(reader)?;
+            let raw = arguments::read_id(reader)?;
             let full = arguments::normalise_id(raw);
             let known = match glowberry_data::SyncedRegistry::get(registry) {
                 Some(registry) => registry.id_of(&full).is_some(),
@@ -2006,7 +2000,7 @@ fn parse_arg<'a>(
             Argument::String(full)
         }
         CommandArgument::Resource(registry @ ("minecraft:recipe" | "minecraft:advancement")) => {
-            let id = arguments::normalise_id(arguments::parse_resource_location(reader)?);
+            let id = arguments::normalise_id(arguments::read_id(reader)?);
             let known = match registry {
                 "minecraft:recipe" => glowberry_data::recipe_book::recipe_exists(&id),
                 _ => glowberry_data::advancements::find(&id).is_some(),

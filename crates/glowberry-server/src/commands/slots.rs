@@ -113,7 +113,11 @@ pub(super) fn parse<'a>(reader: &mut Cursor<'a>) -> ResultOf<Argument<'a>> {
         reader.pos += name.len();
         return Ok(Argument::Slots(name, slots));
     }
-    let id = arguments::normalise_id(arguments::parse_resource_location(reader)?);
+    let raw = arguments::read_id(reader)?;
+    if raw.is_empty() {
+        return Err(reader.error("snbt.parser.expected_unquoted_string"));
+    }
+    let id = arguments::normalise_id(raw);
     Err(CommandError::with_args(
         "argument.resource_or_id.no_such_element",
         [

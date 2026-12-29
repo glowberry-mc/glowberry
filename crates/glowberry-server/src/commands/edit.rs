@@ -562,13 +562,31 @@ struct Fill {
     strict: bool,
 }
 
+fn in_fill_border(game: &Game, pos: BlockPos) -> bool {
+    let chunk = ChunkPos::of_block(pos);
+    let radius = u32::from(game.shared.config.view_distance.get()) + 2;
+    (game.world.min_y()..=game.world.max_y()).contains(&pos.y)
+        && game.players.iter().any(|player| {
+            let centre = player.view.center;
+            chunk.x.abs_diff(centre.x).max(chunk.z.abs_diff(centre.z)) <= radius
+        })
+}
+
 fn fill(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let from = resolve_block_pos(game, source, ctx, "from").expect("from argument");
     let to = resolve_block_pos(game, source, ctx, "to").expect("to argument");
-    check_pos_loaded(game, from)?;
-    check_pos_loaded(game, to)?;
     let area = Area::new(from, to);
-    check_volume(game, &area, "commands.fill.toobig")?;
+    let volume = check_volume(game, &area, "commands.fill.toobig");
+    for corner in [from, to] {
+        // Vanilla keeps a square border two chunks beyond the server view.
+        // Account for it when choosing the error, without loading extra chunks
+        // or allowing any write to bypass the loaded-position check.
+        if volume.is_err() && in_fill_border(game, corner) {
+            continue;
+        }
+        check_pos_loaded(game, corner)?;
+    }
+    volume?;
     let block = block_argument(ctx);
     let work = Fill {
         area,
