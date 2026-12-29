@@ -46,12 +46,15 @@ cmd summon sulfur_cube 8.5 80 9.5 {Size:1,pickup_timer:20}
 tick 2
 cmd summon item 8.5 80 9.5 {Item:{id:"minecraft:dirt",count:5},Motion:[0.0d,0.0d,0.0d]}
 trace 60
+# Keep the cube in reach of the stack even if it jumps before the drop.
 plot tntthrown
+cmd setblock 8 81 9 stone
 cmd summon sulfur_cube 8.5 80 9.5 {Size:1}
 tick 2
 cmd summon item 8.5 80 9.5 {Item:{id:"minecraft:tnt",count:5},Motion:[0.0d,0.0d,0.0d],Thrower:[I;0,0,0,1]}
 trace 30
 plot box
+cmd setblock 8 81 9 stone
 cmd summon sulfur_cube 8.5 80 9.5 {Size:1}
 tick 2
 cmd summon item 8.5 80 9.5 {Item:{id:"minecraft:dirt",count:3,components:{"minecraft:custom_name":"Mud"}},Motion:[0.0d,0.0d,0.0d]}
