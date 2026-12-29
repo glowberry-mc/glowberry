@@ -1813,6 +1813,13 @@ impl Entities {
                 let item = self.ominous_item_mut(slot);
                 item.sync.changing(item.now());
                 item.pos = to;
+                // Its motion lives only in the saved fields.
+                if let Some(data) = &mut item.saved.extra
+                    && data.contains("Motion")
+                {
+                    Arc::make_mut(data).remove("Motion");
+                    item.saved.extra.take_if(|data| data.is_empty());
+                }
             }
             _ => *self.position_mut(slot).expect("an entity that moves") = to,
         }

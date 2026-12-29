@@ -66,6 +66,20 @@ fn slots(game: &Game) -> Vec<crate::entity::Slot> {
 }
 
 #[test]
+fn teleport_clears_an_ominous_spawners_saved_motion() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    summon(&mut game, "ominous_item_spawner", ",spawn_item_after_ticks:50L,item:{id:stone,count:1}");
+    let slot = slots(&game)[0];
+    assert_eq!(game.entities.ominous_item(slot).saved.motion(), [1.; 3]);
+    console(&mut game, "tp @e[tag=moved] 7.25 -58 6.75");
+    let item = game.entities.ominous_item(slot);
+    assert_eq!(item.pos, [7.25, -58., 6.75]);
+    assert_eq!(item.saved.motion(), [0.; 3]);
+}
+
+#[test]
 fn stationary_entities_move_on_tracking_updates_without_a_teleport() {
     let dir = tempfile::tempdir().unwrap();
     let mut game = open_game(dir.path());
