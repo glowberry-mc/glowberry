@@ -447,11 +447,37 @@ impl Game {
     }
 
     pub(super) fn spawn_natural_mobs(&mut self) {
-        if self.players.is_empty()
-            || !self
-                .world
+        if self.players.is_empty() {
+            return;
+        }
+        let view_distance = u32::from(self.shared.config.view_distance.get());
+        let cycle = &mut self.spawning;
+        cycle.collect_anchors(
+            &self.players,
+            self.world
                 .game_rules()
-                .get_bool("minecraft:spawn_mobs", true)
+                .get_bool("minecraft:spectators_generate_chunks", true),
+        );
+        // Inhabited time follows the union of spawning chunks even when
+        // spawning is disabled or every category is full.
+        cycle.candidates.clear();
+        cycle
+            .candidates
+            .extend(cycle.cap_chunks.iter().copied().filter(|&chunk| {
+                cycle
+                    .anchors
+                    .iter()
+                    .any(|anchor| anchor.in_range(chunk) && anchor.ticks(chunk, view_distance))
+                    && self.world.inhabit(chunk)
+                    && !self
+                        .entity_chunks
+                        .get(&chunk)
+                        .is_some_and(EntityChunkState::failed)
+            }));
+        if !self
+            .world
+            .game_rules()
+            .get_bool("minecraft:spawn_mobs", true)
         {
             return;
         }
@@ -468,8 +494,7 @@ impl Game {
                 next_id: &mut self.next_entity_id,
                 entity_chunks: &self.entity_chunks,
             },
-            &self.players,
-            u32::from(self.shared.config.view_distance.get()),
+            view_distance,
         );
     }
 }
@@ -489,7 +514,7 @@ struct SpawnPass<'a> {
 }
 
 impl Cycle {
-    fn run(&mut self, world: &mut SpawnWorld<'_>, players: &[Player], view_distance: u32) {
+    fn run(&mut self, world: &mut SpawnWorld<'_>, view_distance: u32) {
         // Even a wholly dormant category consumes its pack and walk draws.
         let mut categories = (1u8 << Category::ALL.len()) - 1;
         if world.terrain.game_time().rem_euclid(CREATURE_INTERVAL) != 0 {
@@ -499,13 +524,6 @@ impl Cycle {
             categories &= !(1 << Category::Monster as usize);
         }
 
-        self.collect_anchors(
-            players,
-            world
-                .terrain
-                .game_rules()
-                .get_bool("minecraft:spectators_generate_chunks", true),
-        );
         if self.anchors.is_empty() {
             return;
         }
@@ -515,14 +533,6 @@ impl Cycle {
             return;
         }
 
-        self.candidates.clear();
-        self.candidates
-            .extend(self.cap_chunks.iter().copied().filter(|&chunk| {
-                self.anchors
-                    .iter()
-                    .any(|anchor| anchor.in_range(chunk) && anchor.ticks(chunk, view_distance))
-                    && world.can_spawn_in(chunk)
-            }));
         for i in (1..self.candidates.len()).rev() {
             let j = self.random.below((i + 1) as i32) as usize;
             self.candidates.swap(i, j);

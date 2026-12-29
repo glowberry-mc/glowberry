@@ -1843,3 +1843,39 @@ fn unreadable_tickets_and_raids_wait_for_the_first_change() {
         assert_ne!(fs::read(path).unwrap(), b"damaged");
     }
 }
+
+#[test]
+fn inhabited_time_is_saved_only_with_other_changes_at_the_snapshot_tick() {
+    let dir = temp_world("inhabited-save");
+    let config = Config {
+        inline_io: true,
+        ..flat(&dir)
+    };
+    let mut world = World::open(&config).unwrap();
+    let positions = row(3);
+    load_all(&mut world, &positions);
+    for &pos in &positions {
+        world.set_block(here(pos), block::STONE);
+        world.set_test_inhabited(pos, 41);
+    }
+    world.begin_save();
+    for &pos in &positions {
+        assert!(world.inhabit(pos));
+    }
+    assert_eq!(world.chunks.early_copies(), 0);
+    world.unload_unless(|pos| pos != positions[1]);
+    world.set_block(there(positions[2]), block::GLASS);
+    assert_eq!(world.chunks.early_copies(), 1);
+    world.flush_save().recv().unwrap();
+    assert_eq!(world.loaded(ORIGIN).unwrap().inhabited_time, 42);
+    assert_eq!(world.chunks.begin_save(world.game_time()), 1);
+    world.shutdown();
+
+    let mut reopened = World::open(&config).unwrap();
+    load_all(&mut reopened, &positions);
+    for (pos, expected) in positions.into_iter().zip([41, 41, 42]) {
+        assert_eq!(reopened.loaded(pos).unwrap().inhabited_time, expected);
+    }
+    reopened.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}

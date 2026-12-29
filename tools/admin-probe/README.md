@@ -122,6 +122,12 @@ player moves away, including changes to block interaction range.
 
 ## Game rules
 
+The `inhabited-time` replay compares saved counter changes around one and
+two players at three view and simulation distances. A clean flush can
+leave the old value on disk. Alternating stone and dirt under the plot
+makes each later flush reveal the live count. The distant forced chunk
+checks that ticking alone does not count as a player visit.
+
 The `spawn-area` replay keeps the client at two chunks and simulation at
 five. With server views of three and eight it checks loaded conditions,
 pig ages, furnace timers, falling sand and leaf decay across three rings.

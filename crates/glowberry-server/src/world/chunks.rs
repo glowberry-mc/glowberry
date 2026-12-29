@@ -27,7 +27,7 @@ use glowberry_light::ChunkLight;
 
 use super::{
     ChunkHasher,
-    chunk::{Chunk, ChunkPos},
+    chunk::{Chunk, ChunkPos, SaveState},
     io::Saves,
 };
 
@@ -77,6 +77,21 @@ impl Progress {
     }
 }
 
+impl super::World {
+    /// A visit alone never dirties the chunk. A pending save already
+    /// holds the counter it must write, so no early copy is needed.
+    pub(crate) fn inhabit(&mut self, pos: ChunkPos) -> bool {
+        let Some(chunk) = self.chunks.map.get_mut(&pos) else {
+            return false;
+        };
+        if self.chunks.failed.contains(&pos) {
+            return false;
+        }
+        chunk.inhabited_time = chunk.inhabited_time.wrapping_add(1);
+        true
+    }
+}
+
 impl Chunks {
     pub fn new(saves: Saves) -> Self {
         Self {
@@ -97,7 +112,7 @@ impl Chunks {
     /// copied first.
     pub fn get_mut(&mut self, pos: &ChunkPos) -> Option<&mut Chunk> {
         let chunk = self.map.get_mut(pos)?;
-        if chunk.awaits_save {
+        if chunk.awaits_save() {
             copy(&self.saves, &self.failed, self.save_time, *pos, chunk);
             self.progress.count(&self.saves);
             self.progress.early += 1;
@@ -112,7 +127,7 @@ impl Chunks {
         self.map
             .get_mut(pos)
             .map(Box::as_mut)
-            .filter(|chunk| !chunk.awaits_save)
+            .filter(|chunk| !chunk.awaits_save())
     }
 
     /// A chunk's light, for what the light engine keeps beside the levels
@@ -185,7 +200,7 @@ impl Chunks {
 
     /// Takes a chunk out of the world, saving it as it is now if it changed.
     pub fn unload(&mut self, pos: ChunkPos, time: i64) {
-        if let Some(chunk) = self.map.remove(&pos) {
+        if let Some(mut chunk) = self.map.remove(&pos) {
             // A chunk the save has yet to copy is still as the save's tick
             // left it, and leaves as the copy the save would have made: on
             // the save's clock, the one the level's files hold. Counted
@@ -193,7 +208,8 @@ impl Chunks {
             // early in a world reopened after a crash. Vanilla has copied
             // the chunk by now and writes nothing when an unchanged chunk
             // unloads, which leaves the same file.
-            let time = if chunk.awaits_save {
+            let time = if let SaveState::Pending { inhabited } = chunk.save_state {
+                chunk.inhabited_time = inhabited;
                 self.save_time
             } else {
                 time
@@ -228,11 +244,15 @@ impl Chunks {
         self.progress = Progress::default();
         let mut marked = 0;
         for (&pos, chunk) in &mut self.map {
-            if !chunk.awaits_save && chunk.is_unsaved(time) && !self.failed.contains(&pos) {
-                chunk.awaits_save = true;
-                self.waiting.push(pos);
+            if chunk.is_unsaved(time) && !self.failed.contains(&pos) {
+                if !chunk.awaits_save() {
+                    self.waiting.push(pos);
+                }
+                chunk.save_state = SaveState::Pending {
+                    inhabited: chunk.inhabited_time,
+                };
+                marked += 1;
             }
-            marked += usize::from(chunk.awaits_save);
         }
         marked
     }
@@ -265,7 +285,7 @@ impl Chunks {
             && let Some(pos) = self.waiting.pop()
         {
             if let Some(chunk) = self.map.get_mut(&pos)
-                && chunk.awaits_save
+                && chunk.awaits_save()
             {
                 copy(&self.saves, &self.failed, self.save_time, pos, chunk);
                 self.progress.count(&self.saves);
@@ -303,10 +323,13 @@ impl Index<&ChunkPos> for Chunks {
 /// save's tick left it. A chunk that failed to load is checked for again
 /// here: its stored copy must never be written over.
 fn copy(saves: &Saves, failed: &HashSet<ChunkPos>, time: i64, pos: ChunkPos, chunk: &mut Chunk) {
-    chunk.awaits_save = false;
-    // From here the chunk matches its copy until something changes it.
-    if !failed.contains(&pos) && chunk.needs_saving(time) {
-        saves.send_copy(pos, chunk, time);
+    let SaveState::Pending { inhabited } = chunk.save_state else {
+        return;
+    };
+    if failed.contains(&pos) {
+        chunk.save_state = SaveState::Clean;
+    } else if chunk.needs_saving(time) {
+        saves.send_copy(pos, chunk, time, inhabited);
     }
 }
 
@@ -316,7 +339,6 @@ fn leave(saves: &Saves, failed: bool, pos: ChunkPos, mut chunk: Box<Chunk>, time
     let save = !failed && chunk.needs_saving(time);
     if save {
         // The IO thread serves a read from its write queue by copying this.
-        chunk.awaits_save = false;
         saves.send(pos, chunk, time);
     }
     save

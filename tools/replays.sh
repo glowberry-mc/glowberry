@@ -352,6 +352,7 @@ add monster-rules 'python3 tools/admin-probe/monster_rules.py $D' 'GLOWBERRY_MON
 add peaceful-spawns 'python3 tools/admin-probe/peaceful_spawns.py $D' 'GLOWBERRY_PEACEFUL_SPAWNS=$D/peaceful.json' 'drive tools/admin-probe/peaceful_spawns.py'
 add ticket-move 'python3 tools/admin-probe/ticket_move.py $D' 'GLOWBERRY_TICKET_MOVE=$D/move.json' 'drive tools/admin-probe/ticket_move.py'
 add peaceful-biomes 'python3 tools/admin-probe/peaceful_biomes.py $D' 'GLOWBERRY_PEACEFUL_BIOMES=$D/biomes.json' 'drive tools/admin-probe/peaceful_biomes.py'
+add inhabited-time 'python3 tools/admin-probe/inhabited.py $D' 'GLOWBERRY_INHABITED_TRACE=$D' 'drive tools/admin-probe/inhabited.py'
 add spawn-area 'python3 tools/admin-probe/spawn_area.py $D' 'GLOWBERRY_SPAWN_AREA=$D/area.json' 'drive tools/admin-probe/spawn_area.py'
 add command-arguments 'python3 tools/admin-probe/command_arguments.py $D' 'GLOWBERRY_COMMAND_ARGUMENTS=$D/arguments.json' 'drive tools/admin-probe/command_arguments.py'
 add command-perf 'python3 tools/admin-probe/command_perf.py $D' 'GLOWBERRY_COMMAND_PERF=$D/perf.json' 'drive tools/admin-probe/command_perf.py'

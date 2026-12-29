@@ -3088,3 +3088,32 @@ fn a_short_view_still_spawns_on_the_simulation_boundary() {
     }));
     game.world.shutdown();
 }
+
+#[test]
+fn inhabited_time_raises_local_difficulty_once_per_playing_tick() {
+    let (mut game, _dir, _alice) = night(3);
+    game.change_difficulty(Difficulty::Normal);
+    game.world
+        .set_game_rule(find_rule("spawn_mobs").unwrap(), RuleValue::Bool(false));
+    let _bob = join_probe(&mut game, [8.5, -60., 8.5]);
+    let centre = ChunkPos { x: 0, z: 0 };
+    let edge = ChunkPos { x: 3, z: 3 };
+    let outside = ChunkPos { x: 4, z: 0 };
+    for pos in [centre, edge, outside] {
+        load(&mut game, pos);
+        game.world.set_test_inhabited(pos, 0);
+    }
+    for _ in 0..19 {
+        game.tick();
+    }
+    let expected = 2.0 * (0.75 + 0.75 * (19.0_f32 / 3_600_000.0));
+    assert_eq!(game.world.regional_difficulty(centre), expected);
+    assert_eq!(game.world.regional_difficulty(edge), expected);
+    assert_eq!(game.world.regional_difficulty(outside), 1.5);
+    for player in &mut game.players {
+        player.game_mode = GameMode::Spectator;
+    }
+    game.tick();
+    assert_eq!(game.world.regional_difficulty(centre), expected);
+    game.world.shutdown();
+}
