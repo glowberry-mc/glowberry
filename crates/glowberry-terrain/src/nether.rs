@@ -644,7 +644,7 @@ mod tests {
         for (i, section) in cells.as_chunks::<64>().0.iter().enumerate() {
             let mut expected = [0; 64];
             expected[0] = u8::from(i != 0);
-            for layer in expected.chunks_exact_mut(16) {
+            for layer in expected.as_chunks_mut::<16>().0 {
                 layer[6] = 1;
                 layer[15] = 1;
             }
