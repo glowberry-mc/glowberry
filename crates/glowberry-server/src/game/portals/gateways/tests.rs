@@ -442,6 +442,7 @@ fn travellers_move_on_the_turn_they_leave_a_gateway() {
         (2, "item", 0.0792),
         (6, "armor_stand", 0.0784),
         (10, "minecart", 0.078),
+        (13, "arrow", 0.05),
     ] {
         put_gate(&mut game, BlockPos::new(x, 100, 5), Some([x, 120, 5]), true);
         let mut tag = Compound::new();

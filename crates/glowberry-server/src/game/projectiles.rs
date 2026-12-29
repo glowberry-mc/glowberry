@@ -350,7 +350,13 @@ impl Game {
             }
             let arrow = self.entities.arrow_mut(slot);
             let first = arrow.flight_ticks == 0;
-            if !crossing {
+            // A gateway defers the shot event to the exit, but the arrow
+            // still gains gravity and drag on its way in.
+            arrow.has_been_shot |= !crossing;
+            if !crossing
+                || portal
+                    .is_some_and(|pos| self.world.block(pos) == glowberry_data::block::END_GATEWAY)
+            {
                 arrow.finish_flight(wet);
             }
             if !stuck {
