@@ -115,6 +115,11 @@ impl Fireball {
         self.guided() || self.thrown() == Some(Thrown::Spit)
     }
 
+    /// Spit checks enclosure before moving and skips swept block contacts.
+    pub fn checks_contacts(&self) -> bool {
+        self.thrown() != Some(Thrown::Spit)
+    }
+
     pub fn throw(&mut self, kind: Thrown) {
         self.payload = Payload::Item {
             kind,
