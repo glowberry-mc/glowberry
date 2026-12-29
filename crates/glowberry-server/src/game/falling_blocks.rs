@@ -105,9 +105,7 @@ impl Game {
         }
 
         self.falling_contact(slot);
-        if self.tick_moving_portal(slot, before) {
-            return;
-        }
+        self.tick_moving_portal(slot, before);
         let entity = self.entities.falling_block_mut(slot);
         let drag = f64::from(0.98_f32);
         entity.velocity = entity.velocity.map(|component| component * drag);

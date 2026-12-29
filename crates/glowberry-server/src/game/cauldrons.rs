@@ -583,14 +583,15 @@ impl Game {
         let crystal = self.entities.crystal_mut(slot);
         let contact = physics::BlockContact::stationary(&self.world, bounds, &mut crystal.velocity);
         self.bubble_particles(contact.surfaces);
-        if self
-            .world
-            .block_contact(bounds, false)
+        let contact = self.world.block_contact(bounds, false);
+        if contact
             .damage
             .iter()
             .any(|&(kind, _)| kind == DamageKind::Cactus)
         {
             self.hit_crystal(slot, None, false);
+        } else {
+            self.entity_portal(slot, contact.portal.filter(|&at| self.world.block(at) == glowberry_data::block::END_GATEWAY));
         }
     }
 
