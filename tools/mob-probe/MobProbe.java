@@ -257,6 +257,56 @@ public final class MobProbe {
         }
     }
 
+    static void meleeWaits(ServerLevel world) throws Exception {
+        var server = world.getServer();
+        for (var rule : List.of(GameRules.SPAWN_MOBS, GameRules.ADVANCE_TIME, GameRules.MOB_GRIEFING))
+            world.getGameRules().set(rule, false, server);
+        cmd(world, "time set midnight");
+        forceArea(world, 1);
+        pushFloor(world, false);
+        var player = anchor(world, 0, 12.5, 100, 8.5, false);
+        player.setGameMode(GameType.SURVIVAL);
+        tickN(world, 30);
+        for (String plot : List.of("wither_skeleton", "silverfish", "endermite", "ravager", "enderman",
+                "spider", "cave_spider", "creeper", "drowned", "frostbite", "zombie_villager", "swap", "long_swap")) {
+            boolean swap = plot.endsWith("swap");
+            var kind = (net.minecraft.world.entity.EntityType<Mob>) BuiltInRegistries.ENTITY_TYPE.getValue(
+                Identifier.parse(swap ? "skeleton" : plot));
+            for (int seed = 0; seed < 128; seed++) {
+                clearArenaEntities(world, player);
+                player.setPos(plot.endsWith("spider") ? 7.5 : 12.5, 100, 8.5);
+                player.setYRot(90); player.setYHeadRot(90); player.yRotO = 90;
+                player.setXRot(-7); player.xRotO = -7;
+                var mob = pushSpawn(world, kind, 4.5, 100, 8.5, false, false, false, false, seed, 7002);
+                if (swap) mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
+                int found = 0, moved = 0, leap = 0, bow = 0, sword = 0, resumed = 0;
+                for (int t = 1; t <= 100; t++) {
+                    if (found > 0) { player.setYRot(0); player.setYHeadRot(0); }
+                    if (swap && moved > 0 && t == moved + 2) {
+                        bow = t;
+                        mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+                    }
+                    if (bow > 0 && t == bow + (plot.equals("swap") ? 4 : 24)) {
+                        sword = t;
+                        mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
+                    }
+                    world.tick(() -> true);
+                    if (found == 0 && mob.getTarget() != null) found = t;
+                    if (moved == 0 && mob.getX() > 4.5001) moved = t;
+                    if (leap == 0 && mob.getY() > 100.01) leap = t;
+                    if (swap && seed < 4)
+                        dump.printf("step %s %d %d %.4f %.4f %b %b%n", plot, seed, t, mob.getX(), mob.getSpeed(),
+                            mob.isUsingItem(), mob.isAggressive());
+                    if (sword > 0 && mob.getSpeed() > 0.29) resumed = t;
+                    if (swap ? resumed > 0 : found > 0 && moved > 0) break;
+                }
+                dump.printf("wait %s %d %d %d %d %d %d %d%n", plot, seed, found, moved, leap, bow, sword, resumed);
+                mob.discard();
+            }
+            dump.flush();
+        }
+    }
+
     static void noAiMotion(ServerLevel world) throws Exception {
         var server = world.getServer();
         world.getGameRules().set(GameRules.SPAWN_MOBS, false, server);
@@ -2424,7 +2474,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = args[0].equals("mount-clicks") || args[0].equals("animal-gear") || args[0].equals("worn") || args[0].equals("item-edges") || args[0].equals("armour-timing") || args[0].equals("walk-edges") || args[0].equals("walk-surfaces") || args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "egg-components", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "vindicator", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
+            boolean live = args[0].equals("mount-clicks") || args[0].equals("animal-gear") || args[0].equals("worn") || args[0].equals("item-edges") || args[0].equals("armour-timing") || args[0].equals("walk-edges") || args[0].equals("walk-surfaces") || args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "egg-components", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "melee-waits", "vindicator", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
                 "bee-routes", "wolf-hunts", "noai-motion", "chase", "shulkers", "horse-turns", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -2503,6 +2553,7 @@ public final class MobProbe {
                     case "copper-reach" -> copperReach(server.overworld());
                     case "walk-edges" -> walkEdges(server.overworld());
                     case "walk-surfaces" -> walkSurfaces(server.overworld());
+                    case "melee-waits" -> meleeWaits(server.overworld());
                     case "idle-walks" -> idleWalks(server.overworld(), args);
                     case "farm-animals" -> farmAnimals(server.overworld());
                     case "farm-spawns" -> farmSpawns(server.overworld());

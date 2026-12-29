@@ -31,6 +31,7 @@ pub(super) static FROSTBITE: MobType = MobType {
     sounds: &sounds!("frostbite"),
     hooks: MobHooks {
         land_stroll: LandStroll::Level,
+        melee_check_interval: 20,
         suffer: Some(crate::game::Game::hurt_reinforcing_mob),
         raids_eggs: true,
         breaks_doors: true,

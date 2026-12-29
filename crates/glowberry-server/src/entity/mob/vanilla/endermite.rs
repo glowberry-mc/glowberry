@@ -28,6 +28,7 @@ pub(super) const SILVERFISH: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("silverfish", HUSHED),
     hooks: MobHooks {
+        melee_check_interval: 20,
         land_stroll: LandStroll::Level,
         stroll_interval: 5,
         lit_spawner: true,
@@ -41,6 +42,7 @@ pub(super) const ENDERMITE: MobType = MobType {
     hostile: Some(hostile(2., 3)),
     sounds: &sounds!("endermite", HUSHED),
     hooks: MobHooks {
+        melee_check_interval: 20,
         land_stroll: LandStroll::Climb,
         lit_spawner: true,
         read_field: Some(|mob, key, tag| {

@@ -2811,6 +2811,16 @@ nine ticks on average, moving towards them about 23. Run
 `tools/replays.sh record "$ref" chase` and `tools/replays.sh run "$ref" chase`
 to compare the means.
 
+The `melee-waits` replay starts grounded attackers at midnight. Each
+`wait` row gives the plot, seed, first target, first step towards the
+player, leap, switch to a bow, switch back to a sword and return to
+melee speed. Zero means unseen. The player looks away as soon as the
+enderman targets them. Spiders start three blocks away. For skeletons
+switch weapons two ticks after the first step and back after four or
+24 ticks with the bow. Compare the share starting on ticks 21 or 22,
+leaping before tick 20 or returning to melee speed on the first eligible
+goal update over 128 trials per plot.
+
 ## Zombie doors, item pickup and creeper drops
 
 Run each mode in a fresh directory outside the checkout:

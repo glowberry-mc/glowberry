@@ -15,6 +15,13 @@ use crate::{
     vitals::Difficulty,
 };
 
+pub(super) fn holds_ice_ball(mob: &super::Mob) -> bool {
+    mob.equipment_data("mainhand")
+        .and_then(|held| held.str("id"))
+        .and_then(glowberry_data::ItemId::from_name)
+        .is_some_and(|id| id.name() == crate::entity::fireball::ICE_NAME)
+}
+
 impl Game {
     pub(super) fn frostbite_attack(&mut self, slot: Slot, victim: Living, visible: bool) -> Target {
         let (target, _, bounds) = self.melee_target(victim);
@@ -24,11 +31,7 @@ impl Game {
         let distance = distance_squared(mob.pos, feet);
         let was_throwing = mob.state[4] & frostbite::THROWING != 0;
         let switch_distance = if was_throwing { 9.0 } else { 25.0 };
-        let throws = mob
-            .equipment_data("mainhand")
-            .and_then(|held| held.str("id"))
-            .and_then(glowberry_data::ItemId::from_name)
-            .is_some_and(|id| id.name() == crate::entity::fireball::ICE_NAME)
+        let throws = holds_ice_ball(mob)
             && distance <= 16.0 * 16.0
             && (distance >= switch_distance
                 || mob.partial_path_to(block_at(feet))

@@ -54,6 +54,7 @@ pub(super) static CREEPER: MobType = MobType {
         ..MobSounds::BLOCK
     },
     hooks: MobHooks {
+        melee_check_interval: 20,
         land_stroll: LandStroll::Climb,
         avoids: Some((6., |mob| {
             use companions::Companion::{Cat, Ocelot};

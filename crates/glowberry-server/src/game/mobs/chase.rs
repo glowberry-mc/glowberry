@@ -740,6 +740,7 @@ fn creakings_can_rest_before_their_first_walk_and_after_a_chase() {
     // In two groups of 384 chases, 140 and 161 chose a route within 30 turns.
     assert!(rate_matches(301, 768, soon, 384));
 }
+
 fn first_idle_paths(kind: &str) -> Vec<usize> {
     let (_dir, mut game) = arena();
     game.players[0].game_mode = GameMode::Spectator;
@@ -782,4 +783,188 @@ fn a_villager_without_a_bed_rests_between_walk_attempts() {
             && starts.iter().all(|&t| !(6..=20).contains(&t)),
         "{starts:?}"
     );
+}
+
+// The player looks away once the mob has settled on them. A weapon change
+// is relative to the first step, so the random search cannot hide the wait.
+fn search_player(game: &mut Game, plot: &str, seed: u64) -> [usize; 4] {
+    game.entities.remove_where(|_, _| true);
+    game.rng = crate::rng::Rng::seeded(seed);
+    let player = &mut game.players[0];
+    player.game_mode = GameMode::Survival;
+    player.position[0] = if plot.ends_with("spider") { 7.5 } else { 12.5 };
+    player.yaw = 90.;
+    player.pitch = -7.;
+    player.vitals = Default::default();
+    let swap = plot.ends_with("swap");
+    let kind = if swap { "skeleton" } else { plot };
+    let slot = game
+        .summon_command(
+            &format!("minecraft:{kind}"),
+            [4.5, 100., 8.5],
+            Some(Compound::new()),
+        )
+        .unwrap();
+    let mob = game.entities.mob_mut(slot);
+    mob.on_ground = true;
+    let equip = |mob: &mut Mob, item| {
+        mob.hold(&loot::farm_stack(item, 1));
+        mob.dressed();
+    };
+    if swap {
+        equip(mob, "iron_sword");
+    }
+    let mut found = 0;
+    let mut moved = 0;
+    let mut jump = 0;
+    let mut resumed = 0;
+    for tick in 1..=100 {
+        if found != 0 {
+            game.players[0].yaw = 0.;
+        }
+        let sword_after = if plot == "swap" { 6 } else { 26 };
+        if swap && moved != 0 {
+            if tick == moved + 2 {
+                equip(game.entities.mob_mut(slot), "bow");
+            }
+            if tick == moved + sword_after {
+                equip(game.entities.mob_mut(slot), "iron_sword");
+            }
+        }
+        game.world.tick();
+        game.tick_entities();
+        let mob = game.entities.mob(slot);
+        if found == 0
+            && mob.goal_target != 0
+            && (plot != "enderman" || vanilla::enderman::target(mob) != 0)
+        {
+            found = tick;
+        }
+        if moved == 0 && mob.pos[0] > 4.5001 {
+            moved = tick;
+        }
+        if jump == 0 && mob.pos[1] > 100.01 {
+            jump = tick;
+        }
+        if !swap && found != 0 && moved != 0 {
+            break;
+        }
+        if swap && moved != 0 && tick >= moved + sword_after && mob.goals.hostile().melee_ticks == 1
+        {
+            resumed = tick - moved;
+            break;
+        }
+    }
+    [found, moved, jump, resumed]
+}
+
+#[test]
+fn melee_searches_wait_for_the_next_check() {
+    let (_dir, mut game) = arena();
+    let mut failures = Vec::new();
+    for plot in [
+        "wither_skeleton",
+        "frostbite",
+        "silverfish",
+        "endermite",
+        "ravager",
+        "enderman",
+        "drowned",
+        "creeper",
+    ] {
+        let samples: Vec<_> = (1..=16)
+            .map(|seed| search_player(&mut game, plot, seed))
+            .collect();
+        if samples
+            .iter()
+            .filter(|&&[found, moved, ..]| (2..20).contains(&found) && (21..=22).contains(&moved))
+            .count()
+            < 5
+        {
+            failures.push(format!("{plot} {samples:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    game.shutdown();
+}
+
+#[test]
+fn a_spider_can_leap_between_melee_checks() {
+    let (_dir, mut game) = arena();
+    assert!((1..=16).any(|seed| {
+        let [found, _, jump, _] = search_player(&mut game, "spider", seed);
+        found > 1 && (found..20).contains(&jump)
+    }));
+    game.shutdown();
+}
+
+#[test]
+fn changing_back_to_a_sword_keeps_the_original_check() {
+    let (_dir, mut game) = arena();
+    for plot in ["swap", "long_swap"] {
+        let samples: Vec<_> = (1..=8)
+            .map(|seed| search_player(&mut game, plot, seed))
+            .collect();
+        let expected = if plot == "swap" { 20 } else { 26 };
+        assert!(
+            samples
+                .iter()
+                .any(|&[_, moved, _, gap]| (21..=22).contains(&moved) && gap == expected),
+            "{plot}: {samples:?}"
+        );
+    }
+    game.shutdown();
+}
+
+#[test]
+fn melee_waits_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_MELEE_WAITS") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game) = arena();
+    game.world
+        .set_game_rule(find_rule("mob_griefing").unwrap(), RuleValue::Bool(false));
+    let mut plots = std::collections::BTreeMap::new();
+    for row in trace.lines() {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let ["wait", plot, seed, found, moved, leap, _, _, resumed] = fields[..] else {
+            assert!(row.starts_with("step "), "{row}");
+            continue;
+        };
+        let [seed, found, moved, leap, resumed] =
+            [seed, found, moved, leap, resumed].map(|s| s.parse::<usize>().unwrap());
+        let samples = plots.entry(plot).or_insert_with(Vec::new);
+        assert_eq!(samples.len(), seed);
+        let actual = search_player(&mut game, plot, seed as u64);
+        samples.push([[found, moved, leap, resumed.saturating_sub(moved)], actual]);
+    }
+    assert_eq!(plots.len(), 13);
+    let mut differences = Vec::new();
+    for (plot, samples) in plots {
+        assert_eq!(samples.len(), 128);
+        // Count the distinctive result of each plot. A stroll can happen
+        // before the player is found, and either goal phase can run first.
+        let [expected, actual] = [0, 1].map(|side| {
+            samples
+                .iter()
+                .filter(|pair| {
+                    let [found, moved, leap, gap] = pair[side];
+                    match plot {
+                        "swap" => (20..=21).contains(&gap),
+                        "long_swap" => (26..=27).contains(&gap),
+                        "spider" | "cave_spider" => (1..20).contains(&leap),
+                        _ => found != 0 && (21..=22).contains(&moved),
+                    }
+                })
+                .count()
+        });
+        let result = format!("{plot}: {actual} vs {expected} of {}", samples.len());
+        eprintln!("{result}");
+        if !rate_matches(expected, samples.len(), actual, samples.len()) {
+            differences.push(result);
+        }
+    }
+    game.shutdown();
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
 }

@@ -390,15 +390,16 @@ impl Game {
             self.lower_weapon(slot);
         }
         let mob = self.entities.mob_mut(slot);
-        // Finding prey and setting off after it are independent. Until a
-        // melee goal starts, its unused attack clock times the next check.
         let interval = mob.ty.hooks.melee_check_interval;
-        let waiting = interval != 0
-            && state.melee_ticks == 0
-            && hostile
-                .ranged
-                .as_ref()
-                .is_none_or(|weapon| weapon.hand(mob).is_none());
+        let ranged = hostile
+            .ranged
+            .as_ref()
+            .is_some_and(|weapon| weapon.hand(mob).is_some())
+            || frostbite && super::frostbite::holds_ice_ball(mob);
+        if interval != 0 && (hostile.ranged.is_some() || frostbite) {
+            mob.goals.switch_weapon(&mut state, interval, ranged);
+        }
+        let waiting = interval != 0 && state.melee_ticks == 0 && !ranged;
         if mob.goal_target != id {
             mob.goal_target = id;
             state.unseen = 0;
@@ -415,15 +416,66 @@ impl Game {
                 mob.state[4] &= !crate::entity::mob::vanilla::frostbite::THROWING;
             }
         }
-        if waiting {
-            state.attack_cooldown = state.attack_cooldown.saturating_sub(1);
-            if update && state.attack_cooldown == 0 && id == 0 {
-                state.attack_cooldown = interval;
-            }
-            if id != 0 && (!update || state.attack_cooldown > 0) {
-                mob.goals.set_hostile(state);
-                return None;
-            }
+        let delayed = waiting && state.waiting(interval, update, id != 0);
+        if let Some(index) = target
+            && super::spider::leap_at(
+                mob,
+                &mut state,
+                self.players[index].position,
+                update,
+                &mut self.rng,
+            )
+        {
+            mob.goals.set_hostile(state);
+            let player = &self.players[index];
+            return Some(Target {
+                feet: player.position,
+                eyes: Some(player.actor().eye_position()[1]),
+                pursuit: None,
+            });
+        }
+        if let Some(pursue) = mob.ty.hooks.hostile_pursuit {
+            let distance =
+                target.map(|index| distance_squared(mob.pos, self.players[index].position));
+            let visible = |mob: &Mob| {
+                sight.unwrap_or_else(|| {
+                    target.is_some_and(|index| can_see(&self.world, mob, &self.players[index]))
+                })
+            };
+            let moving = pursue(mob, update, distance, &visible) && !delayed;
+            state.melee_ticks = u8::from(moving && target.is_some());
+            mob.goals.set_hostile(state);
+            return target
+                .map(|index| {
+                    let player = &self.players[index];
+                    Target {
+                        feet: player.position,
+                        eyes: Some(player.actor().eye_position()[1]),
+                        pursuit: moving.then_some(Pursuit::Melee),
+                    }
+                })
+                .or_else(|| {
+                    (!moving).then_some(Target {
+                        feet: mob.pos,
+                        eyes: None,
+                        pursuit: None,
+                    })
+                });
+        }
+        if delayed {
+            mob.goals.set_hostile(state);
+            mob.set_aggressive(false);
+            // The last approach with a ranged weapon can run on while the
+            // next melee check is pending.
+            return mob.ranged_path().map(|end| Target {
+                feet: [
+                    f64::from(end.x) + 0.5,
+                    f64::from(end.y),
+                    f64::from(end.z) + 0.5,
+                ],
+                eyes: None,
+                pursuit: Some(Pursuit::Ranged),
+            });
         }
         if let Some(AttackGoal::Beam { elder }) = mob.ty.hooks.attack {
             mob.goals.set_hostile(state);
@@ -463,33 +515,6 @@ impl Game {
             });
             return Some(self.frostbite_attack(slot, victim, visible));
         }
-        if let Some(pursue) = mob.ty.hooks.hostile_pursuit {
-            let distance =
-                target.map(|index| distance_squared(mob.pos, self.players[index].position));
-            let visible = |mob: &Mob| {
-                sight.unwrap_or_else(|| {
-                    target.is_some_and(|index| can_see(&self.world, mob, &self.players[index]))
-                })
-            };
-            let moving = pursue(mob, update, distance, &visible);
-            mob.goals.set_hostile(state);
-            return target
-                .map(|index| {
-                    let player = &self.players[index];
-                    Target {
-                        feet: player.position,
-                        eyes: Some(player.actor().eye_position()[1]),
-                        pursuit: moving.then_some(Pursuit::Melee),
-                    }
-                })
-                .or_else(|| {
-                    (!moving).then_some(Target {
-                        feet: mob.pos,
-                        eyes: None,
-                        pursuit: None,
-                    })
-                });
-        }
         match mob.ty.hooks.attack {
             Some(AttackGoal::LargeFireball) => {
                 mob.goals.set_hostile(state);
@@ -523,21 +548,6 @@ impl Game {
             mob.set_aggressive(false);
             return None;
         };
-        if super::spider::leap_at(
-            mob,
-            &mut state,
-            self.players[index].position,
-            update,
-            &mut self.rng,
-        ) {
-            mob.goals.set_hostile(state);
-            let player = &self.players[index];
-            return Some(Target {
-                feet: player.position,
-                eyes: Some(player.actor().eye_position()[1]),
-                pursuit: None,
-            });
-        }
         let player = &self.players[index];
         let target = Target {
             feet: player.position,
