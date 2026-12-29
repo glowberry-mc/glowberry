@@ -1,6 +1,6 @@
 //! Armour stands against the recordings of `tools/mob-probe/stands`.
-mod hazards;
 mod boarding;
+mod hazards;
 mod placement;
 use std::collections::BTreeMap;
 
