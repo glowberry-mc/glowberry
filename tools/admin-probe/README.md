@@ -126,6 +126,15 @@ The `spawn-area` replay keeps the client at two chunks and simulation at
 five. With server views of three and eight it checks loaded conditions,
 pig ages, furnace timers, falling sand and leaf decay across three rings.
 
+The `ticket-move` replay teleports Alice inside a tick function. It checks
+both loaded conditions in the function and the next one, then which pigs
+aged on each turn. After that the outer chunks can change on
+different ticks, so only pig ages are sampled again.
+
+The `peaceful-biomes` replay checks summon replies and results, custom
+light limits on spawners, sulphur caves and a crimson forest plot above
+the Nether roof. Compare the species present. Counts are in the log.
+
 The `peaceful-spawns` replay compares monster types at midnight, under a
 roof and underwater, then checks ordinary spawners and summons across
 difficulty changes. It keeps the counts in the recording log.

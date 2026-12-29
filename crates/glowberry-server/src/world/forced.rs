@@ -102,6 +102,7 @@ pub(crate) struct Forced {
     dirty: bool,
     /// Whether `held` is behind `chunks`.
     stale: bool,
+    pub(crate) retry_areas: bool,
     /// Only needed where some resident player chunks have to wait.
     limits: Option<Box<Limits>>,
 }
@@ -117,21 +118,13 @@ struct Limits {
     area: PlayerArea,
     players: Vec<View>,
     other: Vec<View>,
+    // Tick functions still see the previous player tickets for one turn.
+    previous: Vec<View>,
 }
 
-impl Limits {
-    fn distance(&self, pos: ChunkPos) -> Option<u32> {
-        self.players
-            .iter()
-            .filter(|&&view| self.area.contains(view, pos))
-            .map(|view| {
-                view.center
-                    .x
-                    .abs_diff(pos.x)
-                    .max(view.center.z.abs_diff(pos.z))
-            })
-            .min()
-    }
+/// Landed pearls have a single chunk rather than a rounded view.
+fn ticket_covers(view: View, pos: ChunkPos) -> bool {
+    view.center == pos || view.contains(pos)
 }
 
 /// Vanilla sorts by the packed position, whose low half is x without a sign.
@@ -246,14 +239,24 @@ impl Forced {
 
     pub(crate) fn refresh_players(&mut self, area: PlayerArea, views: &[View], count: usize) {
         let (players, other) = views.split_at(count);
-        self.limits =
-            (!players.is_empty() && (area.simulation < area.view || area.view < 8)).then(|| {
+        if !players.is_empty() && (area.simulation < area.view || area.view < 8) {
+            let limits = self.limits.get_or_insert_with(|| {
                 Box::new(Limits {
                     area,
-                    players: players.to_vec(),
-                    other: other.to_vec(),
+                    players: Vec::new(),
+                    other: Vec::new(),
+                    previous: Vec::new(),
                 })
             });
+            limits.area = area;
+            if !limits.players.is_empty() && limits.players != players {
+                std::mem::swap(&mut limits.previous, &mut limits.players);
+            }
+            players.clone_into(&mut limits.players);
+            other.clone_into(&mut limits.other);
+        } else {
+            self.limits = None;
+        }
         // A player at the edge of a forced area can grant only block ticks.
         // In that case decide on each lookup instead of promoting the ring.
         self.refresh(other);
@@ -263,6 +266,12 @@ impl Forced {
                     *standing = Standing::Full;
                 }
             }
+        }
+    }
+
+    pub(crate) fn advance_loaded_condition(&mut self) {
+        if let Some(limits) = &mut self.limits {
+            limits.previous.clear();
         }
     }
 
@@ -276,18 +285,37 @@ impl Forced {
         let Some(limits) = &self.limits else {
             return forced.is_some_and(waits);
         };
-        let Some(distance) = limits.distance(pos) else {
-            return forced.is_some_and(waits);
-        };
+        if forced.is_some_and(|standing| !waits(standing)) {
+            return false;
+        }
         let edge = limits.area.view.min(limits.area.simulation);
         let radius = match activity {
             Activity::Entity => edge,
             Activity::Block => edge + 1,
             Activity::LoadedCondition => limits.area.view,
         };
-        distance > u32::from(radius)
-            && forced.is_none_or(waits)
-            && !limits.other.iter().any(|view| view.contains(pos))
+        let mut held = forced.is_some();
+        let loaded = matches!(activity, Activity::LoadedCondition);
+        let players = if loaded && !limits.previous.is_empty() {
+            &limits.previous
+        } else {
+            &limits.players
+        };
+        for &view in players {
+            let distance = view
+                .center
+                .x
+                .abs_diff(pos.x)
+                .max(view.center.z.abs_diff(pos.z));
+            if distance <= u32::from(radius) {
+                if limits.area.contains(view, pos) {
+                    return false;
+                }
+            } else if !held {
+                held = limits.area.contains(view, pos);
+            }
+        }
+        held && !limits.other.iter().any(|&view| ticket_covers(view, pos))
     }
 
     /// Whether this chunk is only loaded to support its neighbours.
@@ -304,7 +332,8 @@ impl Forced {
     /// use too, after either has changed.
     pub(crate) fn refresh(&mut self, views: &[View]) {
         self.stale = false;
-        self.held = Vec::with_capacity(self.chunks.len() * 25);
+        self.held.clear();
+        self.held.reserve(self.chunks.len() * 25);
         for &ChunkPos { x, z } in &self.chunks {
             for dz in -REACH..=REACH {
                 for dx in -REACH..=REACH {
@@ -324,9 +353,11 @@ impl Forced {
         self.held
             .sort_unstable_by_key(|&(pos, standing)| (key(pos), standing));
         self.held.dedup_by_key(|(pos, _)| *pos);
-        self.held.shrink_to_fit();
+        if self.chunks.is_empty() {
+            self.held = Vec::new();
+        }
         for (pos, standing) in &mut self.held {
-            if views.iter().any(|view| view.contains(*pos)) {
+            if views.iter().any(|&view| ticket_covers(view, *pos)) {
                 *standing = Standing::Full;
             }
         }

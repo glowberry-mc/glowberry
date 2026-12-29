@@ -568,6 +568,7 @@ pub(crate) struct Player {
     /// initial login sync, which keeps the saved flag).
     teleport_clears_ground: bool,
     view: View,
+    request_area: bool,
     chunks: ChunkSender,
     /// Movement is ignored until the client confirms this teleport.
     awaiting_teleport: Option<i32>,
@@ -1282,6 +1283,9 @@ impl Game {
     }
 
     fn refresh_player_areas(&mut self) {
+        for player in self.all_players_mut() {
+            player.request_area = true;
+        }
         self.views_changed = true;
         for parked in &mut self.parked {
             parked.views_changed = true;
@@ -1502,6 +1506,7 @@ impl Game {
             stream: None,
             teleport_clears_ground: false,
             view,
+            request_area: true,
             chunks: ChunkSender::new(view),
             awaiting_teleport: Some(1),
             last_teleport_id: 1,
@@ -3443,6 +3448,7 @@ impl Game {
         if view == player.view {
             return;
         }
+        player.request_area = true;
         let previous = std::mem::replace(&mut player.view, view);
         self.views_changed = true;
         self.retire_view |= !view.contains(previous.center);
@@ -3580,6 +3586,7 @@ impl Game {
     /// One tick of the dimension the game thread is in, after its chunks
     /// have been installed.
     fn tick_dimension(&mut self) {
+        self.world.forced.advance_loaded_condition();
         let still = self.pace.is_still();
         self.install_entities();
         self.finish_map_trades();
@@ -3762,6 +3769,7 @@ impl Game {
         self.send_debug_events();
         self.flush_scores();
         self.track_waypoints();
+        let exits = self.entities.portal_exits.len();
         self.entities
             .portal_exits
             .retain(|&(_, expires)| expires > self.ticks);
@@ -3775,6 +3783,8 @@ impl Game {
                 .pearl_holds
                 .retain(|&(_, expires)| expires > now);
         }
+        self.views_changed |=
+            exits != self.entities.portal_exits.len() || held != self.entities.pearl_holds.len();
         let fight = self.fight_view();
         // Only one dolphin's search is out at a time.
         let guide = self.entities.guides.values().find_map(Guide::load_view);
@@ -3790,11 +3800,6 @@ impl Game {
                 .entities
                 .player_pearls()
                 .map(|p| pearls::Ticket::new(p).load_view());
-            let maps = self
-                .trade_draws
-                .iter()
-                .filter(|draw| draw.dimension == self.dimension())
-                .filter_map(|draw| draw.load_view());
             let spectators = self.spectators_generate_chunks();
             let area = self.player_area();
             let mut views: Vec<_> = self
@@ -3804,9 +3809,25 @@ impl Game {
                 .map(|player| player.view)
                 .collect();
             let count = views.len();
-            let other = pearls
-                .chain(self.entities.exit_views())
-                .chain(maps)
+            views.extend(pearls.chain(self.entities.exit_views()).chain(fight));
+            if changed {
+                let loads = views.len();
+                views.extend(
+                    self.entities
+                        .pearl_holds
+                        .iter()
+                        .map(|&(center, _)| View { center, radius: 0 }),
+                );
+                self.world.forced.refresh_players(area, &views, count);
+                views.truncate(loads);
+            }
+            let maps = self
+                .trade_draws
+                .iter()
+                .filter(|draw| draw.dimension == self.dimension())
+                .filter_map(|draw| draw.load_view());
+            // IO-only views protect pending reads without promoting a waiting ring.
+            let other = maps
                 .chain(self.later.iter().flat_map(|c| c.views(self.dimension())))
                 .chain(
                     self.game_tests
@@ -3816,11 +3837,7 @@ impl Game {
                 .chain(self.sleeping_joins())
                 .chain(guide)
                 .chain(self.world.chest_views());
-            // Keep the fight's outstanding requests through player view changes.
-            views.extend(other.chain(fight));
-            if changed {
-                self.world.forced.refresh_players(area, &views, count);
-            }
+            views.extend(other);
             for view in &mut views[..count] {
                 *view = area.cover(*view);
             }
@@ -3834,12 +3851,16 @@ impl Game {
             self.send_chunks(i, &mut shared);
         }
         drop(shared);
-        if changed {
+        let retry = std::mem::take(&mut self.world.forced.retry_areas);
+        if changed || retry {
             let area = self.player_area();
             let spectators = self.spectators_generate_chunks();
             let mut batch = self.world.chunk_batch(true);
-            for player in &self.players {
-                if player.loads_chunks(spectators) && area.cover(player.view) != player.view {
+            for player in &mut self.players {
+                if (std::mem::take(&mut player.request_area) || retry)
+                    && player.loads_chunks(spectators)
+                    && area.cover(player.view) != player.view
+                {
                     for pos in area.extra(player.view) {
                         batch.chunk(pos);
                     }

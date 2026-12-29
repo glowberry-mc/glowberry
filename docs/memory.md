@@ -561,9 +561,10 @@ block work, take the union with a square of radius
 
 With both server distances at 10 this keeps 385 chunks whether the client
 asks for 2 or 10. The eight-chunk square fits inside the rounded view.
-This saves the outer corners and support rings of vanilla's full square.
-Beyond that square a scheduled tick can still wait for a missing neighbour
-and a distant mob can be unloaded earlier than on vanilla. At shorter
+Vanilla's full square with support rings would hold 625 chunks. To save
+memory we omit its outer corners and support rings. Near that boundary
+a scheduled tick can wait for a missing neighbour and a distant mob can
+unload earlier than on vanilla. At shorter
 distances a player can hold terrain beyond the last entity or block tick.
 Only those configurations keep a separate list of views for tick checks.
 

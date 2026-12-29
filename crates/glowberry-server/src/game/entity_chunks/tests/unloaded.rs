@@ -2209,3 +2209,71 @@ fn a_fast_fireball_saved_beyond_loaded_terrain_returns_once_at_rest() {
     assert_eq!(game.entities.velocity(restored), [0.; 3]);
     game.world.shutdown();
 }
+
+#[test]
+fn late_cancellation_after_return_retries_the_unseen_ring() {
+    let dir = world("cancelled");
+    let mut game = open_game(&dir.0);
+    game.shared.config.view_distance.set(3);
+    let _packets = join_probe(&mut game, [8., -60., 8.]);
+    let extra = ChunkPos { x: 4, z: 0 };
+    for center in [ORIGIN, FAR, ORIGIN] {
+        game.set_view(0, crate::world::View { center, radius: 2 });
+        game.finish_dimension_tick();
+        assert!(game.world.is_loading(extra));
+    }
+    game.world.deliver_cancellation(extra);
+    assert!(!game.world.is_loading(extra));
+    game.finish_dimension_tick();
+    assert!(game.world.is_loading(extra));
+    game.shutdown();
+}
+
+#[test]
+fn hardcore_respawn_invalidates_parked_spectators() {
+    let dir = world("hardcore");
+    let mut config = flat(&dir.0, false);
+    config.hardcore = true;
+    let mut game = open_config(config, MobRegistry::vanilla());
+    game.enter(Dimension::Nether);
+    game.enter(Dimension::Overworld);
+    let _packets = join_probe(&mut game, [8., -60., 8.]);
+    game.kill(0);
+    for parked in &mut game.parked {
+        parked.views_changed = false;
+    }
+    game.finish_respawn(0, Dimension::Overworld, [8., -60., 8.], [0.; 2]);
+    assert!(!game.spectators_generate_chunks());
+    assert!(!game.parked.is_empty() && game.parked.iter().all(|d| d.views_changed));
+    game.shutdown();
+}
+
+#[test]
+fn teleport_keeps_the_old_loaded_condition_for_the_next_function() {
+    let dir = world("move");
+    let mut game = open_game(&dir.0);
+    game.shared.config.view_distance.set(3);
+    game.shared.config.simulation_distance.set(2);
+    let _packets = join_probe(&mut game, [8., -60., 8.]);
+    let old = ChunkPos { x: -1, z: 0 };
+    let new = ChunkPos { x: 4, z: 0 };
+    for pos in [old, new] {
+        load(&mut game, pos);
+    }
+    game.set_view(
+        0,
+        crate::world::View {
+            center: ORIGIN,
+            radius: 2,
+        },
+    );
+    game.finish_dimension_tick();
+    let loaded = |g: &Game| [old, new].map(|p| g.world.ticking_chunk(p).is_some());
+    game.teleport_player(0, [56., -60., 8.], [0.; 2], [false; 5]);
+    assert_eq!(loaded(&game), [true, false]);
+    game.tick();
+    assert_eq!(loaded(&game), [true, false]);
+    game.tick();
+    assert_eq!(loaded(&game), [false, true]);
+    game.shutdown();
+}

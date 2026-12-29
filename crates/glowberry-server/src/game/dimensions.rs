@@ -523,6 +523,7 @@ impl Game {
             z: center.z,
         });
         player.chunks = ChunkSender::new(player.view);
+        player.request_area = true;
         let Player { inventory, out, .. } = &mut player;
         inventory.send_all(&mut Player::sink(out));
         player.send(&glowberry_protocol::packets::inventory::SetHeldSlot(
