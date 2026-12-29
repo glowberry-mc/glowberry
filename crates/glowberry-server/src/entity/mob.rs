@@ -2684,7 +2684,15 @@ impl Mob {
     pub(crate) fn wade_in(&mut self, soaked: bool) -> Option<f32> {
         let enters = soaked && !self.nav_state.wet();
         self.nav_state.set_wet(soaked);
-        (enters && self.ticks > 0).then(|| stroke(self.vel))
+        // An anchored body can enter water when displaced, but has no
+        // swimming velocity. It still emits the splash vibration.
+        (enters && self.ticks > 0).then(|| {
+            if self.ty.hooks.anchored.is_some() {
+                0.
+            } else {
+                stroke(self.vel)
+            }
+        })
     }
 
     fn flown(&self) -> f32 {
