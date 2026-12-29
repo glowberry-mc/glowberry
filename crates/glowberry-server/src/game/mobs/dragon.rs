@@ -292,22 +292,7 @@ impl Game {
         let kind = DamageKind::MobAttack;
         match victim {
             Living::Player(index) => {
-                let player = &self.players[index];
-                let [x, y, z] = player.motion.velocity();
-                let y = if player.on_ground {
-                    (y / 2.).min(0.)
-                } else {
-                    y
-                };
-                let push = match player.vitals.invulnerable_ticks {
-                    ..=10 => [x / 2., y, z / 2.],
-                    _ => [0.; 3],
-                };
-                let source = HitSource {
-                    push,
-                    ..HitSource::melee(from)
-                };
-                self.hurt_with_source(index, kind, amount, source);
+                self.hurt_from(index, kind, amount, from);
             }
             Living::Mob(slot) => {
                 self.damage_mob(slot, amount, kind.registry_name(), from, 0, false);

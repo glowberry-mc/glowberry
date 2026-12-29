@@ -2989,6 +2989,9 @@ impl Game {
         player.position = position;
         player.last_tick_position = position;
         player.motion.reset_position();
+        if player.has_hit_motion() {
+            player.peer_impulse(false);
+        }
         player.known_movement = [0.0; 3];
         player.yaw = angles[0] + if relative[3] { previous[0] } else { 0.0 };
         player.pitch = (angles[1] + if relative[4] { previous[1] } else { 0.0 }).clamp(-90.0, 90.0);

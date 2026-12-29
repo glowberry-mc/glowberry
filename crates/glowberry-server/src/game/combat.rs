@@ -75,6 +75,14 @@ impl Player {
         self.peer_impulse(false);
     }
 
+    pub(super) fn has_hit_motion(&self) -> bool {
+        self.combat.flags & HIT_MOTION != 0
+    }
+
+    pub(super) fn clear_hit_motion(&mut self) {
+        self.combat.flags &= !HIT_MOTION;
+    }
+
     pub(super) fn record_hit(&mut self, living_source: bool) {
         if self.combat.flags & IN_COMBAT != 0
             && (self.age as u16).wrapping_sub(self.combat.last_hit) > 300
@@ -312,10 +320,10 @@ impl Game {
     // in addition to the ordinary movement update when velocity changed.
     pub(super) fn sync_hit_motion(&mut self, index: usize) {
         let p = &mut self.players[index];
-        if p.combat.flags & HIT_MOTION == 0 {
+        if !p.has_hit_motion() {
             return;
         }
-        p.combat.flags &= !HIT_MOTION;
+        p.clear_hit_motion();
         let packet = play::SetEntityMotion {
             entity_id: p.entity_id,
             velocity: p.tracked_velocity(),

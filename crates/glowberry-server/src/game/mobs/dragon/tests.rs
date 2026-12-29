@@ -969,3 +969,29 @@ fn vanilla_dragons_load() {
         game.shutdown();
     }
 }
+
+#[test]
+fn dragon_wing_carries_vertical_speed_once() {
+    let dir = test_world();
+    let mut game = empty_end(&dir);
+    game.world
+        .set_difficulty(glowberry_anvil::Difficulty::Normal);
+    let middle = [0.5, 150., 0.5];
+    let slot = summon(&mut game, dragon::NAME, middle);
+    let id = game.entities.mob(slot).id;
+    pin(&mut game, id, middle, phase("0"));
+    let p = &mut game.players[0];
+    p.game_mode = GameMode::Survival;
+    p.position = [7.2, 151., 0.5];
+    p.spawn_protection = 0;
+    p.on_ground = false;
+    p.motion = Default::default();
+    p.nudge([0., 0.25, 0.]);
+    game.update_view_centre(0);
+    step(&mut game);
+    assert!(game.players[0].vitals.health < 20.);
+    let vy = game.players[0].motion.velocity()[1];
+    let expected = (0.25 + 0.2 - 0.08) * 0.98;
+    assert!((vy - expected).abs() < 1e-6, "{vy}");
+    game.shutdown();
+}
