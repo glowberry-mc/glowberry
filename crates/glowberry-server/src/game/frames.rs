@@ -234,6 +234,7 @@ impl Game {
             .iter()
             .filter(|p| p.tracking.contains(&frame.id))
             .map(|p| p.entity_id);
-        self.world.maps().display(frame, viewers);
+        let time = self.world.game_time();
+        self.world.maps().display(frame, viewers, time);
     }
 }

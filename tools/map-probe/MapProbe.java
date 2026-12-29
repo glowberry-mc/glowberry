@@ -164,6 +164,10 @@ public final class MapProbe {
                   out.println("spin " + time + " " + MapItem.getSavedData(chart, nether).getDecorations());
                   record(nether, diver, chart, "nether-" + t, out);
                }
+               markers(nether, diver, "nether", out);
+               markers(level, player, "overworld", out);
+               markers(level, diver, "away", out);
+               markers(nether, player, "return", out);
             } else {
                var outline = MapItem.create(level, 0, 0, (byte)2, true, true);
                MapItem.renderBiomePreviewMap(level, outline);
@@ -172,6 +176,28 @@ public final class MapProbe {
          } finally {
             server.close();
          }
+      }
+   }
+
+   private static void markers(net.minecraft.server.level.ServerLevel origin, ServerPlayer player,
+                               String name, PrintWriter out) throws Exception {
+      var level = player.level();
+      var chart = MapItem.create(origin, 0, 0, (byte)0, true, true);
+      var data = MapItem.getSavedData(chart, level);
+      var banner = new BlockPos(2, level.dimension() == Level.NETHER ? 90 : -60, -3);
+      level.setBlock(banner, net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(net.minecraft.resources.Identifier.withDefaultNamespace("red_banner")).defaultBlockState(), 2);
+      var frame = new net.minecraft.world.entity.decoration.ItemFrame(level, new BlockPos(7, 91, 5), Direction.NORTH);
+      frame.setItem(chart.copy());
+      player.setItemInHand(InteractionHand.MAIN_HAND, chart);
+      for (int t = 0; t < 46; t++) {
+         level.getServer().getWorldData().overworldData().setGameTime(10 + t);
+         player.snapTo(t < 30 ? 100 : 400, 90, 0, 90, 0);
+         if (t == 0) data.toggleBanner(level, banner);
+         if (t == 0 || t == 10 || t == 40) data.tickCarriedBy(player, frame.getItem(), frame);
+         data.tickCarriedBy(player, chart, null);
+         var sample = "markers-" + name + "-" + t;
+         out.println("state " + sample + " " + data.getDecorations());
+         record(level, player, chart, sample, out);
       }
    }
 

@@ -53,8 +53,8 @@ including a new pairing after modifiers disappear.
 
 Map copies and loaded frames share pixels by id. Only a held map surveys
 the matching dimension. Send a full initial patch per viewer and remove
-markers even during loading. Nether player arrows spin. Our frame, banner
-and off-map markers keep their rotation where vanilla can spin them.
+markers even during loading. Nether maps sample rotation on a marker update.
+Banners keep their placement angle while frames and player arrows refresh.
 A compass check of an unloaded imported lodestone can take extra ticks.
 
 Reserve map ids on taking the result and cache the header immediately.
