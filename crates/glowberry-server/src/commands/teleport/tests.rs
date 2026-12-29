@@ -98,6 +98,58 @@ fn a_summoned_knot_follows_its_block_until_the_support_check() {
 }
 
 #[test]
+fn a_knot_teleports_then_tracks_from_its_previous_anchor() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let mut packets = watcher(&mut game);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    console(&mut game, "gamerule spawn_mobs false");
+    console(&mut game, "summon leash_knot 4 -60 4 {Tags:[k]}");
+    let knot = game.entities.identity(slots(&game)[0]).0;
+    let mut wait = Wait::new("knot in view");
+    while !game.players[0].tracking.contains(&knot) {
+        wait.on_world(&game.world);
+        game.players[0].chunks.batches_in_flight = 0;
+        game.tick();
+        game.enter(Dimension::Overworld);
+    }
+    kinds_sent(&mut packets);
+    // The first teleport also changes OnGround. Only the second is relative.
+    for (x, follow) in [
+        (5, id::ENTITY_POSITION_SYNC),
+        (6, id::MOVE_ENTITY_POS),
+        (15, id::ENTITY_POSITION_SYNC),
+    ] {
+        console(&mut game, &format!("tp @e[tag=k] {x} -60 4"));
+        for _ in 0..3 {
+            game.tick();
+            game.enter(Dimension::Overworld);
+        }
+        let moves: Vec<_> = kinds_sent(&mut packets)
+            .into_iter()
+            .filter(|kind| {
+                matches!(
+                    *kind,
+                    id::TELEPORT_ENTITY
+                        | id::ENTITY_POSITION_SYNC
+                        | id::MOVE_ENTITY_POS
+                        | id::MOVE_ENTITY_POS_ROT
+                )
+            })
+            .collect();
+        assert_eq!(moves, [id::TELEPORT_ENTITY, follow]);
+    }
+    console(
+        &mut game,
+        "execute in the_nether run tp @e[tag=k] 4.1 -50.8 4.9",
+    );
+    game.enter(Dimension::Nether);
+    let prop = game.entities.prop(game.entities.by_id(knot).unwrap());
+    assert_eq!(prop.pos, [4.5, -50.625, 4.5]);
+    assert_eq!(prop.sent_pos(), prop.pos);
+}
+
+#[test]
 fn a_summoned_knot_breaks_on_damage() {
     let dir = tempfile::tempdir().unwrap();
     let mut game = open_game(dir.path());
