@@ -2137,8 +2137,16 @@ fn a_projectile_waits_at_the_edge_and_resumes_once_after_a_restart() {
             assert_eq!(game.entities.identity(slot).2, pos, "{kind}");
             assert!(!game.entities.removed(slot), "{kind}");
         }
+        // The shot is outside entity simulation but inside the server's
+        // terrain ticket. Move the viewer away to exercise the disk handover.
+        game.unload_chunks();
+        assert_eq!(game.entities.len(), 1);
+        game.players[0].position[0] = -320.;
+        game.update_view_centre(0);
         game.unload_chunks();
         assert_eq!(game.entities.len(), 0);
+        game.players[0].position[0] = 8.5;
+        game.update_view_centre(0);
         load(&mut game, edge);
         game.players[0].view.radius = 6;
         game.tick_entities();
