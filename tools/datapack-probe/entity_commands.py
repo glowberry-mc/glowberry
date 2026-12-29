@@ -663,10 +663,13 @@ def damage_players(p):
     for tail in ("3", "3 out_of_world", "3 generic_kill", "3 mob_attack by Bob", "1000 out_of_world"):
         p.layout(f"creative {tail}")
         p.do("gamemode creative Bob")
+        # Drain the mode change before watching the damage command.
+        p.see()
         p.tp(f"damage Bob {tail}", "Bob", keys=keys)
         if p.dead():
             p.respawn()
         p.do("gamemode spectator Bob")
+        p.see()
         p.tp(f"damage Bob {tail}", "Bob", keys=keys)
         if p.dead():
             p.respawn()
@@ -1058,6 +1061,7 @@ def swing(p):
     p.see()
     p.tp("swing Bob", ticks=1)
     p.do("effect give Bob mining_fatigue 100 1")
+    p.see()
     p.tp("swing Bob", ticks=1)
 
 
