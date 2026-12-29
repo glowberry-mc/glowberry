@@ -1,0 +1,58 @@
+name: Record flaky CI jobs
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  issues: write
+
+jobs:
+  report:
+    timeout-minutes: 2
+    if: >-
+      github.repository == 'glowberry-mc/glowberry' &&
+      github.event.workflow_run.run_attempt > 1 &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml'
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    steps:
+      # Use only public job metadata. Never check out the PR or read its artefacts.
+      - name: Link failures that passed on this attempt in issue 658
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import json, os, re, subprocess
+          from itertools import count
+          from urllib.request import urlopen
+
+          with open(os.environ["GITHUB_EVENT_PATH"]) as event:
+              run = json.load(event)["workflow_run"]
+          repo = f'repos/{os.environ["GITHUB_REPOSITORY"]}'
+          jobs = []
+          for page in count(1):
+              url = f'{os.environ["GITHUB_API_URL"]}/{repo}/actions/runs/{run["id"]}/jobs?filter=all&per_page=100&page={page}'
+              with urlopen(url) as response:
+                  jobs.extend(json.load(response)["jobs"])
+                  if 'rel="next"' not in response.headers.get("Link", ""):
+                      break
+
+          failed = {}
+          lines = []
+          for job in sorted(jobs, key=lambda j: j["run_attempt"]):
+              name = job["name"]
+              if job["head_sha"] != run["head_sha"] or name == "CI passed":
+                  continue
+              if job["conclusion"] == "failure":
+                  failed[name] = job["html_url"]
+              elif job["conclusion"] == "success" and name in failed:
+                  previous = failed.pop(name)
+                  if job["run_attempt"] == run["run_attempt"]:
+                      label = name if re.fullmatch(r"[\w .-]+", name) else "Job"
+                      lines.append(f'- `{label}` [failed]({previous}) then [passed]({job["html_url"]})')
+
+          if lines:
+              body = f'CI rerun on {run["head_sha"]}\n\n' + "\n".join(lines)
+              subprocess.run(["gh", "api", "--silent", f'{repo}/issues/658/comments',
+                              "-f", f"body={body}"], check=True)
