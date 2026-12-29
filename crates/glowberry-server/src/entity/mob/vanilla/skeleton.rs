@@ -69,9 +69,8 @@ pub(super) const SKELETON: MobType = MobType {
     hooks: MobHooks {
         land_stroll: LandStroll::Climb,
         melee_check_interval: 20,
-        avoids: Some((6., |mob| {
-            mob.ty.hooks.companion() == Some(companions::Companion::Wolf)
-        })),
+        goal: Some(crate::game::Game::avoid_wolves),
+        partial_visits: true,
         preferred_weapons: Some(tags::item::SKELETON_PREFERRED_WEAPONS),
         spawn_gear: Some(|mob, _| equip_default_bow(mob)),
         generated: Some(|mob, _, _, _| equip_default_bow(mob)),

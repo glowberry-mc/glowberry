@@ -180,8 +180,9 @@ impl Game {
         &mut self,
         slot: Slot,
         from: [f64; 3],
-        [across, up]: [i32; 2],
+        rise: i32,
     ) -> Option<BlockPos> {
+        let [across, up] = [16, 7];
         let mob = self.entities.mob(slot);
         let (pos, start) = (mob.pos, block_at(mob.pos));
         let away = (pos[2] - from[2]).atan2(pos[0] - from[0]);
@@ -194,7 +195,7 @@ impl Game {
                 return None;
             }
             let guess = BlockPos::new(start.x + x, start.y + y, start.z + z);
-            let at = self.pathfinder.surfaces(&self.world, mob, guess, up)?;
+            let at = self.pathfinder.surfaces(&self.world, mob, guess, rise)?;
             let feet = [at.x, at.y, at.z].map(|n| f64::from(n) + 0.5);
             let farther = distance_squared(feet, from) >= distance_squared(pos, from);
             (farther && (at.y - start.y).abs() <= up).then_some(at)

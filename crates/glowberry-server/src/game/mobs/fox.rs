@@ -401,7 +401,7 @@ impl Game {
         let Some(from) = self.fox_threat(slot) else {
             return false;
         };
-        let Some(to) = self.escape_from(slot, from, [16, 7]) else {
+        let Some(to) = self.escape_from(slot, from, 7) else {
             return false;
         };
         let before = act(self.entities.mob(slot));

@@ -707,6 +707,55 @@ fn wolf_hunts_match_vanilla() {
     game.world.shutdown();
 }
 
+fn flight(game: &mut Game, kind: &str, seed: u64) -> usize {
+    game.entities.remove_where(|_, _| true);
+    game.rng = crate::rng::Rng::seeded(seed);
+    for player in &mut game.players {
+        player.game_mode = GameMode::Creative;
+    }
+    game.players[0].position = [4.5, 80., 9.5];
+    game.world.set_day_time(18_000);
+    game.summon(
+        "minecraft:wolf",
+        [4.5, 80., 4.5],
+        Compound::new().with("NoAI", true),
+    )
+    .unwrap();
+    // Alternate goal phases despite summoning two mobs per trial.
+    game.next_entity_id += (game.next_entity_id ^ seed as i32) & 1;
+    let slot = game
+        .summon_command(
+            &format!("minecraft:{kind}"),
+            [7.5, 80., 4.5],
+            Some(Compound::new().with("PersistenceRequired", true)),
+        )
+        .unwrap();
+    for tick in 1..=60 {
+        game.world.tick();
+        game.tick_entities();
+        if game.entities.mob(slot).pos[0] > 7.51 {
+            return tick;
+        }
+    }
+    61
+}
+
+#[test]
+fn skeletons_need_a_route_away_from_a_wolf() {
+    let (_dir, mut game) = plot();
+    let _packets = join_probe(&mut game, [4.5, 80., 9.5]);
+    let ticks: Vec<_> = (1..=24)
+        .map(|seed| flight(&mut game, "skeleton", seed))
+        .collect();
+    assert!(
+        ticks.iter().all(|&t| t >= 3)
+            && ticks.iter().any(|&t| t <= 4)
+            && ticks.iter().any(|&t| t > 10),
+        "{ticks:?}"
+    );
+    game.world.shutdown();
+}
+
 #[test]
 fn companion_behaviour_matches_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_COMPANION_BEHAVIOUR") else {
@@ -722,6 +771,19 @@ fn companion_behaviour_matches_vanilla() {
     game.rng = crate::rng::Rng::seeded(24);
     let keeper = game.players[0].uuid;
     let trace = std::fs::read_to_string(path).unwrap();
+    let mut flights = std::collections::BTreeMap::<_, Vec<_>>::new();
+    if trace.contains("family flee") {
+        for x in -2..=2 {
+            for z in -2..=1 {
+                load(&mut game, ChunkPos { x, z });
+            }
+        }
+        for x in -20..=40 {
+            for z in -20..=30 {
+                game.world.set_block(BlockPos::new(x, 79, z), block::STONE);
+            }
+        }
+    }
     let mut checked = 0;
     for row in trace.lines() {
         let f: Vec<_> = row.split_whitespace().collect();
@@ -767,14 +829,13 @@ fn companion_behaviour_matches_vanilla() {
                 };
                 assert_eq!(actual, expected, "{row}");
             }
-            [kind @ "skeleton", "flees", from, _, to]
-            | ["family", "flee", kind, from, "->", to] => {
-                summon(&mut game, "wolf", at);
-                let s = summon(&mut game, kind, other);
-                assert_eq!(
-                    game.companion_goal(s, None).unwrap().feet[0] > other[0],
-                    to.parse::<f64>().unwrap() > from.parse::<f64>().unwrap()
-                );
+            ["family", "flee", kind, trial, first] => {
+                let samples = flights.entry(kind).or_default();
+                let trial = trial.parse::<usize>().unwrap();
+                assert_eq!(samples.len(), trial);
+                let first = first.parse::<usize>().unwrap();
+                let tick = flight(&mut game, kind, checked as u64 + 1);
+                samples.push((if first == 0 { 61 } else { first }, tick));
             }
             ["avoid", kind, "start", d, _, _, "max", max] => {
                 let s = summon(&mut game, kind, at);
@@ -1195,6 +1256,23 @@ fn companion_behaviour_matches_vanilla() {
         }
         checked += 1;
     }
+    if trace.contains("family flee") {
+        assert_eq!(flights.len(), 5);
+    }
+    let mut differences = Vec::new();
+    for (kind, samples) in flights {
+        assert_eq!(samples.len(), 256);
+        for limit in [4, 10, 60] {
+            let expected = samples.iter().filter(|&&(t, _)| t <= limit).count();
+            let actual = samples.iter().filter(|&&(_, t)| t <= limit).count();
+            let result = format!("{kind} by {limit}: {actual} vs {expected}");
+            eprintln!("{result}");
+            if !super::super::chase::rate_matches(expected, samples.len(), actual, samples.len()) {
+                differences.push(result);
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
     assert!(checked >= 6);
 }
 

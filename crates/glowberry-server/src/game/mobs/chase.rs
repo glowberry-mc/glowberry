@@ -346,7 +346,7 @@ fn falling_chickens_keep_their_walk_and_despawn_clocks() {
     game.shutdown();
 }
 
-fn rate_matches(expected: usize, count: usize, moved: usize, repeats: usize) -> bool {
+pub(super) fn rate_matches(expected: usize, count: usize, moved: usize, repeats: usize) -> bool {
     // Four standard errors of the difference between independent runs.
     let p = (expected + moved) as f64 / (count + repeats) as f64;
     let error = (p * (1. - p) * (1. / repeats as f64 + 1. / count as f64)).sqrt();

@@ -226,6 +226,27 @@ impl Game {
         }
     }
 
+    pub(crate) fn avoid_wolves(&mut self, slot: Slot, target: Option<Target>) -> Option<Target> {
+        let mob = self.entities.mob(slot);
+        if mob.no_ai || mob.health <= 0. || mob.vehicle != 0 {
+            return target;
+        }
+        // Keep the escape route even after leaving the wolf's sight.
+        if let Some(end) = mob.visiting() {
+            return Some(away(end, 1.3, 0.));
+        }
+        if !mob.goal_update() || !mob.on_ground {
+            return target;
+        }
+        let wolf = self.nearby_companion(mob.pos, 6., |other| {
+            other.ty.hooks.companion() == Some(Wolf)
+                && hostile::sees(mob, hostile::mob_eyes(other), &self.world)
+        });
+        wolf.and_then(|s| self.escape_from(slot, self.entities.mob(s).pos, 0))
+            .map(|end| away(end, 1.3, 0.))
+            .or(target)
+    }
+
     pub(super) fn companion_goal(&mut self, slot: Slot, target: Option<Target>) -> Option<Target> {
         let mob = self.entities.mob(slot);
         // A leap ends on the first goal update back on the ground. Water or a

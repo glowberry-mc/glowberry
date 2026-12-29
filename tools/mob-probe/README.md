@@ -1305,7 +1305,10 @@ same Rust test command for each.
   Restore the stranger's health and position before each hit so one pack
   cannot kill the target of the next.
 * `skelFamily` checks wild and tame wolves against all five skeleton types,
-  then tests each skeleton's flight from a wolf. As in `companionBehaviour`,
+  then summons 256 of each kind three blocks from a stationary wolf.
+  Each `family flee` row gives the kind, trial and first tick its x position
+  increases by more than 0.01, or zero after 60 ticks. Compare the shares
+  by ticks 4, 10 and 60 over whole turns. As in `companionBehaviour`,
   prey stays still and the owner stands five blocks from the wolf. A distant
   owner can trigger a teleport before the wolf notices the skeleton.
 
