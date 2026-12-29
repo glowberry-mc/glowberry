@@ -141,6 +141,7 @@ class Client:
         self.rule_values = []
         self.reactive = []
         self._seq = 0
+        self._command_pending = False
         self.socket = socket.create_connection(("127.0.0.1", port), timeout=30)
         self.reader = self.socket.makefile("rb")
         self.phase = "handshake"
@@ -164,6 +165,8 @@ class Client:
         self.send("player_loaded")
 
     def send(self, name, body=b""):
+        if name in ("chat_command", "chat_command_signed"):
+            self._command_pending = True
         pid = packets[self.phase]["serverbound"]["minecraft:" + name]["protocol_id"]
         frame = var(pid) + body
         self.socket.sendall(var(len(frame)) + frame)
@@ -173,8 +176,29 @@ class Client:
         self.rule_values.clear()
         self.reactive.clear()
 
+    def _command_barrier(self):
+        """Wait for earlier chat_command packets from this client to finish."""
+        # Vanilla handles chat_command on an async chain separate from the
+        # play-packet queue, so player_action / block_changed_ack can overtake
+        # it. An unknown command stays on the same command chain, always
+        # returns a two-line error to the sender regardless of op level or
+        # send_command_feedback, and has no side effects on other players.
+        self._seq += 1
+        marker = f"__probe_barrier_{self._seq}__"
+        self.send("chat_command", string(marker))
+        self._command_pending = False
+        self.until("system_chat", marker.encode())
+        assert error_head(self.chats[-2:-1]) == {
+            "color": "red",
+            "translate": "command.unknown.command",
+            "with": None,
+        }
+        del self.chats[-2:]
+
     def barrier(self):
         """Wait for the game thread to process earlier packets from this client."""
+        if self._command_pending:
+            self._command_barrier()
         self._seq += 1
         # AbortDestroyBlock (1) has no world or chat side effects and always
         # returns block_changed_ack at tick end regardless of op level or
