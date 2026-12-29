@@ -349,6 +349,13 @@ impl Game {
         self.dismount(index);
         self.entities.links.remember_seats(id);
         self.board_player(index, id);
+        if let Some(Vehicle::Mob(slot)) = self.vehicle(index) {
+            let mob = self.entities.mob(slot);
+            if mob.ty.hooks.mount.is_some() {
+                let player = &mut self.players[index];
+                [player.yaw, player.pitch] = [mob.yaw, mob.pitch];
+            }
+        }
         let player = &mut self.players[index];
         player.last_tick_position = player.position;
         player.known_movement = [0.; 3];
