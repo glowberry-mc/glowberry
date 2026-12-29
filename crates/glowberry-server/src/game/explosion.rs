@@ -743,6 +743,17 @@ fn combine_drop(drops: &mut Vec<(BlockPos, ItemStack)>, pos: BlockPos, mut stack
     drops.push((pos, stack));
 }
 
+/// One bit per block in a 16-cube around the blast. A zero mask bypasses the cache.
+fn blast_bit(origin: BlockPos, pos: BlockPos) -> (usize, u16) {
+    let x = pos.x - origin.x + 8;
+    let y = pos.y - origin.y + 8;
+    let z = pos.z - origin.z + 8;
+    if (x | y | z) as u32 >= 16 {
+        return (0, 0);
+    }
+    ((y * 16 + z) as usize, 1 << x)
+}
+
 /// Rays originate at the centre and fan out through the surface of a 16-cube.
 fn trace(
     world: &BlockView<'_>,
@@ -755,6 +766,8 @@ fn trace(
     const EDGE: i32 = 15;
     const STEP: f64 = 0.3_f32 as f64;
     const LOSS: f32 = 0.22500001;
+    let origin = block_at(centre);
+    let mut transparent = [0_u16; 16 * 16];
     for x in 0..=EDGE {
         for y in 0..=EDGE {
             for z in 0..=EDGE {
@@ -767,55 +780,65 @@ fn trace(
                 let mut energy = power * (0.7 + random() * 0.6);
                 let mut point = centre;
                 let mut previous = None;
-                let mut protected = false;
                 let mut resistance = 0.0;
                 while energy > 0.0 {
                     let pos = block_at(point);
-                    let entered = previous != Some(pos);
-                    if entered {
+                    let mut record = false;
+                    if previous != Some(pos) {
                         if !(MIN_Y..MIN_Y + HEIGHT).contains(&pos.y)
                             || !(-30_000_000..30_000_000).contains(&pos.x)
                             || !(-30_000_000..30_000_000).contains(&pos.z)
                         {
                             break;
                         }
-                        let state = world.block(pos);
-                        protected = matches!(interaction, Interaction::PrimedCart)
-                            && (crate::block::rails::is_rail(state)
-                                || crate::block::rails::is_rail(world.block(BlockPos::new(
-                                    pos.x,
-                                    pos.y + 1,
-                                    pos.z,
-                                ))));
-                        resistance = if protected {
-                            0.
-                        } else if matches!(
-                            interaction,
-                            Interaction::Wind
-                                | Interaction::Gust
-                                | Interaction::Charged
-                                | Interaction::WindBurst(_)
-                        ) {
-                            if tags::block::BLOCKS_WIND_CHARGE_EXPLOSIONS.contains(state.block().0)
-                            {
-                                break;
-                            }
-                            0.0
-                        } else {
-                            let loss = resistance_loss(state);
-                            if matches!(interaction, Interaction::BlueSkull)
-                                && !tags::block::WITHER_IMMUNE.contains(state.block().0)
-                            {
-                                // Blue skulls cap resistance at 0.8 before converting it to ray loss.
-                                loss.min((0.8 + 0.3) * 0.3)
-                            } else {
-                                loss
-                            }
-                        };
                         previous = Some(pos);
+                        let (row, bit) = blast_bit(origin, pos);
+                        // A duplicate insert can grow a full set and change its drain order.
+                        if transparent[row] & bit != 0 && reached.len() < reached.capacity() {
+                            resistance = 0.0;
+                        } else {
+                            let state = world.block(pos);
+                            let protected =
+                                matches!(interaction, Interaction::PrimedCart)
+                                    && (crate::block::rails::is_rail(state)
+                                        || crate::block::rails::is_rail(
+                                            world.block(BlockPos::new(pos.x, pos.y + 1, pos.z)),
+                                        ));
+                            resistance = if protected {
+                                0.
+                            } else if matches!(
+                                interaction,
+                                Interaction::Wind
+                                    | Interaction::Gust
+                                    | Interaction::Charged
+                                    | Interaction::WindBurst(_)
+                            ) {
+                                if tags::block::BLOCKS_WIND_CHARGE_EXPLOSIONS
+                                    .contains(state.block().0)
+                                {
+                                    break;
+                                }
+                                0.0
+                            } else {
+                                let loss = resistance_loss(state);
+                                if matches!(interaction, Interaction::BlueSkull)
+                                    && !tags::block::WITHER_IMMUNE.contains(state.block().0)
+                                {
+                                    // Blue skulls cap resistance at 0.8 before converting it to ray loss.
+                                    loss.min((0.8 + 0.3) * 0.3)
+                                } else {
+                                    loss
+                                }
+                            };
+                            record = !protected;
+                            // Energy is positive on entry, so a lossless block is always reached.
+                            if record && resistance == 0.0 {
+                                transparent[row] |= bit;
+                            }
+                        }
                     }
                     energy -= resistance;
-                    if entered && !protected && energy > 0.0 {
+                    if record && energy > 0.0 {
                         reached.insert(pos);
                     }
                     push(&mut point, step);
