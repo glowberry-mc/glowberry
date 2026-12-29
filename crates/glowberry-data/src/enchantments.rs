@@ -36,6 +36,7 @@ pub enum Amount {
     /// Level numbers index the table directly. Entry zero is the fallback.
     Lookup(&'static [Self]),
     Fraction(&'static Self, &'static Self),
+    Power(&'static Self, &'static Self),
     Clamped(&'static Self, f32, f32),
 }
 
@@ -51,6 +52,9 @@ impl Amount {
                 .get(usize::from(level))
                 .unwrap_or(&values[0])
                 .value(level),
+            Self::Power(base, exponent) => {
+                f64::from(base.value(level)).powf(f64::from(exponent.value(level))) as f32
+            }
             Self::Fraction(numerator, denominator) => match denominator.value(level) {
                 0.0 => 0.0,
                 denominator => numerator.value(level) / denominator,

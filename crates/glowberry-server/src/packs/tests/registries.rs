@@ -544,6 +544,17 @@ fn pack_enchantment_values() {
         assert_eq!(rng.next_u64(), after.next_u64(), "draws {draws}");
     };
     // The empty group still rolls. Only the second draw gates all three operations.
-    check(1, "10", 2.);
-    check(1, "01011001", 3.);
+    check(1, "10", 1.);
+    check(1, "01011001", 1.5);
+    check(3, "01011001", 24.);
+    if let Some(file) = std::env::var_os("GLOWBERRY_ENCHANTMENT_VALUES") {
+        let trace = fs::read_to_string(file).unwrap();
+        assert_eq!(trace.lines().count(), 48);
+        for row in trace.lines() {
+            let mut fields = row.split('\t');
+            let level = fields.next().unwrap().parse().unwrap();
+            let draws = fields.nth(1).unwrap();
+            check(level, draws, fields.next().unwrap().parse().unwrap());
+        }
+    }
 }

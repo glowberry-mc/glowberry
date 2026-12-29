@@ -69,3 +69,13 @@ definitions through the same baker used by the server.
 For the client check run
 `tools/azbot/run-e2e.sh enchant-effects <server> <bot>`. It uses a fresh
 flat survival world and an operator.
+
+## Pack value effects
+
+Run `tools/replays.sh record "$ref" enchantment-values` and
+`tools/replays.sh run "$ref" enchantment-values`. The probe decodes
+[the test enchantment](values.json) and applies it to two points of sword
+wear at three levels. Each row gives the level, seed, decisions below
+0.5 (1 for yes) and final wear. Reseeding and finding the next float
+counts even the draw on the empty group. The replay finds equivalent
+decisions in Glowberry's stream and checks the next draw as well as wear.

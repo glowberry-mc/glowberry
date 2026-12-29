@@ -60,7 +60,9 @@ public final class EnchantmentProbe {
                 CommonListenerCookie.createInitial(profile, false));
             player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
             try (var out = new PrintWriter("vanilla.tsv")) {
-                if (args.length > 0 && args[0].equals("frost-walker")) {
+                if (args.length > 0 && args[0].equals("values")) {
+                    values(out, world, Path.of(args[1]));
+                } else if (args.length > 0 && args[0].equals("frost-walker")) {
                     frostWalker(out, world, player);
                 } else if (args.length > 0 && args[0].equals("effects")) {
                     effects(out, world, player);
@@ -79,6 +81,29 @@ public final class EnchantmentProbe {
             System.exit(1);
         }
         System.exit(0);
+    }
+
+    private static void values(PrintWriter out, ServerLevel world, Path file) throws Exception {
+        var ops = world.registryAccess().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
+        var json = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(file));
+        var enchantment = net.minecraft.world.item.enchantment.Enchantment.DIRECT_CODEC.parse(ops, json).getOrThrow();
+        var sword = new ItemStack(Items.DIAMOND_SWORD);
+        var random = world.getRandom();
+        for (int level = 1; level <= 3; level++) {
+            for (int seed = 0; seed < 16; seed++) {
+                random.setSeed(seed);
+                var value = new org.apache.commons.lang3.mutable.MutableFloat(2f);
+                enchantment.modifyDurabilityChange(world, level, sword, value);
+                float next = random.nextFloat();
+                random.setSeed(seed);
+                StringBuilder draws = new StringBuilder();
+                for (float draw = random.nextFloat(); draw != next; draw = random.nextFloat()) {
+                    if (draws.length() == 32) throw new AssertionError("unrecognised draw sequence");
+                    draws.append(draw < 0.5f ? '1' : '0');
+                }
+                out.println(level + "\t" + seed + "\t" + draws + "\t" + value.floatValue());
+            }
+        }
     }
 
     private static void projectiles(PrintWriter out, ServerLevel world, ServerPlayer player) throws Exception {
