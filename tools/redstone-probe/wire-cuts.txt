@@ -1,0 +1,14 @@
+case rejoin 80 2048 -2 3
+0 0 -1 0 15 -1 15 stone
+0 place 4 0 7 10 0 7 redstone_wire
+0 3 0 7 redstone_block
+1%2 7 0 7 air
+0%2 place 7 0 7 redstone_wire
+case tee 112 2048 -2 3
+0 0 -1 0 15 -1 15 stone
+0 place 4 0 7 10 0 7 redstone_wire
+0 place 7 0 4 7 0 6 redstone_wire
+0 place 7 0 8 7 0 10 redstone_wire
+0 3 0 7 redstone_block
+1%2 7 0 7 air
+0%2 place 7 0 7 redstone_wire
