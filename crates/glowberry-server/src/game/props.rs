@@ -160,7 +160,6 @@ impl Game {
         player.last_attack = Some(self.ticks);
         let pos = player.position;
         let heard = match &mut prop.kind {
-            Kind::Knot { .. } => return self.use_knot(index, id, true),
             Kind::Interaction {
                 response, clicks, ..
             } => {

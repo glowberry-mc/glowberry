@@ -119,6 +119,35 @@ fn commands_move_a_restored_fence_knot_and_its_lead() {
 }
 
 #[test]
+fn a_piston_breaks_the_first_shared_knot_before_the_lead_drops() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    for command in [
+        "forceload add 0 0",
+        "setblock 4 -60 4 oak_fence",
+        "summon leash_knot 4 -60 4",
+        "summon leash_knot 4 -60 4",
+        "summon cow 4 -60 7 {NoAI:1b,leash:[I;4,-60,4]}",
+        "setblock 3 -60 4 piston[facing=east]",
+    ] {
+        console(&mut game, command);
+    }
+    game.tick();
+    game.enter(Dimension::Overworld);
+    let first = game.entities.knots().next().unwrap().id;
+    assert_eq!(game.entities.links.leads[0].holder, first);
+    console(&mut game, "setblock 2 -60 4 redstone_block");
+    game.tick();
+    game.enter(Dimension::Overworld);
+    assert_eq!(game.entities.knots().count(), 0);
+    assert_eq!(game.entities.links.leads.len(), 1);
+    game.tick();
+    game.enter(Dimension::Overworld);
+    assert!(game.entities.links.leads.is_empty());
+}
+
+#[test]
 fn a_summoned_knot_follows_its_block_until_the_support_check() {
     let dir = tempfile::tempdir().unwrap();
     let mut game = open_game(dir.path());
