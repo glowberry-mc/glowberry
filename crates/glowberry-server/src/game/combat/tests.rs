@@ -449,6 +449,11 @@ fn packets(
                 .name()
                 .trim_start_matches("minecraft:")
                 .to_owned(),
+            ids::LEVEL_EVENT if r.bytes(4).unwrap() == 2013_i32.to_be_bytes() => {
+                let pos = r.i64().unwrap();
+                let data = i32::from_be_bytes(r.bytes(4).unwrap().try_into().unwrap());
+                format!("impact:{pos}:{data}")
+            }
             ids::LEVEL_PARTICLES => {
                 let registry = StaticRegistry::get("minecraft:particle_type").unwrap();
                 let name =
@@ -2662,6 +2667,39 @@ fn player_snapshot_tracks_gliding_and_portal_delay() {
     let data = game.snapshot_player(conn).unwrap();
     assert_eq!(data.int("PortalCooldown"), Some(17));
     assert_eq!(data.byte("FallFlying"), Some(1));
+    game.world.shutdown();
+}
+
+#[test]
+fn both_listeners_get_the_mace_impact() {
+    let (_dir, mut game, mut clients) = arena();
+    let a = &mut game.players[0];
+    a.inventory.set_slot(36, item("mace"));
+    a.update_attack_item(0);
+    a.on_ground = false;
+    a.vitals.fall_distance = 5.;
+    game.attack(0, game.players[1].entity_id);
+    for client in &mut clients {
+        let mut impacts = Vec::new();
+        while let Ok(bytes) = client.try_recv() {
+            let mut r = Reader::new(&bytes);
+            if r.varint().unwrap() == ids::LEVEL_EVENT
+                && i32::from_be_bytes(r.bytes(4).unwrap().try_into().unwrap()) == 2013
+            {
+                impacts.push((
+                    r.i64().unwrap(),
+                    i32::from_be_bytes(r.bytes(4).unwrap().try_into().unwrap()),
+                ));
+            }
+        }
+        assert_eq!(
+            impacts,
+            [(
+                glowberry_protocol::packets::block::BlockPos::new(8, 99, 6).packed(),
+                750
+            )]
+        );
+    }
     game.world.shutdown();
 }
 

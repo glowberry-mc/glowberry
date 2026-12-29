@@ -913,6 +913,17 @@ impl Game {
         };
         let centre = super::projectiles::foot(&bounds);
         self.entity_sound_from(sound, centre, 1.0, 1.0, 7);
+        let mut pos = crate::entity::mob::block_at(centre);
+        pos.y -= 1;
+        self.apply_effects([crate::block::Effect::Event {
+            except: None,
+            event: glowberry_protocol::packets::block::LevelEvent {
+                event: 2013,
+                pos,
+                data: 750,
+                global: false,
+            },
+        }]);
         for other in self.nearby(index, inflate(bounds, [3.5; 3])) {
             if other == target
                 || other == attacker

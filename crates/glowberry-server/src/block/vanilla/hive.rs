@@ -1,13 +1,13 @@
 //! A harvest empties the block immediately. The game handles any disturbed bees.
 
 use glowberry_data::{
-    BlockState, ItemId, block,
+    BlockState, ItemId, SoundEventId, block,
     property::{Direction, FACING, HONEY_LEVEL, LIT},
     tags,
 };
 use glowberry_protocol::{
     item::ItemStack,
-    packets::block::{BlockHit, BlockPos, Hand},
+    packets::block::{BlockHit, BlockPos, Hand, Sound},
 };
 
 use crate::block::{
@@ -61,7 +61,15 @@ fn interact_item(
     let shear = item.item().name() == "minecraft:shears";
     let next = if shear && state.get(HONEY_LEVEL) == Some(5) {
         actor.used(level, item);
-        shear_combs(level, pos);
+        level.play_sound_at(
+            None,
+            actor.position,
+            SoundEventId::from_name("minecraft:block.beehive.shear").unwrap(),
+            Sound::BLOCKS,
+            1.,
+            1.,
+        );
+        drop_combs(level, pos);
         state.with(HONEY_LEVEL, 0).unwrap()
     } else if let Some(row) = level.rules.cauldron_exchange(state, item.item())
         && (row.accepts)(item)
@@ -75,7 +83,14 @@ fn interact_item(
                 duplicate_in_creative: true,
             },
         });
-        level.play_sound(None, pos, row.sound, 1.0, 1.0);
+        level.play_sound_at(
+            Some(actor.entity_id),
+            actor.position,
+            SoundEventId::from_name(row.sound).unwrap(),
+            Sound::BLOCKS,
+            1.,
+            1.,
+        );
         row.next
     } else {
         return false;
@@ -108,6 +123,10 @@ pub(super) fn harvest(
 
 pub(super) fn shear_combs(level: &mut BlockWorld<'_>, pos: BlockPos) {
     level.play_sound(None, pos, "minecraft:block.beehive.shear", 1.0, 1.0);
+    drop_combs(level, pos);
+}
+
+fn drop_combs(level: &mut BlockWorld<'_>, pos: BlockPos) {
     level.effects.push(Effect::DropItem {
         pos,
         stack: ItemStack::new(ItemId::from_name("minecraft:honeycomb").unwrap(), 3, None),

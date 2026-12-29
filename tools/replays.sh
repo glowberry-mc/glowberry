@@ -261,6 +261,7 @@ script() { add "$1" "tools/mob-probe/run.sh \$D script \$repo/tools/mob-probe/$1
 add status 'tools/mob-probe/run.sh $D script $repo/tools/mob-probe/{status,punch,short-ids}.txt' 'GLOWBERRY_STATUS_TRACE=$D' 'status_resends projectile_punches short_item_ids'
 script stands GLOWBERRY_STAND_TRACE
 script hazards GLOWBERRY_HAZARD_TRACE
+add listeners 'tools/mob-probe/run.sh $D script "$repo/tools/mob-probe/listeners.txt"' 'GLOWBERRY_LISTENER_TRACE=$D/listeners.txt' listeners_match_vanilla
 add boarding-edges 'tools/mob-probe/run.sh "$D" script "$repo/tools/mob-probe/boarding-edges.txt"' 'GLOWBERRY_BOARDING_EDGES_TRACE=$D/boarding-edges.txt' boarding_edges_match_vanilla
 add boarding 'mkdir "$D/scripts"; python3 tools/mob-probe/boarding.py > "$D/scripts/boarding.txt"; tools/mob-probe/run.sh "$D" script "$D/scripts/boarding.txt"' 'GLOWBERRY_BOARDING_TRACE=$D/boarding.txt' boarding_matches_vanilla
 script contacts GLOWBERRY_CONTACT_TRACE

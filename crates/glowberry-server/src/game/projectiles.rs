@@ -118,7 +118,7 @@ impl Game {
         })
     }
 
-    pub(super) fn launch_projectile(&mut self, ty: &ProjectileType, shot: Shot) {
+    pub(super) fn launch_projectile(&mut self, ty: &ProjectileType, shot: Shot) -> Slot {
         match ty.pool {
             ARROWS => {
                 let velocity =
@@ -145,7 +145,7 @@ impl Game {
                 arrow.fire = enchanting::projectile_fire_ticks(&shot.weapon);
                 arrow.fire_visible = arrow.fire > 0;
                 arrow.weapon = shot.weapon;
-                self.entities.add_arrow(arrow);
+                self.entities.add_arrow(arrow)
             }
             ICE_BALLS..=WIND_CHARGES => {
                 let velocity =
@@ -175,7 +175,7 @@ impl Game {
                 ball.velocity = std::array::from_fn(|axis| velocity[axis] + shot.inherited[axis]);
                 ball.rotation = projectile::angles(ball.velocity);
                 ball.carry(&shot.ammunition);
-                self.entities.add_fireball(ball);
+                self.entities.add_fireball(ball)
             }
             _ => unreachable!("unregistered projectile pool"),
         }

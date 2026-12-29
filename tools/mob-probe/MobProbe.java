@@ -2734,6 +2734,9 @@ public final class MobProbe {
                 io.netty.channel.ChannelFutureListener listener, boolean flush) {
             switch (packet) {
                 case ClientboundBundlePacket bundle -> bundle.subPackets().forEach(this::send);
+                case net.minecraft.network.protocol.game.ClientboundLevelEventPacket e -> {
+                    if (e.getType() == 2013) events.add("impact:" + e.getPos().asLong() + ":" + e.getData());
+                }
                 case ClientboundSoundPacket p -> events.add(p.getSound().value().location().getPath());
                 case ClientboundSetEntityMotionPacket p -> events.add("motion:" + vector(p.movement()));
                 case ClientboundAddEntityMotionPacket p -> events.add("push:" + p.impulse().x + "," + p.impulse().y + "," + p.impulse().z);

@@ -203,6 +203,7 @@ struct Replay {
     known: BTreeMap<(String, u32), Seen>,
     tick: usize,
     said: Vec<String>,
+    sounds: Option<Vec<String>>,
     states: Vec<(usize, i32, Compound)>,
     faults: Vec<String>,
 }
@@ -234,6 +235,7 @@ impl Replay {
             known: BTreeMap::new(),
             tick: 0,
             said: Vec::new(),
+            sounds: None,
             states: Vec::new(),
             faults: Vec::new(),
         };
@@ -337,6 +339,23 @@ impl Replay {
                 }
                 let mut reader = Reader::new(&packet);
                 let kind = reader.varint().unwrap();
+                if let Some(sounds) = &mut self.sounds
+                    && matches!(kind, clientbound::SOUND | clientbound::SOUND_ENTITY)
+                {
+                    let mut sound = Reader::new(&packet);
+                    sound.varint().unwrap();
+                    let id = sound.varint().unwrap();
+                    let name = StaticRegistry::get("minecraft:sound_event")
+                        .unwrap()
+                        .entries[id as usize - 1]
+                        .trim_start_matches("minecraft:");
+                    let packet = if kind == clientbound::SOUND {
+                        "sound"
+                    } else {
+                        "voice"
+                    };
+                    sounds.push(format!("{} {packet} {name}", client.name));
+                }
                 let body = reader.bytes(reader.remaining()).unwrap();
                 let mut reader = Reader::new(body);
                 match kind {
@@ -1359,4 +1378,57 @@ fn hazards_use_the_rules_at_destruction() {
     replay.step("Alice hit last");
     replay.step("tick 1");
     assert_eq!(replay.game.entities.len(), 0);
+}
+
+#[test]
+fn listeners_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_LISTENER_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let lines = trace.lines().collect::<Vec<_>>();
+    let mut replay = Replay::new();
+    replay.sounds = Some(Vec::new());
+    let mut plots = 0;
+    let mut plot = "";
+    for step in lines.chunk_by(|_, line| !line.starts_with("> ")) {
+        let action = &step[0][2..];
+        if action.starts_with("plot ") {
+            plots += 1;
+            plot = action;
+        }
+        match action {
+            "Alice air" => replay.game.use_equipped_item(
+                0,
+                glowberry_protocol::packets::block::UseItem {
+                    hand: Hand::Main,
+                    sequence: 1,
+                    yaw: 0.,
+                    pitch: 0.,
+                },
+            ),
+            "Alice release" => replay.game.release_bow(0),
+            _ => replay.step(action),
+        }
+        replay.listen();
+        let got = std::mem::take(replay.sounds.as_mut().unwrap());
+        if action.starts_with("plot ") {
+            continue;
+        }
+        let expected = step
+            .iter()
+            .filter_map(|line| {
+                let words = line.split_whitespace().collect::<Vec<_>>();
+                match words.as_slice() {
+                    [who, _, kind @ ("sound" | "voice"), _, "#", name, ..] => {
+                        Some(format!("{who} {kind} {name}"))
+                    }
+                    _ => None,
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(got, expected, "{plot} {action}");
+    }
+    assert_eq!(plots, 11);
+    replay.game.world.shutdown();
 }

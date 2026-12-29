@@ -340,9 +340,8 @@ impl Game {
                 [before[0], before[1] + 0.001, before[2]],
             );
         if entering {
+            player.motion.splashed();
             self.player_splash(index);
-            self.world
-                .game_event(&self.rules, game_event::SPLASH, pos, false, None);
         }
         if landing && !in_water {
             self.world.foot_event(
@@ -444,7 +443,10 @@ impl Game {
         }
     }
 
-    fn player_splash(&mut self, index: usize) {
+    pub(super) fn player_splash(&mut self, index: usize) {
+        let pos = self.players[index].position;
+        self.world
+            .game_event(&self.rules, game_event::SPLASH, pos, false, None);
         // The fall goes on for a tick before the water stops it.
         let mut speed = self.players[index].motion.velocity();
         if speed[1] < 0. {

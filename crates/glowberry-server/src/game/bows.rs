@@ -811,8 +811,26 @@ impl Game {
                 .inventory
                 .set_slot(draw.slot, stack.with_count(stack.count() - 1));
         }
-        self.launch_projectile(&projectile::TRIDENT, shot);
-        self.combat_sound_except(index, "minecraft:item.trident.throw");
+        let pos = shot.position;
+        let slot = self.launch_projectile(&projectile::TRIDENT, shot);
+        let entity_id = self.entities.arrow(slot).id;
+        self.pair_visible(
+            slot,
+            entity_id,
+            self.shared.config.entity_broadcast_range.get(),
+        );
+        let sound =
+            glowberry_data::SoundEventId::from_name("minecraft:item.trident.throw").unwrap();
+        self.broadcast_entity_sound(pos, 16., None, |seed| {
+            encode(&glowberry_protocol::packets::block::EntitySound {
+                sound,
+                source: play::SoundSource::Players as i32,
+                entity_id,
+                volume: 1.,
+                pitch: 1.,
+                seed,
+            })
+        });
     }
 
     pub(super) fn tick_player_use(&mut self, index: usize) {
