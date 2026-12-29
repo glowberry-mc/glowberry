@@ -274,7 +274,8 @@ SCENES = {
         "summon oak_boat 14.5 -50 5.5 {Tags:[boat]}",
         "summon minecart 17.5 -50 8.5 {Tags:[cart]}",
         "summon armor_stand 14.5 -50 8.5 {Tags:[stand]}",
-        "summon pig 17.5 -50 5.5 {Age:-1000,Tags:[pig]}",
+        # Keep the walking pig clear of the cart and boat during the 40 tick step.
+        "summon pig 5.5 -50 -10.5 {Age:-1000,Tags:[pig]}",
         'summon cow 20.5 -60 5.5 {NoAI:1b,Tags:[cow],Fire:200s,active_effects:[{id:"minecraft:speed",duration:500,amplifier:0b}]}',
         "summon area_effect_cloud 20.5 -60 11.5 {Duration:600,Radius:1f,Tags:[cloud]}",
         "summon firework_rocket 23.5 -60 5.5 {LifeTime:300,Tags:[rocket]}",
