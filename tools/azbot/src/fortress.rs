@@ -471,6 +471,9 @@ fn fortress_blocks(bot: &Client) -> eyre::Result<u32> {
 async fn nether_spawning(bot: &Client) -> eyre::Result<()> {
     bot.write_command_packet("gamemode creative");
     bot.write_command_packet("gamerule spawn_mobs true");
+    // Setup changed the difficulty with spawning off, which leaves monsters
+    // off until this rule changes, as in vanilla.
+    bot.write_command_packet("gamerule spawn_monsters false");
     bot.write_command_packet("gamerule spawn_monsters true");
     // The fortress's own blaze spawners would be seen otherwise.
     bot.write_command_packet("gamerule spawner_blocks_work false");

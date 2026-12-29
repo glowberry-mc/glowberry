@@ -373,7 +373,7 @@ case "$mode" in
     maps) grep -Fq "explored, zoomed, locked and framed a map and checked both compass targets" bot.txt ;;
     village)
         grep -Fq 'one farmer claimed the composter' bot.txt
-        grep -Fq 'unloaded claim survived and map points to the village' bot.txt
+        grep -Fq 'paused claim survived and map points to the village' bot.txt
         ;;
     raid)
         grep -Fq 'The same two raiders came back after the restart' bot.txt
