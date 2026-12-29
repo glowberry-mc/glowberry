@@ -97,3 +97,5 @@ travel 12
 each water bubble_column[drag=false] bubble_column[drag=true] | plot lift $ ; cmd setblock 8 82 8 $ strict ; put falling_block{BlockState:"minecraft:sand",Time:1} 8.5 82.5 8.5 ; speed 0 0.4 0 ; travel 25
 each water bubble_column[drag=false] bubble_column[drag=true] | plot through $ ; cmd setblock 8 84 8 $ strict ; put falling_block{BlockState:"minecraft:sand",Time:1} 8.5 85.5 8.5 ; travel 23
 each water bubble_column[drag=false] bubble_column[drag=true] | plot drift $ ; cmd setblock 8 84 8 $ strict ; put falling_block{BlockState:"minecraft:sand",Time:1} 8.5 84.5 8.5 ; speed 0.6 0 0 ; travel 10
+each water bubble_column[drag=false] | plot submerged $ ; cmd fill 0 93 8 7 98 8 $ strict ; put arrow{Motion:[1.25d,0d,0d]} 1.5 95.0 8.5 ; travel 3
+each water bubble_column[drag=false] | plot submerged_from_rest $ ; cmd fill 0 93 8 7 98 8 $ strict ; put arrow 1.5 95.0 8.5 ; travel 3
