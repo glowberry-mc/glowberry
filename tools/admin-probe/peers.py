@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+import time
 
 from tick_end import Client, data, number, run, var
 
@@ -96,13 +97,21 @@ def visit(connect, sync):
         for viewer in viewers[1:]:
             viewer.until("disguised_chat", b"ready")
 
-    def step(label, *commands, health=None):
+    def step(label, *commands, health=None, observed=None):
         marker(*commands)
         # Console replies can precede the tick that publishes the new vitals.
         if health is not None and alice.health != health:
             alice.until("set_health")
         marker()
         marker()
+        # Console replies can all arrive before the next tracking pass.
+        # Keep draining every client until both observers see this action.
+        if observed is not None:
+            deadline = time.monotonic() + alice.socket.gettimeout()
+            while any(observed not in v.events for v in viewers[1:]):
+                if time.monotonic() >= deadline:
+                    raise TimeoutError((label, observed, [v.events for v in viewers]))
+                marker()
         trace.append([label, *[v.events.copy() for v in viewers]])
         for viewer in viewers:
             viewer.events.clear()
@@ -129,13 +138,13 @@ def visit(connect, sync):
     for label in ("swap", "swap back"):
         alice.send("player_action", bytes([8]) + bytes(10))
         alice.barrier()
-        step(label)
+        step(label, observed=["entity_event", "37"])
     alice.send_rot(-10, 20)
     alice.barrier()
-    step("turn")
+    step("turn", observed=["rotate_head", "f8"])
     alice.send("use_item", bytes([1, 1]) + struct.pack(">ff", 60, 0))
     alice.until("block_changed_ack", var(1))
-    step("raise shield")
+    step("raise shield", observed=["rotate_head", "2a"])
     alice.send("player_action", bytes([6]) + bytes(10))
     alice.barrier()
     step("lower shield")
