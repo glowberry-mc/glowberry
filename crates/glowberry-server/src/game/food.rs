@@ -296,6 +296,9 @@ impl Game {
                 mob.reset_navigation();
                 mob.sync.mark_urgent();
                 self.entities.refile(slot, origin);
+                if self.entities.links.may_have_riders(slot) {
+                    self.seat_riders(self.entities.mob(slot).id, None);
+                }
                 let mob = self.entities.mob(slot);
                 let puff = play::EntityEvent {
                     entity_id: mob.id,

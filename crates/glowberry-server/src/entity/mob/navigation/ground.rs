@@ -1069,7 +1069,12 @@ impl Navigation for Ground {
         rise: i32,
     ) -> Option<BlockPos> {
         let start = block_at(mob.pos);
-        let solid = |at| view.terrain.block(at).data().is_solid();
+        let solid = |at| {
+            let data = view.terrain.block(at).data();
+            // Eight snow layers fill the cell but their collision stops one layer short.
+            data.is_solid()
+                || data.has_occlusion() && crate::block::is_full_block(data.occlusion.boxes())
+        };
         if !view.loaded(guess)
             || !(MIN_Y..=TOP).contains(&guess.y)
             || (rise == 0 && solid(guess))

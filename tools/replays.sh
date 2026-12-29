@@ -172,6 +172,7 @@ for mode in companionBehaviour companionDetails catPlots tamePack skelFamily; do
 done
 mob idle-walks GLOWBERRY_IDLE_WALKS idle_walks_match_vanilla
 mob walk-surfaces GLOWBERRY_WALK_SURFACES walk_surfaces_match_vanilla
+mob walk-edges GLOWBERRY_WALK_EDGES walk_edges_match_vanilla
 mob farm-animals GLOWBERRY_FARM_ANIMALS farm_animals_match_vanilla
 mob special GLOWBERRY_SPECIAL_TRACE special_mobs_match_vanilla
 mob hearts GLOWBERRY_HEART_TRACE heart_encounters_match_vanilla

@@ -2483,6 +2483,9 @@ impl Mob {
         {
             return None;
         }
+        if self.has_idle_clock() {
+            self.set_idle_ticks(0);
+        }
         // Even the void has to wait between hits.
         let animate = self.flags.0 / MobFlags::DAMAGE_TICK <= 10;
         let taken = if animate {
@@ -2497,9 +2500,6 @@ impl Mob {
             damage - self.last_damage
         };
         self.last_damage = damage;
-        if self.has_idle_clock() {
-            self.set_idle_ticks(0);
-        }
         if self.ty.hooks.flight == Some(FlightGoal::Roost) {
             vanilla::bat::set_roosting(self, false);
         }

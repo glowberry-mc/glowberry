@@ -2424,7 +2424,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = args[0].equals("worn") || args[0].equals("item-edges") || args[0].equals("armour-timing") || args[0].equals("walk-surfaces") || args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "egg-components", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
+            boolean live = args[0].equals("worn") || args[0].equals("item-edges") || args[0].equals("armour-timing") || args[0].equals("walk-edges") || args[0].equals("walk-surfaces") || args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "egg-components", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
                 "bee-routes", "wolf-hunts", "noai-motion", "chase", "shulkers", "horse-turns", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -2499,6 +2499,7 @@ public final class MobProbe {
                     case "wither" -> wither(server.overworld());
                     case "copper" -> copper(server.overworld());
                     case "copper-reach" -> copperReach(server.overworld());
+                    case "walk-edges" -> walkEdges(server.overworld());
                     case "walk-surfaces" -> walkSurfaces(server.overworld());
                     case "idle-walks" -> idleWalks(server.overworld(), args);
                     case "farm-animals" -> farmAnimals(server.overworld());
@@ -9722,6 +9723,55 @@ public final class MobProbe {
             plots.add(new Plot("patchF" + seed, x, z, seed * 37 % 360, 2400, seed, field.toArray(BlockPos[]::new)));
         }
         return plots;
+    }
+
+    static void walkEdges(ServerLevel world) throws Exception {
+        forceArea(world, 1);
+        cmd(world, "time set midnight");
+        cmd(world, "fill -4 78 -4 20 78 20 stone");
+        var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8.5, 80, 8.5);
+        for (String floor : List.of("stone", "snow[layers=8]", "scaffolding[distance=0]", "lily_pad", "big_dripleaf")) {
+            cmd(world, "fill -4 79 -4 20 79 20 " + floor + " strict");
+            int chosen = 0;
+            for (int seed = 0; seed < 1024; seed++) {
+                pig.getRandom().setSeed(100003L * seed);
+                var point = net.minecraft.world.entity.ai.util.LandRandomPos.getPos(pig, 10, 0);
+                if (point != null) chosen++;
+            }
+            dump.printf("floor %s %d%n", floor, chosen);
+        }
+        pig.discard();
+        cmd(world, "fill -4 79 -4 20 79 20 stone");
+        for (String mode : List.of("zero", "cooldown", "invulnerable", "absorbed")) {
+            var mob = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8.5, 80, 8.5);
+            var source = world.damageSources().generic();
+            if (mode.equals("cooldown")) mob.hurtServer(world, source, 2);
+            if (mode.equals("invulnerable")) {
+                var saved = saveMob(world, mob);
+                saved.putBoolean("Invulnerable", true);
+                mob.load(TagValueInput.create(ProblemReporter.DISCARDING, world.registryAccess(), saved));
+            }
+            if (mode.equals("absorbed")) mob.addEffect(new MobEffectInstance(MobEffects.ABSORPTION, 100));
+            mob.setNoActionTime(120);
+            float before = mob.getHealth();
+            boolean hit = mob.hurtServer(world, source, mode.equals("zero") ? 0 : 1);
+            dump.printf("hit %s %b %s %d%n", mode, hit, before - mob.getHealth(), mob.getNoActionTime());
+            mob.discard();
+        }
+        for (int seed = 0; seed < 32; seed++) {
+            var mount = placeMob(world, EntityTypes.FOX.create(world, EntitySpawnReason.COMMAND), 8.5, 80, 8.5);
+            var rider = placeMob(world, EntityTypes.CHICKEN.create(world, EntitySpawnReason.COMMAND), 8.5, 81, 8.5);
+            if (!rider.startRiding(mount, true, false)) throw new IllegalStateException();
+            mount.getRandom().setSeed(100003L * seed);
+            var start = mount.position();
+            var seat = rider.position();
+            new ItemStack(Items.CHORUS_FRUIT).finishUsingItem(world, mount);
+            dump.printf("ride %b %b %b ", !start.equals(mount.position()), rider.isPassenger(), !seat.equals(rider.position()));
+            tickN(world, 1);
+            dump.printf("%b %b%n", rider.isPassenger(), rider.distanceTo(mount) < 2);
+            rider.discard();
+            mount.discard();
+        }
     }
 
     static void walkSurfaces(ServerLevel world) throws Exception {
