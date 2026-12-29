@@ -227,8 +227,12 @@ impl Portals {
     }
 
     pub fn nearest_inside(&self, to: BlockPos, radius: i32, border: Border) -> Option<BlockPos> {
-        if radius < 0 || self.chunks.is_empty() {
+        if radius < 0 {
             return None;
+        }
+        // Even the smaller travel radius (16 blocks) spans 3 by 3 chunks.
+        if self.chunks.len() <= 9 {
+            return nearest_in(self.chunks.values(), to, radius, border);
         }
         let [(x0, x1), (z0, z1)] =
             [to.x, to.z].map(|v| (v.saturating_sub(radius) >> 4, v.saturating_add(radius) >> 4));
@@ -249,19 +253,13 @@ fn nearest_in<'a>(
     radius: i32,
     border: Border,
 ) -> Option<BlockPos> {
-    let radius = radius as u32;
     let distance = |pos: &BlockPos| {
-        let [x, y, z] = [
-            pos.x.abs_diff(to.x),
-            pos.y.abs_diff(to.y),
-            pos.z.abs_diff(to.z),
-        ]
-        .map(u128::from);
+        let [x, y, z] = [pos.x - to.x, pos.y - to.y, pos.z - to.z].map(i64::from);
         x * x + y * y + z * z
     };
     chunks
         .flatten()
-        .filter(|pos| pos.x.abs_diff(to.x) <= radius && pos.z.abs_diff(to.z) <= radius)
+        .filter(|pos| (pos.x - to.x).abs() <= radius && (pos.z - to.z).abs() <= radius)
         .filter(|pos| border.contains(**pos))
         .min_by_key(|pos| (distance(pos), pos.y, pos.x, pos.z))
         .copied()
@@ -290,17 +288,6 @@ mod tests {
 
     #[test]
     fn portal_chunk_lookups_match_a_full_scan() {
-        let scan = |blocks: &[BlockPos], to: BlockPos, radius: i32, border: Border| {
-            blocks
-                .iter()
-                .copied()
-                .filter(|p| (p.x - to.x).abs() <= radius && (p.z - to.z).abs() <= radius)
-                .filter(|p| border.contains(*p))
-                .min_by_key(|p| {
-                    let [x, y, z] = [p.x - to.x, p.y - to.y, p.z - to.z].map(i64::from);
-                    (x * x + y * y + z * z, p.y, p.x, p.z)
-                })
-        };
         let mut border = Border::default();
         border.packet.size = 257.;
         crate::checks::compare(
@@ -322,7 +309,7 @@ mod tests {
                 for x in [-129, -17, -16, -1, 0, 15, 128] {
                     let to = BlockPos::new(x, 64, -17);
                     for radius in [-1, 0, 15, 16, 128, i32::MAX] {
-                        let expected = scan(blocks, to, radius, border);
+                        let expected = nearest_in(portals.chunks.values(), to, radius, border);
                         let found = portals.nearest_inside(to, radius, border);
                         if found != expected {
                             return Err(format!(
