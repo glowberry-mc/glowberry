@@ -404,6 +404,21 @@ impl Game {
                 pursuit: Some(Pursuit::Hold),
             });
         }
+        // Idle camels do not pitch towards every passer-by. Horses glance
+        // occasionally. Temptation and other pursuits keep their own target.
+        if kind == Kind::Camel {
+            return target.filter(|t| t.pursuit.is_some());
+        }
+        if kind == Kind::Horse && !mob.no_ai && target.is_none_or(|t| t.pursuit.is_none()) {
+            let mut left = vanilla::feud::glance(mob);
+            if target.is_none() || self.has_passengers(mob.id) {
+                left = 0;
+            } else if mob.goal_update() {
+                left = self.glances(slot, 6., left);
+            }
+            vanilla::feud::set_glance(self.entities.mob_mut(slot), left);
+            return target.filter(|_| left != 0);
+        }
         if !kind.llama() || mob.no_ai || mob.age < 0 || mob.goals.in_love() > 0 {
             return target;
         }

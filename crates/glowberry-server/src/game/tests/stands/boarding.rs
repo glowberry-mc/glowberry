@@ -197,6 +197,26 @@ fn a_rider_faces_the_horse_then_can_turn_it() {
 }
 
 #[test]
+fn a_camel_does_not_turn_to_watch_its_rider_leave() {
+    let mut replay = setup();
+    plot(&mut replay);
+    step(
+        &mut replay,
+        r#"cmd summon camel 8.5 80 8.5 {NoGravity:1b,Rotation:[45f,0f],Motion:[0.16d,0d,0d],equipment:{saddle:{id:"minecraft:saddle"}}}"#,
+    );
+    step(&mut replay, "tick 1");
+    step(&mut replay, "cmd ride Alice mount @e[type=camel,limit=1]");
+    step(&mut replay, "tick 2");
+    step(&mut replay, "cmd ride Alice dismount");
+    let packets = step(&mut replay, "tick 1");
+    for viewer in ["Alice", "Bob"] {
+        assert!(packets.contains(&format!("{viewer} 1 motion e1")));
+        assert!(!packets.contains(&format!("{viewer} 1 move e1")));
+    }
+    replay.game.shutdown();
+}
+
+#[test]
 fn tracking_sees_the_mount_push_before_the_player_push() {
     let mut replay = setup();
     plot(&mut replay);
@@ -218,6 +238,10 @@ fn boarding_matches_vanilla() {
     };
     let text = std::fs::read_to_string(path).unwrap();
     let mut replay = setup();
+    // A horse can glance at a bystander on the very tick its rider leaves.
+    // Use the same random streams as the staged mob plots.
+    replay.game.rng = crate::rng::Rng::seeded(42);
+    replay.game.world.rng = crate::rng::Rng::seeded(43);
     let mut faults = Vec::new();
     let mut plots = 0;
     let mut scene = "";
