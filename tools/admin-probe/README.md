@@ -392,3 +392,11 @@ Bob moves 200 blocks away for the Wither charge, once with global sounds
 and once without. The TNT cases check saved numbers and blast packets,
 leaving the capped charge unexploded. A stick with death protection orders
 two sounds around effect removal, teleportation and a new effect.
+
+## Command results and suggestions
+
+Run `tools/replays.sh record "$ref" command-values` then
+`tools/replays.sh run "$ref" command-values`. Alice is an operator and Bob
+is not. The probe compares their completion packets, error components and
+both callbacks from each command. A value of -999 means the store never
+ran. A successful command can return zero or a negative number.

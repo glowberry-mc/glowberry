@@ -423,6 +423,12 @@ impl Commands {
         enchant::register(&mut dispatcher);
         swing::register(&mut dispatcher);
         compute::register(&mut dispatcher);
+        // The vanilla dispatcher offers its root words even to players who
+        // cannot enter those branches. Extensions keep their own permissions.
+        for i in 0..dispatcher.nodes[ROOT].children.len() {
+            let root = dispatcher.nodes[ROOT].children[i];
+            dispatcher.nodes[root].hints = Hints::PublicRoot;
+        }
         #[cfg(feature = "plugins")]
         if !crate::host::embedded() {
             dispatcher.register(Builder::literal("glowberry").requires(4).then(
@@ -741,7 +747,9 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
     let mut suggestions = Vec::new();
     let mut templates = false;
     for &child in &dispatcher.nodes[node].children {
-        if !dispatcher.allowed(child, level) {
+        if !dispatcher.allowed(child, level)
+            && !(node == ROOT && matches!(dispatcher.nodes[child].hints, Hints::PublicRoot))
+        {
             continue;
         }
         let child = &dispatcher.nodes[child];
@@ -755,11 +763,45 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
             NodeKind::Literal(name) if name.starts_with(&lowercase) => {
                 suggestions.push(suggestion(name));
             }
+            NodeKind::Argument(_, CommandArgument::SlotSource) => {
+                slots::suggest(&lowercase, &mut suggestions);
+            }
+            NodeKind::Argument(
+                _,
+                CommandArgument::Entity { .. } | CommandArgument::ScoreHolder { .. },
+            ) if level >= 2 && prefix.starts_with('@') && prefix.contains('[') => {
+                start =
+                    parsed.completion.1 + arguments::suggest_selector(&lowercase, &mut suggestions);
+            }
             NodeKind::Argument(
                 _,
                 CommandArgument::Entity { .. } | CommandArgument::GameProfile,
             ) if child.suggest.is_none() => {
                 suggestions.extend(suggest_entities(game, source, prefix));
+            }
+            NodeKind::Argument(_, CommandArgument::GameMode) => {
+                suggestions.extend(
+                    play::GameMode::ALL
+                        .into_iter()
+                        .map(play::GameMode::name)
+                        .filter(|name| name.starts_with(&lowercase))
+                        .map(suggestion),
+                );
+            }
+            NodeKind::Argument(
+                _,
+                kind @ (CommandArgument::ItemStack | CommandArgument::ItemPredicate),
+            ) => {
+                start += arguments::suggest_item(
+                    &lowercase,
+                    matches!(kind, CommandArgument::ItemPredicate),
+                    &mut suggestions,
+                );
+            }
+            NodeKind::Argument(_, CommandArgument::ResourceId)
+                if matches!(child.hints, Hints::Sounds) =>
+            {
+                arguments::suggest_registry("minecraft:sound_event", &lowercase, &mut suggestions);
             }
             NodeKind::Argument(_, CommandArgument::Bool) => {
                 suggestions.extend(
@@ -833,7 +875,9 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
                 let tags = matches!(kind, CommandArgument::BlockPredicate);
                 start += arguments::suggest_block(&lowercase, tags, &mut suggestions);
             }
-            NodeKind::Argument(_, CommandArgument::ColumnPos) if prefix.is_empty() => {
+            NodeKind::Argument(_, CommandArgument::ColumnPos | CommandArgument::Vec2)
+                if prefix.is_empty() =>
+            {
                 suggestions.extend(["~", "~ ~"].map(suggestion));
             }
             NodeKind::Argument(_, CommandArgument::Vec3 { .. }) if prefix.is_empty() => {
@@ -948,7 +992,7 @@ pub(super) fn complete(game: &mut Game, source: usize, id: i32, input: &str) {
         id,
         start: input[..start].encode_utf16().count() as i32,
         length: input[start..].encode_utf16().count() as i32,
-        prefix: prefix.to_owned(),
+        prefix: input[start..].to_owned(),
         suggestions,
     };
     if templates {
@@ -980,6 +1024,21 @@ impl Completion {
         suggestions.sort_by_cached_key(|entry| entry.text.to_ascii_lowercase());
         suggestions.dedup_by(|a, b| a.text == b.text);
         suggestions.truncate(SUGGESTIONS);
+        // Leave room in a frame for lengths, flags and selector tooltips.
+        let mut remaining = 1024 * 1024;
+        suggestions.truncate(
+            suggestions
+                .iter()
+                .take_while(|entry| {
+                    let len = entry.text.len();
+                    if len > remaining || entry.text.encode_utf16().count() > 32767 {
+                        return false;
+                    }
+                    remaining -= len;
+                    true
+                })
+                .count(),
+        );
         let (start, length) = if suggestions.is_empty() {
             (0, 0)
         } else {
@@ -1055,6 +1114,7 @@ fn suggest_entities(game: &Game, source: usize, prefix: &str) -> Vec<Suggestion>
 /// Where a client gets an argument's completions.
 #[derive(Clone, Copy)]
 enum Hints {
+    PublicRoot,
     /// From the server, if the node has any.
     Ask,
     Summonable,
@@ -1246,7 +1306,7 @@ impl Dispatcher {
                     Hints::Ask if node.suggest.is_some() || node.guest_suggest => {
                         Some(SuggestionProvider::AskServer)
                     }
-                    Hints::Ask | Hints::Registry => None,
+                    Hints::Ask | Hints::Registry | Hints::PublicRoot => None,
                 },
             });
         }

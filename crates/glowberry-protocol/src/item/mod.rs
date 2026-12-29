@@ -268,6 +268,15 @@ fn read_item(r: &mut Reader<'_>) -> Result<ItemId, DecodeError> {
 pub struct ComponentType(u16);
 
 impl ComponentType {
+    /// Components that can appear in a saved item or a command.
+    pub fn persistent_names() -> impl Iterator<Item = &'static str> {
+        registry_entries("minecraft:data_component_type")
+            .unwrap()
+            .iter()
+            .copied()
+            .filter(|name| !persistent::transient(name))
+    }
+
     pub fn from_name(name: &str) -> Option<Self> {
         let registry = StaticRegistry::get("minecraft:data_component_type")?;
         Some(Self(registry.id_of(name)? as u16))

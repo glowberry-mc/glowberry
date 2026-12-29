@@ -763,3 +763,40 @@ fn invalid_arguments_precede_execution_and_later_errors() {
     }
     assert_eq!(probe_run(&mut game, "summon player"), [None]);
 }
+
+#[test]
+fn server_completes_modes_and_item_words_with_vanilla_limits() {
+    let (_dir, mut game) = operator();
+    let (out, mut packets) = play_channel();
+    game.players[0].out = out;
+    for (input, count) in [
+        ("/gamemode ", 4),
+        ("/gamemode c", 1),
+        ("/give Bob dia", 16),
+        ("/give Bob minecraft:dia", 15),
+        ("/give Bob ", 1000),
+        ("/clear Bob #log", 12),
+    ] {
+        complete(&mut game, 0, 7, input);
+        let packet = packets.try_recv().unwrap();
+        let mut reader = glowberry_protocol::codec::Reader::new(&packet);
+        let [_, id, _, _, entries] = [(); 5].map(|()| reader.varint().unwrap());
+        assert_eq!((id, entries), (7, count), "{input}");
+    }
+
+    let uuid = game.players[0].uuid;
+    game.shared.admin.write().unwrap().deop(uuid);
+    for (input, count) in [
+        ("/ba", 3),
+        ("/ban ", 0),
+        ("/gamemode ", 0),
+        ("/give Bob dia", 0),
+    ] {
+        complete(&mut game, 0, 7, input);
+        let packet = packets.try_recv().unwrap();
+        let mut reader = glowberry_protocol::codec::Reader::new(&packet);
+        let [_, _, _, _, entries] = [(); 5].map(|()| reader.varint().unwrap());
+        assert_eq!(entries, count, "{input}");
+    }
+    assert!(game.commands.dispatcher.check("ban Bob", 0).is_err());
+}

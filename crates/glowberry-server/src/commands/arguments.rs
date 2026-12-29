@@ -11,7 +11,7 @@ use smallvec::SmallVec;
 use uuid::Uuid;
 
 use super::{
-    CommandError, ConnId, Dimension, Game, Player, Sender, Suggestion, edit,
+    CommandError, ConnId, Dimension, Game, Player, SUGGESTIONS, Sender, Suggestion, edit,
     filters::{self, Filters, Found},
     locate, snbt, suggestion,
 };
@@ -550,6 +550,47 @@ const OPTIONS: [&str; 21] = [
     "nbt",
     "predicate",
 ];
+
+/// Complete the first option of a selector, replacing only its key or value.
+pub(super) fn suggest_selector(prefix: &str, out: &mut Vec<Suggestion>) -> usize {
+    let Some((selector, option)) = prefix.split_once('[') else {
+        return 0;
+    };
+    if !SELECTORS.iter().any(|(name, _)| *name == selector) {
+        return 0;
+    }
+    if let Some(value) = option.strip_prefix("type=") {
+        let bare = value.strip_prefix('!').unwrap_or(value);
+        let mut kinds = Vec::new();
+        locate::suggest("minecraft:entity_type", bare, &mut kinds);
+        if value.is_empty() || value.starts_with('!') {
+            out.extend(
+                kinds
+                    .iter()
+                    .map(|entry| suggestion(&format!("!{}", entry.text))),
+            );
+        }
+        if !value.starts_with('!') {
+            out.extend(kinds);
+        }
+        return prefix.len() - value.len();
+    }
+    out.extend(
+        OPTIONS
+            .into_iter()
+            .filter(|key| {
+                key.starts_with(option) && !(selector == "@s" && matches!(*key, "limit" | "sort"))
+            })
+            .map(|key| Suggestion {
+                text: format!("{key}="),
+                tooltip: Some(Text::translate(
+                    format!("argument.entity.options.{key}.description"),
+                    [],
+                )),
+            }),
+    );
+    selector.len() + 1
+}
 
 /// What a search is gathered into, and whether the order makes a difference.
 trait Gather<T>: FromIterator<T> {
@@ -1308,6 +1349,76 @@ pub(crate) fn normalise_id(raw: &str) -> std::borrow::Cow<'_, str> {
         Some(_) => std::borrow::Cow::Borrowed(raw),
         None => std::borrow::Cow::Owned(format!("minecraft:{raw}")),
     }
+}
+
+/// Static registry names are already sorted, so a long list only needs
+/// storage for the answers that will fit in one reply.
+pub(super) fn suggest_registry(registry: &str, prefix: &str, out: &mut Vec<Suggestion>) {
+    let Some(registry) = StaticRegistry::get(registry) else {
+        return;
+    };
+    out.extend(
+        registry
+            .by_name
+            .iter()
+            .map(|&(name, _)| name)
+            .filter(|name| *name != prefix && locate::fits(name, prefix))
+            .take(SUGGESTIONS)
+            .map(suggestion),
+    );
+}
+
+pub(super) fn suggest_item(prefix: &str, predicate: bool, out: &mut Vec<Suggestion>) -> usize {
+    if let Some((item, key)) = prefix.split_once('[') {
+        let wildcard = predicate && (item == "*" || item.starts_with('#'));
+        if (!wildcard && ItemId::from_name(&normalise_id(item)).is_none()) || key.contains(['=', ',', ']']) {
+            return 0;
+        }
+        let removing = key.starts_with('!');
+        let key = key.strip_prefix('!').unwrap_or(key);
+        if predicate && !key.is_empty() {
+            let id = normalise_id(key);
+            if id == "minecraft:count" || ComponentType::persistent_names().any(|name| name == id) {
+                out.extend([",", "=", "]", "|", "~"].map(suggestion));
+                return prefix.len();
+            }
+        }
+        if !removing && (key.is_empty() || !predicate) {
+            out.push(suggestion("!"));
+            if predicate {
+                out.push(suggestion("]"));
+            }
+        }
+        if predicate && locate::fits("minecraft:count", key) {
+            out.push(suggestion("minecraft:count"));
+        }
+        let suffix = if removing || predicate { "" } else { "=" };
+        out.extend(
+            ComponentType::persistent_names()
+                .filter(|name| locate::fits(name, key))
+                .map(|name| suggestion(&format!("{name}{suffix}"))),
+        );
+        return prefix.len() - key.len();
+    }
+    if predicate && prefix.is_empty() {
+        out.extend(["#", "*"].map(suggestion));
+    }
+    if predicate && (prefix == "*" || ItemId::from_name(&normalise_id(prefix)).is_some()) {
+        out.push(suggestion("["));
+        return prefix.len();
+    }
+    if predicate && let Some(tag) = prefix.strip_prefix('#') {
+        out.extend(
+            TagKey::registries()
+                .filter(|(name, _)| *name == "minecraft:item")
+                .flat_map(|(_, entries)| entries.map(|(name, _)| name))
+                .filter(|name| locate::fits(name, tag))
+                .map(suggestion),
+        );
+        return 1;
+    }
+    suggest_registry("minecraft:item", prefix, out);
+    0
 }
 
 /// What could finish the block in `text`, and how far in that starts. With

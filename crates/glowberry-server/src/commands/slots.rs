@@ -56,28 +56,50 @@ pub(in crate::game) fn numbers(name: &str) -> Option<Vec<usize>> {
     number(name).map(|slot| vec![slot])
 }
 
+const NAMED: [(&str, usize); 12] = [
+    ("contents", 0),
+    ("player.cursor", CURSOR),
+    ("horse.chest", CURSOR),
+    ("weapon", MAIN_HAND),
+    ("weapon.mainhand", MAIN_HAND),
+    ("weapon.offhand", OFF_HAND),
+    ("armor.feet", FEET),
+    ("armor.legs", 101),
+    ("armor.chest", 102),
+    ("armor.head", HEAD),
+    ("armor.body", BODY),
+    ("saddle", SADDLE),
+];
+
 pub(in crate::game) fn number(name: &str) -> Option<usize> {
-    Some(match name {
-        "contents" => 0,
-        "player.cursor" | "horse.chest" => CURSOR,
-        "weapon" | "weapon.mainhand" => MAIN_HAND,
-        "weapon.offhand" => OFF_HAND,
-        "armor.feet" => FEET,
-        "armor.legs" => 101,
-        "armor.chest" => 102,
-        "armor.head" => HEAD,
-        "armor.body" => BODY,
-        "saddle" => SADDLE,
-        _ => {
-            let (index, start) = RANGES[..7].iter().find_map(|&(prefix, start, len)| {
-                let index = name.strip_prefix(prefix)?.parse::<usize>().ok()?;
-                // Only the plain way of writing a number is a name.
-                (index < len && name.len() == prefix.len() + index.to_string().len())
-                    .then_some((index, start))
-            })?;
-            start + index
-        }
+    if let Some(&(_, slot)) = NAMED.iter().find(|(key, _)| *key == name) {
+        return Some(slot);
+    }
+    RANGES[..7].iter().find_map(|&(prefix, start, len)| {
+        let index = name.strip_prefix(prefix)?.parse::<usize>().ok()?;
+        // Only the plain way of writing a number is a name.
+        (index < len && name.len() == prefix.len() + index.to_string().len()).then(|| start + index)
     })
+}
+
+pub(super) fn suggest(prefix: &str, out: &mut Vec<Suggestion>) {
+    let mut add = |name: &str| {
+        if locate::fits(name, prefix) {
+            out.push(suggestion(name));
+        }
+    };
+    for (name, _) in NAMED {
+        add(name);
+    }
+    add("armor.*");
+    for (range, _, len) in RANGES {
+        add(&format!("{range}*"));
+        if range != "weapon." {
+            for index in 0..len {
+                add(&format!("{range}{index}"));
+            }
+        }
+    }
 }
 
 pub(super) fn parse<'a>(reader: &mut Cursor<'a>) -> ResultOf<Argument<'a>> {

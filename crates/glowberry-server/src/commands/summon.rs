@@ -17,16 +17,15 @@ pub(super) fn register(commands: &mut Dispatcher) {
 }
 
 pub(super) fn suggest_types(game: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
+    let prefix = prefix.to_ascii_lowercase();
     game.summonable_types()
-        .filter(|name| {
-            name.starts_with(prefix)
-                || name
-                    .strip_prefix("minecraft:")
-                    .is_some_and(|path| path.starts_with(prefix))
-        })
+        .filter(|name| locate::fits(name, &prefix))
         .map(|name| Suggestion {
             text: name.into(),
-            tooltip: None,
+            tooltip: Some(Text::translate(
+                format!("entity.{}", name.replace(':', ".")),
+                [],
+            )),
         })
         .collect()
 }
