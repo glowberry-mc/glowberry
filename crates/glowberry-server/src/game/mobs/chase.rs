@@ -398,7 +398,14 @@ fn idle_walks_match_vanilla() {
         let early = early.parse::<usize>().unwrap();
         let expected = early + late.parse::<usize>().unwrap();
         // A stopped clock is deterministic. Sample more when comparing two rates.
-        let repeats = if expected == 0 { 8 } else { count / 2 };
+        let repeats = if expected == 0 {
+            8
+        } else if kind == "creaking" {
+            // A small sample can miss the second rest before tick 100.
+            count * 2
+        } else {
+            count / 2
+        };
         let mut moved = 0;
         let mut quick = 0;
         game.rng = crate::rng::Rng::seeded(527);

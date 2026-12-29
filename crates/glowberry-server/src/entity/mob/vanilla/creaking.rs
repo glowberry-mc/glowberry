@@ -6,6 +6,20 @@ pub fn home(mob: &Mob) -> Option<BlockPos> {
     mob.data::<i64>().copied().map(BlockPos::from_packed)
 }
 
+/// The first steps cluster at tick four, then in waves about 30 to 60
+/// ticks apart. A creaking can rest both on arrival and before a search.
+pub fn idle(mob: &mut Mob, rng: &mut Rng) {
+    if mob.has_path() || mob.nav_delay > 1 || !mob.goal_update() {
+        return;
+    }
+    if mob.ticks == 0 {
+        mob.nav_delay = 4;
+    }
+    if rng.below(3) == 0 {
+        mob.nav_delay += 31 + rng.below(31) as u8;
+    }
+}
+
 pub(super) static CREAKING: MobType = MobType {
     attributes: &[(Attribute::StepHeight, 1.0625)],
     translation: "entity.minecraft.creaking",
@@ -19,7 +33,7 @@ pub(super) static CREAKING: MobType = MobType {
     sounds: &sounds!("creaking"),
     hooks: MobHooks {
         land_stroll: LandStroll::Roam,
-        stroll_interval: 12,
+        stroll_interval: 1,
         alert: true,
         persistent: Some(|mob| home(mob).is_some()),
         metadata: Some(|mob, values| {
