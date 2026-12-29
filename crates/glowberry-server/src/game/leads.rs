@@ -296,8 +296,7 @@ impl Game {
         if let Some(slot) = self.live_knot(id)
             && !self.entities.links.leashed(id)
         {
-            self.end_prop(slot);
-            self.untrack_entities(&[id]);
+            self.discard_knot(slot, id);
         }
     }
 
@@ -397,11 +396,17 @@ impl Game {
             return false;
         };
         let pos = block_at(self.entities.prop(slot).pos);
-        self.unseat(id);
-        self.entities.discard(slot);
-        self.untrack_entities(&[id]);
+        self.discard_knot(slot, id);
         self.entity_sound("minecraft:item.lead.untied", knot_position(pos), 1., 1.);
         true
+    }
+
+    // Losing the last lead is silent to sculk, even when cut by a dispenser.
+    fn discard_knot(&mut self, slot: Slot, id: i32) {
+        self.unseat(id);
+        self.eject_vehicle(id);
+        self.entities.discard(slot);
+        self.untrack_entities(&[id]);
     }
 
     fn lead_holder(&self, id: i32) -> Option<Post> {
