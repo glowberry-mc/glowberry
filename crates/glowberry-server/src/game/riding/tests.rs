@@ -132,6 +132,12 @@ fn a_fence_and_its_summoned_knot_share_the_same_leads() {
             .iter()
             .all(|link| link.holder == id)
     );
+    game.entities.put(slot, [6., -60., 4.]);
+    for link in &game.entities.links.leads {
+        let cow = game.entities.by_id(link.mob).unwrap();
+        let saved = game.entities.snapshot_data(cow).unwrap();
+        assert_eq!(saved.get("leash"), Some(&Tag::int_array([6, -60, 4])));
+    }
     game.players[0].sneaking = false;
     game.players[0].tracking.insert(id);
     game.use_prop(0, id, Hand::Main);
