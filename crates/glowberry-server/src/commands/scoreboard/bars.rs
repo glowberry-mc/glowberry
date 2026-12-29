@@ -351,5 +351,5 @@ pub(super) fn waypoint(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultO
         }
         _ => return Err(syntax()),
     }
-    Ok(1)
+    Ok(0)
 }

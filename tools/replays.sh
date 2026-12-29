@@ -358,6 +358,7 @@ add command-perf 'python3 tools/admin-probe/command_perf.py $D' 'GLOWBERRY_COMMA
 add command-sprints 'python3 tools/admin-probe/sprints.py $D' 'GLOWBERRY_SPRINT_TRACE=$D/sprints.json' 'drive tools/admin-probe/sprints.py'
 add command-parts 'python3 tools/admin-probe/command_parts.py $D' 'GLOWBERRY_COMMAND_PARTS=$D/parts.json' 'drive tools/admin-probe/command_parts.py'
 add command-targets 'python3 tools/admin-probe/command_targets.py $D' 'GLOWBERRY_COMMAND_TARGETS=$D/targets.json' 'drive tools/admin-probe/command_targets.py'
+add command-more 'python3 tools/admin-probe/command_more.py $D' 'GLOWBERRY_COMMAND_MORE=$D/more.json' 'drive tools/admin-probe/command_more.py'
 add command-fill-limits 'python3 tools/admin-probe/fill_limits.py $D' 'GLOWBERRY_FILL_LIMITS=$D/limits.json' 'drive tools/admin-probe/fill_limits.py'
 add command-spaces 'python3 tools/admin-probe/command_spaces.py $D' 'GLOWBERRY_COMMAND_SPACES=$D/spaces.json' 'drive tools/admin-probe/command_spaces.py'
 add command-values 'python3 tools/admin-probe/command_values.py $D' 'GLOWBERRY_COMMAND_VALUES=$D/values.json' 'drive tools/admin-probe/command_values.py'
