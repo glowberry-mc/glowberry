@@ -599,7 +599,7 @@ impl Structures {
             // shaping needs a layout before decoration asks for it again,
             // so let its ticket span one piece budget instead. After that
             // even a new single piece has a later ticket.
-            let first = self.next_piece.fetch_add(pieces, Ordering::Relaxed).max(1);
+            let first = self.next_piece.fetch_add(pieces, Ordering::Relaxed);
             first.saturating_add(if adapted { CACHED_PIECES } else { pieces })
         };
         slots.entries.insert(key, Slot::Ready(start));
@@ -1021,6 +1021,21 @@ fn piece_pressure_keeps_recent_starts_in_the_same_shard() {
 }
 
 #[cfg(test)]
+fn retained_pieces(structures: &Structures) -> usize {
+    let mut retained = 0;
+    for shard in &*structures.shards {
+        let slots = shard.slots.lock().unwrap();
+        for slot in slots.entries.values() {
+            let Slot::Ready(Some(start)) = slot else {
+                panic!("unresolved start");
+            };
+            retained += start.pieces.len();
+        }
+    }
+    retained
+}
+
+#[cfg(test)]
 #[test]
 fn concurrent_pressure_preserves_terrain_layouts_temporarily() {
     use crate::{Piece, PieceKind};
@@ -1067,16 +1082,7 @@ fn concurrent_pressure_preserves_terrain_layouts_temporarily() {
         }
     });
     assert!(terrain.upgrade().is_some());
-    let mut retained = 0;
-    for shard in &*structures.shards {
-        let slots = shard.slots.lock().unwrap();
-        for slot in slots.entries.values() {
-            let Slot::Ready(Some(start)) = slot else {
-                panic!("unresolved start");
-            };
-            retained += start.pieces.len();
-        }
-    }
+    let retained = retained_pieces(&structures);
     assert_eq!(retained, structures.total_pieces.load(Ordering::Relaxed));
     assert!(retained <= CACHED_PIECES);
 
@@ -1084,6 +1090,49 @@ fn concurrent_pressure_preserves_terrain_layouts_temporarily() {
         insert(x, ordinary, None);
     }
     assert!(terrain.upgrade().is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn concurrent_trims_across_shards_agree_on_the_piece_total() {
+    use crate::{Piece, PieceKind};
+    use std::sync::Barrier;
+
+    // Any two starts exceed the budget. Hold both workers after publication
+    // so each sees pressure before either can evict the oldest start.
+    const PIECES: usize = CACHED_PIECES / 2 + 1;
+    let structures = Structures::overworld(42);
+    let insert = |x| {
+        let chunk = (x, 0);
+        let piece = Piece {
+            bounds: Bounds::of_chunk(chunk),
+            kind: PieceKind::BuriedTreasure,
+        };
+        let start = Start {
+            structure: 0,
+            chunk,
+            pieces: vec![piece; PIECES],
+        };
+        structures.insert_ready((0, x, 0), Some(Arc::new(start)))
+    };
+    assert!(!insert(0));
+    assert_ne!(shard_of((0, 1, 0)), shard_of((0, 2, 0)));
+    let barrier = Barrier::new(2);
+    let publish_and_trim = |x| {
+        barrier.wait();
+        let over = insert(x);
+        barrier.wait();
+        assert!(over);
+        structures.trim_pieces();
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| publish_and_trim(1));
+        publish_and_trim(2);
+    });
+
+    let retained = retained_pieces(&structures);
+    assert_eq!(retained, PIECES);
+    assert_eq!(structures.total_pieces.load(Ordering::Relaxed), retained);
 }
 
 #[cfg(test)]
