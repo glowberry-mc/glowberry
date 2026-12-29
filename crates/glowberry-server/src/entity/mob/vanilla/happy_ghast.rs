@@ -222,6 +222,7 @@ pub(super) static HAPPY_GHAST: MobType = MobType {
     },
     hooks: MobHooks {
         alights: true,
+        cluster_limit: 1,
         baby_dimensions: Some([0.95_f32 as f64, 0.95_f32 as f64, 0.46875]),
         voice_volume: 4.,
         young_voice: Some((1., 1.)),
