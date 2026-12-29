@@ -809,10 +809,23 @@ fn replay(trace: &str) {
                     }
                 }
             }
-            "respawn" => {
-                let player = replay.players.iter().position(|(name, _)| name == rest);
-                let player = replay.game.locate(player.unwrap() as u64 + 1).unwrap();
-                replay.game.respawn(player);
+            "respawn" | "loaded" | "confirmed" => {
+                let conn = replay
+                    .players
+                    .iter()
+                    .position(|(name, _)| name == rest)
+                    .unwrap() as u64
+                    + 1;
+                let game = &mut replay.game;
+                let player = game.locate(conn).unwrap();
+                match kind {
+                    "respawn" => game.respawn(player),
+                    "loaded" => game.apply_packet(player, play::Serverbound::PlayerLoaded),
+                    _ => {
+                        let id = game.players[player].awaiting_teleport.unwrap();
+                        game.apply_packet(player, play::Serverbound::AcceptTeleportation(id));
+                    }
+                }
             }
             "health" => {
                 let (name, expected) = rest.split_once('\t').unwrap();

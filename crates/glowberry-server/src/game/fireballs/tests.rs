@@ -735,7 +735,7 @@ fn pearl_lifecycle_matches_vanilla() {
     game.players[0].vitals = Default::default();
 
     for vanish in [true, false] {
-        game.players[0].awaiting_teleport = None;
+        game.acknowledge_spawn(0);
         advance(&mut game, 20);
         game.world.set_game_rule(
             find_rule("minecraft:ender_pearls_vanish_on_death").unwrap(),
@@ -928,7 +928,7 @@ fn death_releases_pending_pearl_loads_in_both_dimensions() {
     for dimension in [Dimension::Overworld, Dimension::Nether] {
         if game.dimension() != dimension {
             game.change_dimension(0, dimension, START, [0.; 2], false);
-            game.players[0].awaiting_teleport = None;
+            game.acknowledge_spawn(0);
             advance(&mut game, 20);
         }
         let slot = launch(&mut game, "ender_pearl", Hand::Main);

@@ -45,7 +45,7 @@ class Disconnected(Exception):
 
 
 class Client:
-    def __init__(self, port, name="Alice"):
+    def __init__(self, port, name="Alice", *, acknowledge=True):
         self.socket = socket.create_connection(("127.0.0.1", port), timeout=15)
         self.phase = "handshake"
         self.pos = (0.0, 0.0, 0.0)
@@ -65,8 +65,9 @@ class Client:
         self.until("finish_configuration")
         self.send("finish_configuration")
         self.phase = "play"
-        self.until("player_position", auto_accept_tp=True)
-        self.send("player_loaded")
+        self.until("player_position", auto_accept_tp=acknowledge)
+        if acknowledge:
+            self.send("player_loaded")
 
     def close(self):
         try:

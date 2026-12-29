@@ -187,6 +187,21 @@ Run `python3 tools/admin-probe/command_blocks.py "$ref/<mode>" <mode>` in the re
 
 Some steps race the server's ticks and can land one step later. Only creative operators get tag query replies in `players` and `carts`. Glowberry also differs on purpose where vanilla shows a command to players who can't edit it: pick block with data and a cart's metadata reach operators only, an item's entity data takes level 2, and `watch` finds no command in what other players are sent of an item.
 
+## Damage while loading
+
+Run `python3 tools/admin-probe/loading.py "$ref/loading"` in a fresh directory.
+This accepts the EULA for a temporary offline server. Append a server binary
+to drive it instead. In `loading.tsv`, each `hit` records the transition,
+teleport confirmation flag, loaded flag, damage type, remaining health and
+replies. A tick function tries void damage once per tick on Timer while
+their health is full. Read the attempt count alongside health in `timeout`.
+
+On join and death respawn, the first hit without a loaded packet lands on
+attempt 61. On dimension change the player waits for teleport confirmation
+even beyond that point. Ender pearl damage gets through during that transfer.
+The `dead` spread recording below uses a ping to ensure the server has
+processed Bob's confirmation before Alice kills him.
+
 ## Forced chunks, searches and spreads
 
 Run `python3 tools/admin-probe/locations.py "$ref/<mode>" <mode>` in the repository root for each mode below, with a fresh `$ref` outside the checkout. This accepts the Minecraft EULA for temporary offline servers on loopback. Modes can run side by side. `locate` tries every structure, biome and tag from seven places and takes most of an hour. The others take a few minutes each.

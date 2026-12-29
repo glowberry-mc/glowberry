@@ -1652,9 +1652,10 @@ impl Game {
         if player.vitals.is_dead()
             || (amount <= 0.0 && kind != DamageKind::Thrown)
             || player.credits_pending
-            || !kind.has(damage_tags::BYPASSES_INVULNERABILITY)
-                && (player.game_mode.is_invulnerable()
-                    || (player.spawn_protection > 0 && kind != DamageKind::EnderPearl))
+            || player.spawn_protection > 0
+            || (player.changing_dimension && kind != DamageKind::EnderPearl)
+            || (player.game_mode.is_invulnerable()
+                && !kind.has(damage_tags::BYPASSES_INVULNERABILITY))
         {
             return false;
         }
@@ -2281,6 +2282,7 @@ impl Game {
         player.air = 300;
         player.sent_vitals = None;
         player.spawn_protection = 60;
+        player.changing_dimension = false;
         player.digging = Digging::default();
         player.tracking.clear();
         player.remove_untracked_bars();

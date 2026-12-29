@@ -654,8 +654,10 @@ pub(crate) struct Player {
     arrow_decay: u16,
     /// Health, food and whether saturation is gone, as last sent.
     sent_vitals: Option<(f32, i32, bool)>,
-    /// Ticks left in which a newly spawned player can't be hurt.
-    spawn_protection: u32,
+    /// Join and death respawn wait up to 60 ticks for PlayerLoaded.
+    spawn_protection: u8,
+    /// A dimension change waits for the latest teleport confirmation instead.
+    changing_dimension: bool,
     digging: survival::Digging,
     camera: Option<i32>,
     /// Players are outside the entity pool and have their own visibility pass.
@@ -1585,7 +1587,9 @@ impl Game {
             arrows_stuck: 0,
             arrow_decay: 0,
             sent_vitals: None,
-            spawn_protection: 60,
+            // Admission follows tick functions but precedes the first countdown.
+            spawn_protection: 61,
+            changing_dimension: false,
             digging: survival::Digging::default(),
             camera: None,
             peers: FastSet::default(),
@@ -2540,6 +2544,7 @@ impl Game {
             play::Serverbound::AcceptTeleportation(id) => {
                 if player.awaiting_teleport == Some(id) {
                     player.awaiting_teleport = None;
+                    player.changing_dimension = false;
                     if std::mem::take(&mut player.teleport_clears_ground) {
                         player.on_ground = false;
                     }
@@ -4335,6 +4340,16 @@ pub(crate) mod tests {
 
         pub(crate) fn shutdown(self) {
             self.game.shutdown();
+        }
+    }
+
+    impl Game {
+        /// A test client acknowledges its latest position and finishes loading.
+        pub(in crate::game) fn acknowledge_spawn(&mut self, index: usize) {
+            if let Some(id) = self.players[index].awaiting_teleport {
+                self.apply_packet(index, play::Serverbound::AcceptTeleportation(id));
+            }
+            self.apply_packet(index, play::Serverbound::PlayerLoaded);
         }
     }
 

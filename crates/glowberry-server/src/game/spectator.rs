@@ -253,6 +253,7 @@ mod tests {
         game.set_game_mode(0, GameMode::Spectator);
         let bob = game.players[1].entity_id;
         assert!(game.attach_camera(0, bob));
+        game.acknowledge_spawn(0);
         game.kill(0);
         assert!(game.players[0].vitals.is_dead());
         assert_eq!(game.players[0].camera, None);

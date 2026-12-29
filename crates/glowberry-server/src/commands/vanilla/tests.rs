@@ -181,6 +181,7 @@ fn kill_by_uuid_preserves_credit_for_a_recent_player_hit() {
 fn kill_self_and_nearest_select_the_player_even_with_a_mob_present() {
     for command in ["kill", "kill @s", "kill @e[sort=nearest,limit=1]"] {
         let (_dir, mut game) = operator();
+        game.acknowledge_spawn(0);
         execute(&mut game, 0, "summon pig ~ ~ ~1");
         let player = display_name(game.world.board(), &game.players[0]);
         run(

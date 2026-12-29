@@ -777,3 +777,62 @@ fn paired_players_can_lose_sight_within_a_chunk_or_across_its_edge() {
     assert!(messages(&mut bob, out::REMOVE_ENTITIES).is_empty());
     game.shutdown();
 }
+
+#[test]
+fn loading_on_join_and_respawn_blocks_even_kill_until_loaded_or_sixty_ticks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let (join, _alice) = queued_join(1, Uuid::new_v4(), "alice");
+    game.handle(join);
+    let mut wait = crate::world::wait::Wait::new("joining mid-tick");
+    while game.players.is_empty() {
+        wait.on_world(&game.world);
+        game.tick();
+    }
+    game.apply_packet(0, play::Serverbound::AcceptTeleportation(1));
+    for _ in 0..59 {
+        game.tick();
+    }
+    assert!(!game.hurt_from(0, crate::vitals::DamageKind::EnderPearl, 5., None));
+    game.kill(0);
+    assert!(!game.players[0].vitals.is_dead());
+    game.tick();
+    game.kill(0);
+    assert!(game.players[0].vitals.is_dead());
+
+    game.finish_respawn(0, Dimension::Overworld, [0.5, -60., 0.5], [0.; 2]);
+    game.kill(0);
+    assert!(!game.players[0].vitals.is_dead());
+    game.apply_packet(0, play::Serverbound::PlayerLoaded);
+    game.kill(0);
+    assert!(game.players[0].vitals.is_dead());
+}
+
+#[test]
+fn loading_another_dimension_waits_for_the_current_teleport() {
+    let (_dir, mut game, alice) = joined_game();
+    game.apply_packet(0, play::Serverbound::PlayerLoaded);
+    game.change_dimension(0, Dimension::Nether, [0.5, 130., 0.5], [0.; 2], false);
+    game.apply_packet(0, play::Serverbound::PlayerLoaded);
+    for _ in 0..61 {
+        game.tick_dimension();
+    }
+    let id = game.players[0].awaiting_teleport.unwrap();
+    game.apply_packet(0, play::Serverbound::AcceptTeleportation(id - 1));
+    assert!(game.hurt_from(0, crate::vitals::DamageKind::EnderPearl, 5., None));
+    game.kill(0);
+    assert!(!game.players[0].vitals.is_dead());
+    // A command can overtake the confirmation waiting in the input queue.
+    game.receive(Event::Packet {
+        conn: 1,
+        packet: play::Serverbound::AcceptTeleportation(id),
+        permit: alice.try_admit(64).unwrap(),
+    });
+    commands::console(&mut game, "kill alice");
+    let index = game.locate(1).unwrap();
+    assert!(!game.players[index].vitals.is_dead());
+    game.finish_input();
+    commands::console(&mut game, "kill alice");
+    let index = game.locate(1).unwrap();
+    assert!(game.players[index].vitals.is_dead());
+}

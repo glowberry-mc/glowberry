@@ -350,6 +350,7 @@ fn a_pearl_ignores_a_failed_write_in_another_region_on_logout() {
 #[test]
 fn a_pearl_releases_a_player_and_a_mob_on_owner_death() {
     let mut replay = ridden_pearl();
+    replay.game.acknowledge_spawn(1);
     replay.run("summon ender_pearl 6 -50 4 {Owner:[I;0,0,0,2],NoGravity:1b,Tags:[second]}");
     replay.ride(Some("second"));
     assert_ne!(replay.game.players[0].controls.vehicle, 0);
