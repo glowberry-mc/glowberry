@@ -310,3 +310,50 @@ fn experimental_dust_grid() {
         },
     );
 }
+
+pub(super) fn open(dir: &Path) -> Game {
+    use crate::{
+        config::{Config, LevelType},
+        entity::mob::MobRegistry,
+        game::entity_chunks::tests::open_config,
+    };
+    let config = Config {
+        world: dir.to_owned(),
+        level_type: LevelType::Flat,
+        seed: Some(42),
+        online_mode: false,
+        initial_enabled_packs: vec!["vanilla".into(), crate::packs::WIRES.into()],
+        ..Config::default()
+    };
+    open_config(config, MobRegistry::vanilla())
+}
+
+#[test]
+fn wire_updates_are_collected_only_for_subscribers() {
+    use crate::world::DebugUpdate;
+    use glowberry_protocol::packets::play::DebugWire;
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let plots = parse(
+        "case sample 80 2 -2 3\n0 2 -1 4 5 -1 4 stone\n0 place 3 0 4 5 0 4 redstone_wire\n1 2 0 4 redstone_block\n2 2 0 4 air\n",
+    );
+    let plot = &plots[0];
+    for action in &plot.actions {
+        if action.tick == 2 {
+            assert!(game.world.debug_events.is_none());
+            game.world
+                .debug_events
+                .get_or_insert_with(Default::default)
+                .subscriptions
+                .wires = true;
+        }
+        apply(&mut game, plot, action);
+    }
+    let queue = game.world.debug_events.as_ref().unwrap();
+    assert_eq!(queue.pending.len(), 3);
+    for (x, event) in (3..=5).zip(&queue.pending) {
+        assert!(matches!(event,DebugUpdate::Wire(DebugWire(at,12)) if *at==BlockPos::new(x,80,4)));
+    }
+    game.shutdown();
+}

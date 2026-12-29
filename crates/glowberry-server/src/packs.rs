@@ -169,6 +169,7 @@ pub struct Lists {
 }
 
 const CARTS: &str = "minecart_improvements";
+pub(crate) const WIRES: &str = "redstone_experiments";
 pub(crate) const TRADES: &str = "trade_rebalance";
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -176,6 +177,7 @@ pub(crate) const TRADES: &str = "trade_rebalance";
 pub struct Features {
     pub carts: bool,
     pub trades: bool,
+    pub wires: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -184,16 +186,21 @@ impl Features {
         const BASE: &str = "minecraft:vanilla";
         const MINECARTS: &str = "minecraft:minecart_improvements";
         const REBALANCE: &str = "minecraft:trade_rebalance";
-        match (self.carts, self.trades) {
-            (false, false) => &[BASE],
-            (true, false) => &[BASE, MINECARTS],
-            (false, true) => &[BASE, REBALANCE],
-            (true, true) => &[BASE, REBALANCE, MINECARTS],
+        const DUST: &str = "minecraft:redstone_experiments";
+        match (self.carts, self.trades, self.wires) {
+            (false, false, false) => &[BASE],
+            (true, false, false) => &[BASE, MINECARTS],
+            (false, true, false) => &[BASE, REBALANCE],
+            (true, true, false) => &[BASE, REBALANCE, MINECARTS],
+            (false, false, true) => &[BASE, DUST],
+            (true, false, true) => &[BASE, DUST, MINECARTS],
+            (false, true, true) => &[BASE, REBALANCE, DUST],
+            (true, true, true) => &[BASE, REBALANCE, DUST, MINECARTS],
         }
     }
 
     pub fn write(self, level: &mut LevelData) {
-        if self.carts || self.trades {
+        if self.carts || self.trades || self.wires {
             let flags: Vec<_> = self
                 .names()
                 .iter()
@@ -205,7 +212,7 @@ impl Features {
     }
 
     fn allows(self, id: &str) -> bool {
-        (id == CARTS && self.carts) || (id == TRADES && self.trades)
+        (id == CARTS && self.carts) || (id == TRADES && self.trades) || (id == WIRES && self.wires)
     }
 }
 
@@ -228,7 +235,7 @@ pub(crate) fn check_features(world: &Path, level: &LevelData) -> Result<(), Stri
         flags.into_iter().find(|flag| {
             !matches!(
                 meta::feature_id(flag),
-                Some(meta::VANILLA_FLAG | CARTS | TRADES)
+                Some(meta::VANILLA_FLAG | CARTS | TRADES | WIRES)
             )
         })
     }) {
@@ -252,6 +259,7 @@ pub fn saved(level: &LevelData) -> Saved {
         features: Features {
             carts: improved_carts(level),
             trades: has_feature(level, TRADES),
+            wires: has_feature(level, WIRES),
         },
     }
 }
@@ -629,6 +637,7 @@ fn initial(config: &Config) -> Saved {
         features: Features {
             carts: enabled.iter().any(|id| id == CARTS),
             trades: enabled.iter().any(|id| id == TRADES),
+            wires: enabled.iter().any(|id| id == WIRES),
         },
         lists: Some(Lists {
             enabled: enabled.clone(),

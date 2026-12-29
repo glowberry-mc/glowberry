@@ -6,7 +6,9 @@
 use glowberry_data::packs::experiment_packs;
 use tracing::{info, warn};
 
-use super::{CARTS, Features, Found, Listed, Lists, Look, Origin, Packs, Place, TRADES, VANILLA};
+use super::{
+    CARTS, Features, Found, Listed, Lists, Look, Origin, Packs, Place, TRADES, VANILLA, WIRES,
+};
 
 /// Why a pack can't be turned on or off.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,7 +42,7 @@ pub struct Saved {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Slot {
     Vanilla,
-    Carts,
+    Flag(&'static str),
     Trades,
     /// One of the world's own, by its place among those found.
     World(usize),
@@ -94,7 +96,8 @@ impl Selection {
             disabled: Vec::new(),
         });
         if let Some(experiment) = enabled.iter().find(|id| {
-            !matches!(id.as_str(), CARTS | TRADES) && experiment_packs().any(|pack| pack == *id)
+            !matches!(id.as_str(), CARTS | TRADES | WIRES)
+                && experiment_packs().any(|pack| pack == *id)
         }) {
             return Err(format!(
                 "this world turns on the experimental data pack {experiment}, which Glowberry \
@@ -113,9 +116,10 @@ impl Selection {
         for id in &enabled {
             let slot = match id.as_str() {
                 VANILLA => Slot::Vanilla,
-                CARTS if features.carts => Slot::Carts,
+                CARTS if features.carts => Slot::Flag(CARTS),
+                WIRES if features.wires => Slot::Flag(WIRES),
                 TRADES if features.trades => Slot::Trades,
-                CARTS | TRADES => continue,
+                CARTS | TRADES | WIRES => continue,
                 _ => match selection.find(id) {
                     Some(at) => Slot::World(at),
                     None => {
@@ -186,7 +190,8 @@ impl Selection {
     fn named(&self, id: &str) -> Result<Slot, Refusal> {
         match id {
             VANILLA => Ok(Slot::Vanilla),
-            CARTS => Ok(Slot::Carts),
+            CARTS => Ok(Slot::Flag(CARTS)),
+            WIRES => Ok(Slot::Flag(WIRES)),
             TRADES => Ok(Slot::Trades),
             _ => match self.find(id) {
                 Some(at) => Ok(Slot::World(at)),
@@ -261,7 +266,7 @@ impl Selection {
             Slot::Vanilla => Err(Refusal::Plain(
                 "Glowberry can't run without vanilla's own data pack".into(),
             )),
-            Slot::Carts | Slot::Trades => Err(Refusal::Feature(id.to_owned())),
+            Slot::Flag(_) | Slot::Trades => Err(Refusal::Feature(id.to_owned())),
             Slot::World(_) => {
                 self.on.remove(at);
                 Ok(())
@@ -273,7 +278,7 @@ impl Selection {
     pub fn origin(&self, id: &str) -> Origin {
         match id {
             VANILLA => Origin::Builtin,
-            CARTS | TRADES => Origin::Feature,
+            CARTS | TRADES | WIRES => Origin::Feature,
             _ => Origin::World,
         }
     }
@@ -282,7 +287,7 @@ impl Selection {
     pub(super) fn enabled(&self) -> impl Iterator<Item = Input<'_>> {
         self.on
             .iter()
-            .filter(|slot| **slot != Slot::Carts)
+            .filter(|slot| !matches!(slot, Slot::Flag(_)))
             .flat_map(|&slot| {
                 let (own, above) = match slot {
                     Slot::World(at) => (Input::Folder(&self.world[at]), &[][..]),
@@ -296,7 +301,7 @@ impl Selection {
     fn id(&self, slot: Slot) -> &str {
         match slot {
             Slot::Vanilla => VANILLA,
-            Slot::Carts => CARTS,
+            Slot::Flag(id) => id,
             Slot::Trades => TRADES,
             Slot::World(at) => &self.world[at].id,
         }
@@ -347,7 +352,7 @@ impl Selection {
         for &slot in &self.on {
             let origin = match slot {
                 Slot::Vanilla => Origin::Builtin,
-                Slot::Carts | Slot::Trades => Origin::Feature,
+                Slot::Flag(_) | Slot::Trades => Origin::Feature,
                 Slot::World(_) => Origin::World,
             };
             listed.push(Listed::new(self.id(slot), origin, true));

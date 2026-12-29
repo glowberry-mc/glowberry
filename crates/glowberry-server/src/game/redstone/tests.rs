@@ -1082,13 +1082,11 @@ fn run_with_wires(layouts: &[Layout<'_>], reference: Option<&str>) -> String {
     let mut lines = reference.map(|r| r.lines().peekable());
     let dir =
         TestWorld(std::env::temp_dir().join(format!("glowberry-redstone-{}", Uuid::new_v4())));
-    let mut game = open_game(&dir.0);
-    if reference.is_some() {
-        let mut rules = crate::block::Rules::vanilla();
-        rules.enable_experimental_redstone();
-        game.rules = std::sync::Arc::new(rules);
-        game.world.block_rules = game.rules.clone();
-    }
+    let mut game = if reference.is_some() {
+        wires::open(&dir.0)
+    } else {
+        open_game(&dir.0)
+    };
     // The probe ticks the level alone. Only a time command moves its day clock.
     game.world
         .set_game_rule(find_rule("advance_time").unwrap(), RuleValue::Bool(false));

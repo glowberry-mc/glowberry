@@ -272,14 +272,14 @@ fn world_generation_packs_stop_the_world_opening() {
         "enabled_features",
         vec![
             glowberry_nbt::Tag::string("minecraft:vanilla"),
-            glowberry_nbt::Tag::string("minecraft:redstone_experiments"),
+            glowberry_nbt::Tag::string("minecraft:unknown_experiment"),
         ],
     );
     assert!(
         server
             .open(Some(&world))
             .unwrap_err()
-            .contains("redstone_experiments")
+            .contains("unknown_experiment")
     );
 }
 
@@ -330,9 +330,10 @@ fn selection_follows_level_dat() {
         );
         assert_eq!(lists.unwrap().enabled, ["file/a", "vanilla"]);
     }
-    // An experiment Glowberry doesn't have is refused.
+    // The pack list alone cannot switch on a missing feature flag.
     let saved = level(&["vanilla", "redstone_experiments"], &[]);
-    assert!(server.open(Some(&saved)).is_err());
+    let (packs, _) = server.open(Some(&saved)).unwrap();
+    assert!(!packs.enabled().any(|pack| pack.id.as_ref() == WIRES));
 }
 
 /// The initial lists choose a new world's packs. After that `level.dat` does.
@@ -358,6 +359,33 @@ fn initial_packs_only_count_for_a_new_world() {
         assert!(improved_carts(&saved));
         config.initial_enabled_packs = owned(&["vanilla", "file/a"]);
         config.initial_disabled_packs = owned(&["file/b", "file/c"]);
+    }
+}
+
+#[test]
+fn experimental_redstone_survives_a_restart() {
+    if !alone() {
+        return;
+    }
+    let server = Server::new("wire-world");
+    let mut config = server.config();
+    config.initial_enabled_packs = vec![VANILLA.into(), WIRES.into()];
+    for _ in 0..2 {
+        let world = World::open(&config).unwrap();
+        assert!(world.has_feature(WIRES));
+        world.shutdown();
+        let level = LevelData::read(&config.world).unwrap().unwrap();
+        assert_eq!(
+            level.enabled_features().unwrap(),
+            ["minecraft:vanilla", "minecraft:redstone_experiments"]
+        );
+        assert_eq!(level.data_packs().unwrap().0, [VANILLA, WIRES]);
+        let mut selection = find(&server.folders(), saved(&level), Look::List).unwrap();
+        assert_eq!(
+            selection.disable(WIRES),
+            Err(Refusal::Feature(WIRES.into()))
+        );
+        config.initial_enabled_packs = vec![VANILLA.into()];
     }
 }
 

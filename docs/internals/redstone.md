@@ -15,9 +15,17 @@ chunk tick queues. Use `blocks!` or `Game::edit_blocks` when an edit can
 observe entities. A bare `BlockWorld::new` cannot see frames, arrows or
 pressure plate occupants.
 
+Choose the wire family when registering the level. With
+`redstone_experiments`, carry the incoming orientation through the
+neighbour queue. Dust stages the final strengths in discovery order.
+Each queued wire call remembers its receiver's state. The trapdoor in
+`wire-holdout.py` changes between two calls but both saw it closed.
+Send debug values after submitting the calls. When a neighbour turn
+is already running, those calls will execute after the debug batch.
+
 Queue neighbour work newest first and retain its cause. Ordinary updates
 visit west, east, down, up, north, south. Shape updates visit west, east,
-north, south, down, up. Wire follows Java hash set order. Do not combine
+north, south, down, up. Ordinary wire follows Java hash set order. Do not combine
 these walks. A projectile checks switches after moving but before impact.
 Other bodies check after movement finishes. Resolve a dispenser's target
 before the next scheduled tick can reuse it.

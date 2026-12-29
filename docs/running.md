@@ -281,4 +281,6 @@ A pack that changes world generation or adds a dimension stops the world from op
 
 A new world starts with every pack in its `datapacks/` folder on. `initial-disabled-packs` names those to leave off, such as `file/extras.zip`, and `initial-enabled-packs` those to put first, in order. Existing worlds ignore both settings.
 
-To start a new world with rebalanced trades, set `initial-enabled-packs=vanilla,trade_rebalance`. You can also include `minecart_improvements`. The world keeps its experiments across restarts. You can't turn them on or off with `/datapack`. A world with rebalanced trades needs vanilla's `server.jar` at every start and `/reload`, so keep the copy Glowberry downloads. Glowberry refuses worlds with `redstone_experiments` enabled.
+To start a new world with rebalanced trades, set `initial-enabled-packs=vanilla,trade_rebalance`. For experimental redstone, set `initial-enabled-packs=vanilla,redstone_experiments`. You can combine both with `minecart_improvements`. The world keeps its experiments across restarts. You can't turn them on or off with `/datapack`. A world with rebalanced trades needs vanilla's `server.jar` at every start and `/reload`, so keep the copy Glowberry downloads.
+
+With experimental redstone, dust settles across a circuit before notifying neighbouring blocks. Rotating the circuit can rotate the update order. Operators can subscribe to `redstone_wire_orientations` to see which way each change travelled. Embedded servers honour the flag in an existing world. New embedded worlds use ordinary redstone.
