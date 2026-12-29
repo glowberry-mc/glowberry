@@ -150,6 +150,7 @@ mob grudges GLOWBERRY_GRUDGE_TRACE grudges_match_vanilla
 mob damage GLOWBERRY_DAMAGE_TRACE replay_vanilla_damage
 mob armour-timing GLOWBERRY_ARMOUR_TIMING armour_timing_matches_vanilla
 mob worn GLOWBERRY_WORN worn_matches_vanilla
+add animal-encounters 'python3 tools/animal-probe/encounters.py $D' 'GLOWBERRY_ENCOUNTERS=$D/encounters.json' 'drive tools/animal-probe/encounters.py'
 mob animal-gear GLOWBERRY_ANIMAL_GEAR animal_gear_matches_vanilla
 mob mount-clicks GLOWBERRY_MOUNT_CLICKS mount_clicks_match_vanilla
 mob falls GLOWBERRY_FALL_TRACE 'tests::fall_immunity_matches_vanilla'
