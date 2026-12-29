@@ -1163,30 +1163,12 @@ pub(super) fn current_shade(world: &crate::world::World) -> u8 {
         // Vanilla's thunderstorm check uses a fixed sky darkening of ten.
         10
     } else {
-        sky_darken(world.day_time(), rain, thunder)
+        world.live_shade()
     }
 }
 
-pub(super) fn sky_darken(time: i64, rain: f32, thunder: f32) -> u8 {
-    let sky = daylight(time, spawns::overworld_sky_light());
-    crate::world::sky::darken_light(sky, rain, thunder)
-}
-
-pub(super) fn daylight(time: i64, frames: &[(i64, f32)]) -> f32 {
-    const DAY: i64 = 24_000;
-    let time = time.rem_euclid(DAY);
-    let (first_tick, dawn) = frames[0];
-    let (last_tick, night) = frames[frames.len() - 1];
-    let time = if time < first_tick { time + DAY } else { time };
-    let [(from, start), (to, end)] = frames
-        .windows(2)
-        .find(|pair| time < pair[1].0)
-        .map_or([(last_tick, night), (first_tick + DAY, dawn)], |pair| {
-            [pair[0], pair[1]]
-        });
-    let progress = (time - from) as f32 / (to - from) as f32;
-    start + (end - start) * progress
-}
+#[cfg(test)]
+use crate::world::timelines::sky_darken;
 
 fn walk_step(random: &mut CarverRandom) -> [i32; 2] {
     [

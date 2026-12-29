@@ -113,16 +113,12 @@ impl Game {
 
     pub(super) fn tick_exposed_fire(&mut self, slot: Slot) {
         let mob = self.entities.mob_mut(slot);
-        // These boundaries come from the overworld's monsters_burn timeline.
         let shade = mob
             .ty
             .hooks
             .sunshade
             .or_else(|| mob.ty.hostile.as_ref()?.burns_in_daylight.then_some("head"))
-            .filter(|_| {
-                mob.health > 0.0
-                    && !(12542..23460).contains(&self.world.day_time().rem_euclid(24000))
-            });
+            .filter(|_| mob.health > 0.0 && self.world.monsters_burn());
         if shade.is_none() && mob.fire <= 0 {
             return;
         }

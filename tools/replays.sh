@@ -340,6 +340,7 @@ add spectator 'python3 tools/admin-probe/spectator.py $D' 'GLOWBERRY_SPECTATOR_T
 add game-rules 'python3 tools/admin-probe/gamerules.py $D' 'GLOWBERRY_GAMERULE_TRACE=$D' 'drive tools/admin-probe/gamerules.py'
 add entity-paths 'python3 tools/admin-probe/overlays.py $D --paths' 'GLOWBERRY_ENTITY_PATH_TRACE=$D' entity_path_follows_the_chase
 add game-tests 'python3 tools/admin-probe/game_tests.py $D' 'GLOWBERRY_GAME_TEST_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/game_tests.py'
+add test-timelines 'python3 tools/admin-probe/test_timelines.py $D' 'GLOWBERRY_TIMELINE_TRACE=$D' 'drive tools/admin-probe/test_timelines.py'
 add pack-tests 'python3 tools/admin-probe/test_instances.py $D runs' 'GLOWBERRY_PACK_TEST_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/test_instances.py'
 add test-instances 'python3 tools/admin-probe/test_instances.py $D' 'GLOWBERRY_TEST_INSTANCE_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/test_instances.py'
 add test-blocks 'python3 tools/admin-probe/test_blocks.py $D' 'GLOWBERRY_TEST_BLOCK_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/test_blocks.py'

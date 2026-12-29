@@ -45,6 +45,9 @@ pub(super) fn change(
     rng: &mut Rng,
 ) {
     let open = crate::block::night_active(time);
+    let open = level
+        .world()
+        .map_or(open, |world| world.eyeblossom_open(open));
     let potted = matches!(
         state,
         block::POTTED_OPEN_EYEBLOSSOM | block::POTTED_CLOSED_EYEBLOSSOM

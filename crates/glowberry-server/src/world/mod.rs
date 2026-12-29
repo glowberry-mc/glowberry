@@ -26,6 +26,7 @@ mod chunks;
 pub(crate) mod gateways;
 mod powers;
 pub(crate) mod springs;
+pub(crate) mod timelines;
 pub(crate) mod vibrations;
 pub use powers::{BeaconTick, ConduitTick};
 mod bonus_chest;
@@ -252,6 +253,7 @@ impl TimeWeatherStep {
 /// and full saves must both see the pre-test values, including in hooks.
 #[derive(Default)]
 pub(crate) struct TestSettings {
+    timelines: Option<(Dimension, std::sync::Arc<[timelines::Timeline]>)>,
     pub clocks: Vec<(u32, ClockState)>,
     pub rules: Vec<(&'static RuleDef, RuleValue)>,
     pub difficulty: Option<Difficulty>,
@@ -1568,9 +1570,13 @@ impl World {
 
     /// Darkens the sky for the overworld clock and the current weather.
     pub fn settle_sky(&mut self) {
-        let state = self.state_mut();
+        let state = self.state();
         let hour = state.clocks[state.overworld_clock_id].total_ticks;
-        state.sky_darken = sky::darken(hour, state.rain_level, state.thunder_level);
+        self.state_mut().sky_darken = if self.tracks().is_empty() {
+            sky::darken(hour, state.rain_level, state.thunder_level)
+        } else {
+            self.live_shade()
+        };
     }
 
     /// Advances the world clocks and overworld weather cycle by one tick.

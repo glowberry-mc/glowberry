@@ -24,10 +24,6 @@ use glowberry_data::{
 use glowberry_nbt::Compound;
 use glowberry_protocol::packets::block::{BlockPos, DIRECTIONS_3D};
 
-fn night(world: &World) -> bool {
-    !world.dimension().has_fixed_time() && crate::block::night_active(world.day_time())
-}
-
 fn linked(world: &World, pos: BlockPos) -> Option<u128> {
     let BlockEntityData::Unmodelled(nbt) = &world.block_entity(pos)?.data else {
         return None;
@@ -103,7 +99,7 @@ impl Game {
             }
             self.world.hearts[i].wait = self.rng.between(21, 25) as u8;
             if let (Some(slot), Some(distance)) = (tree, distance)
-                && (!night(&self.world)
+                && (!self.world.creaking_active()
                     || self.world.difficulty() == Difficulty::Peaceful
                     || distance > 34.
                     || self.entities.mob(slot).health <= 0.)
@@ -113,7 +109,7 @@ impl Game {
                 self.world.hearts[i].signal = 0;
                 self.world.hearts[i].pulse = 0;
                 self.world.container_changes.push(pos);
-                if distance > 34. && night(&self.world) {
+                if distance > 34. && self.world.creaking_active() {
                     continue;
                 }
             }
@@ -145,7 +141,7 @@ impl Game {
         let link = linked(&self.world, pos);
         let activity = if !rooted && link.is_none() {
             HeartActivity::Uprooted
-        } else if night(&self.world) {
+        } else if self.world.creaking_active() {
             HeartActivity::Awake
         } else {
             HeartActivity::Dormant
