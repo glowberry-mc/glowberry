@@ -351,14 +351,7 @@ impl Game {
         {
             return;
         }
-        // Thrown items pause while the destination chunk loads.
-        if !self
-            .world
-            .has_entity_chunk(ChunkPos::containing(before[0], before[2]))
-        {
-            if !fireball.guided() && fireball.thrown().is_none_or(Thrown::is_wind) {
-                self.entities.fireball_mut(slot).removed = true;
-            }
+        if ticket.is_none() && !self.projectile_ticks(ChunkPos::containing(before[0], before[2])) {
             return;
         }
         if fireball.owner_id == 0

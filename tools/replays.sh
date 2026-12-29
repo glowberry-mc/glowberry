@@ -251,6 +251,7 @@ script hazards GLOWBERRY_HAZARD_TRACE
 add boarding-edges 'tools/mob-probe/run.sh "$D" script "$repo/tools/mob-probe/boarding-edges.txt"' 'GLOWBERRY_BOARDING_EDGES_TRACE=$D/boarding-edges.txt' boarding_edges_match_vanilla
 add boarding 'mkdir "$D/scripts"; python3 tools/mob-probe/boarding.py > "$D/scripts/boarding.txt"; tools/mob-probe/run.sh "$D" script "$D/scripts/boarding.txt"' 'GLOWBERRY_BOARDING_TRACE=$D/boarding.txt' boarding_matches_vanilla
 script contacts GLOWBERRY_CONTACT_TRACE
+add flight-edge 'tools/mob-probe/run.sh "$D" script "$repo/tools/mob-probe/flight-edge.txt"' 'GLOWBERRY_FLIGHT_EDGE=$D/flight-edge.txt' flight_edge_matches_vanilla
 add placed-data 'tools/mob-probe/run.sh $D script "$repo/tools/mob-probe/placed.txt" "$repo/tools/mob-probe/gaps.txt" "$repo/tools/mob-probe/placing.txt"' 'GLOWBERRY_PLACED_TRACE=$D' tests::stands::placement
 script cubes GLOWBERRY_CUBE_TRACE
 script events GLOWBERRY_EVENT_TRACE

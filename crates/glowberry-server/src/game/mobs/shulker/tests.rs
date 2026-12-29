@@ -488,7 +488,7 @@ fn editing_the_timer_keeps_the_last_bullet_update_and_zero_stays_zero() {
         panic!()
     };
     assert_eq!(game.entities.tracking(slot).base, [4.5, 100.5, 4.5]);
-    assert_eq!(game.entities.tracking(slot).phase, 1);
+    assert_eq!(game.entities.tracking(slot).phase(), 1);
     assert_eq!(guide.remaining, 0);
     assert_eq!(guide.direction, Some(5));
 }

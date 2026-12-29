@@ -2220,6 +2220,12 @@ repeats its steps for every word before the bar, in place of `$`. The
 replay reads the steps back from the recording. Set `GLOWBERRY_STAND_FAULTS`
 to a file for the full list of differences.
 
+The `flight-edge` replay compares a short view with a longer one at the
+same simulation distance. `limits` records, along positive X, whether each
+chunk ticks entities, is loaded and has reached Alice. `simulation` changes
+the simulation distance independently of `view`. Use `force_square` to
+wait for a larger ticking square. That wait itself can advance the level.
+
 The `contacts` replay follows non-mob movement one tick at a time. Record
 twice with `tools/replays.sh record "$ref" contacts` in fresh directories
 and run `tools/replays.sh run "$ref" contacts` for each. In
