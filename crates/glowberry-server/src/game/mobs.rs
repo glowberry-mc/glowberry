@@ -457,12 +457,7 @@ impl Game {
     }
 
     pub(super) fn tick_tree(&mut self, slot: Slot, shade: u8, parent: Option<(Vehicle, i32)>) {
-        if !self.crossings.is_empty()
-            && self
-                .crossings
-                .iter()
-                .any(|trip| trip.id == self.entities.identity(slot).0)
-        {
+        if !self.crossings.is_empty() && self.waiting_for_crossing(slot) {
             return;
         }
         if self.world.listening() {
@@ -481,6 +476,15 @@ impl Game {
         match slot.pool() {
             // A command killed it earlier in the pass.
             _ if self.entities.removed(slot) => {}
+            EYES
+            | CLOUDS
+            | crate::entity::FANGS
+            | crate::entity::FRAMES
+            | crate::entity::PAINTINGS
+                if self.entities.identity(slot).2[1] < f64::from(self.world.min_y() - 64) =>
+            {
+                self.entities.discard(slot);
+            }
             ITEMS => self.tick_item(slot),
             ORBS => self.tick_orb(slot),
             ARROWS => self.tick_arrow(slot),

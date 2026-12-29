@@ -241,7 +241,9 @@ impl Game {
         };
         let (id, _, [x, _, z]) = self.entities.identity(slot);
         let source = ChunkPos::containing(x, z);
-        let at_once = duration(&self.entities, slot) == 2 || slot.pool() == entity::FALLING_BLOCKS;
+        let at_once = duration(&self.entities, slot) == 2
+            && !(is_gateway && slot.pool() == entity::ROCKETS)
+            || slot.pool() == entity::FALLING_BLOCKS;
         self.crossings.push(Crossing {
             id,
             from,
@@ -253,6 +255,29 @@ impl Game {
             delay: if at_once { 1 } else { 2 },
         });
         true
+    }
+
+    /// Delayed gateway trips finish at the start of the traveller's next
+    /// turn. It still moves at the exit, in its original place in the pass.
+    pub(in crate::game) fn waiting_for_crossing(&mut self, slot: Slot) -> bool {
+        let id = self.entities.identity(slot).0;
+        let Some(index) = self.crossings.iter().position(|trip| trip.id == id) else {
+            return false;
+        };
+        let trip = &self.crossings[index];
+        if !matches!(trip.way, Way::Gateway(_)) || trip.delay != 1 || self.pace.is_still() {
+            return true;
+        }
+        let mut trip = self.crossings.remove(index);
+        if self.waiting_for_exit(&mut trip) {
+            // The end-of-tick pass counts the current turn too.
+            trip.delay = 2;
+            self.crossings.insert(index, trip);
+            return true;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.note_command();
+        false
     }
 
     pub(in crate::game) fn run_crossings(&mut self) {
