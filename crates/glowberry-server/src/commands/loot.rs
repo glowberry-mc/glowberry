@@ -47,7 +47,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
         .then(B::literal("mine").then(tool()))
     };
     let slots = || {
-        sources(B::argument("slot", A::Word)).then(sources(B::argument(
+        sources(B::argument("slot", A::ItemSlot)).then(sources(B::argument(
             "count",
             A::Integer {
                 min: Some(0),
@@ -288,16 +288,11 @@ fn stopped<T>(_: T) -> CommandError {
     CommandError::new("command.failed")
 }
 
-fn slot_id(name: &str) -> Result<usize, CommandError> {
-    slots::number(name)
-        .ok_or_else(|| CommandError::with_args("slot.unknown", [name.to_owned().into()], None))
-}
-
 fn run(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<i32, CommandError> {
     use arguments::Target;
 
     let first = match c.get("slot") {
-        Some(Argument::String(slot)) => Some(slot_id(slot)?),
+        Some(Argument::ItemSlot(slot)) => Some(*slot),
         _ => None,
     };
     let dest = if let Some(pos) = world::resolve_block_pos(game, source, c, "dest") {
