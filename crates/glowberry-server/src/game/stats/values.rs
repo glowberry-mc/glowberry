@@ -7,8 +7,8 @@ use glowberry_protocol::packets::{
     block::BlockPos,
     play::{
         BeeValue, BrainValue, BreezeValue, DebugBee, DebugBrain, DebugBreeze, DebugHive,
-        DebugIntersection, DebugRaids, DebugStructure, DebugStructures, DebugSubscriptions,
-        DebugVillage, HiveValue, Intersection,
+        DebugIntersection, DebugPath, DebugRaids, DebugStructure, DebugStructures,
+        DebugSubscriptions, DebugVillage, HiveValue, Intersection, PathValue,
     },
 };
 
@@ -30,6 +30,7 @@ pub(super) struct Values {
     raids: HashMap<ChunkPos, Vec<BlockPos>>,
     hives: HashMap<BlockPos, HiveValue>,
     bees: HashMap<i32, BeeValue>,
+    paths: HashMap<i32, PathValue>,
     brains: HashMap<i32, BrainValue>,
     villages: FastSet<BlockPos>,
     breezes: HashMap<i32, BreezeValue>,
@@ -56,6 +57,9 @@ impl Values {
         }
         if !request.bees {
             self.bees = HashMap::new();
+        }
+        if !request.paths {
+            self.paths = HashMap::new();
         }
         if !request.brains {
             self.brains = HashMap::new();
@@ -96,7 +100,8 @@ impl Values {
             }
             self.listeners.pop_front();
         }
-        if request.bees || request.brains || request.breezes {
+        if request.paths || request.bees || request.brains || request.breezes {
+            self.paths.retain(|id, _| player.tracking.contains(id));
             self.bees.retain(|id, _| player.tracking.contains(id));
             self.brains.retain(|id, _| player.tracking.contains(id));
             self.breezes.retain(|id, _| player.tracking.contains(id));
@@ -105,6 +110,15 @@ impl Values {
                     continue;
                 };
                 let mob = entities.mob(slot);
+                if request.paths {
+                    if budget == 0 || !player.out.can_send_bulk() {
+                        return;
+                    }
+                    if let Some(value) = path_update(&mut self.paths, id, mob) {
+                        player.send(&DebugPath(id, value));
+                        budget -= 1;
+                    }
+                }
                 if request.bees && mob.ty.hooks.flight == Some(FlightGoal::Pollinate) {
                     let value = BeeValue {
                         home: bee::home(mob),
@@ -299,6 +313,57 @@ impl Values {
         }
         budget
     }
+}
+
+fn path_update<'a>(
+    paths: &'a mut HashMap<i32, PathValue>,
+    id: i32,
+    mob: &Mob,
+) -> Option<Option<&'a PathValue>> {
+    let Some((route, cursor, target, remaining)) = mob.debug_route() else {
+        return paths.remove(&id).map(|_| None);
+    };
+    let tolerance = mob.waypoint_tolerance();
+    if let Some(path) = paths.get_mut(&id)
+        && path.target == target
+        && path
+            .nodes
+            .iter()
+            .map(|n| n.0.packed())
+            .eq(route.iter().copied())
+    {
+        if path.cursor == cursor && path.remaining == remaining && path.tolerance == tolerance {
+            return None;
+        }
+        path.cursor = cursor;
+        path.remaining = remaining;
+        path.tolerance = tolerance;
+    } else {
+        let mut distance = 0.;
+        let mut previous = None;
+        let nodes = route
+            .iter()
+            .map(|&cell| {
+                let pos = BlockPos::from_packed(cell);
+                if let Some(from) = previous.replace(pos) {
+                    distance += mob.ty.navigation.length(from, pos);
+                }
+                (pos, distance)
+            })
+            .collect();
+        paths.insert(
+            id,
+            PathValue {
+                target,
+                cursor,
+                nodes,
+                tolerance,
+                flying: mob.ty.hooks.flight.is_some(),
+                remaining,
+            },
+        );
+    }
+    Some(paths.get(&id))
 }
 
 fn brain(mob: &Mob, world: &World) -> Option<BrainValue> {

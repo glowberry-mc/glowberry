@@ -6,7 +6,7 @@ import sys
 from gamerules import connect_when_ready, data, free_port, start_server, stop_server, sync_all, var
 
 
-def record(work, server=None, *, wires=False):
+def record(work, server=None, *, wires=False, paths=False):
     registry = json.loads((data / "reports/registries.json").read_text())
     entries = registry["minecraft:debug_subscription"]["entries"]
     skip = {"minecraft:dedicated_server_tick_time", "minecraft:neighbor_updates", "minecraft:game_events"}
@@ -48,6 +48,15 @@ def record(work, server=None, *, wires=False):
 
             sample("arrive", "effect give Op4 resistance infinite 4", "tp @a 0 -60 0",
                    "gamerule spawn_mobs false", ticks=25)
+            if paths:
+                sample("setup", "kill @e[type=!player]", "time set midnight",
+                       "summon husk 9 -60 0 {PersistenceRequired:1b}",
+                       subscribe=[entries["minecraft:entity_paths"]["protocol_id"]])
+                sample("chase", ticks=50)
+                sample("stop", "gamemode spectator Op4", ticks=120)
+                client.close()
+                print(work / "values.tsv")
+                return
             if wires:
                 wire = entries["minecraft:redstone_wire_orientations"]["protocol_id"]
                 sample("subscribe", subscribe=[wire])
@@ -105,5 +114,5 @@ def record(work, server=None, *, wires=False):
 
 if __name__ == "__main__":
     args = sys.argv[2:]
-    record(Path(sys.argv[1]).resolve(), *(arg for arg in args if arg != "--wires"),
-           wires="--wires" in args)
+    record(Path(sys.argv[1]).resolve(), *(arg for arg in args if arg not in ("--wires", "--paths")),
+           wires="--wires" in args, paths="--paths" in args)

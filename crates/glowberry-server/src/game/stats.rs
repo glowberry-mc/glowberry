@@ -140,6 +140,7 @@ impl Game {
             if (viewer.request.listeners
                 || viewer.request.hives
                 || viewer.request.bees
+                || viewer.request.paths
                 || viewer.request.brains
                 || viewer.request.intersections
                 || viewer.request.villages

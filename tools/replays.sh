@@ -338,6 +338,7 @@ add gameplay 'python3 tools/admin-probe/gameplay.py $D' 'GLOWBERRY_GAMEPLAY_TRAC
 add held-items 'python3 tools/admin-probe/held.py $D' 'GLOWBERRY_HELD_TRACE=$D' 'drive tools/admin-probe/held.py'
 add spectator 'python3 tools/admin-probe/spectator.py $D' 'GLOWBERRY_SPECTATOR_TRACE=$D' 'drive tools/admin-probe/spectator.py'
 add game-rules 'python3 tools/admin-probe/gamerules.py $D' 'GLOWBERRY_GAMERULE_TRACE=$D' 'drive tools/admin-probe/gamerules.py'
+add entity-paths 'python3 tools/admin-probe/overlays.py $D --paths' 'GLOWBERRY_ENTITY_PATH_TRACE=$D' entity_path_follows_the_chase
 add game-tests 'python3 tools/admin-probe/game_tests.py $D' 'GLOWBERRY_GAME_TEST_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/game_tests.py'
 add pack-tests 'python3 tools/admin-probe/test_instances.py $D runs' 'GLOWBERRY_PACK_TEST_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/test_instances.py'
 add test-instances 'python3 tools/admin-probe/test_instances.py $D' 'GLOWBERRY_TEST_INSTANCE_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/test_instances.py'

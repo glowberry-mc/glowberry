@@ -243,6 +243,7 @@ impl Serverbound {
                         debug::STRUCTURES => subscriptions.structures = true,
                         debug::BEES => subscriptions.bees = true,
                         debug::BRAINS => subscriptions.brains = true,
+                        debug::ENTITY_PATHS => subscriptions.paths = true,
                         debug::ENTITY_BLOCK_INTERSECTIONS => subscriptions.intersections = true,
                         debug::VILLAGE_SECTIONS => subscriptions.villages = true,
                         debug::BREEZES => subscriptions.breezes = true,
@@ -886,6 +887,7 @@ pub struct DebugSubscriptions {
     pub hives: bool,
     pub bees: bool,
     pub brains: bool,
+    pub paths: bool,
     pub intersections: bool,
     pub villages: bool,
     pub breezes: bool,
@@ -1020,6 +1022,52 @@ impl Clientbound for DebugIntersection {
         out.put_varint(debug::ENTITY_BLOCK_INTERSECTIONS);
         out.put_bool(true);
         out.put_varint(self.1 as i32);
+    }
+}
+
+pub struct DebugPath<'a>(pub i32, pub Option<&'a PathValue>);
+
+pub struct PathValue {
+    pub target: BlockPos,
+    pub cursor: u16,
+    pub nodes: Box<[(BlockPos, f32)]>,
+    pub flying: bool,
+    pub tolerance: f32,
+    pub remaining: u8,
+}
+
+impl Clientbound for DebugPath<'_> {
+    const ID: i32 = clientbound::DEBUG_ENTITY_VALUE;
+
+    fn write(&self, out: &mut BytesMut) {
+        out.put_varint(self.0);
+        out.put_varint(debug::ENTITY_PATHS);
+        out.put_bool(self.1.is_some());
+        let Some(path) = self.1 else { return };
+        out.put_bool(path.nodes.last().is_some_and(|n| n.0 == path.target));
+        out.put_i32(path.cursor.into());
+        out.put_i64(path.target.packed());
+        out.put_varint(path.nodes.len() as i32);
+        // The route survives the search. Its frontier, penalties and scores do not.
+        let node = |out: &mut BytesMut, pos: BlockPos, distance: f32, expanded: bool, kind: i32| {
+            out.put_i32(pos.x);
+            out.put_i32(pos.y);
+            out.put_i32(pos.z);
+            out.put_f32(distance);
+            out.put_f32(0.);
+            out.put_bool(expanded);
+            out.put_varint(kind);
+            out.put_f32(0.);
+        };
+        for &(pos, distance) in &path.nodes {
+            node(out, pos, distance, true, if path.flying { 1 } else { 2 });
+        }
+        out.put_varint(0);
+        out.put_varint(0);
+        out.put_varint(1);
+        node(out, path.target, 0., false, 0);
+        out.put_f32(path.tolerance);
+        out.put_varint(path.remaining.into());
     }
 }
 
