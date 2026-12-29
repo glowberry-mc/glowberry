@@ -1451,6 +1451,16 @@ Crossbow release times
 vary, so the replay checks the interval range for both runs. Use the
 [patrol probe](../spawn-probe/README.md#outposts-and-patrols) for captains.
 
+Run `tools/replays.sh record "$ref" vindicator` and then
+`tools/replays.sh run "$ref" vindicator` for the Azbot approach on flat
+grass. Each `guard` row gives the seed, first target tick, first step
+towards the player, first hit and ticks without line of sight. A zero
+event time counts as 240 ticks in the means over 2,048 summons. A
+vindicator can walk out of range. The probe log gives the seed, peak
+speed before acquiring a target and greatest distance for those that
+strolled or missed. A failed path before landing and a check without
+prey both delay pursuit.
+
 ## Illusioners
 
 ```sh
