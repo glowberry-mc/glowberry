@@ -742,6 +742,26 @@ fn command_values_include_successful_zero_and_negative_results() {
 }
 
 #[test]
+fn oversized_fill_reports_the_limit_only_inside_the_player_chunk_border() {
+    let (_dir, mut game) = operator();
+    game.shared.config.view_distance.set(5);
+    game.shared.config.simulation_distance.set(5);
+    for (end, error) in [
+        (
+            100,
+            Text::translate("commands.fill.toobig", [32768.into(), 826281i64.into()]),
+        ),
+        (132, Text::translate("argument.pos.unloaded", [])),
+    ] {
+        run(
+            &mut game,
+            &format!("fill 0 20 0 {end} 100 {end} air"),
+            Text::default().color("red").append(error),
+        );
+    }
+}
+
+#[test]
 fn invalid_arguments_precede_execution_and_later_errors() {
     let (_dir, mut game) = operator();
     for (line, key) in [

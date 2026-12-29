@@ -12,7 +12,7 @@ pub(in crate::game::commands) struct Particle {
 pub(in crate::game::commands) fn parse_particle(
     reader: &mut Cursor<'_>,
 ) -> Result<Particle, CommandError> {
-    let name = normalise_id(parse_resource_location(reader)?).into_owned();
+    let name = normalise_id(read_id(reader)?).into_owned();
     let id = StaticRegistry::get("minecraft:particle_type")
         .and_then(|registry| registry.id_of(&name))
         .ok_or_else(|| {

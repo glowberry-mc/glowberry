@@ -106,7 +106,11 @@ pub(super) fn parse_dialog<'a>(reader: &mut Cursor<'a>) -> Result<Argument<'a>, 
                 )
             });
     }
-    let id = arguments::normalise_id(arguments::parse_resource_location(reader)?);
+    let raw = arguments::read_id(reader)?;
+    if raw.is_empty() {
+        return Err(reader.error("snbt.parser.expected_unquoted_string"));
+    }
+    let id = arguments::normalise_id(raw);
     let index = SyncedRegistry::get(DIALOGS).and_then(|dialogs| dialogs.id_of(&id));
     match index {
         Some(index) => Ok(Argument::Int(index as i32)),

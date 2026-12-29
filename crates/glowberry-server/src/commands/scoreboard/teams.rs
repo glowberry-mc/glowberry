@@ -54,12 +54,9 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i3
     let mut r = args(ctx);
     let action = r.token();
     if action == "leave" {
-        let names = r.holders(game, i)?;
+        let mut names = r.holders(game, i)?;
         r.end()?;
-        let mut changed = 0;
-        for name in &names {
-            changed += i32::from(leave(game, name));
-        }
+        names.retain(|name| leave(game, name));
         let (count, value) = members(game, &names);
         reply(
             game,
@@ -67,7 +64,7 @@ pub(super) fn team(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i3
             format!("commands.team.leave.success.{count}"),
             [value],
         );
-        return Ok(changed);
+        return Ok(names.len() as i32);
     }
     let key = r.token();
     let b = game.world.board();

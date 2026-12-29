@@ -1590,7 +1590,7 @@ pub(super) fn parse_block_state(reader: &mut Cursor<'_>) -> Result<BlockInput, C
     if reader.peek() == Some('#') {
         return Err(CommandError::at("argument.block.tag.disallowed", start));
     }
-    let raw_id = parse_resource_location(reader)?;
+    let raw_id = read_id(reader)?;
     let full_id = normalise_id(raw_id);
     let block = BlockId::from_name(&full_id).ok_or_else(|| {
         CommandError::with_args(
@@ -1642,7 +1642,7 @@ impl BlockPredicate {
             })?;
             BlockPredicateTarget::Tag(tag)
         } else {
-            let raw_id = parse_resource_location(reader)?;
+            let raw_id = read_id(reader)?;
             let full_id = normalise_id(raw_id);
             let block = BlockId::from_name(&full_id).ok_or_else(|| {
                 CommandError::with_args(
@@ -1879,7 +1879,7 @@ fn stack_names(stack: &mut Compound) {
 /// `diamond_sword[minecraft:damage=5,!minecraft:attribute_modifiers]`.
 pub(super) fn parse_item_stack(reader: &mut Cursor<'_>) -> Result<ItemStack, CommandError> {
     let id_start = reader.pos;
-    let raw_id = parse_resource_location(reader)?;
+    let raw_id = read_id(reader)?;
     let full_id = if raw_id.contains(':') {
         raw_id.to_owned()
     } else {

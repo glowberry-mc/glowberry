@@ -295,6 +295,7 @@ pub(super) fn waypoint(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultO
                 ),
                 ("color", name) => {
                     let (rgb, label) = if name == "hex" {
+                        r.token();
                         let Some(&Argument::Int(rgb)) = ctx.get("color") else {
                             unreachable!()
                         };
