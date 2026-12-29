@@ -244,7 +244,19 @@ fn crossing_a_web_slows_the_next_move_even_after_reload() {
     game.tick();
     let slot = game.entities.at(0);
     assert_eq!(game.entities.item(slot).pos[0], 9.5);
-    let data = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+    assert!(
+        !game
+            .entities
+            .snapshot_data(slot)
+            .unwrap()
+            .contains("glowberry:snare")
+    );
+    let data = game
+        .entities
+        .snapshot(slot)
+        .unwrap()
+        .into_disk_nbt()
+        .unwrap();
     let StoredEntity::Item(mut drop) =
         StoredEntity::read_counting(data, game.world.mob_registry(), &mut Default::default())
             .unwrap()

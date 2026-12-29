@@ -759,10 +759,11 @@ impl Entities {
         // without ever becoming part of the chunk's saved passenger trees.
         let mut nbt = match slot.pool() {
             super::BOBBERS if !self.removed(slot) => self.bobber(slot).command_data(),
-            super::PEARLS if self.fireball(slot).player_pearl && !self.removed(slot) => {
-                self.pearl_tree(self.fireball(slot), true).into_nbt().ok()?
-            }
-            _ => self.snapshot_tree_with(slot, true)?.into_nbt().ok()?,
+            super::PEARLS if self.fireball(slot).player_pearl && !self.removed(slot) => self
+                .pearl_tree(self.fireball(slot), true)
+                .encode(false)
+                .ok()?,
+            _ => self.snapshot_tree_with(slot, true)?.encode(false).ok()?,
         };
         nbt.remove("id");
         if let Some(mount) = self.parent(slot).and_then(|id| self.by_id(id)) {
