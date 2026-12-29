@@ -12,6 +12,12 @@ The probe runs vanilla in a temporary world. It decodes the bundled base tables
 so experimental packs enabled by the game test server cannot replace the root
 tables. Keep the world and recordings outside the repository.
 
+To check the five chest tables supplied by the trade experiment, run
+`tools/run-java.sh tools/loot-probe/LootProbe.java "$ref" trade-rebalance`
+in a fresh folder. Replay all 320 seeded rolls with
+`GLOWBERRY_REBALANCE_LOOT="$ref" cargo test -p glowberry-server --lib trade_rebalance_chests`.
+This mode uses the game test server's active tables.
+
 Each of the 1,473 tables gets four rolls in `vanilla.tsv`. These include mob,
 charged creeper, shearing, equipment, archaeology, gift and fishing tables.
 The subject is a white sheep, or a zombie for charged creeper tables. Block

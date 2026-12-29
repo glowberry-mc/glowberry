@@ -398,6 +398,24 @@ def packs(work, binary):
     return together({name: lambda name=name, lists=lists: start(name, **lists) for name, lists in cases.items()})
 
 
+def experiments(work, binary):
+    def run(name, packs):
+        def observe(server):
+            console = rcon(server)
+            return [said(console.run("datapack " + command)) for command in
+                    ("list enabled", "list available", "enable trade_rebalance", "disable trade_rebalance")]
+
+        with Server(work / name, binary, initial_enabled_packs=packs) as server:
+            first = observe(server)
+            rcon(server).run("save-all flush")
+            world = files_of(server)
+        with Server(work / (name + " after"), binary, world) as server:
+            return [first, observe(server)]
+
+    return together({"trades": lambda: run("trades", "vanilla,trade_rebalance"),
+                     "combined": lambda: run("combined", "vanilla,trade_rebalance,minecart_improvements")})
+
+
 def ranges(work, binary):
     """The furthest of a row of entities a player hears of, at each percentage."""
     still = "NoGravity:1b,Motion:[0d,0d,0d]"
@@ -496,7 +514,7 @@ def ranges(work, binary):
         return trace
 
 
-PARTS = {"lists": lists, "idle": idle, "pause": pause, "updates": updates, "files": files, "packs": packs,
+PARTS = {"experiments": experiments, "lists": lists, "idle": idle, "pause": pause, "updates": updates, "files": files, "packs": packs,
          "ranges": ranges, "ids": lambda work, binary: admission(Server, work, binary)}
 
 

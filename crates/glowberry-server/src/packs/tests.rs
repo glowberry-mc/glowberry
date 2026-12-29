@@ -272,14 +272,14 @@ fn world_generation_packs_stop_the_world_opening() {
         "enabled_features",
         vec![
             glowberry_nbt::Tag::string("minecraft:vanilla"),
-            glowberry_nbt::Tag::string("minecraft:trade_rebalance"),
+            glowberry_nbt::Tag::string("minecraft:redstone_experiments"),
         ],
     );
     assert!(
         server
             .open(Some(&world))
             .unwrap_err()
-            .contains("trade_rebalance")
+            .contains("redstone_experiments")
     );
 }
 
@@ -331,7 +331,7 @@ fn selection_follows_level_dat() {
         assert_eq!(lists.unwrap().enabled, ["file/a", "vanilla"]);
     }
     // An experiment Glowberry doesn't have is refused.
-    let saved = level(&["vanilla", "trade_rebalance"], &[]);
+    let saved = level(&["vanilla", "redstone_experiments"], &[]);
     assert!(server.open(Some(&saved)).is_err());
 }
 
@@ -359,6 +359,118 @@ fn initial_packs_only_count_for_a_new_world() {
         config.initial_enabled_packs = owned(&["vanilla", "file/a"]);
         config.initial_disabled_packs = owned(&["file/b", "file/c"]);
     }
+}
+
+#[test]
+fn trade_rebalance_survives_a_restart() {
+    if !alone() {
+        return;
+    }
+    let server = Server::new("rebalance");
+    let mut stock = find(&server.folders(), Saved::default(), Look::List).unwrap();
+    assert_eq!(
+        stock.enable(TRADES, &Place::Last),
+        Err(Refusal::NoFlags(
+            TRADES.into(),
+            "minecraft:trade_rebalance".into()
+        ))
+    );
+    let mut config = server.config();
+    config.initial_enabled_packs = vec![VANILLA.into(), TRADES.into(), CARTS.into()];
+    for _ in 0..2 {
+        let world = World::open(&config).unwrap();
+        for profession in ["minecraft:armorer", "minecraft:librarian"] {
+            for level in 0..5 {
+                assert!(
+                    glowberry_data::villagers::pool(profession, level)
+                        .unwrap()
+                        .changed(),
+                    "{profession} {level}"
+                );
+            }
+        }
+        let books = glowberry_data::TagKey::lookup(
+            "minecraft:enchantment",
+            "minecraft:trades/swamp_common",
+        )
+        .unwrap();
+        assert!(!books.ids().is_empty());
+        for set in 0..3 {
+            assert!(
+                !glowberry_data::villagers::pool("minecraft:wandering_trader", set)
+                    .unwrap()
+                    .changed()
+            );
+        }
+        world.shutdown();
+        let level = LevelData::read(&config.world).unwrap().unwrap();
+        assert_eq!(
+            level.enabled_features().unwrap(),
+            [
+                "minecraft:vanilla",
+                "minecraft:trade_rebalance",
+                "minecraft:minecart_improvements"
+            ]
+        );
+        let (enabled, disabled) = level.data_packs().unwrap();
+        assert_eq!(enabled, [VANILLA, TRADES, CARTS]);
+        assert_eq!(disabled, ["redstone_experiments"]);
+        let mut selection = find(&server.folders(), saved(&level), Look::List).unwrap();
+        assert_eq!(
+            selection.disable(TRADES),
+            Err(Refusal::Feature(TRADES.into()))
+        );
+        assert_eq!(
+            selection.enable(TRADES, &Place::Last),
+            Err(Refusal::AlreadyOn(TRADES.into()))
+        );
+        config.initial_enabled_packs = vec![VANILLA.into()];
+    }
+}
+
+#[test]
+fn trade_rebalance_chests_match_vanilla() {
+    use crate::{
+        game::tables::Stage,
+        loot::{
+            recording::{canonical, decode},
+            seeded_roll,
+        },
+    };
+    use glowberry_features::random::CarverRandom;
+    use glowberry_protocol::packets::block::BlockPos;
+
+    let Some(dir) = std::env::var_os("GLOWBERRY_REBALANCE_LOOT") else {
+        return;
+    };
+    if !alone() {
+        return;
+    }
+    let server = Server::new("rebalance-loot");
+    let mut config = server.config();
+    config.initial_enabled_packs = vec![VANILLA.into(), TRADES.into()];
+    let world = World::open(&config).unwrap();
+    let trace = fs::read_to_string(Path::new(&dir).join("rebalance.tsv")).unwrap();
+    assert_eq!(trace.lines().count(), 5 * 64);
+    for row in trace.lines() {
+        let mut fields = row.split('\t');
+        let id = fields.next().unwrap();
+        let seed = fields.next().unwrap().parse().unwrap();
+        let actual = seeded_roll(
+            &world,
+            id,
+            0.,
+            &mut CarverRandom::new(seed),
+            Stage::beside(BlockPos::new(0, 0, 0)),
+        )
+        .unwrap();
+        assert_eq!(
+            actual.into_iter().map(canonical).collect::<Vec<_>>(),
+            fields.map(decode).collect::<Vec<_>>(),
+            "{id} seed {seed}"
+        );
+    }
+    world.shutdown();
 }
 
 #[test]

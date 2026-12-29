@@ -556,6 +556,7 @@ GLOWBERRY_VILLAGE_WORK="$out/village-work/mobs.txt" \
 GLOWBERRY_VILLAGE_TRACE="$out/village" \
 GLOWBERRY_RESTOCK_TRACE="$out/villager-restock/mobs.txt" \
 GLOWBERRY_TRADE_PROGRESS="$out/trade-progress" \
+GLOWBERRY_TRADE_REBALANCE="$out/trade-rebalance" \
 GLOWBERRY_TRADE_TRACE="$out/trades" \
 GLOWBERRY_TRADE_MAPS="$out/trade-normal" \
 GLOWBERRY_TRADE_FLAT="$out/trade-maps" \
@@ -604,10 +605,10 @@ Set `out` to an absolute path first. Keep the reports and worlds out of Git.
   position in a normal world with seed 3667843499152960800. Their desert
   village maps point to chunks (288, -147), (-264, 343) and (293, 545).
   The third is in grid cell 1,042 of the search.
-* `trade-rebalance` runs the 520 draws separately with the optional pack.
-  Comparing the saved compounds with `trades` changes all 40 armourer draws
-  and 36 librarian draws for this plains fixture. This comparison is
-  between two vanilla runs. Glowberry refuses the optional pack.
+* `trade-rebalance` repeats the 520 draws with the optional pack, then
+  covers the other six villager types at each armourer and librarian level
+  and eight wandering traders. The replay checks the 1,008 saved offers
+  compounds and the next draw from each villager sequence.
 
 To time repeat searches, run
 `cargo test --release -p glowberry-server --lib exploration_search_cost -- --ignored --nocapture`.
