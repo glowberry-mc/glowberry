@@ -120,6 +120,7 @@ pub struct Moved {
     /// It has gone as far through water.
     pub swam: bool,
     pub bounced: bool,
+    pub powder: bool,
     pub bubbles: BubbleSurfaces,
 }
 
@@ -541,6 +542,7 @@ impl Stand {
             self.vel[1] = self.vel[1].max(-0.15);
         }
         let bounds = self.bounds();
+        let can_freeze = self.fall <= 2.5;
         let drag = self.snare();
         let wanted = match drag {
             physics::Snare::Web => self.effects.web_motion(self.vel),
@@ -645,6 +647,7 @@ impl Stand {
             landed,
             &mut self.vel,
         );
+        result.powder = contact.powder && can_freeze;
         let mut snare = if contact.bush {
             physics::Snare::Bush
         } else {

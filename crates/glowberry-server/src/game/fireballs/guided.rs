@@ -151,7 +151,13 @@ impl Game {
     /// Portal trips use the incoming angles before the shot turns.
     pub(in crate::game) fn turn_guided(&mut self, slot: Slot) {
         let shot = self.entities.fireball_mut(slot);
-        let [yaw, pitch] = projectile::angles(shot.velocity);
+        let [mut yaw, mut pitch] = projectile::angles(shot.velocity);
+        // A vertical bullet faces east. Its measured pitch stays just
+        // below the quadrant boundary even on a straight descent.
+        if shot.velocity[0] == 0. && shot.velocity[2] == 0. {
+            yaw = 90.;
+            pitch = pitch.clamp(-89.999985, 89.999985);
+        }
         for (angle, target) in shot.rotation.iter_mut().zip([yaw, -pitch]) {
             // Adding 180 before wrapping loses the last step towards a cardinal heading.
             *angle += crate::game::commands::wrap_degrees(target - *angle) * 0.5;

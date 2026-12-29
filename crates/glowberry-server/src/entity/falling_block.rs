@@ -1,5 +1,7 @@
 //! The state carried by a falling block and the movement common to all of them.
 
+pub const UPDATE_INTERVAL: u8 = 20;
+
 use std::sync::Arc;
 
 use glowberry_data::{Aabb, BlockState, block};
@@ -81,7 +83,7 @@ impl FallingBlock {
         }
     }
 
-    pub fn advance(&mut self, terrain: &dyn Terrain) {
+    pub fn advance(&mut self, terrain: &dyn Terrain) -> bool {
         self.age = self.age.saturating_add(1);
         if !self.no_gravity {
             self.velocity[1] -= 0.04;
@@ -131,6 +133,7 @@ impl FallingBlock {
         } else if contact.breaks_fall() {
             self.fall_distance = (-moved.delta[1]).max(0.);
         }
+        moved.collided.contains(&true)
     }
 
     pub fn anvil(&self) -> bool {

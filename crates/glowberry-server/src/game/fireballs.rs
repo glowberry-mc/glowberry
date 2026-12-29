@@ -37,10 +37,6 @@ use crate::{
     world::chunk::ChunkPos,
 };
 
-/// The client flies ordinary projectiles between updates. Guided shots
-/// follow the course the server sends every three ticks.
-const SYNC_INTERVAL: u64 = 10;
-
 #[derive(Clone, Copy)]
 enum Struck {
     /// With the part of its body that was hit.
@@ -547,6 +543,7 @@ impl Game {
         let fireball = self.entities.fireball_mut(slot);
         fireball.has_been_shot = true;
         if spit {
+            projectile::turn_towards(&mut fireball.rotation, fireball.velocity);
             fireball
                 .accelerate(wet || crate::entity::physics::enclosed(&self.world, fireball.body()));
         }
@@ -596,6 +593,7 @@ impl Game {
                 fireball.fall = (-movement.delta[1]).max(0.);
             }
             let hit_rocket = hit.is_some() || (block.is_some() && fireball.stars() != 0);
+            self.entities.tracking_mut(slot).collided = hit.is_some() || block.is_some();
             arrived = true;
             self.ball_arrives(slot, first, before);
             if hit.is_none()
@@ -701,10 +699,8 @@ impl Game {
             fireball.pos = end;
         }
         let fireball = self.entities.fireball_mut(slot);
-        if rocket || spit {
+        if !spit && thrown.is_some_and(|kind| !kind.is_wind()) {
             projectile::turn_towards(&mut fireball.rotation, fireball.velocity);
-        } else if thrown.is_some_and(|kind| !kind.is_wind()) {
-            fireball.rotation = projectile::angles(fireball.velocity);
         }
         fireball.removed |= fireball.pos[1] < f64::from(self.world.min_y() - 64);
         if !fireball.removed
@@ -752,6 +748,7 @@ impl Game {
                 &mut fireball.velocity,
             );
             fireball.fall = contact.after_flight(fireball.fall, delta[1]);
+            self.entities.tracking_mut(slot).powder = contact.powder;
             self.bubble_particles(contact.surfaces);
         }
         let fireball = self.entities.fireball_mut(slot);
@@ -1442,102 +1439,57 @@ impl Game {
     }
 
     pub(super) fn sync_fireball(&mut self, slot: Slot, viewers: bool) {
-        let fireball = self.entities.fireball_mut(slot);
-        if fireball.removed {
+        let ball = self.entities.fireball(slot);
+        if ball.removed {
             return;
         }
-        let id = fireball.id;
-        if !viewers {
-            fireball.mark_sent();
+        let id = ball.id;
+        let interval = ball.projectile().interval;
+        let launch_only = ball.projectile().launch_only;
+        let burns = ball.holds_item();
+        let wet = ball.soaked.wet();
+        let age = ball.flight_ticks;
+        let rocket = matches!(ball.thrown(), Some(Thrown::Rocket { .. }));
+        let impact = rocket && self.entities.tracking(slot).collided;
+        let snow = rocket && ball.snare == crate::entity::physics::Snare::Powder;
+        let track = self.entities.tracking_mut(slot);
+        let lit = track.next_burning;
+        track.next_burning = burns && !wet && (age > 1 || !track.powder);
+        if burns {
+            track.powder = false;
         }
-        let position = if let fireball::Payload::Guided(guide) = &mut fireball.payload {
-            if !viewers {
-                guide.delay = 0;
-                return;
-            }
-            if guide.delay > 0 {
-                guide.delay -= 1;
-                return;
-            }
-            guide.delay = 2;
-            let [yaw, pitch] = fireball.rotation;
-            let angles = fireball.rotation.map(play::pack_angle);
-            let Some(packet) = super::items::step_packet(
+        let changed = track.burning != lit;
+        track.burning = lit;
+        self.sync_flight(slot, viewers, interval, changed || impact || snow);
+        if launch_only {
+            self.entities.tracking_mut(slot).position_only = true;
+        }
+        if changed && viewers {
+            self.broadcast_entity(
                 id,
-                [guide.sent, fireball.pos],
-                [yaw, pitch, 0.],
-                angles != guide.angles,
-                false,
-                false,
-            ) else {
-                return;
-            };
-            guide.sent = fireball.pos;
-            guide.angles = angles;
-            packet
-        } else {
-            let periodic =
-                (self.ticks + u64::from(id.unsigned_abs())).is_multiple_of(SYNC_INTERVAL);
-            if !viewers {
-                return;
-            }
-            if let fireball::Payload::Ball { .. } = fireball.payload {
-                if self.pace.is_still() {
-                    return;
-                }
-                let age = fireball.flight_ticks;
-                let velocity = fireball.velocity;
-                let burning = age == 2 && fireball.holds_item();
-                let position =
-                    periodic.then(|| position_sync(id, fireball.pos, fireball.rotation, false));
-                // Fireballs report acceleration with motion, never at rest.
-                let due = if age == u8::MAX {
-                    self.ticks.is_multiple_of(2)
-                } else {
-                    !age.is_multiple_of(2)
-                };
-                if due && velocity != [0.; 3] {
-                    self.broadcast_projectile_motion(slot, id, velocity);
-                }
-                if burning {
-                    self.broadcast_entity(
-                        id,
-                        encode(&play::SetEntityData {
-                            entity_id: id,
-                            values: &[(play::ENTITY_SHARED_FLAGS, EntityData::Byte(1))],
-                        }),
-                    );
-                }
-                if let Some(position) = position {
-                    self.broadcast_entity(id, position);
-                }
-                return;
-            }
-            if !periodic {
-                return;
-            }
-            position_sync(id, fireball.pos, fireball.rotation, false)
-        };
-        let velocity = fireball.velocity;
-        self.broadcast_projectile_motion(slot, id, velocity);
-        self.broadcast_entity(id, position);
+                encode(&play::SetEntityData {
+                    entity_id: id,
+                    values: &[(play::ENTITY_SHARED_FLAGS, EntityData::Byte(u8::from(lit)))],
+                }),
+            );
+        }
     }
 }
 
-pub(super) fn pairing(fireball: &Fireball) -> smallvec::SmallVec<[Bytes; 3]> {
+pub(super) fn pairing(
+    fireball: &Fireball,
+    track: &crate::entity::Tracking,
+) -> smallvec::SmallVec<[Bytes; 3]> {
     let add = encode(&play::AddEntity {
         entity_id: fireball.id,
         uuid: Uuid::from_u128(fireball.uuid),
         kind: i32::from(EntityTypeId::from_name(fireball.name()).unwrap().0),
-        position: match &fireball.payload {
-            fireball::Payload::Guided(guide) => guide.sent,
-            _ => fireball.pos,
-        },
-        pitch: fireball.rotation[1],
-        yaw: fireball.rotation[0],
+        position: track.base,
+        pitch: track.rotation()[1],
+        yaw: track.rotation()[0],
         head_yaw: 0.0,
         data: fireball.owner_id,
-        velocity: fireball.velocity,
+        velocity: track.velocity.map(f64::from),
     });
     let mut packets = smallvec::smallvec![add];
     packets.extend(metadata(fireball, false));

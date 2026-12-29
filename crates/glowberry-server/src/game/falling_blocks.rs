@@ -15,7 +15,7 @@ use glowberry_protocol::{
 use smallvec::SmallVec;
 use uuid::Uuid;
 
-use super::{Game, items::position_sync, projectiles::HitSource, ray::Ray};
+use super::{Game, projectiles::HitSource, ray::Ray};
 use crate::{
     block::{flags, gravity, relative},
     block_entity::BlockEntityData,
@@ -69,7 +69,8 @@ impl Game {
             return;
         }
 
-        self.entities.falling_block_mut(slot).advance(&self.world);
+        let collided = self.entities.falling_block_mut(slot).advance(&self.world);
+        self.entities.tracking_mut(slot).collided = collided;
         self.entities.refile(slot, before);
         self.body_came_down(slot, before, self.entities.falling_block(slot).on_ground);
         let entity = self.entities.falling_block(slot);
@@ -279,17 +280,20 @@ impl Game {
     }
 }
 
-pub(super) fn pairing(entity: &FallingBlock) -> SmallVec<[Bytes; 3]> {
-    let [yaw, pitch] = entity.rotation;
+pub(super) fn pairing(
+    entity: &FallingBlock,
+    track: &crate::entity::Tracking,
+) -> SmallVec<[Bytes; 3]> {
+    let [yaw, pitch] = track.rotation();
     let add = encode(&play::AddEntity {
         entity_id: entity.id,
         uuid: Uuid::from_u128(entity.uuid),
         kind: i32::from(EntityTypeId::from_name(falling_block::NAME).unwrap().0),
-        position: entity.pos,
+        position: track.base,
         yaw,
         pitch,
         head_yaw: yaw,
-        velocity: entity.velocity,
+        velocity: track.velocity.map(f64::from),
         data: i32::from(entity.state.id()),
     });
     let mut packets = smallvec::smallvec![add];
@@ -310,25 +314,6 @@ pub(super) fn pairing(entity: &FallingBlock) -> SmallVec<[Bytes; 3]> {
         }));
     }
     packets
-}
-
-impl Game {
-    pub(super) fn sync_falling_block(&self, slot: Slot, has_viewers: bool) {
-        let entity = self.entities.falling_block(slot);
-        if has_viewers && !entity.removed && entity.age % 20 == 0 {
-            self.broadcast_entity(
-                entity.id,
-                position_sync(entity.id, entity.pos, entity.rotation, entity.on_ground),
-            );
-            self.broadcast_entity(
-                entity.id,
-                encode(&play::SetEntityMotion {
-                    entity_id: entity.id,
-                    velocity: entity.velocity,
-                }),
-            );
-        }
-    }
 }
 
 #[cfg(test)]

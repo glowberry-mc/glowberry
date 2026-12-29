@@ -64,8 +64,7 @@ pub struct SyncState {
     pub base: [f64; 3],
     pub velocity: [f64; 3],
     pub on_ground: bool,
-    /// Ticks since tracking began, for vanilla's update interval. The first
-    /// has gone by before an entity moves.
+    /// Tracking passes since insertion, independent of the four-tick rest cycle.
     pub ticks: u32,
     /// Moves sent since the last absolute position.
     pub since_teleport: u32,
@@ -117,7 +116,6 @@ impl DroppedItem {
             sync: SyncState {
                 base: pos,
                 velocity: vel,
-                ticks: 1,
                 ..SyncState::default()
             },
             saved: SavedFields::default(),
@@ -203,6 +201,7 @@ impl DroppedItem {
             && self.vel[0] * self.vel[0] + self.vel[2] * self.vel[2] <= f64::from(1.0e-5f32);
         let bubbles = if resting && !stuck {
             let contact = floor.contact::<true>([0.; 3], &mut self.vel);
+            self.sync.urgent |= contact.powder;
             self.snare = contact.snare;
             contact.surfaces
         } else if !resting {
@@ -283,6 +282,7 @@ impl DroppedItem {
             BubbleSurfaces::new()
         } else {
             let contact = floor.contact::<true>(wanted, &mut self.vel);
+            self.sync.urgent |= contact.powder;
             self.snare = contact.snare.after_fall(self.fall);
             if contact.breaks_fall() {
                 self.fall = 0.;

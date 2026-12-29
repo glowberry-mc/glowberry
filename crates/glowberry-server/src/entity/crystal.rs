@@ -18,6 +18,7 @@ pub struct Crystal {
     pub beam: Option<BlockPos>,
     pub base: bool,
     pub removed: bool,
+    pub sent_velocity: Option<[f32; 3]>,
     pub saved: SavedFields,
 }
 

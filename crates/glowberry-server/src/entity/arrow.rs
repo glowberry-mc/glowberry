@@ -52,12 +52,15 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub fn name(self) -> &'static str {
+    pub fn projectile(self) -> &'static projectile::ProjectileType {
         match self {
-            Self::Arrow => NAME,
-            Self::Spectral { .. } => projectile::SPECTRAL.name,
-            Self::Trident { .. } => projectile::TRIDENT.name,
+            Self::Arrow => &projectile::ARROW,
+            Self::Spectral { .. } => &projectile::SPECTRAL,
+            Self::Trident { .. } => &projectile::TRIDENT,
         }
+    }
+    pub fn name(self) -> &'static str {
+        self.projectile().name
     }
 
     pub fn trident(stack: &ItemStack, dealt: bool) -> Self {

@@ -28,6 +28,8 @@ use crate::{
 /// Positions closer than this to what viewers have aren't worth sending.
 pub(super) const MIN_MOVE_SQ: f64 = 7.629_394_5e-6;
 
+mod tracking;
+
 fn drop_heading(rng: &mut Rng) -> [f32; 2] {
     let angle = rng.next_f32() * std::f32::consts::TAU;
     [angle.cos(), angle.sin()]
@@ -282,25 +284,48 @@ impl Game {
                         self.broadcast_entity(id, body);
                     }
                 }
-                ORBS
-                | CRYSTALS
-                | crate::entity::FRAMES
-                | crate::entity::PAINTINGS
-                | crate::entity::CUSHIONS => {}
+                ORBS => self.sync_flight(
+                    slot,
+                    has_viewers,
+                    crate::entity::orb::UPDATE_INTERVAL,
+                    false,
+                ),
+                CRYSTALS | CLOUDS => {
+                    self.sync_fixed(slot, has_viewers);
+                    if slot.pool() == CLOUDS {
+                        self.sync_cloud(slot, has_viewers);
+                    }
+                }
+                crate::entity::FRAMES | crate::entity::PAINTINGS | crate::entity::CUSHIONS => {}
                 crate::entity::FANGS | crate::entity::OMINOUS_ITEMS => {
                     self.sync_stationary(slot, has_viewers);
                 }
                 ARROWS => self.sync_arrow(slot, has_viewers),
-                FALLING_BLOCKS => self.sync_falling_block(slot, has_viewers),
+                FALLING_BLOCKS => self.sync_flight(
+                    slot,
+                    has_viewers,
+                    crate::entity::falling_block::UPDATE_INTERVAL,
+                    self.entities.falling_block(slot).snare
+                        == crate::entity::physics::Snare::Powder,
+                ),
                 crate::entity::BOATS => self.sync_boat(slot, has_viewers),
                 crate::entity::CARTS => self.sync_cart(slot, has_viewers),
                 TNT => self.sync_tnt(slot, has_viewers),
                 FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
                     self.sync_fireball(slot, has_viewers)
                 }
-                CLOUDS => self.sync_cloud(slot, has_viewers),
-                BOBBERS => self.sync_bobber(slot, has_viewers),
-                EYES => self.sync_eye(slot, has_viewers),
+                BOBBERS => self.sync_flight(
+                    slot,
+                    has_viewers,
+                    crate::entity::bobber::UPDATE_INTERVAL,
+                    self.entities.bobber(slot).snare == crate::entity::physics::Snare::Powder,
+                ),
+                EYES => self.sync_flight(
+                    slot,
+                    has_viewers,
+                    crate::entity::eye::UPDATE_INTERVAL,
+                    false,
+                ),
                 crate::entity::STANDS => self.sync_stand(slot, has_viewers),
                 PROPS => self.sync_prop(slot, has_viewers),
                 _ => self.sync_mob(slot, has_viewers),
@@ -581,11 +606,17 @@ pub(super) fn pairing_of(
 ) -> smallvec::SmallVec<[Bytes; 3]> {
     match slot.pool() {
         ITEMS => pairing(entities.item(slot), item).into_iter().collect(),
-        ORBS => entities.orb(slot).pairing(orb).into_iter().collect(),
-        ARROWS => super::projectiles::pairing(entities.arrow(slot))
+        ORBS => entities
+            .orb(slot)
+            .pairing(orb, entities.tracking(slot))
             .into_iter()
             .collect(),
-        FALLING_BLOCKS => super::falling_blocks::pairing(entities.falling_block(slot)),
+        ARROWS => super::projectiles::pairing(entities.arrow(slot), entities.tracking(slot))
+            .into_iter()
+            .collect(),
+        FALLING_BLOCKS => {
+            super::falling_blocks::pairing(entities.falling_block(slot), entities.tracking(slot))
+        }
         crate::entity::BOATS => super::boats::pairing(entities.boat(slot))
             .into_iter()
             .collect(),
@@ -596,12 +627,12 @@ pub(super) fn pairing_of(
             .into_iter()
             .collect(),
         FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
-            super::fireballs::pairing(entities.fireball(slot))
+            super::fireballs::pairing(entities.fireball(slot), entities.tracking(slot))
         }
         CLOUDS => super::potions::pairing(entities.cloud(slot))
             .into_iter()
             .collect(),
-        BOBBERS => super::fishing::pairing(entities.bobber(slot))
+        BOBBERS => super::fishing::pairing(entities.bobber(slot), entities.tracking(slot))
             .into_iter()
             .collect(),
         crate::entity::PAINTINGS => super::paintings::pairing(entities.painting(slot)),
@@ -616,7 +647,7 @@ pub(super) fn pairing_of(
         crate::entity::OMINOUS_ITEMS => super::ominous::pairing(entities.ominous_item(slot))
             .into_iter()
             .collect(),
-        EYES => super::eyes::pairing(entities.eye(slot))
+        EYES => super::eyes::pairing(entities.eye(slot), entities.tracking(slot))
             .into_iter()
             .collect(),
         _ => super::mobs::pairing(entities.mob(slot)),
@@ -679,7 +710,10 @@ fn changes(item: &mut DroppedItem) -> Vec<Bytes> {
         let moved: f64 = (0..3).map(|i| (item.pos[i] - sync.base[i]).powi(2)).sum();
         // Counted before this tick's increment, as vanilla counts it.
         let send_position = moved >= MIN_MOVE_SQ || (sync.ticks - 1).is_multiple_of(60);
-        let movement = if sync.since_teleport > 400 || sync.on_ground != item.on_ground {
+        let movement = if (item.on_ground && send_position)
+            || sync.since_teleport > 400
+            || sync.on_ground != item.on_ground
+        {
             sync.on_ground = item.on_ground;
             sync.since_teleport = 0;
             Some(position_sync(
@@ -747,6 +781,26 @@ pub(super) fn step_packet(
     on_ground: bool,
     jump: bool,
 ) -> Option<Bytes> {
+    step_packet_with_refresh(
+        false,
+        entity_id,
+        [sent, pos],
+        [yaw, pitch, head_yaw],
+        turned,
+        on_ground,
+        jump,
+    )
+}
+
+pub(super) fn step_packet_with_refresh(
+    refresh: bool,
+    entity_id: i32,
+    [sent, pos]: [[f64; 3]; 2],
+    [yaw, pitch, head_yaw]: [f32; 3],
+    turned: bool,
+    on_ground: bool,
+    jump: bool,
+) -> Option<Bytes> {
     let (Some(delta), false) = (relative_move(sent, pos), jump) else {
         return Some(encode(&play::EntityPositionSync {
             entity_id,
@@ -758,7 +812,7 @@ pub(super) fn step_packet(
         }));
     };
     let delta = play::PositionDelta::Linear(delta);
-    Some(match (moved(sent, pos), turned) {
+    Some(match (refresh || moved(sent, pos), turned) {
         (true, true) => encode(&play::MoveEntityPosRot {
             entity_id,
             delta,

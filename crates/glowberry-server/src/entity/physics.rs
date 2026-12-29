@@ -758,6 +758,8 @@ pub struct BlockContact {
     pub snare: Snare,
     // A stand can ignore powder at head height while caught in a web below.
     pub(super) web: bool,
+    /// Freezing applies even if a web wins the movement slowdown.
+    pub powder: bool,
     pub bush: bool,
     /// Inside a bubble column, under more water.
     pub submerged: bool,
@@ -925,6 +927,7 @@ impl BlockContact {
                 });
                 contact.snare = leaving.snare;
                 contact.web = leaving.web;
+                contact.powder |= leaving.powder;
                 contact.slid |= leaving.slid;
             }
         }
@@ -1043,6 +1046,7 @@ impl BlockContact {
             Touch::Snare(snare) => {
                 self.snare = snare;
                 self.web |= snare == Snare::Web;
+                self.powder |= snare == Snare::Powder;
                 return;
             }
             Touch::Honey => {

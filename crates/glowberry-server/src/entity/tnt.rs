@@ -87,6 +87,7 @@ impl PrimedTnt {
             }
         }
         self.on_ground = moved.landed(wanted[1]);
+        self.sync.impulse = moved.collided.contains(&true);
         let bounds = self.bounds();
         if self.on_ground {
             let falls = [0.04, f64::from(0.98_f32)];

@@ -13,7 +13,7 @@ use glowberry_protocol::{
 use smallvec::SmallVec;
 use uuid::Uuid;
 
-use super::{Game, Player, fixtures::Force, items::position_sync, ray::Ray};
+use super::{Game, Player, fixtures::Force, ray::Ray};
 use crate::{
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{
@@ -341,6 +341,7 @@ impl Game {
                     &mut arrow.velocity,
                 );
                 arrow.fall = contact.after_flight(arrow.fall, delta[1]);
+                self.entities.tracking_mut(slot).powder = contact.powder;
                 self.bubble_particles(contact.surfaces);
             }
             let crossing = self.entity_portal(slot, portal);
@@ -1064,40 +1065,30 @@ impl Game {
 
     pub(super) fn sync_arrow(&mut self, slot: Slot, viewers: bool) {
         let arrow = self.entities.arrow_mut(slot);
-        let changed = std::mem::take(&mut arrow.changed);
-        if !viewers || arrow.removed {
+        if arrow.removed {
             return;
         }
-        let id = arrow.id;
-        if changed
-            || ((!arrow.in_ground || arrow.kind.returning()) && self.ticks.is_multiple_of(20))
-        {
-            let motion = encode(&play::SetEntityMotion {
-                entity_id: id,
-                velocity: arrow.velocity,
-            });
-            let position = position_sync(id, arrow.pos, arrow.rotation, arrow.on_ground);
-            let data = changed.then(|| metadata(arrow));
-            self.broadcast_entity(id, motion);
-            self.broadcast_entity(id, position);
-            if let Some(data) = data {
-                self.broadcast_entity(id, data);
-            }
+        let changed = std::mem::take(&mut arrow.changed);
+        let interval = arrow.kind.projectile().interval;
+        self.sync_flight(slot, viewers, interval, changed);
+        if changed && viewers {
+            let arrow = self.entities.arrow(slot);
+            self.broadcast_entity(arrow.id, metadata(arrow));
         }
     }
 }
 
-pub(super) fn pairing(arrow: &Arrow) -> [Bytes; 2] {
+pub(super) fn pairing(arrow: &Arrow, track: &crate::entity::Tracking) -> [Bytes; 2] {
     let add = encode(&play::AddEntity {
         entity_id: arrow.id,
         uuid: Uuid::from_u128(arrow.uuid),
         kind: i32::from(EntityTypeId::from_name(arrow.kind.name()).unwrap().0),
-        position: arrow.pos,
-        pitch: arrow.rotation[1],
-        yaw: arrow.rotation[0],
+        position: track.base,
+        pitch: track.rotation()[1],
+        yaw: track.rotation()[0],
         head_yaw: 0.0,
         data: arrow.owner_id,
-        velocity: arrow.velocity,
+        velocity: track.velocity.map(f64::from),
     });
     [add, metadata(arrow)]
 }

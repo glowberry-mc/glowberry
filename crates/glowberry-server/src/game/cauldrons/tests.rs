@@ -622,14 +622,17 @@ fn experience_orb_pairing_omits_the_default_fire_flag() {
     let (_dir, mut game) = test_world();
     game.add_experience_orb([3.5, -59.75, 4.5], 3);
     let slot = game.entities.orb_slots().next().unwrap();
-    let orb = game.entities.orb_mut(slot);
-    orb.id = 9;
+
+    game.entities.orb_mut(slot).id = 9;
     for (fire, expected) in [
         (0, &[9, 8, 1, 3, 0xff][..]),
         (300, &[9, 0, 0, 1, 8, 1, 3, 0xff][..]),
     ] {
-        orb.saved.fire_visible = fire > 0;
-        let [_, data] = orb.pairing(0);
+        game.entities.orb_mut(slot).saved.fire_visible = fire > 0;
+        let [_, data] = game
+            .entities
+            .orb(slot)
+            .pairing(0, game.entities.tracking(slot));
         let mut reader = Reader::new(&data);
         assert_eq!(reader.varint().unwrap(), play::SetEntityData::ID);
         for &byte in expected {

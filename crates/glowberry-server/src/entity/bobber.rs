@@ -1,6 +1,8 @@
 //! A fishing line is transient. All its state, including the independent
 //! sequence for water motion, fish and experience, lives in the bobber pool.
 
+pub const UPDATE_INTERVAL: u8 = 5;
+
 use glowberry_data::{Aabb, block};
 use glowberry_features::random::CarverRandom;
 use glowberry_protocol::packets::block::BlockPos;
@@ -41,6 +43,7 @@ pub struct Bobber {
     pub uuid: u128,
     pub pos: [f64; 3],
     pub velocity: [f64; 3],
+    pub facing: [f32; 2],
     pub id: i32,
     pub owner: i32,
     pub luck: f32,
@@ -65,6 +68,7 @@ impl Bobber {
         let scale = 0.5 + 0.6 / slope.hypot(1.0);
         Self {
             fall: 0.,
+            facing: [yaw, -pitch],
             snare: Default::default(),
             uuid: crate::host::uuid().as_u128(),
             pos: [eye[0] - sin * 0.3, eye[1], eye[2] + cos * 0.3],
@@ -108,7 +112,7 @@ impl Bobber {
         {
             return [yaw, pitch];
         }
-        projectile::angles(self.velocity)
+        self.facing
     }
 
     pub fn grounded(&self) -> bool {
@@ -268,6 +272,7 @@ impl Bobber {
         if self.flying() && (self.grounded() || movement.collided[0] || movement.collided[2]) {
             self.velocity = [0.0; 3];
         }
+        projectile::turn_towards(&mut self.facing, self.velocity);
         (ripple, contact.surfaces)
     }
 

@@ -3621,7 +3621,6 @@ impl Game {
         self.step_on_plates();
         self.sync_entities();
         self.sweep_entities();
-        self.sync_orb_movement();
         if !still {
             self.tick_block_entities();
         }

@@ -487,8 +487,8 @@ fn editing_the_timer_keeps_the_last_bullet_update_and_zero_stays_zero() {
     let Payload::Guided(guide) = &game.entities.fireball(slot).payload else {
         panic!()
     };
-    assert_eq!(guide.sent, [4.5, 100.5, 4.5]);
-    assert_eq!(guide.delay, 2);
+    assert_eq!(game.entities.tracking(slot).base, [4.5, 100.5, 4.5]);
+    assert_eq!(game.entities.tracking(slot).phase, 1);
     assert_eq!(guide.remaining, 0);
     assert_eq!(guide.direction, Some(5));
 }
@@ -508,11 +508,9 @@ fn a_bullet_put_elsewhere_takes_its_next_step_from_there() {
     ] {
         commands::console(&mut game, command);
         let ball = game.entities.fireball(slot);
-        let Payload::Guided(guide) = &ball.payload else {
-            panic!()
-        };
+        assert!(matches!(ball.payload, Payload::Guided(_)));
         assert_eq!(ball.pos, [to, 100.5, 4.5]);
-        assert_eq!(guide.sent, ball.pos);
+        assert_eq!(game.entities.tracking(slot).base, ball.pos);
     }
 }
 

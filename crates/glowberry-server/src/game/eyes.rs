@@ -9,7 +9,7 @@ use glowberry_protocol::{
 };
 use uuid::Uuid;
 
-use super::{Game, items::position_sync, ray::Ray};
+use super::{Game, ray::Ray};
 use crate::{
     block::Effect,
     entity::{
@@ -18,8 +18,6 @@ use crate::{
     },
     world::chunk::ChunkPos,
 };
-
-const SYNC_INTERVAL: u8 = 4;
 
 impl Game {
     pub(super) fn use_ender_eye(&mut self, index: usize, packet: UseItem, slot: usize) {
@@ -117,33 +115,19 @@ impl Game {
             }]);
         }
     }
-
-    pub(super) fn sync_eye(&self, slot: Slot, viewers: bool) {
-        let eye = self.entities.eye(slot);
-        if viewers && !eye.expired() && eye.ticks.is_multiple_of(SYNC_INTERVAL) {
-            self.broadcast_entity(eye.id, position_sync(eye.id, eye.pos, eye.rotation, false));
-            self.broadcast_entity(
-                eye.id,
-                encode(&play::SetEntityMotion {
-                    entity_id: eye.id,
-                    velocity: eye.velocity,
-                }),
-            );
-        }
-    }
 }
 
-pub(super) fn pairing(eye: &Eye) -> [Bytes; 2] {
+pub(super) fn pairing(eye: &Eye, track: &crate::entity::Tracking) -> [Bytes; 2] {
     let add = encode(&play::AddEntity {
         entity_id: eye.id,
         uuid: Uuid::from_u128(eye.uuid),
         kind: i32::from(EntityTypeId::from_name(eye::NAME).unwrap().0),
-        position: eye.pos,
-        yaw: eye.rotation[0],
-        pitch: eye.rotation[1],
+        position: track.base,
+        yaw: track.rotation()[0],
+        pitch: track.rotation()[1],
         head_yaw: 0.0,
         data: 0,
-        velocity: eye.velocity,
+        velocity: track.velocity.map(f64::from),
     });
     let item = encode(&play::SetEntityData {
         entity_id: eye.id,

@@ -12,7 +12,7 @@ use glowberry_protocol::{
 };
 use uuid::Uuid;
 
-use super::{Game, Player, effects::Living, items::position_sync, ray::Ray};
+use super::{Game, Player, effects::Living, ray::Ray};
 use crate::game::tables::{Cast, Stage, Who};
 use crate::{
     block::Precipitation,
@@ -21,7 +21,7 @@ use crate::{
         ITEMS, Slot,
         bobber::{self, Bobber, Ripple},
         mob::block_at,
-        projectile::{angles, length_squared},
+        projectile::length_squared,
     },
     loot,
     world::{chunk::ChunkPos, vibrations::centre},
@@ -453,23 +453,6 @@ impl Game {
             }
         }
     }
-
-    pub(super) fn sync_bobber(&self, slot: Slot, viewers: bool) {
-        let hook = self.entities.bobber(slot);
-        if viewers && !hook.removed && hook.target().is_none() && hook.ticks.is_multiple_of(5) {
-            self.broadcast_entity(
-                hook.id,
-                position_sync(hook.id, hook.pos, angles(hook.velocity), hook.grounded()),
-            );
-            self.broadcast_entity(
-                hook.id,
-                encode(&play::SetEntityMotion {
-                    entity_id: hook.id,
-                    velocity: hook.velocity,
-                }),
-            );
-        }
-    }
 }
 
 fn hookable(player: &Player) -> bool {
@@ -489,18 +472,18 @@ fn metadata(hook: &Bobber) -> Bytes {
     })
 }
 
-pub(super) fn pairing(hook: &Bobber) -> [Bytes; 2] {
-    let [yaw, pitch] = angles(hook.velocity);
+pub(super) fn pairing(hook: &Bobber, track: &crate::entity::Tracking) -> [Bytes; 2] {
+    let [yaw, pitch] = track.rotation();
     let add = encode(&play::AddEntity {
         entity_id: hook.id,
         uuid: Uuid::from_u128(hook.uuid),
         kind: i32::from(EntityTypeId::from_name(bobber::NAME).unwrap().0),
-        position: hook.pos,
+        position: track.base,
         yaw,
         pitch,
         head_yaw: yaw,
         data: hook.owner,
-        velocity: hook.velocity,
+        velocity: track.velocity.map(f64::from),
     });
     [add, metadata(hook)]
 }
