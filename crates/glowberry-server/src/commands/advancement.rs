@@ -57,14 +57,27 @@ fn suggest_criteria(context: &Context<'_>, prefix: &str, out: &mut Vec<Suggestio
         return;
     };
     if let Some(index) = tree::find(id) {
-        out.extend(
-            tree::get(index)
-                .criteria()
-                .map(tree::criterion_name)
-                .filter(|name| name.starts_with(prefix))
-                .map(suggestion),
-        );
+        out.extend(criteria(
+            tree::get(index).criteria().map(tree::criterion_name),
+            prefix,
+        ));
     }
+}
+
+fn criteria<'a>(
+    names: impl Iterator<Item = &'static str> + 'a,
+    prefix: &'a str,
+) -> impl Iterator<Item = Suggestion> + 'a {
+    names
+        .filter(move |name| name.to_lowercase().starts_with(prefix))
+        .map(suggestion)
+}
+
+#[test]
+fn mixed_case_criterion_keeps_its_spelling() {
+    let mut offered = criteria(["MixedCase", "miss"].into_iter(), "mixedc");
+    assert_eq!(offered.next().unwrap().text, "MixedCase");
+    assert!(offered.next().is_none());
 }
 
 fn scope(context: &Context<'_>) -> Result<(Vec<u16>, Option<u16>), CommandError> {
