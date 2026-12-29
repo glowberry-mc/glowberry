@@ -673,11 +673,7 @@ impl Entities {
     }
 
     fn temporary(&self, slot: Slot) -> bool {
-        slot.pool() == super::PROPS
-            && matches!(
-                self.prop(slot).kind,
-                super::prop::Kind::Knot { .. } | super::prop::Kind::Lightning { .. }
-            )
+        slot.pool() == super::PROPS && self.prop(slot).temporary()
     }
 
     fn with_riders(&self, id: i32, entity: StoredEntity, include_dying: bool) -> EntityTree {

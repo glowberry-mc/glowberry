@@ -60,8 +60,8 @@ pub(super) fn pairing(prop: &Prop) -> SmallVec<[Bytes; 3]> {
         velocity: prop.velocity(),
     })];
     packets.extend(metadata(prop, |_, plain| !plain));
-    if prop.is_knot() {
-        // A new tracker gets the block anchor and then the knot's ground flag.
+    if prop.temporary() {
+        // Both send a ground update immediately after spawning.
         packets.push(encode(&play::MoveEntityPos {
             entity_id: prop.id,
             delta: play::PositionDelta::Linear([0; 3]),

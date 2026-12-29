@@ -530,6 +530,9 @@ impl Game {
                 lead.unresolved_ticks = 100;
             }
         }
+        // A round trip within a frozen tick must not leave a second flash
+        // running under the same entity id when the bolt returns.
+        self.bolts.retain(|bolt| !gone.contains(&bolt.id));
         self.untrack_entities(&gone);
         self.enter(to);
         if portal.is_some() {

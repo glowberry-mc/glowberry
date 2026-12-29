@@ -92,7 +92,7 @@ impl Game {
     pub(super) fn show_put(&mut self, slot: Slot) {
         if !slot.is_mob()
             && !matches!(slot.pool(), BOATS | CARTS | STANDS | FANGS | OMINOUS_ITEMS)
-            && (slot.pool() != PROPS || self.entities.prop(slot).is_knot())
+            && (slot.pool() != PROPS || self.entities.prop(slot).temporary())
         {
             let id = self.entities.identity(slot).0;
             let packet = self.put_packet(slot);
