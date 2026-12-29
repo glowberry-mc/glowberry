@@ -18,6 +18,9 @@ use crate::block::{
     relative,
 };
 
+#[cfg(test)]
+mod tests;
+
 impl<W: Host> Behaviour<W> {
     pub const WIRE: Self = Behaviour {
         interact: |level, pos, state, actor| {

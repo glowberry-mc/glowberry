@@ -13,6 +13,12 @@ use glowberry_protocol::item::ItemStack;
 pub use glowberry_protocol::packets::block::BlockPos as Pos;
 use grid::Grid;
 
+/// Seed a test circuit without running placement or neighbour updates.
+#[cfg(test)]
+pub(crate) fn test_grid(bounds: Bounds) -> impl crate::block::Host {
+    Grid::new(bounds)
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
     #[error("unknown block {0}")]
