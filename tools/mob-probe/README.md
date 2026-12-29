@@ -2017,7 +2017,10 @@ The save test also checks a cow carrying a pig through perpendicular gates
 and reopens both dimensions before and after the move.
 
 The probe advances the source alone so arrival motion is visible before
-the destination ticks. Each row gives the case, tick, side, type, position,
+the destination ticks. The `end-` and `gateway-` cases cover non-player
+arrivals. The `player-` rows give the tick, dimension, position and cooldown
+of a creative player travelling alone. A gateway leaves an arrow with one
+tick of cooldown and a dimension change leaves it with two. Each row gives the case, tick, side, type, position,
 velocity, yaw, pitch, cooldown and passenger flag. A projectile or falling
 block crosses on tick one. The other roots cross on tick two. A player rides
 through with the pig and reduces its cooldown from 300 to 10 ticks. A cow carries its saved lead through the portal. The disabled rule leaves the pig in the

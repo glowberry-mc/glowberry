@@ -473,13 +473,6 @@ impl Game {
     }
 
     pub(super) fn tick_tree(&mut self, slot: Slot, shade: u8, parent: Option<(Vehicle, i32)>) {
-        if !self.crossings.is_empty() && self.waiting_for_crossing(slot) {
-            return;
-        }
-        if self.world.listening() {
-            let cause = self.entity_cause(slot);
-            self.world.blame(cause);
-        }
         // A player pearl prepares its own ticket, even outside loaded terrain.
         // Gate the whole turn, including portal contacts and guided rotation.
         if slot.is_projectile()
@@ -489,6 +482,16 @@ impl Game {
             if !self.projectile_ticks(ChunkPos::containing(x, z)) {
                 return;
             }
+        }
+        // A delayed gateway trip sets a fresh cooldown before movement.
+        // Only a timer carried over from the last turn loses a tick.
+        self.tick_portal_cooldown(slot);
+        if !self.crossings.is_empty() && self.waiting_for_crossing(slot) {
+            return;
+        }
+        if self.world.listening() {
+            let cause = self.entity_cause(slot);
+            self.world.blame(cause);
         }
         let mut before = match slot.pool() {
             TNT | crate::entity::BOATS | crate::entity::CARTS => {
