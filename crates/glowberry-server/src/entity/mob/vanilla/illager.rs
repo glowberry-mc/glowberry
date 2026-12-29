@@ -188,6 +188,8 @@ const VINDICATOR: MobType = MobType {
     sounds: &sounds!("vindicator", BLOCK),
     hooks: MobHooks {
         attack: Some(AttackGoal::Raider(Role::Vindicator)),
+        stroll_speed: Some(0.6),
+        melee_check_interval: 20,
         opens_doors: Some(|mob| raid(mob).is_some()),
         ..RAIDER
     },

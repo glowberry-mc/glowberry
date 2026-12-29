@@ -393,7 +393,12 @@ impl Game {
         // Finding prey and setting off after it are independent. Until a
         // melee goal starts, its unused attack clock times the next check.
         let interval = mob.ty.hooks.melee_check_interval;
-        let waiting = interval != 0 && state.melee_ticks == 0;
+        let waiting = interval != 0
+            && state.melee_ticks == 0
+            && hostile
+                .ranged
+                .as_ref()
+                .is_none_or(|weapon| weapon.hand(mob).is_none());
         if mob.goal_target != id {
             mob.goal_target = id;
             state.unseen = 0;

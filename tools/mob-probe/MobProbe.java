@@ -2424,7 +2424,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = args[0].equals("mount-clicks") || args[0].equals("animal-gear") || args[0].equals("worn") || args[0].equals("item-edges") || args[0].equals("armour-timing") || args[0].equals("walk-edges") || args[0].equals("walk-surfaces") || args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "egg-components", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
+            boolean live = args[0].equals("mount-clicks") || args[0].equals("animal-gear") || args[0].equals("worn") || args[0].equals("item-edges") || args[0].equals("armour-timing") || args[0].equals("walk-edges") || args[0].equals("walk-surfaces") || args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "egg-components", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "vindicator", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
                 "bee-routes", "wolf-hunts", "noai-motion", "chase", "shulkers", "horse-turns", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -2557,6 +2557,7 @@ public final class MobProbe {
                     case "zombie-variants" -> zombieVariants(server.overworld());
                     case "swimming" -> swimming(server.overworld());
                     case "variant-groups" -> variantGroups(server.overworld());
+                    case "vindicator" -> vindicator(server.overworld());
                     case "illagers" -> illagers(server.overworld());
                     case "patrols" -> patrols(server.overworld());
                     case "stray-conversion" -> strayConversion(server.overworld());
@@ -13225,6 +13226,43 @@ public final class MobProbe {
             }
             dump.printf("sun %s %s%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), burns);
         }
+    }
+
+    static void vindicator(ServerLevel world) throws Exception {
+        world.getGameRules().set(GameRules.SPAWN_MOBS, false, world.getServer());
+        forceArea(world, 1);
+        var player = new CombatClient().join(world, new GameProfile(new UUID(0, 1001), "Alice"));
+        player.setGameMode(GameType.SURVIVAL);
+        for (int t = 0; t < 65; t++) { world.tick(() -> true); player.doTick(); }
+        for (int seed = 1; seed <= 2048; seed++) {
+            player.setPos(8.5, -60, 8.5);
+            player.setDeltaMovement(Vec3.ZERO);
+            player.getFoodData().setFoodLevel(20);
+            player.getFoodData().setSaturation(5);
+            player.setInvulnerableTime(0);
+            player.setHealth(20);
+            var guard = placeMob(world, EntityTypes.VINDICATOR.create(world, EntitySpawnReason.COMMAND), 8.5, -60, 15.5);
+            guard.setNoGravity(false);
+            guard.setHealth(4);
+            guard.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_AXE));
+            guard.getRandom().setSeed(seed);
+            int target = 0, move = 0, hit = 0, hidden = 0;
+            float stroll = 0, farthest = 0;
+            for (int tick = 1; tick <= 240; tick++) {
+                world.tick(() -> true);
+                player.doTick();
+                if (!guard.hasLineOfSight(player)) hidden++;
+                farthest = Math.max(farthest, guard.distanceTo(player));
+                if (target == 0 && guard.getTarget() == null) stroll = Math.max(stroll, guard.getSpeed());
+                if (target == 0 && guard.getTarget() == player) target = tick;
+                if (move == 0 && guard.getZ() < 15.5) move = tick;
+                if (player.getHealth() < 20) { hit = tick; break; }
+            }
+            if (stroll > 0 || hit == 0) System.out.printf("walk %d %.4f %.3f%n", seed, stroll, farthest);
+            dump.printf("guard %d %d %d %d %d%n", seed, target, move, hit, hidden);
+            guard.discard();
+        }
+        world.getServer().getPlayerList().remove(player);
     }
 
     static void illagers(ServerLevel world) throws Exception {

@@ -934,3 +934,102 @@ fn mirror_ends_celebration_and_releases_its_cooldown() {
     assert!(mob.data.is_none());
     game.world.shutdown();
 }
+
+// Record the first target, step towards the player and hit. Charge the
+// full observation window for a mob that wanders out of range.
+fn approaches(count: u64) -> Vec<[u32; 3]> {
+    let (_dir, mut game) = arena();
+    game.shared.config.view_distance.set(2);
+    crate::game::commands::console(&mut game, "gamerule spawn_mobs false");
+    let mut packets = join_probe(&mut game, [8.5, -60., 8.5]);
+    let player = &mut game.players[0];
+    player.game_mode = GameMode::Survival;
+    player.spawn_protection = 0;
+    player.awaiting_teleport = None;
+    let data =
+        crate::game::commands::saved_compound("{equipment:{mainhand:{id:iron_axe}},Health:4.0f}")
+            .unwrap();
+    let mut samples = Vec::new();
+    for seed in 1..=count {
+        game.rng = crate::rng::Rng::seeded(seed);
+        let player = &mut game.players[0];
+        player.position = [8.5, -60., 8.5];
+        player.vitals = Default::default();
+        let guard = game
+            .summon_command(
+                "minecraft:vindicator",
+                [8.5, -60., 15.5],
+                Some(data.clone()),
+            )
+            .unwrap();
+        let mut times = [240; 3];
+        for tick in 1..=240 {
+            game.players[0].keep_alive_pending = None;
+            game.tick();
+            while packets.try_recv().is_ok() {}
+            let mob = game.entities.mob(guard);
+            let player = &game.players[0];
+            if mob.goal_target == player.entity_id {
+                times[0] = times[0].min(tick);
+            }
+            if mob.pos[2] < 15.5 {
+                times[1] = times[1].min(tick);
+            }
+            if player.vitals.health < 20. {
+                times[2] = tick;
+                break;
+            }
+        }
+        samples.push(times);
+        game.entities.remove_where(|_, s| s == guard);
+    }
+    game.world.shutdown();
+    samples
+}
+
+#[test]
+fn vindicator_waits_for_the_next_melee_check() {
+    let samples = approaches(4);
+    // A target picked after landing must still wait for the check that
+    // started without prey. The two goal phases differ by one tick.
+    assert!(
+        samples.iter().any(|[target, ..]| (4..20).contains(target)),
+        "{samples:?}"
+    );
+    for [target, step, hit] in samples {
+        assert!(
+            target <= 20 && (21..=23).contains(&step) && step < hit && hit < 240,
+            "{target} {step} {hit}"
+        );
+    }
+}
+
+#[test]
+fn vindicator_approach() {
+    let Some(path) = std::env::var_os("GLOWBERRY_VINDICATOR_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let mut vanilla = Vec::new();
+    for (i, row) in trace.lines().enumerate() {
+        let fields = row.split_whitespace().collect::<Vec<_>>();
+        let ["guard", seed, target, step, hit, "0"] = fields[..] else {
+            panic!("{row}");
+        };
+        assert_eq!(seed.parse::<usize>().unwrap(), i + 1);
+        vanilla.push(
+            [target, step, hit].map(|time| match time.parse::<u32>().unwrap() {
+                0 => 240,
+                tick => tick,
+            }),
+        );
+    }
+    assert_eq!(vanilla.len(), 2048);
+    let ours = approaches(2048);
+    for (i, name) in ["target", "step", "hit"].into_iter().enumerate() {
+        let [got, want] = [&ours, &vanilla]
+            .map(|rows| f64::from(rows.iter().map(|row| row[i]).sum::<u32>()) / rows.len() as f64);
+        println!("{name}: {got:.2} against {want:.2}");
+        assert!((got - want).abs() < 2., "{name}: {got} against {want}");
+    }
+}
