@@ -641,12 +641,8 @@ impl super::Game {
         } else {
             super::commands::saved_compound(nbt).unwrap()
         };
-        if kind == "lightning_bolt" {
-            self.strike(position, data.bool("visual").unwrap_or(false), None);
-        } else {
-            self.summon(&format!("minecraft:{kind}"), position, data)
-                .unwrap();
-        }
+        self.summon(&format!("minecraft:{kind}"), position, data)
+            .unwrap();
     }
 
     /// The moving piston blocks in a layout's bounds, as the probe lists them.

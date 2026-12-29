@@ -168,11 +168,13 @@ fn trials(game: &mut Game, fields: &[&str]) {
             game.tick_storm(CHUNK);
         }
         compare("strikes", game.bolts.len(), fields[2]);
-        compare("trap horses", game.entities.len(), fields[3]);
-        assert_eq!(
-            game.bolts.iter().filter(|b| b.visual).count(),
-            game.entities.len()
-        );
+        let horses = game
+            .entities
+            .mob_slots()
+            .filter(|&slot| game.entities.mob(slot).type_id.name() == storm::HORSE)
+            .count();
+        compare("trap horses", horses, fields[3]);
+        assert_eq!(game.bolts.iter().filter(|b| b.visual).count(), horses);
         game.bolts.clear();
         game.entities.remove_where(|_, _| true);
         join_probe(game, [3.5, 180., 8.5]);
@@ -586,6 +588,30 @@ fn a_strike_needs_another_entity_for_a_bystander() {
         game.lightning_bystanders(&game.bolts[0]).as_slice(),
         &[game.entities.identity(cow).0]
     );
+}
+
+#[test]
+fn command_data_cannot_make_a_harmless_bolt() {
+    let (_dir, mut game) = plot(Dimension::Overworld, "plains", 0);
+    let player = &mut game.players[0];
+    player.position = foot(P);
+    player.spawn_protection = 0;
+    player.game_mode = GameMode::Survival;
+    let tag = Compound::new().with("visual", true);
+    let slot = game.summon_command(NAME, foot(P), Some(tag)).unwrap();
+    let mut data = game.entities.snapshot_data(slot).unwrap();
+    assert!(!data.contains("visual"));
+    data.insert("visual", true);
+    assert!(game.edit_entity(slot, data));
+    assert!(
+        !game
+            .entities
+            .snapshot_data(slot)
+            .unwrap()
+            .contains("visual")
+    );
+    game.tick_lightning();
+    assert_eq!(game.players[0].vitals.health, 15.);
 }
 
 #[test]

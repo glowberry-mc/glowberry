@@ -85,7 +85,7 @@ const OWN: [&[&str]; 7] = [
     &["width", "height", "response", "attack", "interaction"],
     &[],
     &["block_pos"],
-    &["visual"],
+    &[],
 ];
 
 fn known(kind: usize, key: &str) -> bool {
@@ -821,9 +821,7 @@ impl Prop {
             }
             4 => Kind::Marker,
             5 => Kind::Knot { age: 0 },
-            _ => Kind::Lightning {
-                visual: flag("visual"),
-            },
+            _ => Kind::Lightning { visual: false },
         };
         let mut prop = Self::new(kind, uuid, pos);
         prop.pos = prop.anchored(pos);
