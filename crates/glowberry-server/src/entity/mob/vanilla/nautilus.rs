@@ -170,7 +170,7 @@ pub fn eating_sound(mob: &Mob) -> &'static str {
 
 const SHELL: aquatic::Swimmer = aquatic::Swimmer {
     stroke: 0.0106,
-    breath: Breath::Water,
+    breath: Breath::WaterWithAi,
     goal: SwimGoal::Roam,
     school: None,
     growth: aquatic::Growth::Ageable,

@@ -2880,6 +2880,12 @@ impl Mob {
         if let Some(kind) = swimmer {
             use vanilla::aquatic::Breath;
             let breathes = match kind.breath {
+                Breath::WaterWithAi if self.no_ai => {
+                    self.air = self.air.saturating_add(4).min(kind.air);
+                    self.sync.dirty |= self.air != before_air;
+                    return None;
+                }
+                Breath::WaterWithAi => wet,
                 Breath::Air => !physics::eyes_in_water(terrain, eye) || self.breathes_water(),
                 Breath::Water => wet || (kind.amphibious && terrain.rains_at(block_at(self.pos))),
             };

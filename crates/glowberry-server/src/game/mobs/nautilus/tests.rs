@@ -51,6 +51,21 @@ fn offer(game: &mut Game, slot: Slot, item: &str, count: u8) -> String {
 }
 
 #[test]
+fn without_ai_air_recovers_gradually_even_on_land() {
+    let (_dir, mut game) = sea();
+    for at in [MIDDLE, [8.5, 85., 8.5]] {
+        let slot = nautilus(&mut game, at);
+        let mob = game.entities.mob_mut(slot);
+        mob.no_ai = true;
+        mob.air = 120;
+        for air in [124, 128] {
+            game.tick_dimension();
+            assert_eq!(game.entities.mob(slot).air, air);
+        }
+    }
+}
+
+#[test]
 fn nautiluses_roam_as_far_as_vanilla() {
     let Some(text) = recording("nautiluses") else {
         return;
