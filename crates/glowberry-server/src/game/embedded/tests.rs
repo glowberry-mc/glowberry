@@ -134,9 +134,9 @@ fn seed_42_matches_disk_server_around_spawn() {
     let mut disk = World::open(&Config {
         world: dir.path().to_owned(),
         seed: Some(42),
-        // TODO(fix/worldgen-determinism): remove the single worker and
-        // serial requests once both hosts can replay the same decoration
-        // order. See docs/worlddiff.md for the seed 42 divergence.
+        // Match the embedded hosts' serial requests. Overlapping decorations
+        // can legitimately differ with worker completion order, even in
+        // vanilla. See docs/worlddiff.md, “Seed 42 around spawn”.
         worldgen_threads: 1,
         ..Config::default()
     })

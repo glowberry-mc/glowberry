@@ -116,7 +116,10 @@ async fn check(bot: &Client, restart: bool) -> Result<()> {
         .await?;
         bot.wait_ticks(5).await;
         eyre::ensure!(
-            look(|s| s.shown.as_deref().is_none_or(|item| item == "minecraft:air")),
+            look(|s| s
+                .shown
+                .as_deref()
+                .is_none_or(|item| item == "minecraft:air")),
             "the frame got its item back"
         );
         report();
@@ -205,18 +208,12 @@ async fn check(bot: &Client, restart: bool) -> Result<()> {
 /// Sits down and gets up again.
 async fn sit(bot: &Client) -> Result<()> {
     touch(bot, look(|s| s.cushion.as_ref().unwrap().0));
-    wait_for(bot, "the cushion was not sat on", || {
-        Ok(look(|s| s.seated))
-    })
-    .await?;
+    wait_for(bot, "the cushion was not sat on", || Ok(look(|s| s.seated))).await?;
     bot.write_packet(ServerboundPlayerInput {
         shift: true,
         ..Default::default()
     });
-    wait_for(bot, "sneaking did not get up", || {
-        Ok(look(|s| !s.seated))
-    })
-    .await?;
+    wait_for(bot, "sneaking did not get up", || Ok(look(|s| !s.seated))).await?;
     bot.write_packet(ServerboundPlayerInput::default());
     bot.wait_ticks(2).await;
     Ok(())

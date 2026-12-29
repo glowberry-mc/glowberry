@@ -123,6 +123,31 @@ fn short_of_breath_it_surfaces_as_fast_as_vanilla() {
 }
 
 #[test]
+fn a_stranded_dolphin_springs_up_on_each_landing() {
+    let (_dir, mut game) = pool(0, 15);
+    for x in 0..16 {
+        for z in 0..16 {
+            game.world.set_block(BlockPos::new(x, 90, z), block::STONE);
+        }
+    }
+    let slot = dolphin(&mut game, [8.5, 91., 8.5], Compound::new());
+    // The dry deck plot starts at rest. Gravity takes one tick to act.
+    for tick in 1..=15 {
+        run(&mut game, slot);
+        let mob = game.entities.mob(slot);
+        match tick {
+            1 => assert!(mob.vel[1] < 0.),
+            2 | 14 => {
+                assert_eq!(mob.pos[1], 91.);
+                assert!((mob.vel[1] - 0.4216).abs() < 1e-5);
+                assert!(!mob.on_ground);
+            }
+            _ => assert!(mob.pos[1] > 91., "tick {tick}"),
+        }
+    }
+}
+
+#[test]
 fn it_dries_out_on_deck_but_not_in_the_rain() {
     let Some(text) = recording("dolphins") else {
         return;
@@ -581,9 +606,11 @@ fn a_mindless_dolphin_keeps_its_toy_and_a_throw_leaves_no_empty_equipment() {
         let stick = crate::loot::farm_stack("stick", 2);
         mob.set_equipment("mainhand", &stick, Some(2.));
         mob.no_ai = mindless;
-        for _ in 0..5 {
-            run(&mut game, slot);
-        }
+        // Start just after a goal update, as if it just picked up the stick.
+        mob.ticks = 2 + (mob.id as u32 & 1);
+        run(&mut game, slot);
+        assert_eq!(game.entities.mob(slot).equipment("mainhand"), stick);
+        run(&mut game, slot);
         let mob = game.entities.mob(slot).clone();
         assert_eq!(mob.equipment("mainhand").is_empty(), !mindless);
         let saved = StoredEntity::Mob(mob).into_nbt().unwrap();

@@ -37,7 +37,9 @@ async fn run(bot: &Client, restart: bool) -> eyre::Result<()> {
     if restart {
         // The load tag put `late` back to 0, so only this server can set it.
         for _ in 0..30 {
-            bot.write_command_packet("execute if score late probe matches 1 run give @s nether_star");
+            bot.write_command_packet(
+                "execute if score late probe matches 1 run give @s nether_star",
+            );
             if holds(bot, ItemKind::NetherStar, 1).await.is_ok() {
                 return Ok(());
             }
