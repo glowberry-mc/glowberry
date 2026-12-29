@@ -1022,7 +1022,7 @@ pub fn biome_name(id: u16) -> &'static str {
 }
 
 impl Mob {
-    // Villagers have no other inline timers. A sighting lasts 600 active ticks.
+    // A sighting lasts 600 active ticks. The third byte times walks without a bed.
     pub fn golem_memory(&self) -> u16 {
         u16::from_le_bytes([self.state[0], self.state[1]])
     }

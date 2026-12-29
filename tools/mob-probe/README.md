@@ -1364,7 +1364,8 @@ saved `NoActionTime`.
 Replay with `tools/replays.sh run "$root" idle-walks` after recording with
 `tools/replays.sh record "$root" idle-walks`. The replay compares the share
 moving by tick 100 and by tick 400 against 192 vanilla trials, allowing
-four pooled standard errors. It runs 384 trials for creakings and 96 for
+four pooled standard errors. The three conditions run as separate tests
+with a fresh random seed for each row. It runs 384 trials for creakings and 96 for
 other walkers. For a stationary group it checks eight trials and fails on
 any movement. The clock and reset checks are exact.
 

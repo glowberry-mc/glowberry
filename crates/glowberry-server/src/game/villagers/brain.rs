@@ -264,7 +264,37 @@ impl Game {
             }
             Activity::Idle | Activity::Play => {}
         }
-        self.villager_food_goal(slot, now)
+        if let Some(food) = self.villager_food_goal(slot, now) {
+            return Some(food);
+        }
+        if activity != Activity::Rest {
+            return None;
+        }
+        // Without a bed it alternates a local walk with a short rest.
+        let mob = self.entities.mob_mut(slot);
+        if mob.strolling() {
+            return None;
+        }
+        if mob.ticks < 2 || mob.state[2] > 0 {
+            mob.state[2] = mob.state[2].saturating_sub(1);
+            return Some(hold);
+        }
+        let odds = if mob.ticks == 2 { 4 } else { 2 };
+        if self.rng.below(odds) == 0
+            && let Some(to) = self.stroll_place(slot, [15, 0])
+            && self.entities.mob_mut(slot).set_off(
+                &self.world,
+                &mut self.pathfinder,
+                to,
+                crate::entity::mob::navigation::Errand::Stroll,
+            )
+        {
+            // Count from arrival. A new route on the very next turn is rare.
+            self.entities.mob_mut(slot).state[2] = self.rng.below(41) as u8;
+            return None;
+        }
+        self.entities.mob_mut(slot).state[2] = 20 + self.rng.below(21) as u8;
+        Some(hold)
     }
 
     /// The nearest hostile close enough to scare it, if any.
