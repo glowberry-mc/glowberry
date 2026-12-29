@@ -131,12 +131,10 @@ impl Game {
         let tame = mounts::tame(mob);
         let gear = crate::inventory::equipment_slot(held);
         let saddle = gear == Some(glowberry_data::EquipmentSlot::Saddle);
-        let chest = kind.pack_item(held.item());
+        let chest = mounts::pack_item(held.item());
         let fitting = saddle || chest || gear == Some(glowberry_data::EquipmentSlot::Body);
-        if !tame && kind == Kind::Skeleton
-            || fitting && self.entities.links.riders(id).next().is_some()
-            || saddle && tame && mob.age < 0
-        {
+        let full = self.entities.links.riders(id).count() > usize::from(kind.camel());
+        if !tame && kind == Kind::Skeleton || full && fitting || saddle && tame && mob.age < 0 {
             // Only the item's own interaction remains when the mount declines the click.
             return Some(self.saddle_by_hand(index, slot, hand));
         }
@@ -196,7 +194,7 @@ impl Game {
         } else if !tame && !held.is_empty() {
             // It shies away from the hand, and that is heard.
             return Some(true);
-        } else if chest && mounts::columns(mob) == 0 {
+        } else if chest && kind.pack() && mounts::columns(mob) == 0 {
             if !self.fit_pack_chest(slot, 6) {
                 return Some(false);
             }
@@ -219,7 +217,7 @@ impl Game {
             if player.sneaking
                 || player.sleep.bed.is_some()
                 || player.controls.vehicle == id
-                || self.entities.links.riders(id).count() > usize::from(kind.camel())
+                || full
             {
                 return Some(false);
             }

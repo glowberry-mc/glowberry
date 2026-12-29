@@ -2225,3 +2225,99 @@ fn steering_continues_across_a_restart_and_ends_after_the_extra_tick() {
         game.shutdown();
     }
 }
+
+#[test]
+fn mount_clicks_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_MOUNT_CLICKS") else {
+        return;
+    };
+    let rows = std::fs::read_to_string(path).unwrap();
+    assert_eq!(rows.lines().count(), 450);
+    mount_clicks(&rows);
+}
+
+#[test]
+fn gear_clicks_leave_room_for_boarding_and_inventory() {
+    mount_clicks(
+        "camel saddle 8 true false 1 true false false
+camel_husk red_carpet 1 true false 1 false false false
+camel saddle 3 false true 1 false false false
+donkey saddle 2 false false 0 true false false
+horse chest 2 false false 1 false false false
+nautilus stick[equippable={slot:saddle,equip_on_interact:false}] 16 true false 1 false false false",
+    );
+}
+
+fn mount_clicks(rows: &str) {
+    use crate::entity::mob::vanilla::companions;
+    let dir = world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, WEST);
+    let pos = [8.5, 96., 8.5];
+    let mut clients = [join_probe(&mut game, pos), join_probe(&mut game, pos)];
+    game.world.set_day_time(18000);
+    for p in &mut game.players {
+        p.game_mode = GameMode::Survival;
+        p.awaiting_teleport = None;
+    }
+    for row in rows.lines() {
+        let mut fields = row.splitn(4, ' ');
+        let kind = fields.next().unwrap();
+        let item = crate::game::commands::probe_item(fields.next().unwrap());
+        let flags: u8 = fields.next().unwrap().parse().unwrap();
+        let expected = fields.next().unwrap();
+        let data = Compound::new()
+            .with("NoAI", true)
+            .with("NoGravity", true)
+            .with("Tame", true);
+        let slot = game
+            .summon(&format!("minecraft:{kind}"), pos, data)
+            .unwrap();
+        let mob = game.entities.mob_mut(slot);
+        companions::tame(mob, game.players[0].uuid);
+        if flags & 8 != 0 {
+            mob.equip_loot("saddle", &crate::loot::farm_stack("saddle", 1));
+        }
+        let id = mob.id;
+        game.players[0].tracking.insert(id);
+        game.players[0].position = [8.5, 96., 6.5];
+        game.players[1].position = [8.5, 96., 10.5];
+        if flags & 16 == 0 {
+            game.climb_aboard(usize::from(flags & 4 == 0), id);
+        }
+        game.tick_entities();
+        let hand = if flags & 1 == 0 {
+            Hand::Main
+        } else {
+            Hand::Off
+        };
+        let player = &mut game.players[0];
+        player.sneaking = flags & 2 != 0;
+        let held = crate::game::bows::hand_slot(player, hand);
+        player.inventory.set_slot(held, item);
+        game.interact_mob(0, id, hand);
+        let player = &game.players[0];
+        let mob = game.entities.mob(slot);
+        let actual = format!(
+            "{} {} {} {} {} {}",
+            player.controls.vehicle == id,
+            player.open_container.is_some(),
+            player.inventory.slot(held).count(),
+            !mob.equipment("saddle").is_empty(),
+            !mob.equipment("body").is_empty(),
+            mounts::columns(mob) > 0
+        );
+        assert_eq!(actual, expected, "{row}");
+        game.close_open_container(0, true);
+        game.players[0].inventory.set_slot(held, ItemStack::EMPTY);
+        game.players[0].tracking.remove(&id);
+        for (i, client) in clients.iter_mut().enumerate() {
+            if game.players[i].controls.vehicle != 0 {
+                game.dismount(i);
+            }
+            while client.try_recv().is_ok() {}
+        }
+        game.entities.remove_where(|_, _| true);
+    }
+    game.shutdown();
+}

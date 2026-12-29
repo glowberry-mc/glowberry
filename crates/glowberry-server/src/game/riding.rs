@@ -375,17 +375,19 @@ impl Game {
         if mob.age < 0 || horse && !mounts::tame(mob) {
             return false;
         }
-        if inventory::equipment_slot(tool) == Some(glowberry_data::EquipmentSlot::Saddle)
-            && mob.equipment("saddle").is_empty()
+        let bare = mob.equipment("saddle").is_empty();
+        let can_board = !occupied
+            && !player.sneaking
+            && player.sleep.bed.is_none()
+            && (horse || !bare)
+            && !mob.ty.is_food(tool.item());
+        if bare
+            && inventory::equipment_slot(tool) == Some(glowberry_data::EquipmentSlot::Saddle)
+            && self.saddle_by_hand(index, slot, hand)
         {
-            return self.saddle_by_hand(index, slot, hand);
+            return true;
         }
-        if occupied
-            || player.sneaking
-            || player.sleep.bed.is_some()
-            || (!horse && mob.equipment("saddle").is_empty())
-            || mob.ty.is_food(tool.item())
-        {
+        if !can_board {
             return false;
         }
         self.climb_aboard(index, id);
