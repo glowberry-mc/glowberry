@@ -704,3 +704,39 @@ fn execute_branches() {
         .collect();
     assert_eq!(cows, [[1.5, 141., 2.5], [3.5, 141., 2.5]]);
 }
+
+#[test]
+fn command_values_include_successful_zero_and_negative_results() {
+    let (_dir, mut game) = operator();
+    for (line, expected) in [
+        ("experience set @a 13 levels", 1),
+        ("experience query @p levels", 13),
+        ("team list", 0),
+        ("team add a", 1),
+        ("team add b", 2),
+        ("team join a @a", 1),
+        ("team modify a color red", 0),
+        ("team leave @a", 1),
+        ("team leave @a", 0),
+        ("bossbar add a \"a\"", 1),
+        ("bossbar set a visible false", 0),
+        ("bossbar remove a", 0),
+        ("gamemode creative @a", 1),
+        ("gamemode creative @a", 0),
+        ("defaultgamemode creative", 0),
+        ("weather thunder 37", 37),
+        ("weather clear", -1),
+        ("banlist", 0),
+        ("whitelist list", 0),
+        ("scoreboard objectives add out dummy", 1),
+        (
+            "execute store result score x out store success score y out run weather clear",
+            -1,
+        ),
+        ("scoreboard players get x out", -1),
+        ("scoreboard players get y out", 1),
+        ("scoreboard players list", 2),
+    ] {
+        assert_eq!(probe_run(&mut game, line), [Some(expected)], "{line}");
+    }
+}

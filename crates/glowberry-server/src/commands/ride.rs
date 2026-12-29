@@ -24,7 +24,7 @@ fn seat_of(game: &Game, id: i32) -> Option<i32> {
         .find_map(|(_, _, pool)| pool.links.vehicle(id))
 }
 
-fn mount(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn mount(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let source = Source::new(game, sender);
     let rider = pick(game, source, context.get("target"))?[0];
     let vehicle = pick(game, source, context.get("vehicle"))?[0];
@@ -66,16 +66,15 @@ fn mount(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), C
             None,
         ));
     }
-    context.result.set(Some(1));
     feedback(
         game,
         sender,
         Text::translate("commands.ride.mount.success", names),
     );
-    Ok(())
+    Ok(1)
 }
 
-fn dismount(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn dismount(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let source = Source::new(game, sender);
     let rider = pick(game, source, context.get("target"))?[0];
     let who = name_of(game, rider);
@@ -92,11 +91,10 @@ fn dismount(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<()
         game.get_off(rider);
         game.enter(source.dimension());
     }
-    context.result.set(Some(1));
     feedback(
         game,
         sender,
         Text::translate("commands.ride.dismount.success", names),
     );
-    Ok(())
+    Ok(1)
 }

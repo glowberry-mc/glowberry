@@ -84,7 +84,7 @@ fn instance(context: &Context<'_>, id: EffectId) -> Effect {
 }
 
 /// A target counts once, however many effects in the tag changed for it.
-fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let targets = targets(game, source, context)?;
     let effects = locate::members(REGISTRY, context.word("effect"));
     if effects.is_empty() {
@@ -149,12 +149,11 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
     } else {
         TranslationArg::Number(affected)
     };
-    context.result.set(Some(changed));
     feedback(game, source, Text::translate(key, [changed.into(), who]));
-    Ok(())
+    Ok(changed)
 }
 
-fn clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let home = game.dimension();
     let mut changed = targets(game, source, context)?.into_iter().filter(|&id| {
         Living::enter(game, id).is_some_and(|target| game.clear_effects(target, None))
@@ -164,7 +163,6 @@ fn clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), C
     game.enter(home);
     let first =
         first.ok_or_else(|| CommandError::new("commands.effect.clear.everything.failed"))?;
-    context.result.set(Some(more + 1));
     let message = match more {
         0 => Text::translate(
             "commands.effect.clear.everything.success.single",
@@ -176,7 +174,7 @@ fn clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), C
         ),
     };
     feedback(game, source, message);
-    Ok(())
+    Ok(more + 1)
 }
 
 #[test]

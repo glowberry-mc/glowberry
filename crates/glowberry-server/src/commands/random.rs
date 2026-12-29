@@ -42,7 +42,7 @@ fn suggest(game: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
     functions::complete(game.world.sequences(), prefix)
 }
 
-fn draw(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn draw(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let Some(Argument::Range(range)) = ctx.get("range") else {
         unreachable!()
     };
@@ -63,7 +63,6 @@ fn draw(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comman
         game.world.block_random.next_int_below(size)
     };
     let value = min + drawn;
-    ctx.result.set(Some(value));
     if ctx.has_literal("roll") {
         let text = &Text::translate(
             "commands.random.roll",
@@ -85,10 +84,11 @@ fn draw(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comman
             Text::translate("commands.random.sample.success", [value.into()]),
         );
     }
-    Ok(())
+    Ok(value)
 }
 
-fn reset(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn reset(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
+    let result;
     let flag = |name| !matches!(ctx.get(name), Some(Argument::Bool(false)));
     let start = match ctx.get("seed") {
         Some(&Argument::Int(salt)) => Some(sequences::Start {
@@ -101,13 +101,13 @@ fn reset(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comma
     let text = if let Some(Argument::String(id)) = ctx.get("sequence") {
         let id = arguments::normalise_id(id);
         game.world.reset_sequence(&id, start);
-        ctx.result.set(Some(1));
+        result = 1;
         Text::translate("commands.random.reset.success", [id.into_owned().into()])
     } else {
         let count = game.world.reset_sequences(start.unwrap_or_default()) as i32;
-        ctx.result.set(Some(count));
+        result = count;
         Text::translate("commands.random.reset.all.success", [count.into()])
     };
     source.reply(game, text);
-    Ok(())
+    Ok(result)
 }

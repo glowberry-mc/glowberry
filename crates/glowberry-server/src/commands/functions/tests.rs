@@ -638,9 +638,9 @@ fn a_reward_that_waits_finishes_for_anyone() {
 fn rewards_run_before_what_earned_them() {
     let (_dir, mut game) = world(&[]);
     let mut packets = alice(&mut game);
-    fn earn(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+    fn earn(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
         functions::reward(game, sender.player()?, context.word("name"));
-        Ok(())
+        Ok(1)
     }
     let name = Builder::argument("name", CommandArgument::ResourceId).executes(earn);
     let command = Builder::literal("earn").requires(2).then(name);
@@ -786,6 +786,34 @@ fn a_world_without_functions_keeps_nothing() {
     console(&mut game, "function t:missing");
     game.tick();
     assert!(game.functions.library.is_none());
+    game.shutdown();
+}
+
+#[test]
+fn return_run_keeps_the_value_separate_from_the_block_success_count() {
+    let (_dir, mut game) = world(&[("data/t/function/count.mcfunction", "return run team list")]);
+    for count in 0..=2 {
+        let post = voice::Post {
+            name: Text::plain("@"),
+            track: false,
+            pos: [0.5, 0.5, 0.5],
+            rot: [0.0; 2],
+            entity_id: None,
+        };
+        let voice = voice::perform(
+            &mut game,
+            post,
+            "execute store result score block o run function t:count",
+        );
+        assert_eq!(voice.successes(), 1);
+        assert_eq!(score(&game, "block"), Some(count));
+        remote::answer(
+            &mut game,
+            "execute store result score console o run function t:count",
+        );
+        assert_eq!(score(&game, "console"), Some(count));
+        console(&mut game, &format!("team add t{count}"));
+    }
     game.shutdown();
 }
 

@@ -49,7 +49,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
 }
 
-fn damage(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn damage(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let source = Source::new(game, sender);
     let target = pick(game, source, context.get("target"))?[0];
     let Some(&Argument::Float(amount)) = context.get("amount") else {
@@ -86,10 +86,9 @@ fn damage(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), 
     if !hurt {
         return Err(CommandError::new("commands.damage.invulnerable"));
     }
-    context.result.set(Some(1));
     let done = Text::translate("commands.damage.success", [amount.into(), who.into()]);
     feedback(game, sender, done);
-    Ok(())
+    Ok(1)
 }
 
 impl Game {

@@ -105,7 +105,7 @@ pub(super) fn remember_lookup(game: &mut Game, joins: u64, profile: Profile) {
     }
 }
 
-fn fetch(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), CommandError> {
+fn fetch(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<i32, CommandError> {
     let (kind, label, profile) = if let Some(Argument::String(name)) = c.get("name") {
         ("name", Text::plain(name.to_string()), named(game, name))
     } else if let Some(Argument::Uuid(id)) = c.get("id") {
@@ -183,7 +183,7 @@ fn fetch(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), Command
             [label.into(), buttons.into()],
         ),
     );
-    Ok(())
+    Ok(1)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

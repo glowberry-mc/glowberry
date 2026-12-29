@@ -125,7 +125,7 @@ fn send(
     source: Sender,
     ctx: &Context<'_>,
     packet: &impl Clientbound,
-) -> Result<(TranslationArg, bool), CommandError> {
+) -> Result<(TranslationArg, i32), CommandError> {
     let targets = match ctx.get("targets") {
         Some(Argument::Entity(selector, _)) => selector.select_players(game, source),
         _ => vec![game.players[source.player()?].conn],
@@ -137,14 +137,13 @@ fn send(
         last = Some(player);
     }
     let last = last.ok_or_else(|| CommandError::new("argument.entity.notfound.player"))?;
-    ctx.result.set(Some(targets.len() as i32));
     Ok(match targets.len() {
-        1 => (display_name(game.world.board(), last).into(), true),
-        count => ((count as i32).into(), false),
+        1 => (display_name(game.world.board(), last).into(), 1),
+        count => ((count as i32).into(), count as i32),
     })
 }
 
-fn transfer(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn transfer(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let host = ctx.word("hostname");
     let port = match ctx.get("port") {
         Some(&Argument::Int(port)) => port as u16,
@@ -155,41 +154,41 @@ fn transfer(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Co
         port,
         properties: &[],
     };
-    let (who, single) = send(game, source, ctx, &packet)?;
-    let key = if single {
+    let (who, count) = send(game, source, ctx, &packet)?;
+    let key = if count == 1 {
         "commands.transfer.success.single"
     } else {
         "commands.transfer.success.multiple"
     };
     let args = [who, host.to_owned().into(), i32::from(port).into()];
     feedback(game, source, Text::translate(key, args));
-    Ok(())
+    Ok(count)
 }
 
-fn show_dialog(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
-    let (who, single) = match ctx.get("dialog") {
+fn show_dialog(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
+    let (who, count) = match ctx.get("dialog") {
         Some(&Argument::Int(dialog)) => send(game, source, ctx, &play::ShowDialog(dialog as u32))?,
         Some(Argument::InlineDialog(tag)) => send(game, source, ctx, &dialog::Inline(tag))?,
         _ => unreachable!("the parser requires a dialog"),
     };
-    let key = if single {
+    let key = if count == 1 {
         "commands.dialog.show.single"
     } else {
         "commands.dialog.show.multiple"
     };
     feedback(game, source, Text::translate(key, [who]));
-    Ok(())
+    Ok(count)
 }
 
-fn clear_dialog(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
-    let (who, single) = send(game, source, ctx, &play::ClearDialog)?;
-    let key = if single {
+fn clear_dialog(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
+    let (who, count) = send(game, source, ctx, &play::ClearDialog)?;
+    let key = if count == 1 {
         "commands.dialog.clear.single"
     } else {
         "commands.dialog.clear.multiple"
     };
     feedback(game, source, Text::translate(key, [who]));
-    Ok(())
+    Ok(count)
 }
 
 struct PostEffects<'a>(&'a [&'a str]);
@@ -262,7 +261,7 @@ impl Player {
     }
 }
 
-fn list_effects(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn list_effects(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let Some(Argument::Entity(selector, _)) = ctx.get("target") else {
         unreachable!()
     };
@@ -274,7 +273,6 @@ fn list_effects(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<()
     let effects = player.post_effects();
     let count = effects.len() as i32;
     let name = display_name(game.world.board(), player);
-    ctx.result.set(Some(count));
     source.reply(
         game,
         if effects.is_empty() {
@@ -286,7 +284,7 @@ fn list_effects(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<()
             )
         },
     );
-    Ok(())
+    Ok(count)
 }
 
 #[derive(Clone, Copy)]
@@ -301,7 +299,7 @@ fn change_effects(
     source: Sender,
     ctx: &Context<'_>,
     change: Change,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let Some(Argument::Entity(selector, _)) = ctx.get("targets") else {
         unreachable!()
     };
@@ -372,13 +370,12 @@ fn change_effects(
     } else {
         (multiple, count.into())
     };
-    ctx.result.set(Some(count));
     let text = match change {
         Change::Clear => Text::translate(key, [who]),
         _ => Text::translate(key, [id.into_owned().into(), who]),
     };
     feedback(game, source, text);
-    Ok(())
+    Ok(count)
 }
 
 #[cfg(test)]

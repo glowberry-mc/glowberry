@@ -129,7 +129,7 @@ enum Place {
     Poi(poi::Search),
 }
 
-fn start(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn start(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     // A worker would run a search even if nobody waited for its answer.
     later::room(game)?;
     let [x, y, z] = source.location(game).0.map(|n| n.floor() as i32);

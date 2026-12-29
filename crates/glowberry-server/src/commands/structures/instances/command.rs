@@ -154,7 +154,7 @@ fn name<'a>(ctx: &'a Context<'_>, key: &str) -> Option<&'a str> {
     }
 }
 
-fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let has = |key| ctx.has_literal(key);
     let origin = world::sender_block_pos(game, source);
     check_area(game, Area::new(origin, origin))?;
@@ -178,7 +178,7 @@ fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
         authorised(game, source).ok_or_else(|| CommandError::new("commands.generic.permission"))?;
     if has("stop") {
         runner::cancel(game);
-        return Ok(());
+        return Ok(1);
     }
     if has("create") {
         return create(game, source, ctx, first);
@@ -268,8 +268,7 @@ fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
                 return Err(CommandError::new(EMPTY));
             }
             source.reply(game, Text::translate("commands.test.no_tests", []));
-            ctx.result.set(Some(0));
-            return Ok(());
+            return Ok(0);
         }
         request.target = if reset {
             Target::Reset
@@ -287,8 +286,7 @@ fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
         };
         if copies == 0 {
             source.reply(game, Text::translate("commands.test.no_tests", []));
-            ctx.result.set(Some(0));
-            return Ok(());
+            return Ok(0);
         }
         if copies.saturating_mul(selected.len()) > COPIES {
             return Err(CommandError::new("Too many tests in this batch."));
@@ -312,7 +310,7 @@ fn command(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Com
         // A setup hook can request its own test. Unwind the function stack
         // before starting the next batch, even with a cached template.
         ctx.later.set(Some(Job::Structures(work)));
-        Ok(())
+        Ok(1)
     } else {
         later::start(game, source, ctx, Job::Structures(work))
     }
@@ -362,10 +360,10 @@ fn nearby(game: &Game, origin: BlockPos, radius: i32) -> Result<Vec<Found>, Comm
 fn locate_tests(
     game: &Game,
     source: Sender,
-    ctx: &Context<'_>,
+    _: &Context<'_>,
     origin: BlockPos,
     tests: &[TestInfo],
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     source.reply(game, Text::translate("commands.test.locate.started", []));
     let mut count = 0;
     for (pos, block) in nearby(game, origin, 200)? {
@@ -407,8 +405,7 @@ fn locate_tests(
         source,
         Text::translate("commands.test.locate.done", [count.into()]),
     );
-    ctx.result.set(Some(count));
-    Ok(())
+    Ok(count)
 }
 
 fn position(
@@ -418,7 +415,7 @@ fn position(
     player: usize,
     hit: BlockPos,
     found: Option<&Found>,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let Some((pos, block)) = found else {
         return Err(CommandError::with_args(
             "commands.test.error.no_test_containing_pos",
@@ -459,7 +456,7 @@ fn position(
         absolute: hit,
         relative: BlockPos::new(x, y, z),
     });
-    Ok(())
+    Ok(1)
 }
 
 fn create(
@@ -467,7 +464,7 @@ fn create(
     source: Sender,
     ctx: &Context<'_>,
     pos: BlockPos,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let id = name(ctx, "id")
         .filter(|s| s.len() <= 512)
         .and_then(id)
@@ -516,7 +513,7 @@ fn erase(
     source: Sender,
     ctx: &Context<'_>,
     found: Vec<Found>,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     if found.is_empty() {
         return Err(CommandError::new(EMPTY));
     }
@@ -576,7 +573,7 @@ fn start_edit(
     source: Sender,
     ctx: &Context<'_>,
     step: ControlFlow<i32, Stage>,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let ControlFlow::Continue(stage) = step else {
         unreachable!("a load stage")
     };

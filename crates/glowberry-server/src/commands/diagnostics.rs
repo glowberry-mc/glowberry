@@ -124,7 +124,7 @@ impl Profile {
     }
 }
 
-fn start(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn start(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let source = chain::Source::new(game, sender);
     let perf = ctx.has_literal("perf");
     let profiles = &mut game.diagnostics;
@@ -148,16 +148,15 @@ fn start(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<(), Comma
         source,
         stopping: false,
     }));
-    ctx.result.set(Some(0));
     if perf {
         sender.reply(game, Text::translate("commands.perf.started", []));
     } else {
         feedback(game, sender, Text::translate("commands.debug.started", []));
     }
-    Ok(())
+    Ok(0)
 }
 
-fn stop(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn stop(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     if ctx.has_literal("perf") {
         let perf = game
             .diagnostics
@@ -165,7 +164,7 @@ fn stop(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<(), Comman
             .as_mut()
             .ok_or_else(|| CommandError::new("commands.perf.notRunning"))?;
         perf.stopping = true;
-        ctx.result.set(Some(0));
+        Ok(0)
     } else {
         let debug = game
             .diagnostics
@@ -174,9 +173,8 @@ fn stop(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<(), Comman
             .ok_or_else(|| CommandError::new("commands.debug.notRunning"))?;
         let (message, rate) = debug.finish(game, false);
         feedback(game, sender, message);
-        ctx.result.set(Some(rate));
+        Ok(rate)
     }
-    Ok(())
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -293,7 +293,7 @@ fn slot_id(name: &str) -> Result<usize, CommandError> {
         .ok_or_else(|| CommandError::with_args("slot.unknown", [name.to_owned().into()], None))
 }
 
-fn run(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), CommandError> {
+fn run(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<i32, CommandError> {
     use arguments::Target;
 
     let first = match c.get("slot") {
@@ -450,13 +450,13 @@ fn run(game: &mut Game, source: Sender, c: &Context<'_>) -> Result<(), CommandEr
         turn: None,
     };
     match search.poll(game, source) {
-        Poll::Ready(result) => c.result.set(Some(result?)),
+        Poll::Ready(result) => return result,
         Poll::Pending => {
             search.hold(game);
             c.later.set(Some(later::Job::Loot(Box::new(search))));
         }
     }
-    Ok(())
+    Ok(0)
 }
 
 fn container(game: &Game, pos: BlockPos, first: Option<usize>) -> Result<Container, CommandError> {

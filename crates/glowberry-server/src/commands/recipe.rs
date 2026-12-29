@@ -63,7 +63,7 @@ fn change(
     source: Sender,
     context: &Context<'_>,
     giving: bool,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let Some(Argument::Entity(selector, _)) = context.get("targets") else {
         unreachable!("recipe needs targets");
     };
@@ -119,13 +119,13 @@ fn change(
         Text::translate(multiple, [count.into(), (targets.len() as i32).into()])
     };
     feedback(game, source, text);
-    Ok(())
+    Ok(changed as i32)
 }
 
-fn give(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn give(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     change(game, source, context, true)
 }
 
-fn take(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn take(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     change(game, source, context, false)
 }

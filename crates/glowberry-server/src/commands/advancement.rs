@@ -86,7 +86,7 @@ fn scope(context: &Context<'_>) -> Result<(Vec<u16>, Option<u16>), CommandError>
     Ok((entries, None))
 }
 
-fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let Some(Argument::Entity(selector, _)) = context.get("targets") else {
         unreachable!()
     };
@@ -99,7 +99,7 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
     let home = game.dimension();
     let grant = context.has_literal("grant");
     let (entries, criterion) = scope(context)?;
-    let mut changed = false;
+    let mut changed = 0;
     let mut target_name = None;
     for &conn in &targets {
         let Some(index) = game.locate(conn) else {
@@ -109,7 +109,7 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
             target_name = Some(display_name(game.world.board(), &game.players[index]));
         }
         for &i in &entries {
-            changed |= game.change_advancement(index, i, criterion, grant);
+            changed += i32::from(game.change_advancement(index, i, criterion, grant));
         }
         game.flush_book(index);
         if grant && context.has_literal("everything") {
@@ -129,7 +129,7 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
     args.push(target_name.map_or_else(|| (targets.len() as i32).into(), Into::into));
     macro_rules! keys {
         ($scope:literal) => {
-            match (grant, changed) {
+            match (grant, changed != 0) {
                 (true, true) => concat!("commands.advancement.grant.", $scope, ".success"),
                 (true, false) => concat!("commands.advancement.grant.", $scope, ".failure"),
                 (false, true) => concat!("commands.advancement.revoke.", $scope, ".success"),
@@ -145,9 +145,9 @@ fn change(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         (_, false, true) => keys!("many.to.one"),
         (_, false, false) => keys!("many.to.many"),
     };
-    if !changed {
+    if changed == 0 {
         return Err(CommandError::with_args(key, args, None));
     }
     feedback_from(game, source, &source_name, Text::translate(key, args));
-    Ok(())
+    Ok(changed)
 }

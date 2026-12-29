@@ -424,7 +424,7 @@ pub(super) fn report(game: &mut Game, source: Source, function: &str, value: Opt
     feedback(game, sender, text);
 }
 
-fn schedule(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn schedule(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let &Argument::Int(delay) = context.get("time").expect("the parser requires a time") else {
         unreachable!("a time is a number of ticks")
     };
@@ -449,11 +449,10 @@ fn schedule(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<()
     game.world.schedule_function(name, at, !append);
     let args = [id.to_owned().into(), delay.into(), at.into()];
     feedback(game, sender, Text::translate(key, args));
-    context.result.set(Some(at as i32));
-    Ok(())
+    Ok(at as i32)
 }
 
-fn clear(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn clear(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let id = arguments::normalise_id(context.word("function")).into_owned();
     let count = game.world.unschedule(&id) as i32;
     if count == 0 {
@@ -471,8 +470,7 @@ fn clear(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), C
             [count.into(), id.into()],
         ),
     );
-    context.result.set(Some(count));
-    Ok(())
+    Ok(count)
 }
 
 pub(super) fn suggest(game: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {

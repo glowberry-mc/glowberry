@@ -33,7 +33,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     commands.register(literal("swing").requires(2).executes(swing).then(targets));
 }
 
-fn swing(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn swing(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let source = Source::new(game, sender);
     let targets = match context.get("targets") {
         targets @ Some(_) => pick(game, source, targets)?,
@@ -74,9 +74,9 @@ fn swing(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), C
             [(swung.len() as i32).into()],
         ),
     };
-    context.result.set(Some(swung.len() as i32));
+    let output = swung.len() as i32;
     feedback(game, sender, text);
-    Ok(())
+    Ok(output)
 }
 
 impl Swing {

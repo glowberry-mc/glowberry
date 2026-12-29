@@ -122,7 +122,7 @@ pub(super) fn register(commands: &mut Dispatcher, has_feature: &dyn Fn(&str) -> 
     );
 }
 
-fn give(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn give(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let Some(Argument::ItemStack(template)) = context.get("item") else {
         unreachable!("the parser requires an item stack");
     };
@@ -203,10 +203,10 @@ fn give(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
         )
     };
     feedback(game, source, response);
-    Ok(())
+    Ok(targets.len() as i32)
 }
 
-fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     use crate::vitals::DamageKind;
     use arguments::Target;
 
@@ -223,7 +223,6 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
         })?)],
     };
     let count = targets.len();
-    context.result.set(Some(count as i32));
     if count == 0 {
         return Err(CommandError::new("argument.entity.notfound.entity"));
     }
@@ -313,35 +312,37 @@ fn kill(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
         };
         feedback_from(game, source, &source_name, response);
     }
-    Ok(())
+    Ok(count as i32)
 }
 
 /// Puts everyone in the default mode while `force-gamemode` is on.
-pub(super) fn apply_forced_mode(game: &mut Game) {
+pub(super) fn apply_forced_mode(game: &mut Game) -> i32 {
     if !game.shared.config.force_game_mode.get() {
-        return;
+        return 0;
     }
     let mode = game.world.default_game_mode();
     let original = game.dimension();
     let targets: Vec<_> = game.all_players().map(|p| p.conn).collect();
+    let mut changed = 0;
     for conn in targets {
         if let Some(index) = game.locate(conn) {
-            game.set_game_mode(index, mode);
+            changed += i32::from(game.set_game_mode(index, mode));
         }
     }
     game.enter(original);
+    changed
 }
 
 fn default_gamemode(
     game: &mut Game,
     source: Sender,
     context: &Context<'_>,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let Some(&Argument::GameMode(mode)) = context.get("gamemode") else {
         unreachable!("the parser requires a game mode");
     };
     game.world.set_default_game_mode(mode);
-    apply_forced_mode(game);
+    let changed = apply_forced_mode(game);
     feedback(
         game,
         source,
@@ -350,10 +351,10 @@ fn default_gamemode(
             [Text::translate(format!("gameMode.{}", mode.name()), []).into()],
         ),
     );
-    Ok(())
+    Ok(changed)
 }
 
-fn gamemode(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn gamemode(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let Some(&Argument::GameMode(mode)) = context.get("gamemode") else {
         unreachable!("the parser requires a game mode");
     };
@@ -361,8 +362,7 @@ fn gamemode(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
         .into_iter()
         .map(|index| game.players[index].conn)
         .collect();
-    change_game_mode(game, source, mode, targets);
-    Ok(())
+    Ok(change_game_mode(game, source, mode, targets))
 }
 
 pub(in crate::game) fn change_game_mode(
@@ -370,7 +370,8 @@ pub(in crate::game) fn change_game_mode(
     source: Sender,
     mode: play::GameMode,
     targets: impl IntoIterator<Item = ConnId>,
-) {
+) -> i32 {
+    let mut changed = 0;
     let source_conn = source.conn(game);
     let key = match mode {
         play::GameMode::Survival => "gameMode.survival",
@@ -387,6 +388,7 @@ pub(in crate::game) fn change_game_mode(
         if !game.set_game_mode(index, mode) {
             continue;
         }
+        changed += 1;
         let target = &game.players[index];
         if Some(conn) == source_conn {
             feedback(
@@ -409,9 +411,10 @@ pub(in crate::game) fn change_game_mode(
             feedback(game, source, text);
         }
     }
+    changed
 }
 
-fn help(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn help(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let level = context.permission;
     let dispatcher = &game.commands.dispatcher;
     let (node, prefix) = if let Some(Argument::String(input)) = context.get("command") {
@@ -424,20 +427,19 @@ fn help(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
         (0, "/".to_owned())
     };
     let usage = dispatcher.smart_usage(node, level);
-    context.result.set(Some(usage.len() as i32));
+    let output = usage.len() as i32;
     for line in usage {
         source.reply(game, Text::plain(format!("{prefix}{line}")));
     }
-    Ok(())
+    Ok(output)
 }
 
-fn list(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn list(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     list_players(game, source, |p| display_name(game.world.board(), p));
-    ctx.result.set(Some(game.online() as i32));
-    Ok(())
+    Ok(game.online() as i32)
 }
 
-fn list_uuids(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn list_uuids(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     list_players(game, source, |player| {
         Text::translate(
             "commands.list.nameAndId",
@@ -447,8 +449,7 @@ fn list_uuids(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), 
             ],
         )
     });
-    ctx.result.set(Some(game.online() as i32));
-    Ok(())
+    Ok(game.online() as i32)
 }
 
 fn list_players(game: &Game, source: Sender, format: impl Fn(&Player) -> Text) {
@@ -487,11 +488,11 @@ fn select(
     Ok(targets)
 }
 
-fn say(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn say(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     broadcast_command(game, source, context, "message", "minecraft:say_command")
 }
 
-fn emote(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn emote(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     broadcast_command(game, source, context, "action", "minecraft:emote_command")
 }
 
@@ -501,7 +502,7 @@ fn broadcast_command(
     context: &Context<'_>,
     argument: &str,
     kind: &str,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let Some(Argument::Message(message)) = context.get(argument) else {
         unreachable!()
     };
@@ -528,7 +529,7 @@ fn broadcast_command(
         {
             p.send_bytes(packet.clone());
         }
-        return Ok(());
+        return Ok(1);
     }
     game.deliver(
         source.player()?,
@@ -538,14 +539,15 @@ fn broadcast_command(
         None,
         None,
     );
-    Ok(())
+    Ok(1)
 }
 
-fn message(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn message(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let Some(Argument::Entity(selector, _)) = context.get("targets") else {
         unreachable!()
     };
     let targets = selector.select_players(game, source);
+    let count = targets.len() as i32;
     if targets.is_empty() {
         return Err(CommandError::new("argument.entity.notfound.player"));
     }
@@ -579,7 +581,7 @@ fn message(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(),
                 p.send_bytes(packet.clone());
             }
         }
-        return Ok(());
+        return Ok(count);
     }
     game.deliver(
         source.player()?,
@@ -589,7 +591,7 @@ fn message(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(),
         Some((targets, chat_type("minecraft:msg_command_outgoing"))),
         None,
     );
-    Ok(())
+    Ok(count)
 }
 
 pub(super) fn chat_type(kind: &str) -> i32 {
@@ -598,7 +600,7 @@ pub(super) fn chat_type(kind: &str) -> i32 {
         .expect("vanilla command chat type") as i32
 }
 
-fn kick(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn kick(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let reason = match context.get("reason") {
         Some(Argument::Message(message)) => message
             .decorated(game, source)
@@ -611,6 +613,7 @@ fn kick(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
         unreachable!()
     };
     let targets = selector.select_players(game, source);
+    let count = targets.len() as i32;
     if targets.is_empty() {
         return Err(CommandError::new("argument.entity.notfound.player"));
     }
@@ -630,7 +633,7 @@ fn kick(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), Co
         );
         feedback_from(game, source, &sender, text);
     }
-    Ok(())
+    Ok(count)
 }
 
 #[cfg(test)]

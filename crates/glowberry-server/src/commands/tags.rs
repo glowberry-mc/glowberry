@@ -61,7 +61,8 @@ fn update(data: &mut Compound, name: &str, add: bool) -> bool {
     true
 }
 
-fn tag(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn tag(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
+    let result;
     let Some(Argument::Entity(selector, _)) = ctx.get("targets") else {
         unreachable!()
     };
@@ -130,9 +131,9 @@ fn tag(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<(), Command
                 [name.to_owned().into(), who],
             ),
         );
-        ctx.result.set(Some(changed));
+        result = changed;
     } else {
-        ctx.result.set(Some(found.len() as i32));
+        result = found.len() as i32;
         let message = if found.is_empty() {
             Text::translate(format!("commands.tag.list.{number}.empty"), [who])
         } else {
@@ -147,5 +148,5 @@ fn tag(game: &mut Game, sender: Sender, ctx: &Context<'_>) -> Result<(), Command
         };
         sender.reply(game, message);
     }
-    Ok(())
+    Ok(result)
 }

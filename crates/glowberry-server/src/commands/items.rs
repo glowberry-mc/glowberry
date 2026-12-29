@@ -65,7 +65,7 @@ fn holders(
         .then(Builder::literal("block").then(block.then(slots())))
 }
 
-fn clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let targets = match context.get("targets") {
         Some(_) => context.selection("targets", game, source),
         None => {
@@ -104,14 +104,13 @@ fn clear(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), C
     if total == 0 {
         return Err(CommandError::with_args(failed, [who], None));
     }
-    context.result.set(Some(total));
     let done = if limit == Some(0) { "test" } else { "success" };
     let text = Text::translate(
         format!("commands.clear.{done}.{ending}"),
         [total.into(), who],
     );
     feedback(game, source, text);
-    Ok(())
+    Ok(total)
 }
 
 /// Takes up to `limit` matching items and returns how many. A limit of zero
@@ -189,7 +188,7 @@ fn modified(
 }
 
 /// `/item modify`.
-fn modify(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn modify(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let home = game.dimension();
     let not_a_container = "commands.item.target.not_a_container";
     let targets = holders_of(game, source, context, "target", not_a_container)?;
@@ -252,22 +251,25 @@ fn modify(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), 
         )),
     };
     game.enter(home);
-    context.result.set(Some(total));
     feedback(game, source, text?);
-    Ok(())
+    Ok(total)
 }
 
 /// What `/item` puts in the slots, and how it spreads it.
-fn put(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn put(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let home = game.dimension();
     let result = spread(game, source, context);
     game.enter(home);
-    let text = result?;
+    let (text, total) = result?;
     feedback(game, source, text);
-    Ok(())
+    Ok(total)
 }
 
-fn spread(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<Text, CommandError> {
+fn spread(
+    game: &mut Game,
+    source: Sender,
+    context: &Context<'_>,
+) -> Result<(Text, i32), CommandError> {
     let home = game.dimension();
     let known = known_item(context)?;
     let not_a_container = "commands.item.target.not_a_container";
@@ -325,7 +327,6 @@ fn spread(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<Text
             None => CommandError::new("commands.item.target.failed"),
         });
     }
-    context.result.set(Some(total));
 
     let (kind, mut args) = match changed.as_slice() {
         [Holder::Block(container)] => {
@@ -350,7 +351,7 @@ fn spread(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<Text
         key.push_str(".known_item");
         args.push(names::item_display_name(&stack).into());
     }
-    Ok(Text::translate(key, args))
+    Ok((Text::translate(key, args), total))
 }
 
 /// The stack after `with`, or nothing for `from`.

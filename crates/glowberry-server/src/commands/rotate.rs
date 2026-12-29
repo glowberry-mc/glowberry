@@ -36,7 +36,7 @@ pub(super) fn register(commands: &mut Dispatcher) {
     );
 }
 
-fn rotate(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn rotate(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let source = Source::new(game, sender);
     let target = pick(game, source, context.get("target"))?[0];
     let facing = match (context.get("facingLocation"), context.get("facingEntity")) {
@@ -102,12 +102,11 @@ fn rotate(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<(), 
         }
     }
     game.enter(source.dimension());
-    context.result.set(Some(1));
     let who = name_of(game, target);
     feedback(
         game,
         sender,
         Text::translate("commands.rotate.success", [who.into()]),
     );
-    Ok(())
+    Ok(1)
 }

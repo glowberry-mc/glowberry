@@ -7,7 +7,7 @@ fn bar_title(key: &str, data: &Compound) -> Text {
         .insertion(key.to_owned())
 }
 
-pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
+pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
     let mut r = args(ctx);
     let action = r.token();
     let bars = &game.world.board().bars;
@@ -26,7 +26,7 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
                 ],
             )
         }
-        return Ok(());
+        return Ok(bars.len() as i32);
     }
     let key = arguments::normalise_id(arguments::parse_resource_location(&mut r)?);
     r.skip_whitespace();
@@ -53,7 +53,7 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
                 data,
             },
         );
-        return Ok(());
+        return Ok(b.bars.len() as i32);
     }
     let bar = bars
         .get(key)
@@ -78,7 +78,7 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
         let b = game.world.board_mut();
         b.bars_changed = true;
         b.bars.remove(key);
-        return Ok(());
+        return Ok(b.bars.len() as i32);
     }
     let option = r.token();
     if action == "set" {
@@ -204,20 +204,14 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
     if action == "set" {
         key.push_str(".success")
     }
-    if matches!(option, "value" | "max") {
-        ctx.result.set(Some(if option == "value" {
-            bar.data.int("Value").unwrap_or(0)
-        } else {
-            bar.data.int("Max").unwrap_or(100)
-        }));
-    }
-    match option {
+    let result = match option {
         "players" => {
             let players = game
                 .all_players()
                 .filter(|p| bar.member(p.uuid))
                 .map(|p| Text::from_nbt(automatic_name(display_name(game.world.board(), p))))
                 .collect::<Vec<_>>();
+            let count = players.len() as i32;
             if players.is_empty() {
                 key.push_str(".none")
             } else {
@@ -225,21 +219,29 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
                 values.push((players.len() as i32).into());
                 values.push(list_text(players.into_iter()).into())
             }
+            count
         }
-        "visible" => key.push_str(if bar.data.bool("Visible").unwrap_or(false) {
-            ".visible"
-        } else {
-            ".hidden"
-        }),
-        "value" => values.push(bar.data.int("Value").unwrap_or(0).into()),
-        "max" => values.push(bar.data.int("Max").unwrap_or(100).into()),
-        "name" | "style" | "color" if action == "set" => (),
+        "visible" => {
+            let visible = bar.data.bool("Visible").unwrap_or(false);
+            key.push_str(if visible { ".visible" } else { ".hidden" });
+            i32::from(action == "get" && visible)
+        }
+        "value" | "max" => {
+            let value = if option == "value" {
+                bar.data.int("Value").unwrap_or(0)
+            } else {
+                bar.data.int("Max").unwrap_or(100)
+            };
+            values.push(value.into());
+            value
+        }
+        "name" | "style" | "color" if action == "set" => 0,
         _ => return Err(syntax()),
-    }
+    };
     reply(game, i, key, values);
-    Ok(())
+    Ok(result)
 }
-pub(super) fn waypoint(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf {
+pub(super) fn waypoint(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
     let mut r = args(ctx);
     match r.token() {
         "list" => {
@@ -258,6 +260,7 @@ pub(super) fn waypoint(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultO
                         .map(|slot| entity_display_name(game.world.board(), &game.entities, slot)),
                 )
                 .collect::<Vec<_>>();
+            let count = names.len() as i32;
             if names.is_empty() {
                 reply(game, i, "commands.waypoint.list.empty", [dim.into()])
             } else {
@@ -272,6 +275,7 @@ pub(super) fn waypoint(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultO
                     ],
                 )
             }
+            return Ok(count);
         }
         "modify" => {
             let selector = Selector::parse(&mut r, true, true, false)?;
@@ -350,5 +354,5 @@ pub(super) fn waypoint(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultO
         }
         _ => return Err(syntax()),
     }
-    Ok(())
+    Ok(1)
 }

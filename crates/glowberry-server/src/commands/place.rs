@@ -200,7 +200,7 @@ fn position(entity: &Compound) -> Option<[f64; 3]> {
     }
 }
 
-fn feature(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn feature(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let pos = origin(game, source, ctx, "pos")?;
     let id = ctx.word("feature").to_owned();
     let feature = Worldgen::load().configured_feature(&id);
@@ -233,7 +233,7 @@ fn unbuilt(id: &str) -> CommandError {
     )
 }
 
-fn structure(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn structure(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let pos = origin(game, source, ctx, "pos")?;
     let id = ctx.word("structure").to_owned();
     let plan = Plan::structure(&id, (pos.x >> 4, pos.z >> 4)).ok_or_else(|| unbuilt(&id))?;
@@ -250,7 +250,7 @@ fn structure(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), C
     lay_out(game, source, ctx, plan, placing)
 }
 
-fn jigsaw(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn jigsaw(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let pos = origin(game, source, ctx, "position")?;
     let Some(&Argument::Int(depth)) = ctx.get("max_depth") else {
         unreachable!()
@@ -351,7 +351,7 @@ fn lay_out(
     ctx: &Context<'_>,
     plan: Plan,
     placing: Placing,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     // A worker would lay it out even if nobody waited for that.
     later::room(game)?;
     let stage = Stage::Layout(game.world.lay_out(plan));
@@ -415,7 +415,7 @@ pub(super) static EVERYWHERE: Bounds = Bounds {
     max: [i32::MAX / 2; 3],
 };
 
-fn template(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn template(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let pos = origin(game, source, ctx, "pos")?;
     let id = arguments::normalise_id(ctx.word("template")).into_owned();
     let turned = Turned {

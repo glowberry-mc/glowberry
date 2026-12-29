@@ -241,7 +241,7 @@ fn setworldspawn(
     game: &mut Game,
     source: Sender,
     context: &Context<'_>,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let pos = resolve_block_pos(game, source, context, "pos")
         .unwrap_or_else(|| sender_block_pos(game, source));
     if !(game.world.min_y()..=game.world.max_y()).contains(&pos.y) {
@@ -286,10 +286,10 @@ fn setworldspawn(
             ],
         ),
     );
-    Ok(())
+    Ok(1)
 }
 
-fn spawnpoint(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn spawnpoint(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let targets = match context.get("targets") {
         Some(Argument::Entity(selector, _)) => {
             let found = selector.select(game, source);
@@ -354,7 +354,7 @@ fn spawnpoint(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<
         )
     };
     feedback(game, source, response);
-    Ok(())
+    Ok(targets.len() as i32)
 }
 
 fn suggest_time_markers(game: &Game, _source: usize, prefix: &str) -> Vec<Suggestion> {
@@ -405,7 +405,7 @@ fn resolve_clock(game: &Game, context: &Context<'_>) -> Result<(u32, &'static st
     Ok((id, clocks[id as usize]))
 }
 
-fn time_set(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn time_set(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let (clock_id, clock_name) = resolve_clock(game, context)?;
     if let Some(&Argument::Int(ticks)) = context.get("time") {
         let target = i64::from(ticks);
@@ -418,7 +418,6 @@ fn time_set(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
         }
         game.world.set_clock_ticks(clock_id, target);
         game.broadcast_clock(clock_id);
-        context.result.set(Some(ticks));
         feedback(
             game,
             source,
@@ -427,7 +426,7 @@ fn time_set(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
                 [clock_name.into(), ticks.into()],
             ),
         );
-        return Ok(());
+        return Ok(ticks);
     }
     let Some(Argument::String(raw_marker)) = context.get("timemarker") else {
         unreachable!()
@@ -471,9 +470,6 @@ fn time_set(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
     };
     game.world.set_clock_ticks(clock_id, next);
     game.broadcast_clock(clock_id);
-    context
-        .result
-        .set(Some((next % i64::from(i32::MAX)) as i32));
     feedback(
         game,
         source,
@@ -482,19 +478,16 @@ fn time_set(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
             [clock_name.into(), marker.id.into()],
         ),
     );
-    Ok(())
+    Ok((next % i64::from(i32::MAX)) as i32)
 }
 
-fn time_add(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn time_add(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let (clock_id, clock_name) = resolve_clock(game, context)?;
     let Some(&Argument::Int(delta)) = context.get("time") else {
         unreachable!()
     };
     let current = game.world.add_clock_ticks(clock_id, i64::from(delta));
     game.broadcast_clock(clock_id);
-    context
-        .result
-        .set(Some((current % i64::from(i32::MAX)) as i32));
     feedback(
         game,
         source,
@@ -503,10 +496,10 @@ fn time_add(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<()
             [clock_name.into(), current.into()],
         ),
     );
-    Ok(())
+    Ok((current % i64::from(i32::MAX)) as i32)
 }
 
-fn time_pause(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn time_pause(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let (clock_id, clock_name) = resolve_clock(game, context)?;
     if !game.world.set_clock_paused(clock_id, true) {
         return Err(CommandError::with_args(
@@ -516,16 +509,19 @@ fn time_pause(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<
         ));
     }
     game.broadcast_clock(clock_id);
-    context.result.set(Some(1));
     feedback(
         game,
         source,
         Text::translate("commands.time.pause", [clock_name.into()]),
     );
-    Ok(())
+    Ok(1)
 }
 
-fn time_resume(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn time_resume(
+    game: &mut Game,
+    source: Sender,
+    context: &Context<'_>,
+) -> Result<i32, CommandError> {
     let (clock_id, clock_name) = resolve_clock(game, context)?;
     if !game.world.set_clock_paused(clock_id, false) {
         return Err(CommandError::with_args(
@@ -535,16 +531,15 @@ fn time_resume(game: &mut Game, source: Sender, context: &Context<'_>) -> Result
         ));
     }
     game.broadcast_clock(clock_id);
-    context.result.set(Some(1));
     feedback(
         game,
         source,
         Text::translate("commands.time.resume", [clock_name.into()]),
     );
-    Ok(())
+    Ok(1)
 }
 
-fn time_rate(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn time_rate(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let (clock_id, clock_name) = resolve_clock(game, context)?;
     let Some(&Argument::Float(rate)) = context.get("rate") else {
         unreachable!()
@@ -557,24 +552,22 @@ fn time_rate(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(
         ));
     }
     game.broadcast_clock(clock_id);
-    context.result.set(Some(1));
     feedback(
         game,
         source,
         Text::translate("commands.time.rate", [clock_name.into(), rate.into()]),
     );
-    Ok(())
+    Ok(1)
 }
 
-fn time_query(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn time_query(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     if context.has_literal("gametime") {
         let raw = game.world.game_time();
-        context.result.set(Some((raw % i64::from(i32::MAX)) as i32));
         source.reply(
             game,
             Text::translate("commands.time.query.gametime", [raw.into()]),
         );
-        return Ok(());
+        return Ok((raw % i64::from(i32::MAX)) as i32);
     }
     let (clock_id, clock_name) = resolve_clock(game, context)?;
     let total = game.world.clock(clock_id).total_ticks;
@@ -619,12 +612,11 @@ fn time_query(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<
             (total % i64::from(i32::MAX)) as i32,
         )
     };
-    context.result.set(Some(result));
     source.reply(game, response);
-    Ok(())
+    Ok(result)
 }
 
-fn weather(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(), CommandError> {
+fn weather(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let explicit = match context.get("duration") {
         Some(&Argument::Int(ticks)) => Some(ticks),
         _ => None,
@@ -647,7 +639,7 @@ fn weather(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<(),
         "commands.weather.set.clear"
     };
     feedback(game, source, Text::translate(key, []));
-    Ok(())
+    Ok(explicit.unwrap_or(-1))
 }
 
 fn matched_rule(context: &Context<'_>) -> &'static glowberry_anvil::RuleDef {
@@ -662,10 +654,9 @@ fn gamerule_query(
     game: &mut Game,
     source: Sender,
     context: &Context<'_>,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let rule = matched_rule(context);
     let value = game.world.game_rules().get(rule);
-    context.result.set(Some(value.as_result()));
     source.reply(
         game,
         Text::translate(
@@ -673,14 +664,14 @@ fn gamerule_query(
             [rule.name.to_owned().into(), value.to_string().into()],
         ),
     );
-    Ok(())
+    Ok(value.as_result())
 }
 
 fn gamerule_set(
     game: &mut Game,
     source: Sender,
     context: &Context<'_>,
-) -> Result<(), CommandError> {
+) -> Result<i32, CommandError> {
     let rule = matched_rule(context);
     let value = match context.get("value") {
         Some(&Argument::Bool(v)) => RuleValue::Bool(v),
@@ -695,7 +686,6 @@ fn gamerule_set(
         ));
     }
     game.apply_game_rule(rule, value);
-    context.result.set(Some(value.as_result()));
     feedback(
         game,
         source,
@@ -704,7 +694,7 @@ fn gamerule_set(
             [rule.name.to_owned().into(), value.to_string().into()],
         ),
     );
-    Ok(())
+    Ok(value.as_result())
 }
 
 #[cfg(test)]

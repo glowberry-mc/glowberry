@@ -49,7 +49,7 @@ fn message(key: &'static str) -> Text {
     Text::translate(key, [])
 }
 
-fn query(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn query(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     let rate = f64::from(game.pace.rate());
     let target = 1000.0 / rate;
     let times = game.tick_times.recent();
@@ -89,16 +89,14 @@ fn query(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comma
             [p50, p95, p99, (stats::SAMPLE as i32).into()],
         ),
     );
-    ctx.result.set(Some(game.pace.rate() as i32));
-    Ok(())
+    Ok(game.pace.rate() as i32)
 }
 
-fn set_rate(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn set_rate(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let Some(&Argument::Float(rate)) = ctx.get("rate") else {
         unreachable!()
     };
     game.set_tick_rate(rate);
-    ctx.result.set(Some(rate as i32));
     feedback(
         game,
         source,
@@ -107,26 +105,24 @@ fn set_rate(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Co
             [decimal(f64::from(rate), 1).into()],
         ),
     );
-    Ok(())
+    Ok(rate as i32)
 }
 
-fn freeze(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn freeze(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     end_sprint(game, source);
     game.stop_stepping();
     game.set_frozen(true);
-    ctx.result.set(Some(1));
     feedback(game, source, message("commands.tick.status.frozen"));
-    Ok(())
+    Ok(1)
 }
 
-fn unfreeze(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn unfreeze(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     game.set_frozen(false);
-    ctx.result.set(Some(0));
     feedback(game, source, message("commands.tick.status.running"));
-    Ok(())
+    Ok(0)
 }
 
-fn step(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn step(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let ticks = match ctx.get("time") {
         Some(&Argument::Int(ticks)) => ticks,
         _ => 1,
@@ -135,43 +131,39 @@ fn step(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comman
         return Err(CommandError::new("commands.tick.step.fail"));
     }
     game.step_ticks(ticks);
-    ctx.result.set(Some(1));
     feedback(
         game,
         source,
         Text::translate("commands.tick.step.success", [ticks.into()]),
     );
-    Ok(())
+    Ok(1)
 }
 
-fn stop_step(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn stop_step(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     if !game.stop_stepping() {
         return Err(CommandError::new("commands.tick.step.stop.fail"));
     }
-    ctx.result.set(Some(1));
     feedback(game, source, message("commands.tick.step.stop.success"));
-    Ok(())
+    Ok(1)
 }
 
-fn sprint(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn sprint(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let Some(&Argument::Int(ticks)) = ctx.get("time") else {
         unreachable!()
     };
     if game.sprint(ticks) {
         feedback(game, source, message("commands.tick.sprint.stop.success"));
     }
-    ctx.result.set(Some(1));
     feedback(game, source, message("commands.tick.status.sprinting"));
-    Ok(())
+    Ok(1)
 }
 
-fn stop_sprint(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn stop_sprint(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     if !end_sprint(game, source) {
         return Err(CommandError::new("commands.tick.sprint.stop.fail"));
     }
-    ctx.result.set(Some(1));
     feedback(game, source, message("commands.tick.sprint.stop.success"));
-    Ok(())
+    Ok(1)
 }
 
 /// Reports a sprint, if there is one, then freezes the world again if it was

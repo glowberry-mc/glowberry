@@ -39,7 +39,7 @@ fn id<'a>(ctx: &'a Context<'_>) -> Cow<'a, str> {
     arguments::normalise_id(ctx.word("id"))
 }
 
-fn create(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn create(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let id = id(ctx);
     if !game.world.stopwatches_mut().create(&id) {
         return Err(CommandError::with_args(
@@ -49,25 +49,25 @@ fn create(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comm
         ));
     }
     done(game, source, "commands.stopwatch.create.success", &id);
-    Ok(())
+    Ok(1)
 }
 
-fn restart(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn restart(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let id = id(ctx);
     if !game.world.stopwatches_mut().restart(&id) {
         return Err(missing(&id));
     }
     done(game, source, "commands.stopwatch.restart.success", &id);
-    Ok(())
+    Ok(1)
 }
 
-fn remove(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn remove(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let id = id(ctx);
     if !game.world.stopwatches_mut().remove(&id) {
         return Err(missing(&id));
     }
     done(game, source, "commands.stopwatch.remove.success", &id);
-    Ok(())
+    Ok(1)
 }
 
 fn done(game: &Game, source: Sender, key: &'static str, id: &str) {
@@ -79,14 +79,13 @@ fn seconds(game: &Game, id: &str) -> Result<f64, CommandError> {
     Ok(elapsed.ok_or_else(|| missing(id))? as f64 / 1000.0)
 }
 
-fn query(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), CommandError> {
+fn query(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, CommandError> {
     let id = id(ctx);
     let seconds = seconds(game, &id)?;
     let scale = match ctx.get("scale") {
         Some(&Argument::Double(scale)) => scale,
         _ => 1.0,
     };
-    ctx.result.set(Some((seconds * scale) as i32));
     feedback(
         game,
         source,
@@ -95,7 +94,7 @@ fn query(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<(), Comma
             [id.into_owned().into(), seconds.into()],
         ),
     );
-    Ok(())
+    Ok((seconds * scale) as i32)
 }
 
 /// Whether the stopwatch of `execute if stopwatch` reads within its range.
