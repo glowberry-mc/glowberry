@@ -1124,3 +1124,105 @@ fn a_skeleton_can_flee_a_wolf_before_it_sinks() {
     }));
     game.shutdown();
 }
+
+#[test]
+fn silverfish_finish_only_strolls_started_before_retaliating() {
+    let (_dir, mut game) = arena();
+    game.world
+        .set_game_rule(find_rule("mob_griefing").unwrap(), RuleValue::Bool(false));
+    let mut walks = 0;
+    for seed in 0..64 {
+        game.rng = crate::rng::Rng::seeded(seed);
+        let slot = pending_check(&mut game, "minecraft:silverfish");
+        game.players[0].game_mode = GameMode::Spectator;
+        for _ in 0..6 {
+            step(&mut game);
+        }
+        let walking = game.entities.mob(slot).strolling();
+        walks += usize::from(walking);
+        game.players[0].game_mode = GameMode::Survival;
+        let player = &game.players[0];
+        let cause = Some((player.entity_id, player.position));
+        assert!(game.damage_mob(slot, 1., "minecraft:player_attack", cause, 0, false));
+        game.entities.mob_mut(slot).vel = [0.; 3];
+        game.entities.mob_mut(slot).on_ground = true;
+        for t in 7..=14 {
+            step(&mut game);
+            let mob = game.entities.mob(slot);
+            if t == 7 && walking {
+                assert!(mob.strolling(), "interrupted on seed {seed}");
+            }
+            assert!(
+                walking || !mob.strolling(),
+                "new stroll on seed {seed} tick {t}"
+            );
+        }
+    }
+    assert!(walks > 0 && walks < 64);
+    game.shutdown();
+}
+
+#[test]
+fn stroll_waits_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_STROLL_WAITS") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game) = arena();
+    game.world
+        .set_game_rule(find_rule("mob_griefing").unwrap(), RuleValue::Bool(false));
+    let mut expected = [0; 2];
+    let mut actual = [0; 2];
+    let mut lines = trace.lines();
+    for seed in 0..256 {
+        game.entities.remove_where(|_, _| true);
+        game.players[0].game_mode = GameMode::Spectator;
+        game.rng = crate::rng::Rng::seeded(seed);
+        let slot = game
+            .summon("minecraft:silverfish", [4.5, 100., 8.5], Compound::new())
+            .unwrap();
+        game.entities.mob_mut(slot).on_ground = true;
+        let mut previous = "-";
+        let mut first = [0; 2];
+        for t in 1..=22 {
+            let row = lines.next().unwrap().split_whitespace().collect::<Vec<_>>();
+            assert_eq!(row[0], "silverfish");
+            assert_eq!(row[1].parse::<u64>().unwrap(), seed);
+            assert_eq!(row[2].parse::<usize>().unwrap(), t);
+            if t == 6 {
+                expected[0] += usize::from(row[4] != "-");
+            }
+            if t == 7 {
+                game.players[0].game_mode = GameMode::Survival;
+                let player = &game.players[0];
+                let cause = Some((player.entity_id, player.position));
+                assert!(game.damage_mob(slot, 1., "minecraft:player_attack", cause, 0, false));
+                game.entities.mob_mut(slot).vel = [0.; 3];
+                game.entities.mob_mut(slot).on_ground = true;
+            }
+            if row[3] == "true" && t <= 20 {
+                assert!(row[4] == "-" || row[4] == previous);
+            }
+            previous = row[4];
+            step(&mut game);
+            let mob = game.entities.mob(slot);
+            if t == 6 {
+                actual[0] += usize::from(mob.strolling());
+            }
+            for (when, x) in first.iter_mut().zip([row[5].parse().unwrap(), mob.pos[0]]) {
+                if *when == 0 && x > 4.5001 {
+                    *when = t;
+                }
+            }
+        }
+        expected[1] += usize::from(first[0] >= 21);
+        actual[1] += usize::from(first[1] >= 21);
+    }
+    game.shutdown();
+    eprintln!(
+        "strolling before hit and moving on tick 21 or 22, vanilla {expected:?}, server {actual:?}"
+    );
+    for (a, b) in expected.into_iter().zip(actual) {
+        assert!(rate_matches(a, 256, b, 256), "{a} vs {b}");
+    }
+}

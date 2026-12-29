@@ -1207,6 +1207,7 @@ impl Mob {
         {
             true
         } else if self.ty.hooks.land_stroll == LandStroll::Never
+            || self.ty.hooks.stroll_requires_no_target && self.goal_target != 0
             || self.ty.hooks.land_stroll.checks_idle() && self.idle_ticks() >= 100 && !shore
         {
             // Distant mobs finish a walk but stop picking fresh ones.

@@ -2861,6 +2861,14 @@ switch weapons two ticks after the first step and back after four or
 leaping before tick 20 or returning to melee speed on the first eligible
 goal update over 128 trials per plot.
 
+The `stroll-waits` plot hits a silverfish, hoglin or zoglin from eight
+blocks away on tick 7. It cancels the initial knockback and records the
+target, navigation destination and position for 22 ticks over 256 seeds.
+Disable mob griefing so the stone floor cannot swallow a silverfish.
+The replay compares silverfish walks already active before the hit and
+first steps towards the player on tick 21 or 22. The other two kinds
+are controls with a different pursuit schedule.
+
 ## Zombie doors, item pickup and creeper drops
 
 Run each mode in a fresh directory outside the checkout:

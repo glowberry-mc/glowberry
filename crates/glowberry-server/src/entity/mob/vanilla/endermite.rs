@@ -31,6 +31,7 @@ pub(super) const SILVERFISH: MobType = MobType {
         melee_check_interval: 20,
         land_stroll: LandStroll::Level,
         stroll_interval: 5,
+        stroll_requires_no_target: true,
         lit_spawner: true,
         stroll_speed: Some(1.),
         ..MobHooks::DEFAULT
