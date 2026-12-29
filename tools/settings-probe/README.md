@@ -10,6 +10,7 @@ Run `python3 tools/settings-probe/settings.py "$ref"` in the repository root wit
 | `pause` | How long an empty server runs on, what holds it awake or wakes it, changes to the setting, and what a kill during the pause leaves |
 | `updates` | How far power gets along a line of redstone wire with each `max-chained-neighbor-updates` and where the first update was skipped |
 | `files` | The compression of chunks written before and after a change of `region-file-compression` |
+| `experiments` | Pack lists and attempts to enable or disable rebalanced trades, alone and with improved minecarts, before and after restart |
 | `packs` | The packs of a new world for each pair of `initial-enabled-packs` and `initial-disabled-packs`, and of the same world started again |
 | `ranges` | The furthest of a row of entities, vehicles with riders and tied leads a player hears of at 100, 50, 10 and 200 percent of the broadcast range |
 
@@ -18,7 +19,7 @@ Run `python3 tools/settings-probe/settings.py "$ref"` in the repository root wit
 What was recorded by hand, because Glowberry differs on purpose:
 
 - Vanilla takes `false` for a switch it can't read and the default for most numbers, and writes that to the file. Glowberry doesn't start.
-- Vanilla starts a new world with any experiment named in `initial-enabled-packs`. Glowberry only has `minecart_improvements` and refuses the others.
+- Vanilla starts a new world with any experiment named in `initial-enabled-packs`. Glowberry refuses `redstone_experiments`.
 - An icon too large for a status breaks vanilla's server list entry. Glowberry leaves it out and logs it.
 - Both watchdogs log the long tick, write to `crash-reports/` and exit with code 1. The report itself is Glowberry's own, with the state of each thread in place of Java's stack traces.
 

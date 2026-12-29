@@ -563,6 +563,13 @@ fn offers_match_vanilla_sequences() {
 }
 
 #[test]
+fn trade_rebalance_matches_vanilla() {
+    if std::env::var_os("GLOWBERRY_TRADE_REBALANCE").is_some() && crate::packs::tests::alone() {
+        compare_offers("GLOWBERRY_TRADE_REBALANCE", 42, None, 1008);
+    }
+}
+
+#[test]
 fn maps_match_vanilla_sequences() {
     compare_offers("GLOWBERRY_TRADE_MAPS", 42, Some("minecraft:desert"), 10);
     compare_offers("GLOWBERRY_TRADE_FLAT", 42, Some("minecraft:desert"), 10);
@@ -589,10 +596,10 @@ fn compare_offers(variable: &str, seed: i64, cartographer: Option<&str>, expecte
         return;
     };
     let dir = std::path::PathBuf::from(dir);
-    let (_world, mut game) = village();
-    let slot = summon(&mut game, FIRST, 0);
-    let config = crate::config::Config {
-        world: _world.0.join("trades"),
+    let world =
+        TestWorld(std::env::temp_dir().join(format!("glowberry-trades-{}", Uuid::new_v4())));
+    let mut config = crate::config::Config {
+        world: world.0.clone(),
         seed: Some(seed),
         generate_structures: cartographer.is_some(),
         level_type: if matches!(variable, "GLOWBERRY_TRADE_MAPS" | "GLOWBERRY_TRADE_REPEAT") {
@@ -602,14 +609,34 @@ fn compare_offers(variable: &str, seed: i64, cartographer: Option<&str>, expecte
         },
         ..Default::default()
     };
-    game.world = crate::world::World::open(&config).unwrap();
+    if variable == "GLOWBERRY_TRADE_REBALANCE" {
+        config
+            .initial_enabled_packs
+            .push(crate::packs::TRADES.into());
+    }
+    let mut game = crate::game::entity_chunks::tests::open_config(
+        config,
+        crate::entity::mob::MobRegistry::vanilla(),
+    );
+    load(&mut game, CHUNK);
+    let slot = summon(&mut game, FIRST, 0);
     if let Some(kind) = cartographer {
         let v = game.entities.mob_mut(slot).villager_mut().unwrap();
         v.finalized = false;
         v.settle_kind(kind);
     }
     let mut draws = 0;
-    let mut mismatches = Vec::new();
+    let check_offers = |game: &mut Game, slot, name: String| {
+        finish_draws(game);
+        let expected = glowberry_nbt::read_disk_compound(
+            std::fs::File::open(dir.join(format!("{name}.nbt"))).unwrap(),
+            glowberry_nbt::Limits::network(),
+        )
+        .unwrap();
+        let saved = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
+        assert_eq!(saved.compound("Offers"), Some(&expected), "{name}");
+        saved
+    };
     let mut markers = Vec::new();
     let mut expected_markers = Vec::new();
     for row in std::fs::read_to_string(dir.join("mobs.txt"))
@@ -627,25 +654,22 @@ fn compare_offers(variable: &str, seed: i64, cartographer: Option<&str>, expecte
                 v.set_profession(&format!("minecraft:{job}"));
                 v.level = level;
                 v.offers = None;
+                if let Some(kind) = fields.nth(1) {
+                    let types =
+                        glowberry_data::StaticRegistry::get("minecraft:villager_type").unwrap();
+                    v.inherit_kind(types.id_of(kind).unwrap().try_into().unwrap());
+                }
+                let subject = game.entities.mob(slot).trade_subject(false);
+                let v = game.entities.mob_mut(slot).villager_mut().unwrap();
                 v.add_level_offers(
                     &mut game.world,
                     &mut game.trade_draws,
                     trader,
                     JOB_SITE,
                     level,
-                    None,
+                    subject.as_deref(),
                 );
-                finish_draws(&mut game);
-                let name = format!("{job}-{level}-{draw}");
-                let expected = glowberry_nbt::read_disk_compound(
-                    std::fs::File::open(dir.join(format!("{name}.nbt"))).unwrap(),
-                    glowberry_nbt::Limits::network(),
-                )
-                .unwrap();
-                let saved = game.entities.snapshot(slot).unwrap().into_nbt().unwrap();
-                if saved.compound("Offers") != Some(&expected) {
-                    mismatches.push(name);
-                }
+                let saved = check_offers(&mut game, slot, format!("{job}-{level}-{draw}"));
                 if cartographer.is_some() {
                     let types =
                         glowberry_data::StaticRegistry::get("minecraft:map_decoration_type")
@@ -677,21 +701,36 @@ fn compare_offers(variable: &str, seed: i64, cartographer: Option<&str>, expecte
                 }
                 draws += 1;
             }
+            Some("wanderer") => {
+                let draw = fields.next().unwrap();
+                let slot = game
+                    .summon("minecraft:wandering_trader", FIRST, Compound::new())
+                    .unwrap();
+                let mut v = crate::entity::mob::villager::Villager::new();
+                v.wandering_offers(
+                    &mut game.world,
+                    &mut game.trade_draws,
+                    JOB_SITE,
+                    game.entities.mob(slot),
+                );
+                game.entities.mob_mut(slot).data = Some(Box::new(v));
+                check_offers(&mut game, slot, format!("wanderer-{draw}"));
+                draws += 1;
+            }
             Some("marker") if !row.contains("minecraft:player") => {
                 expected_markers.push(row.to_owned());
             }
             Some("next") => {
                 let id = fields.next().unwrap();
-                if game.world.sequence(id).next_long()
-                    != fields.next().unwrap().parse::<i64>().unwrap()
-                {
-                    mismatches.push(id.to_owned());
-                }
+                assert_eq!(
+                    game.world.sequence(id).next_long(),
+                    fields.next().unwrap().parse::<i64>().unwrap(),
+                    "{id}"
+                );
             }
             _ => (),
         }
     }
-    assert!(mismatches.is_empty(), "{mismatches:?}");
     assert_eq!(draws, expected_draws);
     assert_eq!(markers, expected_markers);
 }

@@ -47,6 +47,11 @@ public final class LootProbe {
             var init = GameTestServer.class.getDeclaredMethod("initServer");
             init.setAccessible(true);
             init.invoke(server);
+            if (args.length == 1 && args[0].equals("trade-rebalance")) {
+                rebalance(server.overworld());
+                server.close();
+                System.exit(0);
+            }
             try (var out = new PrintWriter("vanilla.tsv")) {
                 record(server.overworld(), out);
             }
@@ -71,6 +76,29 @@ public final class LootProbe {
                 java.nio.charset.StandardCharsets.UTF_8)) {
             return net.minecraft.world.level.storage.loot.LootTable.DIRECT_CODEC.parse(ops,
                 com.google.gson.JsonParser.parseReader(reader)).getOrThrow();
+        }
+    }
+
+    static void rebalance(ServerLevel world) throws Exception {
+        var tables = world.getServer().reloadableRegistries().lookup().lookupOrThrow(Registries.LOOT_TABLE);
+        var params = new LootParams.Builder(world).withParameter(ORIGIN, net.minecraft.world.phys.Vec3.ZERO)
+            .create(LootContextParamSets.CHEST);
+        var buffer = new net.minecraft.network.RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(), world.registryAccess());
+        try (var out = new PrintWriter("rebalance.tsv")) {
+            for (var entry : tables.listElements().toList()) {
+                var id = entry.key().identifier();
+                String file = "/data/minecraft/datapacks/trade_rebalance/data/minecraft/loot_table/" + id.getPath() + ".json";
+                if (LootProbe.class.getResource(file) == null) continue;
+                for (int seed = 1; seed <= 64; seed++) {
+                    out.printf("%s\t%d", id, seed);
+                    for (var stack : entry.value().getRandomItems(params, seed)) {
+                        buffer.clear();
+                        ItemStack.OPTIONAL_STREAM_CODEC.encode(buffer, stack);
+                        out.printf("\t:%s", io.netty.buffer.ByteBufUtil.hexDump(buffer));
+                    }
+                    out.println();
+                }
+            }
         }
     }
 

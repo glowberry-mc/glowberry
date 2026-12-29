@@ -5600,8 +5600,12 @@ public final class MobProbe {
     }
 
     static Villager villager(ServerLevel world, String job, int level, CompoundTag nbt) {
+        return villager(world, job, level, nbt, repeatMaps ? "savanna" : mapsEnabled ? "desert" : "plains");
+    }
+
+    static Villager villager(ServerLevel world, String job, int level, CompoundTag nbt, String type) {
         var data = new CompoundTag();
-        data.putString("type", repeatMaps ? "minecraft:savanna" : mapsEnabled ? "minecraft:desert" : "minecraft:plains");
+        data.putString("type", "minecraft:" + type);
         data.putString("profession", "minecraft:" + job);
         data.putInt("level", level);
         nbt.put("VillagerData", data);
@@ -5619,12 +5623,14 @@ public final class MobProbe {
             for (int level = 1; level <= 5; level++) {
                 if (repeatMaps && level != 2) continue;
                 var name = Identifier.parse("trade_set/" + job + "/level_" + level);
-                int draws = repeatMaps ? 5 : maps ? 2 : 8;
+                int draws = repeatMaps ? 5 : maps ? 2 : rebalance && (job.equals("armorer") || job.equals("librarian")) ? 56 : 8;
                 for (int draw = 0; draw < draws; draw++) {
-                    var trader = villager(world, job, level, new CompoundTag());
+                    var type = List.of("plains", "desert", "jungle", "savanna", "snow", "swamp", "taiga").get(draw / 8);
+                    var trader = rebalance ? villager(world, job, level, new CompoundTag(), type)
+                                           : villager(world, job, level, new CompoundTag());
                     var offers = trader.getOffers();
                     var saved = saveMob(world, trader).getCompoundOrEmpty("Offers").getListOrEmpty("Recipes");
-                    dump.printf("offers %s %d %d %d%n", job, level, draw, offers.size());
+                    dump.printf("offers %s %d %d %d %s%n", job, level, draw, offers.size(), saveMob(world, trader).getCompoundOrEmpty("VillagerData").getStringOr("type", ""));
                     for (var offer : saved) dump.println(offer);
                     if (maps) for (var offer : offers) mapMarker(world, offer.getResult());
                     NbtIo.write(saveMob(world, trader).getCompoundOrEmpty("Offers"),
@@ -5633,6 +5639,12 @@ public final class MobProbe {
                 }
                 dump.printf("next %s %d%n", name, world.getServer().getRandomSequence(name).nextLong());
             }
+        }
+        if (rebalance) for (int draw = 0; draw < 8; draw++) {
+            var trader = EntityTypes.WANDERING_TRADER.create(world, EntitySpawnReason.COMMAND);
+            trader.getOffers();
+            dump.printf("wanderer %d%n", draw);
+            NbtIo.write(saveMob(world, trader).getCompoundOrEmpty("Offers"), Path.of("wanderer-" + draw + ".nbt"));
         }
         world.getServer().saveAllChunks(false, true, false);
     }

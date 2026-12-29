@@ -267,6 +267,8 @@ mob village-work GLOWBERRY_VILLAGE_WORK compost_levels_follow_the_vanilla_distri
 mob villager-restock GLOWBERRY_RESTOCK_TRACE restock_replays_every_vanilla_tick
 mob trade-progress GLOWBERRY_TRADE_PROGRESS a_discounted_trade_levels_the_farmer
 vars[trade-progress]='GLOWBERRY_TRADE_PROGRESS=$D'
+add trade-rebalance 'tools/mob-probe/run.sh $D trade-rebalance' 'GLOWBERRY_TRADE_REBALANCE=$D' trade_rebalance_matches_vanilla
+add trade-loot 'tools/run-java.sh tools/loot-probe/LootProbe.java $D trade-rebalance' 'GLOWBERRY_REBALANCE_LOOT=$D' trade_rebalance_chests
 add trades "$(modes tools/mob-probe/run.sh 'trades trade-normal trade-maps trade-repeat')" \
     'GLOWBERRY_TRADE_TRACE=$D/trades GLOWBERRY_TRADE_MAPS=$D/trade-normal GLOWBERRY_TRADE_FLAT=$D/trade-maps GLOWBERRY_TRADE_REPEAT=$D/trade-repeat' match_vanilla_sequences
 
