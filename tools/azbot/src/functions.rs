@@ -63,7 +63,8 @@ async fn run(bot: &Client, restart: bool) -> eyre::Result<()> {
         bot.write_command_packet(command);
     }
     holds(bot, ItemKind::GoldIngot, 1).await?;
-    bot.write_command_packet("execute if score ticks probe matches 20.. run give @s clock");
+    // The commands above can finish before the tick tag has run 20 times.
+    bot.write_command_packet("schedule function bot:check_ticks 20t");
     holds(bot, ItemKind::Clock, 1).await?;
     bot.write_command_packet("schedule function bot:late 10s");
     bot.write_command_packet("give @s paper");

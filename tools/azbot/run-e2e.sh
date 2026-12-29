@@ -189,6 +189,7 @@ PROPERTIES
         cd "$pack/data/bot/function"
         printf '%s\n' 'scoreboard objectives add probe dummy' 'scoreboard players set late probe 0' > load.mcfunction
         echo 'scoreboard players add ticks probe 1' > tick.mcfunction
+        echo 'execute if score ticks probe matches 20.. run give @a clock' > check_ticks.mcfunction
         echo 'scoreboard players set late probe 1' > late.mcfunction
         printf '%s\n' '# Macros' '$give @s $(item) \' '  $(count)' 'return 7' > kit.mcfunction
         printf '%s\n' 'scoreboard players add runaway probe 1' 'function bot:runaway' > runaway.mcfunction
