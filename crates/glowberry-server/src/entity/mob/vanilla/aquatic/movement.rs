@@ -297,8 +297,10 @@ impl Navigation for Water {
                     // From land a guess can rise through the ground, but
                     // only a pool can draw an unsupported guess down.
                     settle(view, guess).filter(|at| {
+                        // Carriers sometimes aim at the air above a pool,
+                        // but never at a submerged cell on their first walk.
                         if dry {
-                            return bank(view, *at);
+                            return !open(view, *at);
                         }
                         wet || open(view, *at)
                             || open(view, BlockPos::new(at.x, at.y - 1, at.z))
