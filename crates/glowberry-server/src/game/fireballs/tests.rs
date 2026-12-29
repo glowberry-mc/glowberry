@@ -276,6 +276,7 @@ fn impacts_match_vanilla() {
                 if f[2] == "protected" {
                     chest.insert("components", enchantment("minecraft:projectile_protection"));
                 }
+                nbt.insert("NoAI", true);
                 nbt.insert("equipment", Compound::new().with("chest", chest));
                 "blaze"
             }
@@ -284,6 +285,10 @@ fn impacts_match_vanilla() {
         let mob = game
             .summon(&format!("minecraft:{target}"), [8.5, 100.0, 8.5], nbt)
             .unwrap();
+        // The probe gives an equipped target one turn to apply its armour.
+        if matches!(f[2], "armour" | "protected" | "breach") {
+            game.tick_mob(mob, 0);
+        }
         game.entities.mob_mut(mob).on_ground = true;
         let slot = if f[0] == "dispenser" {
             game.dispense(
