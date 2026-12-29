@@ -725,6 +725,12 @@ impl Game {
             };
             return accepts(block, Channel::Block) && accepts(sky, Channel::Sky);
         }
+        self.spawner_placement(ty, pos)
+    }
+
+    /// The species rule for a spawner, separate from the spawner's own
+    /// difficulty check and any custom light limits.
+    pub(super) fn spawner_placement(&mut self, ty: RegisteredMob, pos: BlockPos) -> bool {
         match ty.natural_spawn() {
             Some(NaturalSpawn::NetherMonster { .. }) => {
                 return self.world.block(BlockPos::new(pos.x, pos.y - 1, pos.z))

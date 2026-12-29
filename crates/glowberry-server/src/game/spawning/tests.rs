@@ -2000,8 +2000,8 @@ pub(in crate::game) fn one_allowed(
     let ty = game.world.mob_registry().get(kind).unwrap();
     let shade = current_shade(&game.world);
     if reason == "SPAWNER" {
-        let at = [pos.x, pos.y, pos.z].map(f64::from);
-        return game.spawner_allows(ty, [at[0] + 0.5, at[1], at[2] + 0.5], None);
+        // StandProbe asks the placement rule directly, even in Peaceful.
+        return game.spawner_placement(ty, pos);
     }
     let (cycle, world) = replay_world(game);
     let rule = ty.natural_spawn().unwrap();
