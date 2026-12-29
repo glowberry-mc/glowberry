@@ -89,6 +89,8 @@ pub enum SwimGoal {
 pub enum Breath {
     /// Water. It dries out on land.
     Water,
+    /// Without AI, recover air on land and in water.
+    WaterWithAi,
     /// Air. The `can_breathe_under_water` tag spares it the trips to the surface.
     Air,
 }
