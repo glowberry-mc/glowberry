@@ -1427,7 +1427,6 @@ impl Dispatcher {
                 } else {
                     Parsed {
                         cursor: end,
-                        node: id,
                         help_node: id,
                         execute: node.execute,
                         context: Context::default(),
@@ -1473,7 +1472,6 @@ impl Dispatcher {
         }
         best.unwrap_or(Parsed {
             cursor: start,
-            node: parent,
             help_node: parent,
             execute: None,
             context: Context::default(),
@@ -1551,7 +1549,6 @@ fn usage_name(kind: &NodeKind<Cow<'static, str>>) -> String {
 
 struct Parsed<'a> {
     cursor: usize,
-    node: NodeId,
     help_node: NodeId,
     execute: Option<Execute>,
     context: Context<'a>,
@@ -1564,7 +1561,8 @@ impl Parsed<'_> {
     /// Why `input` can't run.
     fn error(self, input: &str) -> CommandError {
         self.error.unwrap_or_else(|| {
-            let key = if self.cursor != input.len() && self.node != ROOT {
+            // A redirect to the root still consumed the outer command.
+            let key = if self.cursor != input.len() && self.help_node != ROOT {
                 "command.unknown.argument"
             } else {
                 "command.unknown.command"
