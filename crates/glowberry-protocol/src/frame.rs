@@ -206,15 +206,35 @@ impl FrameEncoder {
 
     /// Appends one framed (and, if enabled, compressed and encrypted) packet to `out`.
     pub fn encode(&mut self, body: &[u8], out: &mut BytesMut) {
+        self.batch().encode(body, out);
+    }
+
+    /// Reuse compression storage for the frames of one synchronous write batch.
+    pub fn batch(&mut self) -> FrameBatch<'_> {
+        FrameBatch {
+            encoder: self,
+            zlib: None,
+        }
+    }
+}
+
+/// Drop before waiting for the socket so idle connections keep no zlib buffers.
+pub struct FrameBatch<'a> {
+    encoder: &'a mut FrameEncoder,
+    zlib: Option<ZlibEncoder<Vec<u8>>>,
+}
+
+impl FrameBatch<'_> {
+    pub fn encode(&mut self, body: &[u8], out: &mut BytesMut) {
         let start = out.len();
         self.frame(body, out);
-        if let Some(cipher) = &mut self.cipher {
+        if let Some(cipher) = &mut self.encoder.cipher {
             cipher.encrypt(&mut out[start..]);
         }
     }
 
-    fn frame(&self, body: &[u8], out: &mut BytesMut) {
-        let Some(threshold) = self.compression else {
+    fn frame(&mut self, body: &[u8], out: &mut BytesMut) {
+        let Some(threshold) = self.encoder.compression else {
             out.put_varint(body.len() as i32);
             out.put_slice(body);
             return;
@@ -225,14 +245,28 @@ impl FrameEncoder {
             out.put_slice(body);
             return;
         }
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+        let encoder = match &mut self.zlib {
+            Some(encoder) => {
+                // Each packet starts a fresh stream in the previous packet's buffer.
+                let mut scratch = std::mem::take(encoder.get_mut());
+                scratch.clear();
+                encoder
+                    .reset(scratch)
+                    .expect("writing to a Vec cannot fail");
+                encoder
+            }
+            None => self
+                .zlib
+                .insert(ZlibEncoder::new(Vec::new(), Compression::fast())),
+        };
         encoder
             .write_all(body)
             .expect("writing to a Vec cannot fail");
-        let compressed = encoder.finish().expect("writing to a Vec cannot fail");
+        encoder.try_finish().expect("writing to a Vec cannot fail");
+        let compressed = encoder.get_ref();
         out.put_varint((varint_len(body.len() as i32) + compressed.len()) as i32);
         out.put_varint(body.len() as i32);
-        out.put_slice(&compressed);
+        out.put_slice(compressed);
     }
 }
 
@@ -244,6 +278,43 @@ mod tests {
         key: *b"0123456789abcdef",
         iv: *b"fedcba9876543210",
     };
+
+    #[test]
+    fn batches_match_individually_framed_packets() {
+        let large: Vec<_> = (0..32_768u32).flat_map(u32::to_le_bytes).collect();
+        let bodies: &[&[u8]] = &[b"first", &large, &[7; 255], &[7; 256], &large, b"last"];
+        for encrypted in [false, true] {
+            let mut single = FrameEncoder::default();
+            let mut batched = FrameEncoder::default();
+            let mut decoder = FrameDecoder::default();
+            for encoder in [&mut single, &mut batched] {
+                encoder.enable_compression(256);
+                if encrypted {
+                    encoder.enable_encryption(&STREAM);
+                }
+            }
+            decoder.enable_compression(256);
+            if encrypted {
+                decoder.enable_encryption(&STREAM);
+            }
+
+            for _ in 0..2 {
+                let mut expected = BytesMut::new();
+                let mut wire = BytesMut::new();
+                let mut batch = batched.batch();
+                for body in bodies {
+                    single.encode(body, &mut expected);
+                    batch.encode(body, &mut wire);
+                }
+                assert_eq!(wire, expected);
+                decoder.decrypt(&mut wire);
+                for body in bodies {
+                    assert_eq!(decoder.decode(&mut wire).unwrap().unwrap(), *body);
+                }
+                assert!(wire.is_empty());
+            }
+        }
+    }
 
     /// Encodes the bodies, then feeds the wire bytes to a decoder in reads of
     /// `read_len` bytes, the way the connection reader does.
