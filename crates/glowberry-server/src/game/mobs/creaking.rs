@@ -381,6 +381,7 @@ impl Game {
             .filter(|_| active)
             .map_or(0, |i| self.players[i].entity_id);
         if !active {
+            creaking::idle(mob, &mut self.rng);
             return None;
         }
         if watched {
