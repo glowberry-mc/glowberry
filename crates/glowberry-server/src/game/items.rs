@@ -226,16 +226,7 @@ impl Game {
 
     /// Pair newly visible entities once, then broadcast their changes.
     pub(super) fn sync_entities(&mut self) {
-        for (id, before) in std::mem::take(&mut self.entities.links.previous_seats) {
-            if self
-                .entities
-                .by_id(id)
-                .is_some_and(|slot| !self.entities.removed(slot))
-                && self.entities.links.riders(id).ne(before)
-            {
-                self.send_seats(id);
-            }
-        }
+        self.sync_seats();
         let percentage = self.shared.config.entity_broadcast_range.get();
         for index in 0..self.players.len() {
             let mut gone = Vec::new();

@@ -773,8 +773,8 @@ fn only_the_front_player_can_paddle_or_report_travel() {
     let start = [5.5, 100., 8.5];
     let slot = summon(&mut game, "poplar_boat", start);
     for i in 0..2 {
-        game.players[i].awaiting_teleport = None;
         game.interact_boat(i, slot, Hand::Main);
+        game.players[i].awaiting_teleport = None;
         assert_eq!(
             game.players[i].controls.vehicle,
             game.entities.boat(slot).id

@@ -253,6 +253,7 @@ fn horse_jump_and_reported_movement_do_not_move_a_vehicle_twice() {
     game.interact_mob(0, id, Hand::Main);
     game.interact_mob(0, id, Hand::Main);
     assert_eq!(game.vehicle(0), Some(Vehicle::Mob(horse)));
+    game.players[0].awaiting_teleport = None;
     game.entities.mob_mut(horse).on_ground = true;
     game.charge_jump(0, 90);
     game.tick_entities();
@@ -1145,6 +1146,7 @@ fn replay_actions(trace: &str) {
         .inventory
         .set_slot(36, crate::loot::farm_stack("carrot_on_a_stick", 1));
     assert!(game.riding_interaction(0, pig, Hand::Main));
+    game.players[0].awaiting_teleport = None;
     for step in 1..=5 {
         let ground = step == 5;
         let position = [8.5, start[1] - f64::from(step) * distance / 5., 8.5];

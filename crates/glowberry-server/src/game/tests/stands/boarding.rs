@@ -1,0 +1,243 @@
+//! Compare direct replies separately from each tick of tracking.
+use super::*;
+
+#[derive(Default)]
+pub(super) struct Trace {
+    names: BTreeMap<i32, String>,
+    packets: Vec<String>,
+}
+
+impl Trace {
+    pub(super) fn observe(&mut self, who: &str, packet: &[u8]) {
+        let mut r = Reader::new(packet);
+        match r.varint().unwrap() {
+            clientbound::PLAYER_POSITION => self.packets.push(format!("{who} correction")),
+            clientbound::SET_PASSENGERS => {
+                let vehicle = &self.names[&r.varint().unwrap()];
+                let list = (0..r.varint().unwrap())
+                    .map(|_| self.names[&r.varint().unwrap()].as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.packets
+                    .push(format!("{who} riders {vehicle} [{list}]"));
+            }
+            kind @ (clientbound::SET_ENTITY_MOTION
+            | clientbound::MOVE_ENTITY_POS
+            | clientbound::MOVE_ENTITY_POS_ROT
+            | clientbound::MOVE_ENTITY_ROT
+            | clientbound::ENTITY_POSITION_SYNC) => {
+                if let Some(name) = self
+                    .names
+                    .get(&r.varint().unwrap())
+                    .filter(|n| n.starts_with('e'))
+                {
+                    let action = match kind {
+                        clientbound::SET_ENTITY_MOTION => "motion",
+                        clientbound::ENTITY_POSITION_SYNC => "sync",
+                        _ => "move",
+                    };
+                    self.packets.push(format!("{who} {action} {name}"));
+                }
+            }
+            clientbound::REMOVE_ENTITIES => {
+                for _ in 0..r.varint().unwrap() {
+                    if let Some(name) = self.names.get(&r.varint().unwrap()) {
+                        self.packets.push(format!("{who} remove {name}"));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn setup() -> Replay {
+    let mut replay = Replay::new();
+    replay.join("Charlie");
+    replay
+}
+
+fn plot(replay: &mut Replay) {
+    replay.boarding = None;
+    replay.step("plot");
+    let mut trace = Trace::default();
+    for player in &replay.game.players {
+        trace
+            .names
+            .insert(player.entity_id, player.name.to_string());
+    }
+    replay.boarding = Some(trace);
+}
+
+fn step(replay: &mut Replay, line: &str) -> Vec<String> {
+    replay.step(line);
+    if line.starts_with("cmd summon ") {
+        let id = replay.entity("last");
+        let trace = replay.boarding.as_mut().unwrap();
+        trace.names.insert(
+            id,
+            format!("e{}", trace.names.len() + 1 - replay.clients.len()),
+        );
+    }
+    std::mem::take(&mut replay.boarding.as_mut().unwrap().packets)
+}
+
+#[test]
+fn a_click_gets_a_private_reply_then_tracking_sends_the_final_list() {
+    let mut replay = setup();
+    plot(&mut replay);
+    step(&mut replay, "cmd summon minecart 8.5 80 7.5");
+    step(&mut replay, "tick 1");
+    assert_eq!(
+        step(&mut replay, "Alice tap last 0 0.2 0"),
+        ["Alice 0 correction", "Alice 0 riders e1 [Alice]"]
+    );
+    assert_eq!(
+        step(&mut replay, "tick 1"),
+        [
+            "Alice 1 riders e1 [Alice]",
+            "Bob 1 riders e1 [Alice]",
+            "Charlie 1 riders e1 [Alice]"
+        ]
+    );
+    assert_eq!(
+        step(&mut replay, "cmd ride Alice dismount"),
+        ["Alice 0 riders e1 []", "Alice 0 correction"]
+    );
+    assert_eq!(
+        step(
+            &mut replay,
+            "cmd ride Alice mount @e[type=minecart,limit=1]"
+        ),
+        ["Alice 0 correction", "Alice 0 riders e1 [Alice]"]
+    );
+    assert!(step(&mut replay, "tick 1").is_empty());
+    replay.game.shutdown();
+}
+
+#[test]
+fn sneaking_leaves_on_the_passenger_turn_but_removal_replies_at_once() {
+    let mut replay = setup();
+    plot(&mut replay);
+    step(
+        &mut replay,
+        "cmd fill 5 80 8 12 80 8 rail[shape=east_west] strict",
+    );
+    step(&mut replay, "cmd summon minecart 8.5 80 8.5");
+    step(&mut replay, "tick 1");
+    step(&mut replay, "Alice tap last 0 0.2 0");
+    step(&mut replay, "tick 2");
+    assert!(step(&mut replay, "Alice input sneak").is_empty());
+    assert_eq!(
+        step(&mut replay, "tick 1"),
+        [
+            "Alice 1 riders e1 []",
+            "Alice 1 correction",
+            "Alice 1 riders e1 []",
+            "Bob 1 riders e1 []",
+            "Charlie 1 riders e1 []",
+        ]
+    );
+    step(&mut replay, "Alice input release");
+    step(
+        &mut replay,
+        "cmd ride Alice mount @e[type=minecart,limit=1]",
+    );
+    step(&mut replay, "tick 1");
+    assert_eq!(
+        step(&mut replay, "cmd kill @e[type=minecart]"),
+        [
+            "Alice 0 riders e1 []",
+            "Alice 0 correction",
+            "Alice 0 remove e1",
+            "Bob 0 remove e1",
+            "Charlie 0 remove e1",
+        ]
+    );
+    replay.game.shutdown();
+}
+
+#[test]
+fn boarding_matches_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BOARDING_TRACE") else {
+        return;
+    };
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut replay = setup();
+    let mut faults = Vec::new();
+    let mut plots = 0;
+    let mut scene = "";
+    let lines: Vec<_> = text.lines().collect();
+    for block in lines.chunk_by(|_, next| !next.starts_with("> ")) {
+        let line = &block[0][2..];
+        if let Some(name) = line.strip_prefix("plot ") {
+            plot(&mut replay);
+            plots += 1;
+            scene = name;
+            continue;
+        }
+        if scene.is_empty() {
+            continue;
+        }
+        let mut actual = step(&mut replay, line);
+        let trace = replay.boarding.as_ref().unwrap();
+        let mut expected = Vec::new();
+        let mut changes = Vec::new();
+        for row in &block[1..] {
+            let fields: Vec<_> = row.split_whitespace().collect();
+            match fields[..] {
+                [_, tick, "riders", id, ..] => {
+                    changes.push((tick, id));
+                    expected.push(row.to_string());
+                }
+                [who, tick, action @ ("sync" | "motion" | "move"), id, ..]
+                    if id.starts_with('e') =>
+                {
+                    expected.push(format!("{who} {tick} {action} {id}"));
+                }
+                [who, tick, "correction", ..] => expected.push(format!("{who} {tick} correction")),
+                [_, _, "remove", id] if trace.names.values().any(|n| n == id) => {
+                    expected.push(row.to_string())
+                }
+                _ => {}
+            }
+        }
+        // Compare vehicle movement on the ticks its seats change. Other
+        // movement belongs to the individual travel probes.
+        for packets in [&mut actual, &mut expected] {
+            packets.retain(|packet| {
+                let fields: Vec<_> = packet.split_whitespace().collect();
+                match fields[..] {
+                    [_, tick, "motion" | "move" | "sync", id] => changes.contains(&(tick, id)),
+                    _ => true,
+                }
+            });
+        }
+        // Changing only entity IDs reverses the tracking order of two mounts.
+        // Direct replies during a transfer have a fixed order.
+        if line.starts_with("tick ") {
+            for packets in [&mut expected, &mut actual] {
+                for group in packets.chunk_by_mut(|a, b| {
+                    a.split_whitespace()
+                        .take(3)
+                        .eq(b.split_whitespace().take(3))
+                }) {
+                    if group[0].split_whitespace().nth(2) == Some("riders") {
+                        group.sort();
+                    }
+                }
+            }
+        }
+        if expected != actual {
+            faults.push(format!("{scene}: {line}: {actual:?} expected {expected:?}"));
+        }
+    }
+    replay.game.shutdown();
+    assert_eq!(plots, 81);
+    assert!(
+        faults.is_empty(),
+        "{} differences\n{}",
+        faults.len(),
+        faults.join("\n")
+    );
+}

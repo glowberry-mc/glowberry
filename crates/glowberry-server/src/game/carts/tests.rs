@@ -993,14 +993,15 @@ fn start_case(game: &mut Game, shape: &str) -> Slot {
                 .unwrap();
         }
         "rider" | "push" => {
-            game.players[0].tracking.insert(id);
+            // CartProbe starts tracking after boarding and discards direct replies.
             game.interact_cart(0, slot, Hand::Main);
+            game.players[0].tracking.insert(id);
             if shape == "push" {
                 game.players[0].yaw = -90.;
                 game.players[0].controls.input.0 = 1;
             }
         }
-        "activator" => game.board_player(0, id),
+        "activator" => game.climb_aboard(0, id),
         "pig" | "ghast" => {
             game.players[0].tracking.insert(id);
             game.summon(
@@ -1122,6 +1123,7 @@ fn cart_travel_matches_vanilla() {
                     game.tick_entities();
                     let id = game.entities.cart(slot).id;
                     game.players[0].tracking.insert(id);
+                    game.sync_seats();
                     game.sync_cart(slot, true);
                     while let Ok(body) = out.try_recv() {
                         let mut reader = glowberry_protocol::Reader::new(&body);

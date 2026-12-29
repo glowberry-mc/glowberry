@@ -17,6 +17,20 @@ pub const NAME: &str = "minecraft:happy_ghast";
 /// Where the inline state keeps things.
 const STILL: usize = 0;
 const TOWING: usize = 1;
+const RESYNC: usize = 2;
+
+pub fn take_off(mob: &mut Mob) {
+    mob.sync.dirty |= still(mob);
+    mob.state[STILL] = 0;
+}
+
+// A rider leaving between ticks can stand on the ghast before tracking.
+pub fn land(mob: &mut Mob) {
+    if mob.state[RESYNC] == 1 {
+        mob.state[RESYNC] = 2;
+        mob.sync.dirty = true;
+    }
+}
 
 /// How long it stays still once nobody is standing on it.
 const LINGER: u8 = 10;
@@ -242,7 +256,9 @@ pub(super) static HAPPY_GHAST: MobType = MobType {
         item_use: Some(ItemUse::Game(crate::game::mobs::happy_ghast::handle)),
         after_move: Some(crate::game::mobs::happy_ghast::after_move),
         ridden: Some(crate::game::mobs::happy_ghast::ridden),
+        take_position_sync: Some(|mob| std::mem::take(&mut mob.state[RESYNC]) == 2),
         stepped_on: Some(|mob| {
+            mob.state[RESYNC] = 1;
             hold_still(mob, true);
         }),
         tows_by_four: Some(haul),

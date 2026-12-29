@@ -189,6 +189,13 @@ impl Links {
             .or_insert_with(|| self.seats[range].iter().map(|&(_, rider)| rider).collect());
     }
 
+    /// A new driver takes over the vehicle's momentum on its first turn.
+    pub(crate) fn changed_driver(&self, vehicle: i32, driver: i32) -> bool {
+        self.previous_seats
+            .get(&vehicle)
+            .is_some_and(|old| old.first() != Some(&driver))
+    }
+
     pub fn riders(&self, vehicle: i32) -> impl Iterator<Item = i32> + '_ {
         self.seats[self.seats_of(vehicle)].iter().map(|&(_, id)| id)
     }

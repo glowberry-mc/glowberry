@@ -102,7 +102,7 @@ fn matters(sound: &str) -> bool {
 }
 
 /// What a client saw and heard, in the trace's words.
-fn seen(packets: &mut OutboundReceiver, names: &HashMap<i32, String>) -> Vec<String> {
+fn seen(game: &Game, packets: &mut OutboundReceiver, names: &HashMap<i32, String>) -> Vec<String> {
     let mut lines = Vec::new();
     let who = |id: i32| names.get(&id).cloned().unwrap_or("-".into());
     while let Ok(body) = packets.try_recv() {
@@ -127,7 +127,13 @@ fn seen(packets: &mut OutboundReceiver, names: &HashMap<i32, String>) -> Vec<Str
         } else if id == SetPassengers::ID {
             let vehicle = reader.varint().unwrap();
             let count = reader.varint().unwrap();
-            let mut line = format!("aboard {}", who(vehicle));
+            // The probe resolves packet ids against the world at tick end.
+            let name = if game.entities.by_id(vehicle).is_some() {
+                who(vehicle)
+            } else {
+                "-".into()
+            };
+            let mut line = format!("aboard {name}");
             for _ in 0..count {
                 line = format!("{line} {}", who(reader.varint().unwrap()));
             }
@@ -152,7 +158,6 @@ fn expected(line: &str) -> Option<String> {
     match f[0] {
         "status" => (f[2] == "3").then(|| line.to_owned()),
         "lead" => Some(line.to_owned()),
-        "aboard" if f[1] == "-" => None,
         "aboard" => Some(line.trim_end().to_owned()),
         "sound" if matters(f[1]) => {
             let at = [3, 4, 5].map(|i| (f[i].parse::<f64>().unwrap() * 8.).trunc() / 8.);
@@ -484,7 +489,11 @@ impl Stage {
         };
         for viewer in 0..2 {
             let prefix = format!("see {viewer} ");
-            let mut actual = seen(&mut self.watch.replay.packets[viewer], &self.watch.ids);
+            let mut actual = seen(
+                &self.watch.replay.game,
+                &mut self.watch.replay.packets[viewer],
+                &self.watch.ids,
+            );
             let mut wanted = rows
                 .iter()
                 .filter_map(|row| expected(row.strip_prefix(&prefix)?))
@@ -650,6 +659,9 @@ impl Stage {
             if distance_squared(position, at) > 0.5_f64.powi(2) {
                 compare("landed", format!("{position:?}"), row.into());
             }
+            // The probe already gave us the landing point. A mount that
+            // threw its rider this tick must not carry them again next tick.
+            self.seated[index] = 0;
             self.watch.replay.game.players[index].position = at;
             self.watch.spots[index] = at;
         }
