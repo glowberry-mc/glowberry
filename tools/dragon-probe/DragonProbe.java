@@ -1695,6 +1695,8 @@ public final class DragonProbe {
             {"old", "{Age:5000L,exit_portal:[I;40,120,0],ExactTeleport:1b}", ""},
         };
         for (var it : cases) {
+            // Water from the wet plot can reach the lower landing and lift the next pig.
+            inEnd("fill 25 98 -15 55 111 15 air replace water");
             inEnd("fill 33 112 -7 47 128 7 air");
             inEnd("fill 33 129 -7 47 255 7 air");
             inEnd("setblock 30 120 5 air");
