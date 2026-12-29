@@ -726,8 +726,8 @@ impl Snare {
             _ => Self::Free,
         }
     }
-    pub fn after_landing(self, grounded: bool) -> Self {
-        if grounded && self == Self::Powder {
+    pub fn after_fall(self, fall: f64) -> Self {
+        if fall > 2.5 && self == Self::Powder {
             Self::Free
         } else {
             self
@@ -756,6 +756,8 @@ impl Snare {
 #[derive(Debug, Default, PartialEq)]
 pub struct BlockContact {
     pub snare: Snare,
+    // A stand can ignore powder at head height while caught in a web below.
+    pub(super) web: bool,
     pub bush: bool,
     /// Inside a bubble column, under more water.
     pub submerged: bool,
@@ -799,6 +801,10 @@ impl BlockContact {
         velocity: &mut [f64; 3],
     ) -> Self {
         Floor::new(terrain, &bounds, delta, grounded).contact::<true>(wanted, velocity)
+    }
+
+    pub fn stationary(terrain: &dyn Terrain, bounds: Aabb, velocity: &mut [f64; 3]) -> Self {
+        Floor::new(terrain, &bounds, [0.; 3], false).contact::<false>([0.; 3], velocity)
     }
 
     pub fn columns(terrain: &dyn Terrain, bounds: Aabb, velocity: &mut [f64; 3]) {
@@ -886,7 +892,7 @@ impl BlockContact {
             // A short flight goes straight to its destination. An intermediate
             // axis of the box sweep must not add another column impulse.
             if matches!(effect, Touch::Jet(_))
-                && delta.into_iter().all(|v| v.abs() < 1.)
+                && delta.into_iter().map(|v| v * v).sum::<f64>() < 1.
                 && [pos.x, pos.y, pos.z].into_iter().enumerate().any(|(i, n)| {
                     n < cell(bounds.min[i] + INSET) || n > cell(bounds.max[i] - INSET)
                 })
@@ -911,16 +917,15 @@ impl BlockContact {
                     )
                 });
             }
-            if contact.snare == Snare::Free
-                && !contact.slid
-                && !contact.submerged
-                && contact.surfaces.is_empty()
-            {
+            if contact.snare == Snare::Free {
                 let leaving = Self::along(terrain, start, [[0.; 3]; 2], velocity, |pos| {
-                    touch(blocks.at(pos)).filter(|t| matches!(t, Touch::Snare(_) | Touch::Honey))
+                    touch(blocks.at(pos)).filter(|t| {
+                        matches!(t, Touch::Snare(_)) || (!contact.slid && matches!(t, Touch::Honey))
+                    })
                 });
                 contact.snare = leaving.snare;
-                contact.slid = leaving.slid;
+                contact.web = leaving.web;
+                contact.slid |= leaving.slid;
             }
         }
         contact
@@ -1009,7 +1014,9 @@ impl BlockContact {
         if volume > 256 || to.contains(&i32::MAX) {
             return true;
         }
-        if !falls && blocks.dry(cells) {
+        if (!falls && blocks.dry(cells))
+            || (falls && volume > 1 && blocks.dry_without(cells, |s| touch(s).is_some()))
+        {
             return false;
         }
         (from[1]..to[1]).any(|y| {
@@ -1035,6 +1042,7 @@ impl BlockContact {
             }
             Touch::Snare(snare) => {
                 self.snare = snare;
+                self.web |= snare == Snare::Web;
                 return;
             }
             Touch::Honey => {
@@ -1376,7 +1384,7 @@ pub fn collide_body(
     fall: f64,
     solid: bool,
 ) -> Moved {
-    if !solid && fall <= 2.5 {
+    if delta == [0.; 3] || (!solid && fall <= 2.5) {
         return collide(terrain, bbox, delta);
     }
     let height = if fall > 2.5 { f64::from(0.9_f32) } else { 1. };

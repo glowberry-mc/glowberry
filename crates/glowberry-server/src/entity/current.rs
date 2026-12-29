@@ -315,15 +315,35 @@ impl<'a> Blocks<'a> {
         self.excludes(cells, false)
     }
 
-    fn excludes(&mut self, [[x0, y0, z0], past]: Cells, lava_only: bool) -> bool {
+    fn excludes(&mut self, cells: Cells, lava_only: bool) -> bool {
+        self.sections(cells, |chunk, low, high| {
+            !chunk.holds_fluid(low, high)
+                || lava_only && !chunk.may_have_block(low, high, |s| s.data().fluid.is_lava())
+        })
+    }
+
+    pub(super) fn dry_without(
+        &mut self,
+        cells: Cells,
+        wanted: impl Fn(BlockState) -> bool,
+    ) -> bool {
+        self.sections(cells, |chunk, low, high| {
+            !chunk.holds_fluid(low, high) && !chunk.may_have_block(low, high, &wanted)
+        })
+    }
+
+    fn sections(
+        &mut self,
+        [[x0, y0, z0], past]: Cells,
+        clear: impl Fn(&Chunk, i32, i32) -> bool,
+    ) -> bool {
         let [x1, y1, z1] = past.map(|v| v.saturating_sub(1));
         (x0 >> 4..=x1 >> 4).all(|x| {
             (z0 >> 4..=z1 >> 4).all(|z| {
                 self.chunk(ChunkPos { x, z }).is_some_and(|chunk| {
                     y0 >= chunk.max_y()
                         || y1 < chunk.min_y()
-                        || !chunk.holds_fluid(y0, y1.min(chunk.max_y() - 1))
-                        || lava_only && !chunk.may_have_block(y0, y1, |s| s.data().fluid.is_lava())
+                        || clear(chunk, y0.max(chunk.min_y()), y1.min(chunk.max_y() - 1))
                 })
             })
         })

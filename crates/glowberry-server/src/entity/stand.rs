@@ -652,11 +652,15 @@ impl Stand {
         };
         if snare == physics::Snare::Powder
             && (landed
-                || self.fall + dy > 2.5
+                || self.fall + dy.min(0.) > 2.5
                 || world.landing_rule(world.block(super::mob::block_at(self.pos)))
                     != crate::block::LandingRule::Powder)
         {
-            snare = physics::Snare::Free;
+            snare = if contact.web {
+                physics::Snare::Web
+            } else {
+                physics::Snare::Free
+            };
         }
         self.set_snare(snare);
         if contact.slid || snare != physics::Snare::Free {

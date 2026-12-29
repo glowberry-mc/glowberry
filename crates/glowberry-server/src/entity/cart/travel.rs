@@ -509,6 +509,8 @@ impl Cart {
     /// travelled distance reaches its current speed, even if that speed
     /// changed halfway round a bend.
     fn follow(&mut self, course: Course<'_>, mut track: Track, path: &mut Passage) {
+        // The web limits travel along the rail, while the cart keeps its speed.
+        let caught = std::mem::take(&mut self.snare);
         let mut travelled = 0.;
         let mut forces = Traction::new(&course);
         // The largest speed rule covers fewer than 72 half-diagonals.
@@ -525,7 +527,8 @@ impl Cart {
                 leg = reverse;
             }
             let speed = speed.abs();
-            let distance = (speed - travelled).min(leg.length);
+            let reach = caught.scale([speed, 0., 0.])[0];
+            let distance = (reach - travelled).min(leg.length);
             if distance < 1e-7 {
                 let moving = horizontal(self.velocity) > 0.;
                 self.velocity = [0.; 3];
@@ -550,7 +553,7 @@ impl Cart {
             self.face(&leg, speed);
             self.step(from, course.cap);
             travelled += distance;
-            if speed - travelled < 1e-7 {
+            if reach - travelled < 1e-7 {
                 break;
             }
             let Some(next) = Track::under(course.terrain, self.pos, 0.1) else {
