@@ -558,7 +558,7 @@ impl Chunk {
     }
 
     /// Calls `visit` with the local x, world y and local z of every block
-    /// `wanted` accepts in the sections spanning `y_range`. A section whose
+    /// `wanted` accepts in `y_range`, in YZX order. A section whose
     /// palette holds no such state is skipped unread, which is how villagers
     /// find beds and job sites without a store of points of interest.
     pub fn find_blocks(
@@ -570,13 +570,22 @@ impl Chunk {
         let min_y = self.min_y();
         for (index, section) in self.sections.iter().enumerate() {
             let bottom = min_y + index as i32 * 16;
-            if bottom + 15 < *y_range.start()
-                || bottom > *y_range.end()
-                || !section.blocks.any_state(&wanted)
-            {
+            let start = bottom.max(*y_range.start());
+            let end = (bottom + 15).min(*y_range.end());
+            if start > end {
                 continue;
             }
-            for y in bottom.max(*y_range.start())..=(bottom + 15).min(*y_range.end()) {
+            if start == bottom && end == bottom + 15 {
+                section.blocks.for_each_nonzero(
+                    |state| u8::from(wanted(state)),
+                    |i, _| visit(i & 15, bottom + (i >> 8) as i32, (i >> 4) & 15),
+                );
+                continue;
+            }
+            if !section.blocks.any_state(&wanted) {
+                continue;
+            }
+            for y in start..=end {
                 for z in 0..16 {
                     for x in 0..16 {
                         if wanted(self.block(x, y, z)) {
@@ -1341,6 +1350,58 @@ mod tests {
             let header = 9 + CLIENT_HEIGHTMAPS.len() * (2 + map_bytes);
             assert_eq!(&actual[header..], &expected[..]);
         }
+    }
+
+    #[test]
+    fn find_blocks_matches_an_ordered_scan() {
+        let mut chunk = Chunk::empty_in(Height::new(-32, 4));
+        // Leave a stale match below the local palette and force global ids above it.
+        chunk.set_block(1, -32, 2, block::BARREL);
+        chunk.set_block(1, -32, 2, block::AIR);
+        for i in 0..256 {
+            chunk.set_block(i & 15, 0, i >> 4, BlockState(i as u16 + 1));
+        }
+        chunk.set_block(15, -1, 15, block::BARREL);
+        chunk.set_block(0, 0, 0, block::BARREL);
+
+        crate::checks::compare(
+            0..8,
+            |rng| {
+                (0..24)
+                    .map(|_| {
+                        (
+                            rng.below(16) as usize,
+                            rng.below(32) as i32 - 16,
+                            rng.below(16) as usize,
+                        )
+                    })
+                    .collect()
+            },
+            |_| vec![],
+            |positions| {
+                let mut chunk = chunk.clone();
+                for &(x, y, z) in positions {
+                    chunk.set_block(x, y, z, block::BARREL);
+                }
+                let wanted = |state| state == block::BARREL;
+                for range in [-33..=32, -17..=0, -16..=-1, -1..=-1, -1..=0, 0..=15, -7..=3] {
+                    let mut expected = Vec::new();
+                    for y in (chunk.min_y()..chunk.max_y()).filter(|y| range.contains(y)) {
+                        for z in 0..16 {
+                            for x in 0..16 {
+                                if wanted(chunk.block(x, y, z)) {
+                                    expected.push((x, y, z));
+                                }
+                            }
+                        }
+                    }
+                    let mut found = Vec::new();
+                    chunk.find_blocks(range.clone(), wanted, |x, y, z| found.push((x, y, z)));
+                    assert_eq!(found, expected, "{range:?}");
+                }
+                Ok(())
+            },
+        );
     }
 
     #[test]
