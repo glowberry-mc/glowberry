@@ -422,13 +422,11 @@ impl Game {
             return false;
         }
         let radius = u32::from(self.shared.config.simulation_distance.get());
-        self.players.is_empty()
-            || self.players.iter().any(|player| {
-                let centre = player.view.center;
-                centre.x.abs_diff(pos.x).max(centre.z.abs_diff(pos.z)) <= radius
-                    && player.loads_chunks(self.spectators_generate_chunks())
-            })
-            || self.world.forced.contains(pos)
+        self.players.iter().any(|player| {
+            let centre = player.view.center;
+            centre.x.abs_diff(pos.x).max(centre.z.abs_diff(pos.z)) <= radius
+                && player.loads_chunks(self.spectators_generate_chunks())
+        }) || self.world.forced.contains(pos)
             || self.entities.held_by_pearl(pos)
             || self.entities.exit_views().any(|view| view.contains(pos))
             || self.fight_view().is_some_and(|view| view.contains(pos))
@@ -482,7 +480,17 @@ impl Game {
             let cause = self.entity_cause(slot);
             self.world.blame(cause);
         }
-        let before = match slot.pool() {
+        // A player pearl prepares its own ticket, even outside loaded terrain.
+        // Gate the whole turn, including portal contacts and guided rotation.
+        if slot.is_projectile()
+            && !(slot.pool() == crate::entity::PEARLS && self.entities.fireball(slot).player_pearl)
+        {
+            let [x, _, z] = self.entities.identity(slot).2;
+            if !self.projectile_ticks(ChunkPos::containing(x, z)) {
+                return;
+            }
+        }
+        let mut before = match slot.pool() {
             TNT | crate::entity::BOATS | crate::entity::CARTS => {
                 Some(self.entities.identity(slot).2)
             }
@@ -514,7 +522,11 @@ impl Game {
             crate::entity::CARTS => self.tick_cart(slot),
             crate::entity::BOATS => self.tick_boat(slot),
             TNT => self.tick_tnt(slot),
-            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => self.tick_fireball(slot),
+            FIREBALLS | LARGE_FIREBALLS | ICE_BALLS..=WIND_CHARGES => {
+                if !self.tick_fireball(slot) {
+                    before = None;
+                }
+            }
             CLOUDS => self.tick_cloud(slot),
             BOBBERS => self.tick_bobber(slot),
             crate::entity::PAINTINGS => self.tick_painting(slot),

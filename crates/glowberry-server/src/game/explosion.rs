@@ -1791,6 +1791,7 @@ mod tests {
         game.world.set_difficulty(Difficulty::Normal);
         game.world.set_day_time(18_000);
         load(&mut game, ChunkPos { x: 0, z: 0 });
+        game.world.forced.set(ChunkPos { x: 0, z: 0 }, true);
         for x in 0..=15 {
             for z in 0..=15 {
                 game.world

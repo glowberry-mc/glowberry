@@ -22,7 +22,7 @@ use crate::{
     inventory::{HOTBAR, OFF_HAND},
     rng::Rng,
     vitals::Difficulty,
-    world::{Dimension, wait::Wait},
+    world::{Dimension, chunk::ChunkPos, wait::Wait},
 };
 
 const START: [f64; 3] = [8.5, 100.0, 4.5];

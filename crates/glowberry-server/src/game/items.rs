@@ -276,6 +276,7 @@ impl Game {
             // The last step into a waiting chunk still reaches its viewers.
             // After that even periodic movement refreshes stop.
             if slot.is_projectile()
+                && !self.entities.tracking(slot).urgent
                 && !self.entities.tracking(slot).changed_section()
                 && !self.projectile_ticks(ChunkPos::containing(x, z))
             {

@@ -994,6 +994,7 @@ mod tests {
         crate::game::commands::console(&mut game, "gamerule spawn_mobs false");
         crate::game::commands::console(&mut game, "difficulty normal");
         load(&mut game, ORIGIN);
+        game.world.forced.set(ORIGIN, true);
         gate(&mut game, Axis::X);
         nether_fixture(&mut game);
         let pig = game
@@ -1272,6 +1273,7 @@ mod tests {
             TestWorld(std::env::temp_dir().join(format!("glowberry-arrow-{}", Uuid::new_v4())));
         let mut game = open_game(&dir.0);
         load(&mut game, ORIGIN);
+        game.world.forced.set(ORIGIN, true);
         game.world.set_block(BlockPos::new(3, 101, 2), block::LAVA);
         let shot = Compound::new()
             .with("NoGravity", true)
@@ -1295,6 +1297,7 @@ mod tests {
             TestWorld(std::env::temp_dir().join(format!("glowberry-travel-{}", Uuid::new_v4())));
         let mut game = open_game(&dir.0);
         load(&mut game, ORIGIN);
+        game.world.forced.set(ORIGIN, true);
         gate(&mut game, Axis::X);
         nether_fixture(&mut game);
         for name in [

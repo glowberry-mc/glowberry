@@ -33,7 +33,6 @@ use crate::{
         projectile::{self, RocketFlight, Thrown, length_squared},
     },
     vitals::DamageKind,
-    world::chunk::ChunkPos,
 };
 
 #[derive(Clone, Copy)]
@@ -302,11 +301,12 @@ impl Game {
         true
     }
 
-    pub(super) fn tick_fireball(&mut self, slot: Slot) {
+    /// Returns false when the shot has no turn, including while a pearl waits for terrain.
+    pub(super) fn tick_fireball(&mut self, slot: Slot) -> bool {
         let fireball = self.entities.fireball(slot);
         let before = fireball.pos;
         if fireball.removed {
-            return;
+            return false;
         }
         if matches!(
             fireball.thrown(),
@@ -321,7 +321,7 @@ impl Game {
                 .find(|p| p.entity_id == fireball.owner_id && !p.vitals.is_dead())
             else {
                 self.entities.fireball_mut(slot).removed = true;
-                return;
+                return false;
             };
             let ball = self.entities.fireball_mut(slot);
             ball.velocity = pilot.boost_glider();
@@ -343,16 +343,13 @@ impl Game {
             }
             self.tick_rocket(slot, false);
             self.entities.refile(slot, before);
-            return;
+            return true;
         }
         let ticket = fireball.player_pearl.then(|| Ticket::new(fireball));
         if let Some(ticket) = ticket
             && !ticket.prepare(&mut self.world)
         {
-            return;
-        }
-        if ticket.is_none() && !self.projectile_ticks(ChunkPos::containing(before[0], before[2])) {
-            return;
+            return false;
         }
         if fireball.owner_id == 0
             && fireball.owner != 0
@@ -371,7 +368,7 @@ impl Game {
         if guided {
             self.steer_guided(slot);
             if self.entities.fireball(slot).removed {
-                return;
+                return false;
             }
         }
         let fireball = self.entities.fireball_mut(slot);
@@ -718,6 +715,7 @@ impl Game {
             self.update_left_owner(slot, mount);
         }
         self.entities.refile(slot, before);
+        true
     }
 
     /// Splashes in and presses what is where it has got to, which comes before

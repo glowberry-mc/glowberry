@@ -202,6 +202,10 @@ fn replay_contacts(trace: &str) {
             for client in &mut replay.clients {
                 while client.packets.try_recv().is_ok() {}
             }
+            let leap = plot.strip_prefix("leap ").map(|kind| {
+                let slot = game.entities.by_id(target.unwrap()).unwrap();
+                (kind, game.entities.identity(slot).1)
+            });
             let mut placed = None;
             let mut tracking = true;
             for tick in step[1..].split_inclusive(|line| line.starts_with("end ")) {
@@ -373,6 +377,30 @@ fn replay_contacts(trace: &str) {
                     failed = true;
                 }
                 faults += usize::from(failed);
+            }
+            if let Some((kind, uuid)) = leap {
+                // The probe cannot enumerate the shot until its destination loads.
+                // These are the first positions on bringing chunk 12 back into view.
+                let x = match kind {
+                    "arrow" => 204.5,
+                    "snowball" => 202.900002,
+                    "fireball" => 196.594998,
+                    _ => panic!("unknown leap {kind}"),
+                };
+                game.unload_chunks();
+                entity_chunks::tests::load(game, ChunkPos { x: 12, z: 0 });
+                let restored: Vec<_> = game
+                    .entities
+                    .all_slots()
+                    .filter(|&s| !game.entities.removed(s) && game.entities.identity(s).1 == uuid)
+                    .collect();
+                assert_eq!(restored.len(), 1, "lost or duplicated {kind}");
+                let slot = restored[0];
+                assert!(
+                    (game.entities.identity(slot).2[0] - x).abs() < 1e-6,
+                    "{kind}"
+                );
+                game.unload_chunks();
             }
         } else {
             replay.step(action);
@@ -573,6 +601,7 @@ fn updates(client: &mut Client, id: i32) -> Vec<i32> {
                     | clientbound::MOVE_ENTITY_POS_ROT
                     | clientbound::MOVE_ENTITY_ROT
                     | clientbound::ENTITY_POSITION_SYNC
+                    | clientbound::TELEPORT_ENTITY
             ) && r.varint().unwrap() == id)
                 .then_some(kind)
         })
@@ -959,4 +988,85 @@ fn late_fireball_flags_follow_water_and_preserve_glow() {
         }
         assert_eq!(seen, Some(flags), "{extra}");
     }
+}
+
+#[test]
+fn a_waiting_shot_stays_put_when_the_last_player_leaves() {
+    let mut replay = Replay::new();
+    let game = &mut replay.game;
+    let edge = ChunkPos { x: 3, z: 0 };
+    game.shared.config.simulation_distance.set(2);
+    entity_chunks::tests::load(game, edge);
+    let slot = game
+        .summon_command("minecraft:arrow", [51.5, 100., 8.5], None)
+        .unwrap();
+    game.entities.set_velocity(slot, 0, 1.);
+    game.tick_entities();
+    game.remove_player(1, false);
+    game.remove_player(0, false);
+    for _ in 0..10 {
+        game.tick_entities();
+    }
+    assert_eq!(game.entities.arrow(slot).pos[0], 51.5);
+    game.world.forced.set(edge, true);
+    game.tick_entities();
+    assert_eq!(game.entities.arrow(slot).pos[0], 52.5);
+}
+
+#[test]
+fn a_waiting_bullet_neither_turns_nor_ticks_its_portal_cooldown() {
+    let mut replay = Replay::new();
+    let game = &mut replay.game;
+    game.shared.config.simulation_distance.set(2);
+    entity_chunks::tests::load(game, ChunkPos { x: 3, z: 0 });
+    let slot = game
+        .summon_command(
+            "minecraft:shulker_bullet",
+            [50.5, 100., 8.5],
+            Some(Compound::new().with("PortalCooldown", 40)),
+        )
+        .unwrap();
+    for _ in 0..6 {
+        game.tick_entities();
+    }
+    let shot = game.entities.fireball(slot);
+    assert_eq!(shot.portal_cooldown, 40);
+    assert_eq!(shot.rotation, [0.; 2]);
+}
+
+#[test]
+fn a_paused_snowball_sends_edits_without_flying() {
+    let mut replay = Replay::new();
+    replay.game.shared.config.simulation_distance.set(2);
+    for x in 2..=3 {
+        let pos = ChunkPos { x, z: 0 };
+        entity_chunks::tests::load(&mut replay.game, pos);
+        for player in &mut replay.game.players {
+            player.chunks.sent.insert(pos);
+            player.view.radius = 6;
+        }
+    }
+    replay.step("cmd summon snowball 44.5 100 8.5 {Motion:[7d,0d,0d]}");
+    let id = replay.entity("last");
+    for _ in 0..5 {
+        replay.game.tick();
+    }
+    let client = &mut replay.clients[0];
+    assert!(updates(client, id).contains(&clientbound::SET_ENTITY_MOTION));
+    console(
+        &mut replay.game,
+        "data merge entity @e[type=snowball,limit=1] {Motion:[1d,0d,0d]}",
+    );
+    replay.game.tick();
+    assert_eq!(updates(client, id), [clientbound::SET_ENTITY_MOTION]);
+    console(
+        &mut replay.game,
+        "data merge entity @e[type=snowball,limit=1] {Pos:[52d,100d,8d]}",
+    );
+    replay.game.tick();
+    assert_eq!(updates(client, id), [clientbound::MOVE_ENTITY_POS]);
+    console(&mut replay.game, "tp @e[type=snowball] 53 101 8");
+    assert_eq!(updates(client, id), [clientbound::TELEPORT_ENTITY]);
+    replay.game.tick();
+    assert!(updates(client, id).is_empty());
 }
