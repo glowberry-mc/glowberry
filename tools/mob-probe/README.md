@@ -1790,6 +1790,13 @@ advancement progress and the relevant save fields for inspection. A slot filled 
 fixture has no guaranteed drop chance. A dispenser can fit body gear to a
 tame foal or young llama even when the same item is refused by hand.
 
+Use the same commands with `mount-clicks` for two players sharing a mount
+and custom saddle components. Flags add 1 for the off hand, 2 for sneaking,
+4 for clicking from the saddle, 8 for a saddle already fitted and 16 for an
+empty mount. Rows give the clicking player's seat and menu, the remaining
+count, then the saddle, body and pack chest states. Direct server clicks
+do not test which targets the client can select.
+
 ## Horses, llamas and camels
 
 Choose a fresh directory outside the checkout for each recording. Use the

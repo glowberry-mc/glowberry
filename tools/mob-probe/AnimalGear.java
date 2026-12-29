@@ -104,6 +104,60 @@ final class AnimalGear extends MobProbe.CombatClient implements GameEventListene
         return mob;
     }
 
+    static void clicks(ServerLevel level) throws Exception {
+        var probe = new AnimalGear();
+        probe.world = level;
+        MobProbe.forceArea(level, 0);
+        MobProbe.cmd(level, "time set midnight");
+        MobProbe.cmd(level, "fill 3 79 3 13 79 13 stone");
+        probe.player = probe.join(level, "Keeper");
+        var rider = new MobProbe.CombatClient().join(level, "Rider");
+        for (String kind : List.of("horse", "donkey", "llama", "camel", "camel_husk")) {
+            for (String item : List.of("saddle", "diamond_horse_armor", "red_carpet", "red_harness", "wolf_armor", "chest")) {
+                for (int flags = 0; flags < 16; flags++) {
+                    if ((flags & 8) != 0 && kind.equals("llama")) continue;
+                    probe.click(kind, item, flags, rider);
+                }
+            }
+        }
+        for (String kind : List.of("nautilus", "camel", "horse")) {
+            for (String item : List.of("stick[equippable={slot:saddle,equip_on_interact:false}]",
+                    "stick[equippable={slot:saddle,equip_on_interact:true,allowed_entities:pig}]",
+                    "stick[equippable={slot:saddle,equip_on_interact:true}]")) {
+                for (int flags : List.of(16, 17)) probe.click(kind, item, flags, rider);
+            }
+        }
+        level.getServer().getPlayerList().remove(rider);
+        level.getServer().getPlayerList().remove(probe.player);
+    }
+
+    void click(String kind, String item, int flags, ServerPlayer rider) {
+        player.setPos(8.5, 80, 6.5);
+        rider.setPos(8.5, 80, 10.5);
+        subject = animal(kind, true, false);
+        var hand = (flags & 1) == 0 ? HAND : InteractionHand.OFF_HAND;
+        if ((flags & 8) != 0) subject.setItemSlot(EquipmentSlot.SADDLE, new ItemStack(Items.SADDLE));
+        if ((flags & 16) == 0 && !((flags & 4) == 0 ? rider : player).startRiding(subject, true, true))
+            throw new AssertionError(kind);
+        MobProbe.tickN(world, 2);
+        player.setItemInHand(HAND, ItemStack.EMPTY);
+        player.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+        String slot = hand == HAND ? "mainhand" : "offhand";
+        MobProbe.cmd(world, "item replace entity Keeper weapon." + slot + " with " + item);
+        if (player.getItemInHand(hand).isEmpty()) throw new AssertionError(item);
+        player.setShiftKeyDown((flags & 2) != 0);
+        player.interactOn(subject, hand, Vec3.ZERO);
+        MobProbe.dump.printf("%s %s %d %b %b %d %b %b %b%n", kind, item, flags,
+            player.getVehicle() == subject, player.containerMenu != player.inventoryMenu,
+            player.getItemInHand(hand).getCount(), !subject.getItemBySlot(EquipmentSlot.SADDLE).isEmpty(),
+            !subject.getItemBySlot(EquipmentSlot.BODY).isEmpty(), subject instanceof AbstractChestedHorse pack && pack.hasChest());
+        if (player.containerMenu != player.inventoryMenu) player.closeContainer();
+        player.setShiftKeyDown(false);
+        player.stopRiding();
+        rider.stopRiding();
+        subject.discard();
+    }
+
     int loose(Item item) {
         int count = 0;
         for (var drop : world.getEntitiesOfClass(ItemEntity.class, subject.getBoundingBox().inflate(5))) {
