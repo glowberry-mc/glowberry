@@ -99,6 +99,14 @@ Each cell gives the arithmetic mean in MiB followed by the minimum and maximum o
 | 5 | Fabric defaults | 1105.40 (1038.76 to 1160.51) | 1105.40 (1038.76 to 1160.51) |
 | 5 | Fabric `-Xmx256m` | 711.50 (691.57 to 746.20) | 711.50 (691.57 to 746.20) |
 
+[measured] A later change shares registry names and defers the command tree, which lowers plain Glowberry. We repeated only that server, with the same settings and five processes per row, on `28d627d5b`. The rows above, and the guest's 14.71 MiB, are from the earlier code.
+
+| Bots | Server | Settled RSS (MiB) | Peak RSS (MiB) |
+| ---: | --- | ---: | ---: |
+| 0 | Glowberry | 18.88 (18.40 to 19.46) | 18.88 (18.40 to 19.46) |
+| 1 | Glowberry | 27.60 (27.09 to 28.11) | 27.60 (27.09 to 28.11) |
+| 5 | Glowberry | 35.15 (34.02 to 38.22) | 35.60 (34.02 to 38.22) |
+
 Each process started a fresh offline, peaceful plains flat world with seed 1, structures off, both distances 10 and the empty-server pause at 120 seconds. Creative Azbot clients teleported to y 320 on a grid spaced 192 blocks apart. The benchmark waited for each inner 13 by 13 square and four edge chunks, ten seconds without chunk arrivals and another 45 seconds. Glowberry also had to report its player and chunk counts. Both Glowberry runs held 0, 385 and 1,267 chunks respectively. Linux `/proc/<pid>/status` supplied `VmRSS` and `VmHWM` at the end of the wait, including startup in the peak. Client processes and compilation are excluded.
 
 The Java rows used OpenJDK 25.0.5.1+2 with either defaults or only the indicated maximum heap. The benchmark searches in 32 MiB steps and confirms each candidate with three trials. These are the smallest caps that passed this workload. At five bots Fabric's 224 MiB probe hit the watchdog. A heap cap excludes native JVM memory and is smaller than process RSS.
