@@ -443,7 +443,7 @@ fn packets(
     own: i32,
     attacker: i32,
     expected: &str,
-    arrow_motion: Option<&str>,
+    arrow: bool,
 ) -> String {
     let mut events = Vec::new();
     while let Ok(body) = rx.try_recv() {
@@ -471,7 +471,7 @@ fn packets(
                     registry.entries[r.varint().unwrap() as usize].trim_start_matches("minecraft:");
                 let (cause, direct) = match name {
                     "explosion" => (0, 1000),
-                    "arrow" if arrow_motion.is_some() => (attacker + 1, 1000),
+                    "arrow" if arrow => (attacker + 1, 1000),
                     _ => (attacker + 1, attacker + 1),
                 };
                 assert_eq!(r.varint().unwrap(), cause);
@@ -518,10 +518,9 @@ fn packets(
                 )
             }
             ids::SET_ENTITY_MOTION if r.varint().unwrap() == own => {
-                // The raw arrow hit has no entity tracking pass. Its impulse
-                // appears in the server velocity column instead.
-                let v = arrow_motion
-                    .or_else(|| expected.split('/').find_map(|s| s.strip_prefix("motion:")))
+                let v = expected
+                    .split('/')
+                    .find_map(|s| s.strip_prefix("motion:"))
                     .expect("unexpected velocity update");
                 assert_eq!(
                     body,
@@ -530,9 +529,6 @@ fn packets(
                         velocity: vector(v)
                     })
                 );
-                if arrow_motion.is_some() {
-                    continue;
-                }
                 format!("motion:{v}")
             }
             ids::ADD_ENTITY_MOTION => {
@@ -1211,6 +1207,11 @@ fn replay_vanilla_combat() {
             ] {
                 assert_eq!(value, expected == "true", "{name} {tick}");
             }
+            if action == "arrow" {
+                for (v, expected) in b.motion.velocity().into_iter().zip(vector(motion)) {
+                    assert!((v - expected).abs() < 1e-5, "{line}");
+                }
+            }
             if name.ends_with("Thorns") && tick == "0" {
                 for (actual, expected) in a.motion.velocity().into_iter().zip(vector(recoil)) {
                     assert!(
@@ -1241,7 +1242,7 @@ fn replay_vanilla_combat() {
                         attacker
                     },
                     expected,
-                    (action == "arrow").then_some(motion),
+                    action == "arrow",
                 );
                 assert_eq!(actual, expected, "{name} {tick} player {own}");
             }
@@ -1384,6 +1385,7 @@ fn replay_vanilla_damage() {
                 game.world
                     .set_game_rule(find_rule(rule).unwrap(), RuleValue::Bool(true));
             }
+            game.sync_hit_motion(1);
             while right.try_recv().is_ok() {}
             continue;
         }
@@ -1414,12 +1416,14 @@ fn replay_vanilla_damage() {
         let (health, body, hat) = if target == "player" {
             let p = &mut game.players[1];
             p.vitals = Default::default();
+            p.motion = Default::default();
             p.inventory.set_slot(5, head);
             p.inventory.set_slot(6, plate);
             p.sent_equipment[4] = p.inventory.slot(6).clone();
             p.sent_equipment[5] = p.inventory.slot(5).clone();
             let id = p.entity_id;
             game.hurt_from(1, kind, 8., attacker);
+            game.sync_hit_motion(1);
             let p = &game.players[1];
             assert_eq!(p.vitals.last_damage, Some(kind), "{line}");
             assert_eq!(
@@ -1427,6 +1431,9 @@ fn replay_vanilla_damage() {
                 exhaustion.parse::<f32>().unwrap(),
                 "{line}"
             );
+            for (v, expected) in p.motion.velocity().into_iter().zip(expected) {
+                assert!((v - expected).abs() < 1e-5, "{line}");
+            }
             let mut motion = None;
             while let Ok(body) = right.try_recv() {
                 let mut r = Reader::new(&body);
@@ -2949,95 +2956,4 @@ fn burn_edges_match_vanilla() {
     game.world.shutdown();
 }
 
-#[test]
-fn direct_hit_sends_knockback_without_replacing_motion() {
-    let (_dir, mut game, [_, mut bob]) = arena();
-    let b = &mut game.players[1];
-    let id = b.entity_id;
-    b.nudge([0.25, -0.125, 0.]);
-    b.on_ground = false;
-    game.attack(0, id);
-    let expected = encode(&play::SetEntityMotion {
-        entity_id: id,
-        velocity: [0., 0., 0.4_f32.into()],
-    });
-    assert!(std::iter::from_fn(|| bob.try_recv().ok()).any(|body| body == expected));
-    assert_eq!(game.players[1].motion.velocity(), [0.25, -0.125, 0.]);
-    game.shutdown();
-}
-
-#[test]
-fn hit_motion_matches_vanilla() {
-    let Some(path) = std::env::var_os("GLOWBERRY_HIT_MOTION") else {
-        return;
-    };
-    let trace = std::fs::read_to_string(path).unwrap();
-    let rows = trace.lines().collect::<Vec<_>>();
-    assert_eq!(rows.len(), 18 * 6);
-    for sample in rows.as_chunks::<6>().0 {
-        let fields = sample[0].split_whitespace().collect::<Vec<_>>();
-        let [hit, pose, "-1", _, before, _] = fields[..] else {
-            panic!("{}", sample[0])
-        };
-        let after = sample[1].split_whitespace().collect::<Vec<_>>();
-        assert!(after[3].parse::<f32>().unwrap() < 100., "{}", sample[1]);
-        if !matches!(hit, "direct" | "smash") {
-            assert_ne!(before, after[4], "{}", sample[1]);
-            continue;
-        }
-        let (_dir, mut game, _clients) = arena();
-        game.world
-            .set_block(BlockPos::new(9, 99, 6), glowberry_data::block::STONE);
-        let a = &mut game.players[0];
-        a.inventory.set_slot(
-            36,
-            item(if hit == "smash" {
-                "mace"
-            } else {
-                "diamond_sword"
-            }),
-        );
-        a.update_attack_item(50);
-        if hit == "smash" {
-            a.on_ground = false;
-            a.vitals.fall_distance = 5.;
-        }
-        let b = &mut game.players[1];
-        b.position[0] = 9.;
-        b.on_ground = pose != "air";
-        if !b.on_ground {
-            b.position[1] += 0.5;
-        }
-        let mut attributes = Compound::new();
-        attributes::change(
-            &mut attributes,
-            "minecraft:max_health",
-            20.,
-            attributes::Change::Base(100.),
-        );
-        b.attributes = Some(Box::new(attributes));
-        b.vitals.health = 100.;
-        b.nudge(vector(before));
-        let id = b.entity_id;
-        game.attack(0, id);
-        assert_eq!(
-            game.players[1].vitals.health,
-            after[3].parse::<f32>().unwrap(),
-            "{}",
-            sample[1]
-        );
-        for (tick, row) in sample[1..].iter().enumerate() {
-            if tick != 0 {
-                // Feed back the fall between ticks as a moving client would.
-                let y = game.players[1].position[1] + game.players[1].motion.velocity()[1];
-                game.tick_movement(1);
-                game.players[1].position[1] = y.max(100.);
-            }
-            let velocity = game.players[1].motion.velocity();
-            let recorded = row.split_whitespace().nth(4).unwrap();
-            let [x, y, z] = velocity;
-            assert_eq!(format!("{x:.5},{y:.5},{z:.5}"), recorded, "{row}");
-        }
-        game.shutdown();
-    }
-}
+mod hit_motion;

@@ -818,9 +818,22 @@ The 9 tick swing and the critical hit do not.
 The `hit-motion` plot records stored motion and packets immediately
 before and after each hit and for four more ticks. It supplies still,
 running and airborne motion for a sword hit, sweep, mace smash, arrow,
-blast and Thorns. The replay checks the primary sword and mace victims
-through landing. The other rows show which hits retain their impulse.
-The `sweeps` replay checks the primary packet and stored motion separately.
+blast and Thorns. Check the immediate packets separately from the stored
+motion. Only direct melee hits send the launch and retain the old velocity.
+
+Record and replay `hit-tracking` alongside `hit-motion` with
+`tools/replays.sh`. It samples before and after each hit at full precision.
+The final column separates motion sent to observers (`peer`), to observers
+and the victim (`both`) and in a new pairing (`spawn`). Two identical
+packets can reach an observer. A late observer gets the last tracked speed.
+
+The extra plots cover sprint and enchanted attacks, netherite boots, full
+resistance, blocking an axe, weaker and stronger hits during immunity and
+a full hit after 11 ticks. They also cover a zombie, ravager, trident,
+snowball, wind charge, spear jab and charge, and hitting a rider. The
+`move` rows feed position packets and client tick ends before a sword hit.
+The `drift` rows test small horizontal speeds together and separately.
+Thorns damage varies between runs. Its impulse is repeatable.
 
 ## Player fields
 

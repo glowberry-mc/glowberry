@@ -888,7 +888,11 @@ impl Player {
             pitch: self.pitch,
             head_yaw: self.yaw,
             data: 0,
-            velocity: [0.0; 3],
+            velocity: self
+                .stream
+                .as_ref()
+                .map_or(self.motion.velocity, |s| s.velocity)
+                .map(f64::from),
         }
     }
 }

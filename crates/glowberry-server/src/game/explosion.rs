@@ -521,6 +521,9 @@ impl Game {
         }
         if can_be_pushed && let Some(player) = self.players.iter_mut().find(|p| p.conn == conn) {
             player.add_motion(impact.impulse);
+            if !wind {
+                player.mark_hit_motion();
+            }
         }
     }
 

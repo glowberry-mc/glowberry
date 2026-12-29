@@ -210,7 +210,11 @@ impl Game {
                     0,
                     kind,
                     damage,
-                    push.then_some(0.4),
+                    if push {
+                        Knockback::Direct(0.4)
+                    } else {
+                        Knockback::None
+                    },
                     main.as_ref().unwrap_or(weapon),
                 )
             } else {
