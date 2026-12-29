@@ -934,6 +934,29 @@ fn blows_match_vanilla() {
     game.shutdown();
 }
 
+// Load the saved phase before the first turn can choose a new one.
+fn loaded_dragon(game: &mut Game, [x, _, z]: [f64; 3]) -> Slot {
+    crate::game::entity_chunks::tests::load(game, crate::world::chunk::ChunkPos::containing(x, z));
+    game.fight_dragon().unwrap()
+}
+
+#[test]
+fn strafing_dragon_loses_its_target_on_the_first_turn_after_reload() {
+    let dir = test_world();
+    let (mut game, _packets) = visit(&dir, 2);
+    let slot = arrive(&mut game);
+    game.dragon_mut(slot).enter(Phase::Strafing);
+    let pos = game.entities.mob(slot).pos;
+    game.shutdown();
+
+    let (mut game, _packets) = visit(&dir, 2);
+    let slot = loaded_dragon(&mut game, pos);
+    assert_eq!(game.dragon(slot).phase, Phase::Strafing);
+    step(&mut game);
+    assert_eq!(game.dragon(slot).phase, Phase::Circling);
+    game.shutdown();
+}
+
 /// Dragons that vanilla saved in the air, on the perch and halfway through
 /// their death.
 #[test]
@@ -948,13 +971,18 @@ fn vanilla_dragons_load() {
         let dir = test_world();
         copy_world(format!("{folder}/{name}/worlds/halt").as_ref(), &dir.0);
         let (mut game, _packets) = visit(&dir, 2);
-        let slot = arrive(&mut game);
+        let pos = [1, 2, 3].map(|i| row[i].parse().unwrap());
+        let slot = loaded_dragon(&mut game, pos);
         let mob = game.entities.mob(slot);
         assert_eq!(
             (mob.health, game.dragon(slot).phase),
             (health, was),
             "{name}"
         );
+        step(&mut game);
+        if was == Phase::Strafing {
+            assert_eq!(game.dragon(slot).phase, Phase::Circling);
+        }
         if name == "halt-2" {
             let mut left = 0;
             while !game.battle().record.killed {
