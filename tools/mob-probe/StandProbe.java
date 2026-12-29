@@ -146,13 +146,17 @@ final class StandProbe {
         client.player.setPos(8.5, 80, 5.5);
         client.player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
         accept(client.player);
+        sendChunks(client);
+        client.lines.clear();
+        for (var trigger : TRIGGERS) watch(client.player, trigger);
+    }
+
+    static void sendChunks(Watcher client) {
         world.getChunkSource().move(client.player);
         for (int i = 0; i < 40; i++) {
             client.player.connection.chunkSender.sendNextChunks(client.player);
             client.player.connection.chunkSender.onChunkBatchReceivedByClient(64);
         }
-        client.lines.clear();
-        for (var trigger : TRIGGERS) watch(client.player, trigger);
     }
 
     static final List<String> TRIGGERS = List.of("effects_changed", "player_interacted_with_entity", "player_hurt_entity", "player_killed_entity");
@@ -704,7 +708,10 @@ final class StandProbe {
                     ProblemReporter.DISCARDING, world.registryAccess(), food));
             }
             client.player.clearFire();
+            var from = client.player.chunkPosition();
             client.player.setPos(8.5, 80, 5.5);
+            // A range plot can leave the floor outside the client's sent chunks.
+            if (!from.equals(client.player.chunkPosition())) sendChunks(client);
             client.player.setYRot(0);
             client.player.setXRot(0);
             client.player.setDeltaMovement(Vec3.ZERO);
