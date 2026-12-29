@@ -494,7 +494,7 @@ fn editing_the_timer_keeps_the_last_bullet_update_and_zero_stays_zero() {
 }
 
 #[test]
-fn a_bullet_put_elsewhere_takes_its_next_step_from_there() {
+fn a_bullet_keeps_its_last_sent_base_until_the_next_update() {
     use crate::entity::fireball::Payload;
     let (_dir, mut game) = shelf();
     let (_, slot) = lane(&mut game);
@@ -510,8 +510,10 @@ fn a_bullet_put_elsewhere_takes_its_next_step_from_there() {
         let ball = game.entities.fireball(slot);
         assert!(matches!(ball.payload, Payload::Guided(_)));
         assert_eq!(ball.pos, [to, 100.5, 4.5]);
-        assert_eq!(game.entities.tracking(slot).base, ball.pos);
+        assert_eq!(game.entities.tracking(slot).base, [4.5, 100.5, 4.5]);
     }
+    game.sync_fireball(slot, true);
+    assert_eq!(game.entities.tracking(slot).base, [8.5, 100.5, 4.5]);
 }
 
 #[test]

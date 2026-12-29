@@ -58,21 +58,20 @@ pub(super) struct Tracked<T> {
 }
 
 impl Entities {
-    pub(crate) fn reset_movement_base(&mut self, slot: Slot) {
-        if matches!(
-            slot.pool(),
-            ORBS | ARROWS | FALLING_BLOCKS | FIREBALLS | LARGE_FIREBALLS | ICE_BALLS
-                ..=WIND_CHARGES | EYES | BOBBERS
-        ) {
-            let pos = self.identity(slot).2;
-            let rotation = self.rotation(slot);
-            let grounded = self.on_ground(slot);
-            let tracking = self.tracking_mut(slot);
-            tracking.base = pos;
-            tracking.angles = rotation.map(glowberry_protocol::packets::play::pack_angle);
-            tracking.grounded = grounded;
-            tracking.updates = 0;
-        }
+    pub(crate) fn flight_tracking_mut(&mut self, slot: Slot) -> Option<&mut Tracking> {
+        Some(match slot.pool() {
+            ORBS => &mut self.orbs.get_mut(slot).tracking,
+            ARROWS => &mut self.arrows.get_mut(slot).tracking,
+            FALLING_BLOCKS => &mut self.falling_blocks.get_mut(slot).tracking,
+            FIREBALLS => &mut self.fireballs.get_mut(slot).tracking,
+            LARGE_FIREBALLS => &mut self.large_fireballs.get_mut(slot).tracking,
+            pool @ ICE_BALLS..=WIND_CHARGES => {
+                &mut self.thrown[pool - ICE_BALLS].get_mut(slot).tracking
+            }
+            EYES => &mut self.eyes.get_mut(slot).tracking,
+            BOBBERS => &mut self.bobbers.get_mut(slot).tracking,
+            _ => return None,
+        })
     }
 
     pub(crate) fn tracking(&self, slot: Slot) -> &Tracking {
@@ -90,18 +89,6 @@ impl Entities {
     }
 
     pub(crate) fn tracking_mut(&mut self, slot: Slot) -> &mut Tracking {
-        match slot.pool() {
-            ORBS => &mut self.orbs.get_mut(slot).tracking,
-            ARROWS => &mut self.arrows.get_mut(slot).tracking,
-            FALLING_BLOCKS => &mut self.falling_blocks.get_mut(slot).tracking,
-            FIREBALLS => &mut self.fireballs.get_mut(slot).tracking,
-            LARGE_FIREBALLS => &mut self.large_fireballs.get_mut(slot).tracking,
-            pool @ ICE_BALLS..=WIND_CHARGES => {
-                &mut self.thrown[pool - ICE_BALLS].get_mut(slot).tracking
-            }
-            EYES => &mut self.eyes.get_mut(slot).tracking,
-            BOBBERS => &mut self.bobbers.get_mut(slot).tracking,
-            _ => unreachable!("untracked pool"),
-        }
+        self.flight_tracking_mut(slot).expect("untracked pool")
     }
 }
