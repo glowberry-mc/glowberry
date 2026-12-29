@@ -868,6 +868,11 @@ impl Entities {
         slot.pool() == PROPS && self.prop(slot).is_knot()
     }
 
+    /// Hanging targets a projectile can hit or a fishing line can catch.
+    pub(crate) fn is_hanging_target(&self, slot: Slot) -> bool {
+        slot.is_fixture() || self.is_knot(slot)
+    }
+
     pub fn prop_mut(&mut self, slot: Slot) -> &mut prop::Prop {
         debug_assert_eq!(slot.pool(), PROPS);
         self.props.get_mut(slot)

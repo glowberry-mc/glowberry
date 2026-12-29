@@ -510,7 +510,7 @@ impl Game {
                 let stand = self.entities.stand(other);
                 let victim = Struck::Living(Living::Stand(other), 0);
                 consider(victim, stand.uuid, stand.pos, stand.bounds());
-            } else if (other.is_fixture()
+            } else if (self.entities.is_hanging_target(other)
                 || hits_objects && other.is_object()
                 || thrown.is_some_and(|kind| !kind.is_wind()) && self.entities.is_guided(other))
                 && let Some(bounds) = self.entities.bounds(other)

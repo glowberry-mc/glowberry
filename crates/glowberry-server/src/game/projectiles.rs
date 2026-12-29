@@ -620,7 +620,7 @@ impl Game {
             {
                 let stand = self.entities.stand(slot);
                 consider(Target::Stand(slot), stand.id, stand.pos, bounds);
-            } else if (slot.is_fixture() || self.entities.is_guided(slot))
+            } else if (self.entities.is_hanging_target(slot) || self.entities.is_guided(slot))
                 && let Some(bounds) = self.entities.bounds(slot)
             {
                 let (id, _, pos) = self.entities.identity(slot);
