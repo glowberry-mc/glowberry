@@ -119,7 +119,7 @@ fn flat_pass<'a>(shade: u8) -> SpawnPass<'a> {
     SpawnPass {
         shade,
         spawn: [-1024., -60., -1024.],
-        simulation: 10,
+        view_distance: 10,
         bounds: SpawnBoundsCache::default(),
     }
 }
@@ -3014,6 +3014,7 @@ fn guardian_review_sky_matches_vanilla() {
 fn night(simulation: u8) -> (Game, TestWorld, crate::net::OutboundReceiver) {
     let (mut game, dir) = flat_game();
     game.shared.config.simulation_distance.set(simulation);
+    game.shared.config.view_distance.set(simulation);
     game.world.set_day_time(18000);
     let packets = join_probe(&mut game, [8.5, -60., 8.5]);
     game.players[0].game_mode = GameMode::Creative;
@@ -3067,5 +3068,23 @@ fn peaceful_nights_spawn_riderless_horses() {
         }
     }
     assert!(horses > 0);
+    game.world.shutdown();
+}
+
+#[test]
+fn a_short_view_still_spawns_on_the_simulation_boundary() {
+    let (mut game, _dir, _packets) = night(5);
+    game.change_difficulty(Difficulty::Hard);
+    for _ in 0..20 {
+        game.tick();
+    }
+    assert_eq!(game.players[0].view.radius, 2);
+    assert!(game.entities.mob_slots().any(|slot| {
+        let mob = game.entities.mob(slot);
+        let [x, _, z] = mob.pos;
+        let pos = ChunkPos::containing(x, z);
+        pos.x.abs().max(pos.z.abs()) == 5
+            && spawns::category(mob.type_id) == Some(Category::Monster)
+    }));
     game.world.shutdown();
 }

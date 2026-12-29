@@ -48,3 +48,26 @@ fn views_wake_the_edges() {
     assert!(!forced.entities_wait(pos(2, 0)));
     assert!(!forced.holds(pos(3, 0)));
 }
+
+#[test]
+fn player_and_forced_rings_use_the_strongest_ticket() {
+    let area = PlayerArea {
+        view: 8,
+        simulation: 5,
+    };
+    let players = [0, 12].map(|x| View {
+        center: pos(x, 0),
+        radius: 2,
+    });
+    let mut forced = Forced::default();
+    forced.set(pos(8, 0), true);
+    forced.refresh_players(area, &players, 1);
+    assert!(!forced.entities_wait(pos(5, 5)));
+    assert!(forced.entities_wait(pos(6, 0)) && !forced.still(pos(6, 0)));
+    assert!(forced.entities_wait(pos(7, 0)) && !forced.still(pos(7, 0)));
+    assert!(!forced.entities_wait(pos(8, 0)));
+    assert!(forced.still(pos(7, 7)));
+    forced.refresh_players(area, &players, 2);
+    assert!(!forced.entities_wait(pos(7, 0)));
+    assert!(forced.entities_wait(pos(6, 0)));
+}

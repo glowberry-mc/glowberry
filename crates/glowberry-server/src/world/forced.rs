@@ -24,6 +24,58 @@ const REACH: i32 = 2;
 /// ahead of a player's view.
 const BATCH: usize = 64;
 
+/// Server tickets and the rounded client view have different boundaries.
+#[derive(Clone, Copy)]
+pub(crate) struct PlayerArea {
+    pub view: u8,
+    pub simulation: u8,
+}
+
+impl PlayerArea {
+    /// Keep the square needed by spawn attempts, including the two support
+    /// rings at short distances. Beyond eight use the rounded terrain view.
+    fn square(self) -> i32 {
+        i32::from((self.view + 2).min(8))
+    }
+
+    fn terrain(self, mut view: View) -> View {
+        view.radius = view.radius.max(i32::from(self.view.min(self.simulation)));
+        view
+    }
+
+    pub fn contains(self, view: View, pos: ChunkPos) -> bool {
+        let centre = view.center;
+        let distance = centre.x.abs_diff(pos.x).max(centre.z.abs_diff(pos.z));
+        distance <= self.square() as u32 || self.terrain(view).contains(pos)
+    }
+
+    /// The IO queue uses rounded views to cancel work. Cover the corners
+    /// here, but only request the exact union below.
+    pub fn cover(self, view: View) -> View {
+        let mut cover = self.terrain(view);
+        let r = self.square();
+        while !cover.contains(ChunkPos {
+            x: view.center.x + r,
+            z: view.center.z + r,
+        }) {
+            cover.radius += 1;
+        }
+        cover
+    }
+
+    pub fn extra(self, view: View) -> impl Iterator<Item = ChunkPos> {
+        let r = self.terrain(view).radius.max(self.square());
+        (-r..=r)
+            .flat_map(move |x| {
+                (-r..=r).map(move |z| ChunkPos {
+                    x: view.center.x + x,
+                    z: view.center.z + z,
+                })
+            })
+            .filter(move |&pos| !view.contains(pos) && self.contains(view, pos))
+    }
+}
+
 /// What a chunk near a forced one does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Standing {
@@ -50,6 +102,36 @@ pub(crate) struct Forced {
     dirty: bool,
     /// Whether `held` is behind `chunks`.
     stale: bool,
+    /// Only needed where some resident player chunks have to wait.
+    limits: Option<Box<Limits>>,
+}
+
+#[derive(Clone, Copy)]
+enum Activity {
+    Entity,
+    Block,
+    LoadedCondition,
+}
+
+struct Limits {
+    area: PlayerArea,
+    players: Vec<View>,
+    other: Vec<View>,
+}
+
+impl Limits {
+    fn distance(&self, pos: ChunkPos) -> Option<u32> {
+        self.players
+            .iter()
+            .filter(|&&view| self.area.contains(view, pos))
+            .map(|view| {
+                view.center
+                    .x
+                    .abs_diff(pos.x)
+                    .max(view.center.z.abs_diff(pos.z))
+            })
+            .min()
+    }
 }
 
 /// Vanilla sorts by the packed position, whose low half is x without a sign.
@@ -162,16 +244,60 @@ impl Forced {
         self.standing(pos).is_some()
     }
 
-    /// Whether only the edge of a forced area keeps this chunk loaded, so
-    /// that not even its blocks tick.
-    pub(crate) fn still(&self, pos: ChunkPos) -> bool {
-        self.standing(pos) == Some(Standing::Still)
+    pub(crate) fn refresh_players(&mut self, area: PlayerArea, views: &[View], count: usize) {
+        let (players, other) = views.split_at(count);
+        self.limits =
+            (!players.is_empty() && (area.simulation < area.view || area.view < 8)).then(|| {
+                Box::new(Limits {
+                    area,
+                    players: players.to_vec(),
+                    other: other.to_vec(),
+                })
+            });
+        // A player at the edge of a forced area can grant only block ticks.
+        // In that case decide on each lookup instead of promoting the ring.
+        self.refresh(other);
+        if self.limits.is_none() {
+            for (pos, standing) in &mut self.held {
+                if players.iter().any(|&view| area.contains(view, *pos)) {
+                    *standing = Standing::Full;
+                }
+            }
+        }
     }
 
-    /// Whether entities wait here: the chunk is loaded for a forced one
-    /// nearby and nothing else.
+    fn waits(&self, pos: ChunkPos, activity: Activity) -> bool {
+        let forced = self.standing(pos);
+        let waits = |standing| match standing {
+            Standing::Full => false,
+            Standing::Blocks => !matches!(activity, Activity::Block),
+            Standing::Still => true,
+        };
+        let Some(limits) = &self.limits else {
+            return forced.is_some_and(waits);
+        };
+        let Some(distance) = limits.distance(pos) else {
+            return forced.is_some_and(waits);
+        };
+        let edge = limits.area.view.min(limits.area.simulation);
+        let radius = match activity {
+            Activity::Entity => edge,
+            Activity::Block => edge + 1,
+            Activity::LoadedCondition => limits.area.view,
+        };
+        distance > u32::from(radius)
+            && forced.is_none_or(waits)
+            && !limits.other.iter().any(|view| view.contains(pos))
+    }
+
+    /// Whether this chunk is only loaded to support its neighbours.
+    pub(crate) fn still(&self, pos: ChunkPos) -> bool {
+        self.waits(pos, Activity::Block)
+    }
+
+    /// Whether no ticket here allows an entity turn.
     pub(crate) fn entities_wait(&self, pos: ChunkPos) -> bool {
-        self.standing(pos).is_some_and(|s| s != Standing::Full)
+        self.waits(pos, Activity::Entity)
     }
 
     /// Works out again what is held and which of it players or travellers
@@ -265,9 +391,11 @@ impl super::World {
         }
     }
 
-    /// The chunk, if its entities tick. `execute if loaded` asks for this.
+    /// Player tickets satisfy `execute if loaded` out to the server view,
+    /// even when simulation stops closer to the player.
     pub(crate) fn ticking_chunk(&self, pos: ChunkPos) -> Option<&Chunk> {
-        self.loaded(pos).filter(|_| !self.forced.entities_wait(pos))
+        self.loaded(pos)
+            .filter(|_| !self.forced.waits(pos, Activity::LoadedCondition))
     }
 }
 
