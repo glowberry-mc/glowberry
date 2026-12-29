@@ -1266,6 +1266,19 @@ impl Game {
         } else {
             attacker.map(|attacker| attacker.inventory.main_hand().clone())
         };
+        let player_credit = attacker.is_some()
+            || attack
+                .cause
+                .and_then(|(id, _)| self.entities.by_id(id))
+                .filter(|slot| slot.is_mob())
+                .is_some_and(|slot| {
+                    let source = self.entities.mob(slot);
+                    source
+                        .ty
+                        .hooks
+                        .player_credit
+                        .is_some_and(|credit| credit(source))
+                });
         let drop_bonus = weapon.as_ref().map_or(0.0, |weapon| {
             enchanting::modify(
                 weapon,
@@ -1401,7 +1414,7 @@ impl Game {
             .map_or(0., |retaliate| retaliate(mob, source, melee));
         let (id, pos) = (mob.id, mob.pos);
         let lost_health = mob.health < previous_health;
-        if attacker.is_some() {
+        if player_credit {
             mob.player_damage_ticks = 100;
         }
         if kind != DamageKind::Spit

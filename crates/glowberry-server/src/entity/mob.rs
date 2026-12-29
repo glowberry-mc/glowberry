@@ -875,6 +875,8 @@ pub struct MobHooks {
     pub spares_own_type: bool,
     /// Nothing the player with this UUID does hurts it.
     pub trusts: Option<fn(&Mob, u128) -> bool>,
+    /// Its hits can qualify the victim for player loot and experience.
+    pub player_credit: Option<fn(&Mob) -> bool>,
     /// What it hands over as it dies, whatever `mob_drops` says. The slots it
     /// empties are shown empty to its viewers.
     pub belongings: Option<BelongingsHook>,
@@ -1337,6 +1339,7 @@ impl MobHooks {
         immune: None,
         spares_own_type: false,
         trusts: None,
+        player_credit: None,
         belongings: None,
         death_drop: None,
         data: None,

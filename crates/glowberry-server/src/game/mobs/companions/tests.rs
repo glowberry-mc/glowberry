@@ -362,6 +362,48 @@ fn structure_cat_and_trusting_ocelot_stay_live_without_an_owner() {
 }
 
 #[test]
+fn a_wolfs_kill_earns_experience_even_with_its_owner_offline() {
+    let (_dir, mut game) = plot();
+    game.world.set_day_time(18000);
+    game.world
+        .set_difficulty(glowberry_anvil::Difficulty::Normal);
+    let wolf = game.summon(WOLF, [8., 80., 8.], Compound::new()).unwrap();
+    let id = game.entities.mob(wolf).id;
+    for owned in [false, true] {
+        if owned {
+            tame(game.entities.mob_mut(wolf), uuid::Uuid::new_v4());
+        }
+        let skeleton = game
+            .summon(
+                "minecraft:skeleton",
+                [9., 80., 8.],
+                Compound::new().with("NoAI", true),
+            )
+            .unwrap();
+        game.damage_mob(
+            skeleton,
+            1000.,
+            "minecraft:mob_attack",
+            Some((id, [8., 80., 8.])),
+            0,
+            false,
+        );
+        game.world.tick();
+        game.tick_entities();
+        let points: i32 = game
+            .entities
+            .orb_slots()
+            .map(|slot| {
+                let orb = game.entities.orb(slot);
+                orb.points * orb.count
+            })
+            .sum();
+        assert_eq!(points, if owned { 5 } else { 0 });
+    }
+    game.world.shutdown();
+}
+
+#[test]
 fn a_tame_wolf_leaves_sheep_alone_and_hunts_a_skeleton_when_standing() {
     let (_dir, mut game) = plot();
     game.world.set_day_time(18000);
