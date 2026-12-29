@@ -107,6 +107,24 @@ fn feeding_injured_animals_by_hand() {
         game.tick_entities();
         game.entities.remove_where(|_, _| true);
     }
+
+    // A bowl that fits nowhere lands on the ground.
+    let stack = |name: &str, count| loot::farm_stack(name, count);
+    let inventory = &mut game.players[0].inventory;
+    for slot in crate::inventory::MAIN.start..HOTBAR.end {
+        inventory.set_slot(slot, stack("stone", 64));
+    }
+    inventory.set_slot(HOTBAR.start, stack("rabbit_stew", 2));
+    let stew = inventory.main_hand().item();
+    game.spend_food(0, false, stew);
+    assert_eq!(game.players[0].inventory.main_hand().count(), 1);
+    let dropped: Vec<_> = game
+        .entities
+        .all_slots()
+        .filter(|s| s.pool() == crate::entity::ITEMS)
+        .map(|s| game.entities.item(s).stack.item().name())
+        .collect();
+    assert_eq!(dropped, ["minecraft:bowl"]);
     game.world.shutdown();
 }
 

@@ -125,8 +125,8 @@ impl Game {
     }
 
     /// Return the container to the hand when the last serving is gone.
-    pub(super) fn spend_food(&mut self, player: usize, off_hand: bool, item: ItemId) {
-        let player = &mut self.players[player];
+    pub(super) fn spend_food(&mut self, index: usize, off_hand: bool, item: ItemId) {
+        let player = &mut self.players[index];
         if player.game_mode == GameMode::Creative {
             return;
         }
@@ -143,6 +143,7 @@ impl Game {
                 player.inventory.set_slot(slot, remainder);
             } else {
                 player.inventory.add_or_throw(remainder);
+                self.throw_from_inventory(index);
             }
         }
     }

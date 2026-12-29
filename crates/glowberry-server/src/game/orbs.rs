@@ -18,10 +18,7 @@ use crate::{
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{ORBS, Slot, current::Immersion, intersects, orb::Orb, physics},
     inventory::OFF_HAND,
-    world::{
-        World,
-        chunk::{ChunkPos, MIN_Y},
-    },
+    world::{World, chunk::ChunkPos},
 };
 
 const VALUES: [i32; 11] = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 1];
@@ -168,7 +165,7 @@ impl Orb {
         }
         self.age = self.age.saturating_add(1);
         self.ticks = self.ticks.wrapping_add(1);
-        if self.age >= 6000 || self.pos[1] < f64::from(MIN_Y - 64) {
+        if self.age >= 6000 || self.pos[1] < physics::Terrain::void(world) {
             self.count = 0;
         }
         bubbles
