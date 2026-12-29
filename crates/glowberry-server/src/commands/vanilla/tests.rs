@@ -820,3 +820,21 @@ fn server_completes_modes_and_item_words_with_vanilla_limits() {
     }
     assert!(game.commands.dispatcher.check("ban Bob", 0).is_err());
 }
+
+#[test]
+fn empty_names_keep_their_parsed_arguments() {
+    let (_dir, mut game) = operator();
+    for (line, result) in [
+        ("scoreboard objectives add  dummy fake", 1),
+        ("scoreboard players set Bob  5", 5),
+        ("execute if score Bob  matches 5", 1),
+        ("team add  \"foo\"", 1),
+        ("team join  Bob", 1),
+    ] {
+        assert_eq!(probe_run(&mut game, line), [Some(result)], "{line}");
+    }
+    let board = game.world.board();
+    assert_eq!(board.name(0), "");
+    assert_eq!(board.objectives[0].str("CriteriaName"), Some("dummy"));
+    assert_eq!(board.teams[0].name(), "");
+}

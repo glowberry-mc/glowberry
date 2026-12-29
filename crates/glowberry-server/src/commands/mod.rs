@@ -1481,9 +1481,6 @@ impl Dispatcher {
                     candidate.context.next = Some(Box::new(inner));
                 }
             }
-            if parent == 0 && candidate.context.raw_args.is_empty() {
-                candidate.context.raw_args = input[end..].trim_start();
-            }
             if let Some(lit) = matched_literal {
                 candidate.context.literals.push(lit);
             }
@@ -1608,7 +1605,6 @@ struct Context<'a> {
     /// What a command that returned early still has to do.
     later: std::cell::Cell<Option<later::Job>>,
     permission: u8,
-    raw_args: &'a str,
     args: Vec<(&'static str, Argument<'a>)>,
     /// Matched literal node names, innermost first.
     literals: Vec<&'a str>,

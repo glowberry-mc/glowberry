@@ -8,11 +8,9 @@ fn bar_title(key: &str, data: &Compound) -> Text {
 }
 
 pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
-    let mut r = args(ctx);
-    let action = r.token();
+    let action = ctx.subcommand(1);
     let bars = &game.world.board().bars;
     if action == "list" {
-        r.end()?;
         if bars.is_empty() {
             reply(game, i, "commands.bossbar.list.bars.none", [])
         } else {
@@ -28,15 +26,14 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
         }
         return Ok(bars.len() as i32);
     }
-    let key = arguments::normalise_id(arguments::parse_resource_location(&mut r)?);
-    r.skip_whitespace();
+    let key = arguments::normalise_id(ctx.word("id"));
     let key = key.as_ref();
     if action == "add" {
         if bars.contains_key(key) {
             return Err(error("commands.bossbar.create.failed", key));
         }
         let data = Compound::new()
-            .with("Name", r.component()?)
+            .with("Name", ctx.component("name").ok_or_else(syntax)?)
             .with("Visible", true);
         reply(
             game,
@@ -65,7 +62,6 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
         .collect();
     let remove = encode(&BossEvent(bar.id, BossChange::Remove));
     if action == "remove" {
-        r.end()?;
         for p in game.all_players().filter(|p| before.contains(&p.uuid)) {
             p.send_bytes(remove.clone())
         }
@@ -80,21 +76,21 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
         b.bars.remove(key);
         return Ok(b.bars.len() as i32);
     }
-    let option = r.token();
+    let option = ctx.subcommand(2);
     if action == "set" {
         let (field, value, unchanged) = match option {
             "value" => (
                 "Value",
-                Tag::from(r.integer(Some(0))?),
+                Tag::from(ctx.integer("value")),
                 "commands.bossbar.set.value.unchanged",
             ),
             "max" => (
                 "Max",
-                Tag::from(r.integer(Some(1))?),
+                Tag::from(ctx.integer("max")),
                 "commands.bossbar.set.max.unchanged",
             ),
             "visible" => {
-                let on = r.boolean()?;
+                let on = ctx.boolean("visible");
                 (
                     "Visible",
                     Tag::from(on),
@@ -107,11 +103,11 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
             }
             "name" => (
                 "Name",
-                r.component()?,
+                ctx.component("name").ok_or_else(syntax)?,
                 "commands.bossbar.set.name.unchanged",
             ),
             "color" => {
-                let v = r.token();
+                let v = ctx.subcommand(3);
                 if !BAR_COLOURS.contains(&v) {
                     return Err(syntax());
                 }
@@ -122,7 +118,7 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
                 )
             }
             "style" => {
-                let v = r.token();
+                let v = ctx.subcommand(3);
                 if !OVERLAYS.contains(&v) {
                     return Err(syntax());
                 }
@@ -134,8 +130,7 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
             }
             "players" => {
                 let mut players = vec![];
-                if !r.rest().is_empty() {
-                    let selector = Selector::parse(&mut r, true, false, true)?;
+                if let Some(Argument::Entity(selector, _)) = ctx.get("targets") {
                     let targets = selector.select_players(game, i);
                     if targets.is_empty() {
                         return Err(CommandError::new("argument.entity.notfound.player"));
@@ -152,7 +147,6 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
             }
             _ => return Err(syntax()),
         };
-        r.end()?;
         let same = bar.data.get(field).map_or_else(
             || match field {
                 "Max" => value.as_int() == Some(100),
@@ -197,7 +191,6 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
     } else if action != "get" {
         return Err(syntax());
     }
-    r.end()?;
     let bar = &game.world.board().bars[key];
     let mut values = vec![bar_title(key, &bar.data).into()];
     let mut key = format!("commands.bossbar.{action}.{option}");
@@ -242,10 +235,8 @@ pub(super) fn bossbar(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
     Ok(result)
 }
 pub(super) fn waypoint(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
-    let mut r = args(ctx);
-    match r.token() {
+    match ctx.subcommand(1) {
         "list" => {
-            r.end()?;
             let dim = game.dimension().id().to_owned();
             let names = game
                 .players
@@ -278,14 +269,19 @@ pub(super) fn waypoint(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultO
             return Ok(count);
         }
         "modify" => {
-            let selector = Selector::parse(&mut r, true, true, false)?;
+            let Some(Argument::Entity(selector, _)) = ctx.get("waypoint") else {
+                unreachable!()
+            };
             let target = selector
                 .select_living(game, i)
                 .into_iter()
                 .next()
                 .ok_or_else(|| CommandError::new("argument.entity.notfound.entity"))?;
-            let option = r.token();
-            let value = r.token();
+            let option = ctx.subcommand(2);
+            let value = match ctx.get("color") {
+                Some(Argument::String(name)) => name.as_ref(),
+                _ => ctx.subcommand(3),
+            };
             let (field, tag, key, values) = match (option, value) {
                 ("color", "reset") => (
                     "color",
@@ -295,7 +291,6 @@ pub(super) fn waypoint(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultO
                 ),
                 ("color", name) => {
                     let (rgb, label) = if name == "hex" {
-                        r.token();
                         let Some(&Argument::Int(rgb)) = ctx.get("color") else {
                             unreachable!()
                         };
@@ -320,8 +315,7 @@ pub(super) fn waypoint(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultO
                     let style = if value == "reset" {
                         "minecraft:default".to_owned()
                     } else {
-                        arguments::normalise_id(arguments::parse_resource_location(&mut r)?)
-                            .into_owned()
+                        arguments::normalise_id(ctx.word("style")).into_owned()
                     };
                     (
                         "style",
@@ -332,7 +326,6 @@ pub(super) fn waypoint(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultO
                 }
                 _ => return Err(syntax()),
             };
-            r.end()?;
             let data = match target {
                 crate::game::effects::Living::Player(index) => {
                     &mut game.players[index].data.as_mut().ok_or_else(syntax)?.data

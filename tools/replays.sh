@@ -347,6 +347,7 @@ probe[tick]+='; python3 tools/admin-probe/diagnostics.py $D/perms'
 add command-arguments 'python3 tools/admin-probe/command_arguments.py $D' 'GLOWBERRY_COMMAND_ARGUMENTS=$D/arguments.json' 'drive tools/admin-probe/command_arguments.py'
 add command-perf 'python3 tools/admin-probe/command_perf.py $D' 'GLOWBERRY_COMMAND_PERF=$D/perf.json' 'drive tools/admin-probe/command_perf.py'
 add command-fill-limits 'python3 tools/admin-probe/fill_limits.py $D' 'GLOWBERRY_FILL_LIMITS=$D/limits.json' 'drive tools/admin-probe/fill_limits.py'
+add command-spaces 'python3 tools/admin-probe/command_spaces.py $D' 'GLOWBERRY_COMMAND_SPACES=$D/spaces.json' 'drive tools/admin-probe/command_spaces.py'
 add command-values 'python3 tools/admin-probe/command_values.py $D' 'GLOWBERRY_COMMAND_VALUES=$D/values.json' 'drive tools/admin-probe/command_values.py'
 for mode in bed text effects; do
     add "command-$mode" "python3 tools/admin-probe/replies.py \$D $mode" "GLOWBERRY_REPLY_TRACE=\$D/$mode.json" 'drive tools/admin-probe/replies.py'
