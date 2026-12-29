@@ -1336,3 +1336,29 @@ fn broken_attributes_fall_back_to_the_defaults() {
     let plain = crate::entity::stand::Stand::new(1, [0.0; 3], 0.0);
     assert_eq!(stand.dimensions(), plain.dimensions());
 }
+
+#[test]
+fn hazards_use_the_rules_at_destruction() {
+    let mut replay = Replay::new();
+    replay.step("plot");
+    replay.step("cmd summon tnt 8.5 80 8.5 {fuse:3}");
+    replay.step("tick 1");
+    assert_eq!(replay.game.entities.len(), 1);
+    replay.step("cmd gamerule tnt_explodes false");
+    replay.step("tick 3");
+    assert_eq!(replay.game.entities.len(), 0);
+    assert_eq!(
+        replay.game.world.block(BlockPos::new(8, 79, 8)),
+        glowberry_data::block::STONE
+    );
+
+    replay.step("cmd gamerule block_drops false");
+    replay.step("cmd summon armor_stand 8.5 80 8.5 {equipment:{head:{id:diamond_helmet,count:1}}}");
+    replay.step("tick 2");
+    assert_eq!(replay.stands().len(), 1);
+    replay.step("Alice hit last");
+    replay.step("tick 1");
+    replay.step("Alice hit last");
+    replay.step("tick 1");
+    assert_eq!(replay.game.entities.len(), 0);
+}

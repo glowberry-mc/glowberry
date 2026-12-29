@@ -99,7 +99,13 @@ impl Game {
             }),
         };
         self.release_root(slot);
-        self.explode(blast);
+        if self
+            .world
+            .game_rules()
+            .get_bool("minecraft:tnt_explodes", true)
+        {
+            self.explode(blast);
+        }
     }
 
     /// Viewers hear where it is every tick, and all of it once it lands.

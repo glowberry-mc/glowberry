@@ -561,16 +561,21 @@ impl Game {
         let stand = self.entities.stand(slot);
         let pos = stand.pos;
         let cell = block_at(pos);
+        let drops = self
+            .world
+            .game_rules()
+            .get_bool("minecraft:block_drops", true);
         if whole {
-            let stack = drop_from(stand);
-            self.spawn_block_drop(cell, stack);
+            if drops {
+                self.spawn_block_drop(cell, drop_from(stand));
+            }
             self.stand_splinters(slot);
         }
         self.stand_sound("break", pos, NEUTRAL);
         for to in 0..stand::SLOTS.len() {
             let stand = self.entities.stand_mut(slot);
             let stack = stand.wear(to, ItemStack::EMPTY);
-            if crate::loot::enchantment_level(&stack, "minecraft:vanishing_curse") == 0 {
+            if drops && crate::loot::enchantment_level(&stack, "minecraft:vanishing_curse") == 0 {
                 self.spawn_block_drop(BlockPos::new(cell.x, cell.y + 1, cell.z), stack);
             }
         }
