@@ -173,6 +173,30 @@ fn sneaking_leaves_on_the_passenger_turn_but_removal_replies_at_once() {
 }
 
 #[test]
+fn a_rider_faces_the_horse_then_can_turn_it() {
+    let mut replay = setup();
+    plot(&mut replay);
+    step(&mut replay, "Alice at 8.5 80 6 -70 20");
+    step(
+        &mut replay,
+        r#"cmd summon horse 8.5 80 8.5 {NoAI:1b,Tame:1b,Rotation:[45f,12f],equipment:{saddle:{id:"minecraft:saddle"}}}"#,
+    );
+    step(&mut replay, "tick 1");
+    step(&mut replay, "cmd ride Alice mount @e[type=horse,limit=1]");
+    let slot = replay.game.entities.by_id(replay.entity("last")).unwrap();
+    for (action, expected) in [
+        ("tick 1", [45., 6.]),
+        ("Alice at 8.5 81 8.5 100 30", [100., 15.]),
+    ] {
+        step(&mut replay, action);
+        step(&mut replay, "tick 1");
+        let mob = replay.game.entities.mob(slot);
+        assert_eq!([mob.yaw, mob.pitch], expected);
+    }
+    replay.game.shutdown();
+}
+
+#[test]
 fn boarding_matches_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_BOARDING_TRACE") else {
         return;
