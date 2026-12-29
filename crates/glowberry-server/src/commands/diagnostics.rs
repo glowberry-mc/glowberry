@@ -537,7 +537,7 @@ mod tests {
         // queues and scores are scratch space in Glowberry.
         let route = |body: &[u8]| {
             let mut r = Reader::new(body);
-            r.varint().unwrap();
+            let entity = r.varint().unwrap();
             assert_eq!(r.varint().unwrap(), debug_subscription::ENTITY_PATHS);
             assert!(r.bool().unwrap());
             let header = r.bytes(13).unwrap().to_vec();
@@ -552,7 +552,7 @@ mod tests {
             }
             let tail = (r.f32().unwrap(), r.varint().unwrap());
             assert_eq!(r.remaining(), 0);
-            (header, nodes, tail)
+            (entity, (header, nodes, tail))
         };
         let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
         replay.join("Alice");
@@ -576,17 +576,14 @@ mod tests {
             },
         );
         replay.run("kill @e[type=!player]");
-        replay.run("summon husk 9.5 -60 0.5 {NoAI:1b,PersistenceRequired:1b}");
+        replay.run("summon husk 9.5 -60 0.5 {Tags:[chaser],NoAI:1b,PersistenceRequired:1b}");
         replay.wait(0.5);
         // Start the chase deterministically, without waiting for a targeting roll.
+        let slot = replay.tagged("chaser");
         let game = &mut replay.game;
-        let slot = game
-            .entities
-            .mob_slots()
-            .find(|&s| game.entities.mob(s).pos[0] == 9.5)
-            .unwrap();
         let mob = game.entities.mob_mut(slot);
-        assert!(game.players[0].tracking.contains(&mob.id));
+        let husk_id = mob.id;
+        assert!(game.players[0].tracking.contains(&husk_id));
         mob.chase_melee(
             &game.world,
             &mut game.pathfinder,
@@ -598,7 +595,7 @@ mod tests {
         replay.seen = Some(Vec::new());
         game.send_debug_values();
         replay.receive();
-        let actual = replay
+        let (entity, actual) = replay
             .seen
             .take()
             .unwrap()
@@ -609,6 +606,7 @@ mod tests {
                     .then(|| route(r.bytes(r.remaining()).unwrap()))
             })
             .expect("a route to the player");
+        assert_eq!(entity, husk_id);
         assert_eq!(actual.1.len(), 10);
         assert_eq!(actual.2, (0.45, 100));
         if let Some(root) = std::env::var_os("GLOWBERRY_ENTITY_PATH_TRACE") {
@@ -617,7 +615,7 @@ mod tests {
                 .lines()
                 .find_map(|line| line.split_once("\tdebug/entity_value\t"))
                 .unwrap();
-            assert_eq!(actual, route(&hex(first.1)));
+            assert_eq!(actual, route(&hex(first.1)).1);
         }
         replay.game.shutdown();
     }
