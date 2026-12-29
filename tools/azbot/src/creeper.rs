@@ -1,8 +1,6 @@
-use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
-};
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::buckets::wait_for;
 use azalea::{
     BlockPos, SprintDirection, Vec3, WalkDirection,
     core::{delta::LpVec3, entity_id::MinecraftEntityId},
@@ -119,25 +117,18 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     let id = prime(bot, "summon creeper 35.45 -60 0.5").await?;
     bot.set_direction(90.0, 0.0)?;
     bot.sprint(SprintDirection::Forward);
-    tokio::time::timeout(Duration::from_secs(10), async {
-        let mut resumed = false;
-        loop {
-            let creeper = bot
-                .entity_by_minecraft_id(id)?
-                .ok_or_else(|| eyre::eyre!("second creeper exploded before defusing"))?;
-            if bot.position()?.distance_to(creeper.position()?) > 7.0 {
-                if !resumed {
-                    bot.write_command_packet("tick unfreeze");
-                    resumed = true;
-                } else if creeper.component::<SwellDir>()?.0 == -1 {
-                    return Ok::<_, eyre::Report>(());
-                }
-            }
-            bot.wait_ticks(1).await;
-        }
+    let creeper = bot
+        .entity_by_minecraft_id(id)?
+        .ok_or_else(|| eyre::eyre!("second creeper exploded before defusing"))?;
+    wait_for(bot, "sprint stalled within seven blocks", || {
+        Ok(creeper.distance_to_client()? > 7.)
     })
-    .await
-    .map_err(|_| eyre::eyre!("second creeper kept swelling or the sprint stalled"))??;
+    .await?;
+    bot.write_command_packet("tick unfreeze");
+    wait_for(bot, "second creeper kept swelling", || {
+        Ok(creeper.distance_to_client()? > 7. && creeper.component::<SwellDir>()?.0 == -1)
+    })
+    .await?;
     bot.wait_ticks(35).await;
     bot.walk(WalkDirection::None);
     eyre::ensure!(

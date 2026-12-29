@@ -81,8 +81,8 @@ async fn check(bot: &Client) -> eyre::Result<()> {
         kill(bot, tiny, floor).await?;
         if let Some(ball) = bot.nearest_entity_by::<&ItemItem, With<Item>>(|item: &ItemItem| {
             item.0.kind() == ItemKind::SlimeBall
-        })? {
-            let at = ball.position()?;
+        })? && let Ok(at) = ball.position()
+        {
             bot.write_command_packet(&format!("tp @s {} {} {}", at.x, floor, at.z));
             bot.wait_ticks(12).await;
         }

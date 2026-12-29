@@ -197,8 +197,9 @@ async fn ride(bot: &Client) -> eyre::Result<()> {
         .nearest_entity_by::<(), With<Item>>(|_| true)?
         .ok_or_else(|| eyre::eyre!("missing lead drop"))?;
     bot.wait_ticks(14).await;
-    let at = drop.position()?;
-    bot.write_command_packet(&format!("tp @s {} {} {}", at.x, at.y, at.z));
+    if let Ok(at) = drop.position() {
+        bot.write_command_packet(&format!("tp @s {} {} {}", at.x, at.y, at.z));
+    }
     wait_for(bot, "did not recover exactly one lead", || {
         Ok(bot
             .menu()?
