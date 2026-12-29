@@ -340,6 +340,33 @@ fn chest(previous: &mut Layout, changes: Layout, [cx, _, cz]: [i32; 3]) {
     assert_eq!(*previous, expected);
 }
 
+fn open(settings: &str) -> Replay {
+    let mut replay = Replay::open(tempfile::tempdir().unwrap(), settings);
+    let properties: serde_json::Value = serde_json::from_str(settings).unwrap();
+    // The server holds chunks beyond the ones the client asks to see.
+    let config = &replay.game.shared.config;
+    replay.view = serde_json::from_value(properties["view-distance"].clone()).unwrap();
+    config.view_distance.set(replay.view);
+    config
+        .simulation_distance
+        .set(serde_json::from_value(properties["simulation-distance"].clone()).unwrap());
+    replay
+}
+
+#[test]
+fn world_edit_replay_respects_the_recorded_chunk_border() {
+    let mut replay = open(
+        r#"{"level-type":"minecraft:flat","generate-structures":"false","view-distance":5,"simulation-distance":5}"#,
+    );
+    replay.join("Alice");
+    replay.run("tick freeze");
+    replay.run("tp Alice 0.5 -60 0.5");
+    replay.tick();
+    replay.game.world.wait_for_chunks();
+    assert_eq!(replay.value("setblock 127 -60 4 stone").1, ["1", "1"]);
+    assert_eq!(replay.value("setblock 128 -60 4 stone").1, ["0", "0"]);
+}
+
 fn replay(mode: &str, chance: impl Fn(&str) -> Chance) {
     let Some(trace) = trace(mode) else {
         return;
@@ -347,9 +374,7 @@ fn replay(mode: &str, chance: impl Fn(&str) -> Chance) {
     let rows: Vec<Vec<&str>> = trace.lines().map(|row| row.split('\t').collect()).collect();
     let mut rows = rows.iter().peekable();
     let start = rows.next().unwrap();
-    let mut replay = Replay::open(tempfile::tempdir().unwrap(), start[1]);
-    let properties: serde_json::Value = serde_json::from_str(start[1]).unwrap();
-    replay.view = properties["view-distance"].as_u64().unwrap() as u8;
+    let mut replay = open(start[1]);
     let (mut wrong, mut compared) = (Vec::new(), 0);
     let mut settled = true;
     // The blocks vanilla told each client of since the world was last reset.
