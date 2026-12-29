@@ -140,6 +140,10 @@ pub struct Changes {
     /// Which wires hold the level they should, so the many updates that
     /// reach a wire nothing has changed for cost almost nothing.
     wires: SettledWires,
+    #[cfg(test)]
+    pub(crate) fans: Vec<(BlockId, Frame)>,
+    #[cfg(test)]
+    pub(crate) wire_calls: Vec<BlockPos>,
 }
 
 /// A wire's level follows from the blocks around it. One that has just
@@ -659,7 +663,7 @@ impl<'a, W: Host> BlockWorld<'a, W> {
         }
     }
 
-    fn live_mut(&mut self) -> Option<&mut W> {
+    pub(crate) fn live_mut(&mut self) -> Option<&mut W> {
         match &mut self.world {
             Access::Live(w) => Some(w),
             Access::Scratch(p) => p.world_mut(),
@@ -813,14 +817,41 @@ impl<'a, W: Host> BlockWorld<'a, W> {
     /// order. `source` is the block that says so: the one that was there,
     /// or the one whose power changed.
     pub fn notify_neighbours(&mut self, pos: BlockPos, source: BlockId) {
-        self.fan(pos, source, None, None);
+        let frame = self.initial_frame(None, None);
+        self.fan(pos, source, None, frame);
     }
 
-    pub(crate) fn draw_frame(&mut self, pos: BlockPos, source: BlockId, start: Start) -> Frame {
-        let roll = self
-            .live_mut()
-            .map_or(0, |w| w.orientation_roll(pos, source, start));
-        Frame::from_roll(roll)
+    pub(crate) fn draw_frame(&mut self, start: Start) -> Frame {
+        Frame::from_roll(self.live_mut().map_or(0, |w| w.orientation_roll(start)))
+    }
+
+    pub(crate) fn initial_frame(
+        &mut self,
+        front: Option<Direction>,
+        up: Option<Direction>,
+    ) -> Option<Frame> {
+        self.rules.experimental.then(|| {
+            let frame = self.draw_frame(Start::Fan(front, up));
+            match (front, up) {
+                (Some(front), Some(up)) => Frame { front, up },
+                (Some(front), None) => frame.turn(front),
+                (None, Some(Direction::Up)) => frame.flat(),
+                (None, Some(_)) => unreachable!(),
+                (None, None) => frame,
+            }
+        })
+    }
+
+    /// A horizontal block powers its support using the same frame as its own fan.
+    pub fn notify_support(&mut self, pos: BlockPos, state: BlockState, include_self: bool) {
+        let front = state
+            .get(glowberry_data::property::FACING)
+            .map(DirectionExt::opposite);
+        let frame = self.initial_frame(front, Some(Direction::Up));
+        if include_self {
+            self.fan(pos, state.block(), None, frame);
+        }
+        self.fan(relative(pos, Direction::Down), state.block(), None, frame);
     }
 
     pub(crate) fn fan(
@@ -830,6 +861,11 @@ impl<'a, W: Host> BlockWorld<'a, W> {
         skip: Option<Direction>,
         frame: Option<Frame>,
     ) {
+        debug_assert_eq!(frame.is_some(), self.rules.experimental);
+        #[cfg(test)]
+        if let Some(f) = frame {
+            self.changes.fans.push((source, f));
+        }
         let next = u8::from(Some(fluid::NOTIFY_ORDER[0]) == skip);
         self.queue(Update::Neighbours {
             pos,
@@ -841,6 +877,8 @@ impl<'a, W: Host> BlockWorld<'a, W> {
     }
 
     pub(crate) fn notify_from_wire(&mut self, pos: BlockPos, source: BlockId, frame: Frame) {
+        #[cfg(test)]
+        self.changes.wire_calls.push(pos);
         self.queue(Update::Wire {
             pos,
             source,
@@ -862,7 +900,8 @@ impl<'a, W: Host> BlockWorld<'a, W> {
     /// Tells the neighbours of `pos` that it changed, all but the one
     /// towards `skip`.
     pub fn notify_neighbours_except(&mut self, pos: BlockPos, skip: Direction, source: BlockId) {
-        self.fan(pos, source, Some(skip), None);
+        let frame = self.initial_frame(None, None);
+        self.fan(pos, source, Some(skip), frame);
     }
 
     /// Tells the block at `pos` alone that a neighbour changed.
@@ -1007,11 +1046,6 @@ impl<'a, W: Host> BlockWorld<'a, W> {
                 frame,
             } => {
                 let side = fluid::NOTIFY_ORDER[usize::from(next)];
-                let frame = if ORIENTED {
-                    Some(frame.unwrap_or_else(|| self.draw_frame(pos, source, Start::Around(skip))))
-                } else {
-                    None
-                };
                 let mut following = next + 1;
                 if fluid::NOTIFY_ORDER.get(usize::from(following)).copied() == skip
                     && skip.is_some()
@@ -1034,7 +1068,11 @@ impl<'a, W: Host> BlockWorld<'a, W> {
                 self.neighbour_changed::<ORIENTED>(
                     at,
                     source,
-                    frame.map(|f| f.turn(side)),
+                    if ORIENTED {
+                        frame.map(|f| f.turn(side))
+                    } else {
+                        None
+                    },
                     self.block(at),
                 );
                 more

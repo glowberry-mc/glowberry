@@ -53,9 +53,21 @@ JOBS=2 tools/replays.sh record "$ref" 'redstone-wire*'
 tools/replays.sh run "$ref" 'redstone-wire*'
 ```
 
-The game replay infers one random starting orientation per fan from
-its calls. The rest of the fan, each subsequent change, all debug
-values and every callback must agree. `wire-edges.py` covers inputs
+Keep `starts.txt` beside `vanilla.txt`. It records the requested front
+and up axes, raw rolls before either axis is fixed, whether the draw
+used the level random source, and the resulting fans. A roll without
+axes starts a wire walk. A `stale` row marks a callback that received
+a state different from the one now in the world. Replay checks the
+number and constraints of draws and uses only the unconstrained
+random input. It checks every callback and debug value separately.
+
+`wire-sources.py` covers power sources beside a fork, piston trains,
+vanishing supports and competing inputs on a sheet and a ring. Pass
+`tnt` or `iron_trapdoor` to reproduce the vanilla exception on bridging
+a powered gap above that support. Use a separate directory for each
+crash reproducer. The normal plots power the completed line instead.
+
+`wire-edges.py` covers inputs
 through other blocks, support loss and competing sources. In
 `wire-holdout.py`, watch the trapdoor under live dust. Two calls reach
 it after the power writes, both having seen it closed when queued.

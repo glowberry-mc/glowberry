@@ -336,3 +336,74 @@ fn experimental_fork_writes_each_distance_left_first() {
         );
     }
 }
+
+#[test]
+fn experimental_wall_torch_turns_one_frame_towards_each_side() {
+    let mut sim = Sim::experimental_redstone(Pos::new(0, 0, 0), Pos::new(6, 4, 6));
+    sim.set(Pos::new(2, 2, 3), "stone").unwrap();
+    sim.set(Pos::new(3, 2, 3), "redstone_wall_torch[facing=east]")
+        .unwrap();
+    let fans: Vec<_> = sim
+        .changes
+        .fans
+        .iter()
+        .filter(|(id, _)| *id == block::REDSTONE_WALL_TORCH.block())
+        .map(|(_, f)| f.index())
+        .collect();
+    assert_eq!(fans, [38, 44, 10, 8, 14, 12]);
+}
+
+#[test]
+fn experimental_piston_shares_motion_with_flower_blocks_and_head() {
+    use glowberry_data::property::Direction::{East, West};
+    let mut sim = Sim::experimental_redstone(Pos::new(0, 0, 0), Pos::new(10, 3, 6));
+    sim.fill(
+        Pos::new(3, 0, 3),
+        Pos::new(9, 0, 3),
+        "white_glazed_terracotta",
+    )
+    .unwrap();
+    sim.set(Pos::new(3, 1, 3), "sticky_piston[facing=east]")
+        .unwrap();
+    sim.fill(Pos::new(4, 1, 3), Pos::new(6, 1, 3), "slime_block")
+        .unwrap();
+    sim.set(Pos::new(7, 1, 3), "poppy").unwrap();
+    for (source, direction, count) in [("redstone_block", East, 5), ("air", West, 3)] {
+        sim.changes.fans.clear();
+        sim.set(Pos::new(2, 1, 3), source).unwrap();
+        sim.step();
+        let fans: Vec<_> = sim
+            .changes
+            .fans
+            .iter()
+            .filter(|(id, _)| {
+                [block::SLIME_BLOCK, block::POPPY, block::PISTON_HEAD]
+                    .iter()
+                    .any(|b| b.block() == *id)
+            })
+            .map(|(_, f)| *f)
+            .collect();
+        assert_eq!(fans.len(), count);
+        assert!(fans.iter().all(|f| f.front == direction && *f == fans[0]));
+        for _ in 0..5 {
+            sim.step();
+        }
+    }
+}
+
+#[test]
+fn experimental_vanished_wire_does_not_notify_from_air() {
+    let mut sim = Sim::experimental_redstone(Pos::new(0, 0, 0), Pos::new(12, 3, 12));
+    sim.fill(Pos::new(3, 0, 7), Pos::new(10, 0, 7), "stone")
+        .unwrap();
+    sim.set(Pos::new(7, 0, 7), "tnt").unwrap();
+    for x in [4, 6, 7, 8, 9, 10] {
+        sim.place(Pos::new(x, 1, 7), "redstone_wire").unwrap();
+    }
+    sim.set(Pos::new(3, 1, 7), "redstone_block").unwrap();
+    sim.changes.wire_calls.clear();
+    sim.place(Pos::new(5, 1, 7), "redstone_wire").unwrap();
+    assert_eq!(sim.get(Pos::new(7, 1, 7)), "minecraft:air");
+    assert!(!sim.changes.wire_calls.is_empty());
+    assert!(!sim.changes.wire_calls.contains(&Pos::new(7, 1, 6)));
+}

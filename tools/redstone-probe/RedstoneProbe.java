@@ -84,6 +84,22 @@ public final class RedstoneProbe {
         static Layout layout;
         static String prefix;
         static boolean ticking;
+        static java.io.PrintWriter starts;
+        static Object random;
+
+        public static void axes(Object front, Object up) {
+            if (out == null) return;
+            starts.println(prefix + "axes " + front + " " + up);
+        }
+
+        public static void roll(Object result, Object rng) {
+            if (out != null) starts.println(prefix + "roll " + ((Orientation) result).getIndex() + " " + (random == rng));
+        }
+
+        public static void fan(Object position, Object block, Object frame) {
+            if (out != null) starts.println(prefix + "fan " + at((BlockPos) position) + " "
+                + BuiltInRegistries.BLOCK.getKey((Block) block) + " " + (frame == null ? "-" : ((Orientation) frame).getIndex()));
+        }
 
         static boolean inside(BlockPos pos) {
             int y = pos.getY() - layout.y();
@@ -105,8 +121,10 @@ public final class RedstoneProbe {
             }
         }
 
-        public static void neighbour(Object position, Object source, Object direction) {
+        public static void neighbour(Object state, Object position, Object source, Object direction) {
             if (out == null || !inside((BlockPos) position)) return;
+            if (world.getBlockState((BlockPos) position) != state)
+                starts.println(prefix + "stale " + at((BlockPos) position) + " " + Block.getId((BlockState) state));
             line("n " + at((BlockPos) position) + " " + BuiltInRegistries.BLOCK.getKey((Block) source)
                 + " " + (direction == null ? "-" : ((Orientation) direction).getIndex()));
         }
@@ -323,9 +341,12 @@ public final class RedstoneProbe {
         // Match the replay builder. The initial yaw of a new player can vary.
         for (Player viewer : viewers) viewer.setYRot(0);
         String inspect = System.getenv("GLOWBERRY_PROBE_TICK_ORDER");
-        try (var trace = Files.newBufferedWriter(Path.of(args[2]),
+        try (var starts = args[0].equals("wires") ? new java.io.PrintWriter("starts.txt") : null;
+             var trace = Files.newBufferedWriter(Path.of(args[2]),
                 java.nio.file.StandardOpenOption.CREATE, resume ? java.nio.file.StandardOpenOption.APPEND
                     : java.nio.file.StandardOpenOption.TRUNCATE_EXISTING)) {
+            Recorder.starts = starts;
+            Recorder.random = world.getRandom();
             for (Layout layout : circuits) {
                 Recorder.layout = layout;
                 int[] bounds = layout.bounds();

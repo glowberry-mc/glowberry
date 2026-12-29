@@ -67,8 +67,15 @@ fn holder(state: BlockState) -> Direction {
 /// Everything a torch powers hears when it changes, including the
 /// neighbours of the block above, which it powers strongly.
 fn notify_around<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
+    let front = holder(state);
+    let frame = level.initial_frame(front.is_horizontal().then_some(front), Some(Direction::Up));
     for direction in POWER_ORDER {
-        level.notify_neighbours(relative(pos, direction), state.block());
+        level.fan(
+            relative(pos, direction),
+            state.block(),
+            None,
+            frame.map(|f| f.turn(direction)),
+        );
     }
 }
 

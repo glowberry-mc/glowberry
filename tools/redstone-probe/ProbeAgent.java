@@ -31,13 +31,30 @@ public final class ProbeAgent {
                 if (name == null) return null;
                 try {
                     if ("wires".equals(arguments)) {
+                        String redstone = "net/minecraft/world/level/redstone/";
+                        String direction = "Lnet/minecraft/core/Direction;";
+                        String orientation = "L" + redstone + "Orientation;";
+                        if (name.equals(redstone + "ExperimentalRedstoneUtils"))
+                            return hook(loader, bytes, "initialOrientation",
+                                "(Lnet/minecraft/world/level/Level;" + direction + direction + ")" + orientation,
+                                code -> code.aload(1).aload(2).invokestatic(recorder, "axes",
+                                    MethodTypeDesc.ofDescriptor("(" + OBJECT + OBJECT + ")V")));
+                        if (name.equals(redstone + "Orientation"))
+                            return hook(loader, bytes, "random", "(Lnet/minecraft/util/RandomSource;)" + orientation,
+                                code -> {}, code -> code.dup().aload(0).invokestatic(recorder, "roll",
+                                    MethodTypeDesc.ofDescriptor("(" + OBJECT + OBJECT + ")V")));
+                        if (name.equals(redstone + "CollectingNeighborUpdater"))
+                            return hook(loader, bytes, "updateNeighborsAtExceptFromFacing",
+                                "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/Block;" + direction + orientation + ")V",
+                                code -> code.aload(1).aload(2).aload(4).invokestatic(recorder, "fan",
+                                    MethodTypeDesc.ofDescriptor("(" + OBJECT + OBJECT + OBJECT + ")V")));
                         if (name.equals("net/minecraft/world/level/redstone/NeighborUpdater"))
                             return hook(loader, bytes, "executeUpdate",
                                 "(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/level/block/state/BlockState;"
                                     + "Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/Block;"
                                     + "Lnet/minecraft/world/level/redstone/Orientation;Z)V",
-                                code -> code.aload(2).aload(3).aload(4).invokestatic(recorder, "neighbour",
-                                    MethodTypeDesc.ofDescriptor("(" + OBJECT + OBJECT + OBJECT + ")V")));
+                                code -> code.aload(1).aload(2).aload(3).aload(4).invokestatic(recorder, "neighbour",
+                                    MethodTypeDesc.ofDescriptor("(" + OBJECT + OBJECT + OBJECT + OBJECT + ")V")));
                         if (name.equals("net/minecraft/util/debug/LevelDebugSynchronizers")) {
                             String args = "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/util/debug/DebugSubscription;";
                             byte[] next = hook(loader, bytes, "sendBlockValue", args + OBJECT + ")V",
@@ -116,6 +133,11 @@ public final class ProbeAgent {
 
     static byte[] hook(ClassLoader loader, byte[] bytes, String method, String descriptor,
                        Consumer<CodeBuilder> prologue) {
+        return hook(loader, bytes, method, descriptor, prologue, null);
+    }
+
+    static byte[] hook(ClassLoader loader, byte[] bytes, String method, String descriptor,
+                       Consumer<CodeBuilder> prologue, Consumer<CodeBuilder> returned) {
         var resolver = ClassHierarchyResolver.ofResourceParsing(loader)
             .orElse(ClassHierarchyResolver.defaultResolver());
         var file = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(resolver));
@@ -132,6 +154,8 @@ public final class ProbeAgent {
 
                 @Override
                 public void accept(CodeBuilder code, CodeElement element) {
+                    if (returned != null && element instanceof java.lang.classfile.Instruction i
+                        && i.opcode() == java.lang.classfile.Opcode.ARETURN) returned.accept(code);
                     code.with(element);
                 }
             }));

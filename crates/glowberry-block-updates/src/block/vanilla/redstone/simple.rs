@@ -137,17 +137,12 @@ pub fn switch_strong_power(state: BlockState, towards: glowberry_data::property:
 /// is mounted on, which it powers strongly.
 pub fn notify_switch<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let front = holder_direction(state);
-    let frame = level
-        .rules
-        .experimental
-        .then(|| crate::block::orientation::Frame {
-            front,
-            up: if front.is_horizontal() {
-                Direction::Up
-            } else {
-                state.get(FACING).unwrap_or(Direction::North)
-            },
-        });
+    let up = if front.is_horizontal() {
+        Direction::Up
+    } else {
+        state.get(FACING).unwrap_or(Direction::North)
+    };
+    let frame = level.initial_frame(Some(front), Some(up));
     level.fan(pos, state.block(), None, frame);
     level.fan(relative(pos, front), state.block(), None, frame);
 }

@@ -90,6 +90,9 @@ fn change<W: Host>(
 ) {
     let next = set(set(state, SCULK_SENSOR_PHASE, phase), POWER, power);
     level.set_block(pos, next, flags::DEFAULT);
+    if level.rules.experimental {
+        level.notify_neighbours(pos, state.block());
+    }
     level.notify_neighbours(relative(pos, Direction::Down), state.block());
 }
 

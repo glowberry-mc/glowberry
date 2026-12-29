@@ -8,7 +8,7 @@ use glowberry_data::{
 };
 use glowberry_protocol::packets::block::BlockPos;
 
-use super::{Behaviour, BlockWorld, flags, relative, set};
+use super::{Behaviour, BlockWorld, flags, set};
 impl<W: Host> Behaviour<W> {
     pub const LECTERN: Self = Behaviour {
         power: |_, _, state, _| super::redstone::switch_power(state),
@@ -26,7 +26,7 @@ impl<W: Host> Behaviour<W> {
         },
         after_replacement: |level, pos, state, moved| {
             if !moved && state.get(POWERED) == Some(true) {
-                level.notify_neighbours(relative(pos, Direction::Down), state.block());
+                level.notify_support(pos, state, false);
             }
         },
         ..Behaviour::HORIZONTAL_AWAY
@@ -35,5 +35,5 @@ impl<W: Host> Behaviour<W> {
 
 pub fn write<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     level.set_block(pos, state, flags::DEFAULT);
-    level.notify_neighbours(relative(pos, Direction::Down), state.block());
+    level.notify_support(pos, state, false);
 }

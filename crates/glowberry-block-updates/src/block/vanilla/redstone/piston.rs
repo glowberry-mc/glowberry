@@ -591,15 +591,16 @@ impl Structure {
             (level.behaviour(state).reshape_diagonals)(level, pos, state, flags::SEND, 511);
             level.reshape_around(pos, block::AIR, flags::SEND);
         }
+        let frame = level.initial_frame(Some(motion), None);
         for (&pos, &state) in self.destroy.iter().rev().zip(&self.broken) {
             (level.behaviour(state).reshape_diagonals)(level, pos, state, flags::SEND, 511);
-            level.notify_neighbours(pos, state.block());
+            level.fan(pos, state.block(), None, frame);
         }
         for (&pos, &state) in self.push.iter().zip(&self.states).rev() {
-            level.notify_neighbours(pos, state.block());
+            level.fan(pos, state.block(), None, frame);
         }
         if extending {
-            level.notify_neighbours(head, block::PISTON_HEAD.block());
+            level.fan(head, block::PISTON_HEAD.block(), None, frame);
         }
     }
 }
@@ -712,15 +713,11 @@ fn arrived<W: Host>(
     state: BlockState,
 ) {
     let source = state.block();
-    let frame = level.rules.experimental.then(|| {
-        let out = if moving.extending {
-            moving.facing
-        } else {
-            moving.facing.opposite()
-        };
-        level
-            .draw_frame(pos, source, crate::block::orientation::Start::Output(out))
-            .turn(out)
-    });
+    let out = if moving.extending {
+        moving.facing
+    } else {
+        moving.facing.opposite()
+    };
+    let frame = level.initial_frame(Some(out), None);
     level.directed(pos, source, frame);
 }

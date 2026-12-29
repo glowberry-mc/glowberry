@@ -1078,8 +1078,9 @@ fn run(layouts: &[Layout<'_>]) -> String {
     run_with_wires(layouts, None)
 }
 
-fn run_with_wires(layouts: &[Layout<'_>], reference: Option<&str>) -> String {
-    let mut lines = reference.map(|r| r.lines().peekable());
+fn run_with_wires(layouts: &[Layout<'_>], reference: Option<(&str, &str)>) -> String {
+    let mut lines = reference.map(|(r, _)| r.lines().peekable());
+    let mut starts = reference.map(|(_, r)| r.lines().peekable());
     let dir =
         TestWorld(std::env::temp_dir().join(format!("glowberry-redstone-{}", Uuid::new_v4())));
     let mut game = if reference.is_some() {
@@ -1100,6 +1101,11 @@ fn run_with_wires(layouts: &[Layout<'_>], reference: Option<&str>) -> String {
         let [min_x, min_z, max_x, max_z] = layout.bounds;
         for x in (min_x >> 4) - 1..=(max_x >> 4) + 1 {
             for z in (min_z >> 4) - 1..=(max_z >> 4) + 1 {
+                // The Java probe forces each plot's chunks. A loaded
+                // chunk without a ticket leaves projectiles suspended.
+                if x >= min_x >> 4 && x <= max_x >> 4 && z >= min_z >> 4 && z <= max_z >> 4 {
+                    game.world.forced.set(ChunkPos { x, z }, true);
+                }
                 if game.world.loaded(ChunkPos { x, z }).is_none() {
                     load(&mut game, ChunkPos { x, z });
                 }
@@ -1122,11 +1128,11 @@ fn run_with_wires(layouts: &[Layout<'_>], reference: Option<&str>) -> String {
             .and_then(|rows| wires::scatter(layout, rows.clone()));
         for tick in 0..=layout.ticks {
             let prefix = format!("{} {tick} ", layout.name);
-            if let Some(lines) = &mut lines {
-                wires::begin(
-                    std::iter::from_fn(|| lines.next_if(|l| l.starts_with(&prefix))),
-                    layout.y,
-                );
+            if let (Some(lines), Some(starts)) = (&mut lines, &mut starts) {
+                while lines.next_if(|l| l.starts_with(&prefix)).is_some() {}
+                wires::begin(std::iter::from_fn(|| {
+                    starts.next_if(|l| l.starts_with(&prefix))
+                }));
             }
             let mut loaded = false;
             for action in layout.actions.iter().filter(|a| a.due(tick)) {
@@ -1236,6 +1242,9 @@ fn run_with_wires(layouts: &[Layout<'_>], reference: Option<&str>) -> String {
                         writeln!(out, "{prefix}piston_packet {id}").unwrap();
                     }
                 }
+            }
+            if reference.is_some() {
+                wires::end(&prefix);
             }
             game.world.trace = None;
             let snapshot = layout.snapshot(&mut previous, |pos| game.world.block(pos).id().into());
@@ -1386,12 +1395,24 @@ fn run_with_wires(layouts: &[Layout<'_>], reference: Option<&str>) -> String {
                 stroke_trace(&mut out, &prefix, &game, layout);
                 continue;
             }
+            if reference.is_some() {
+                for bolt in &game.bolts {
+                    let [x, y, z] = bolt.position;
+                    writeln!(
+                        out,
+                        "{prefix}n lightning_bolt {x:?} {:?} {z:?}",
+                        y - f64::from(layout.y)
+                    )
+                    .unwrap();
+                }
+            }
             for line in game.entities_for_trace(layout.y) {
                 writeln!(out, "{prefix}{line}").unwrap();
             }
         }
         game.discard_entities_for_trace();
     }
+    assert!(starts.is_none_or(|mut s| s.next().is_none()));
     out
 }
 
