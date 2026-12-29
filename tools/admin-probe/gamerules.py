@@ -202,6 +202,8 @@ class Client:
                 self.send("accept_teleportation", teleport + position + buf.read(8))
             elif name in ("disconnect", "login_disconnect"):
                 raise RuntimeError(f"{self.name} disconnected: {body}")
+            elif name == "update_enabled_features":
+                self.features = [read_str(buf) for _ in range(number(buf))]
             elif name == "login":
                 self.entity_id, self.login_flags = parse_login_flags(body)
             elif name == "game_rule_values":

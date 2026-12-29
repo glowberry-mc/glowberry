@@ -45,7 +45,30 @@ tools/redstone-probe/run.sh wires "$ref/two" "$ref/wires.txt"
 tools/redstone-probe/run.sh wires "$ref/cuts" tools/redstone-probe/wire-cuts.txt
 ```
 
-Each directory contains `vanilla.txt` with two extra kinds of row.
+To run the full comparison, including the dedicated server login and
+debug viewers, use a fresh directory for each recording.
+
+```sh
+JOBS=2 tools/replays.sh record "$ref" 'redstone-wire*'
+tools/replays.sh run "$ref" 'redstone-wire*'
+```
+
+The game replay infers one random starting orientation per fan from
+its calls. The rest of the fan, each subsequent change, all debug
+values and every callback must agree. `wire-edges.py` covers inputs
+through other blocks, support loss and competing sources. In
+`wire-holdout.py`, watch the trapdoor under live dust. Two calls reach
+it after the power writes, both having seen it closed when queued.
+`wire-steps.py` sends power up and down four kinds of support. The first
+two samples of a scattered drop give its free-flight velocity. Replay
+that launch so a hopper has the same chance to catch it.
+
+`viewers.py` starts a disposable offline server and four clients. It
+compares feature flags and raw block values for a nearby operator,
+a late subscriber, a distant operator and a guest, including after
+expiry, unsubscribe and loss of permissions.
+
+Each game-test directory contains `vanilla.txt` with two extra kinds of row.
 
 * `n position source orientation` records a neighbour callback at the
   destination, including the source block id. A dash means no orientation.

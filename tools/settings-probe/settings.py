@@ -403,7 +403,8 @@ def experiments(work, binary):
         def observe(server):
             console = rcon(server)
             return [said(console.run("datapack " + command)) for command in
-                    ("list enabled", "list available", "enable trade_rebalance", "disable trade_rebalance")]
+                    ("list enabled", "list available", "enable trade_rebalance", "disable trade_rebalance",
+                     "enable redstone_experiments", "disable redstone_experiments")]
 
         with Server(work / name, binary, initial_enabled_packs=packs) as server:
             first = observe(server)
@@ -413,7 +414,9 @@ def experiments(work, binary):
             return [first, observe(server)]
 
     return together({"trades": lambda: run("trades", "vanilla,trade_rebalance"),
-                     "combined": lambda: run("combined", "vanilla,trade_rebalance,minecart_improvements")})
+                     "combined": lambda: run("combined", "vanilla,trade_rebalance,minecart_improvements"),
+                     "wires": lambda: run("wires", "vanilla,redstone_experiments"),
+                     "all": lambda: run("all", "vanilla,trade_rebalance,minecart_improvements,redstone_experiments")})
 
 
 def ranges(work, binary):
