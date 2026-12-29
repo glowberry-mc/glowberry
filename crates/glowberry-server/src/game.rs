@@ -3557,6 +3557,7 @@ impl Game {
         if self.guest.is_some() {
             self.guest_tick_end();
         }
+        self.pace.stepping = false;
         if self.ticks >= self.next_autosave {
             self.next_autosave = self.ticks + self.autosave_ticks();
             if self.autosave {

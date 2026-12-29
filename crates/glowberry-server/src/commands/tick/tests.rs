@@ -741,3 +741,19 @@ fn sequences_can_leave_out_the_seed_and_their_name() {
     }
     replay.game.shutdown();
 }
+
+#[test]
+fn a_sprint_in_the_last_step_starts_on_a_running_clock() {
+    let mut replay = flat_world();
+    replay.say(0, "tick freeze", 4);
+    replay.say(0, "tick step 1", 4);
+    // Tick functions run after the step counter has been decremented.
+    replay.game.advance_pace();
+    replay.say(0, "tick sprint 5", 4);
+    let began = replay.game.world.game_time();
+    for _ in 0..8 {
+        replay.tick();
+    }
+    assert_eq!(replay.game.world.game_time(), began + 5);
+    replay.game.shutdown();
+}
