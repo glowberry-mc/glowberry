@@ -10,16 +10,22 @@ each group | plot fast $ ; cmd setblock 8 85 8 cobweb ; put $ 6.5 85.5 8.5 ; spe
 each group | plot placed $ ; put $ 8.5 80 8.5 ; travel 4 ; cmd setblock 8 80 8 cobweb ; speed 0.3 0 0 ; travel 4
 each group | plot berry $ ; cmd setblock 8 84 8 dirt ; cmd setblock 8 85 8 sweet_berry_bush[age=3] ; put $ 8.5 85.5 8.5 ; speed 0.2 0 0 ; travel 5
 each group | plot honey $ ; cmd setblock 8 85 8 honey_block ; put $ 8.5 86 8.5 ; speed 0.2 -0.2 0 ; travel 5
-each group | plot side $ ; cmd setblock 8 85 8 honey_block ; put $ 9 85.8 8.5 ; speed 0 -0.3 0 ; travel 4
+each group | plot side $ ; cmd setblock 8 85 8 honey_block ; put $ 10 85.7 8.5 ; edge ; speed 0 -0.3 0 ; travel 4
 each group | plot slime $ ; cmd setblock 8 85 8 slime_block ; put $ 8.5 86 8.5 ; speed 0.2 -0.2 0 ; travel 5
 each group | plot soul $ ; cmd setblock 8 85 8 soul_sand ; put $ 8.5 86 8.5 ; speed 0.2 -0.2 0 ; travel 5
 each group | plot up $ ; column soul_sand ; put $ 8.5 82.5 8.5 ; travel 40
 each group | plot down $ ; column magma_block ; put $ 8.5 82.5 8.5 ; travel 12
 each group | plot surface_up $ ; column soul_sand ; put $ 8.5 92.5 8.5 ; travel 5
 each group | plot surface_down $ ; column magma_block ; put $ 8.5 92.5 8.5 ; travel 5
-each sand anvil | plot buried $ ; cmd setblock 8 85 8 powder_snow ; put falling_block{BlockState:"minecraft:$",Time:1} 8.5 85.5 8.5 ; travel 24
-each sand anvil | plot light $ ; cmd setblock 8 85 8 powder_snow ; put falling_block{BlockState:"minecraft:$",Time:1} 8.5 87 8.5 ; travel 24
-each sand anvil | plot heavy $ ; cmd setblock 8 85 8 powder_snow ; put falling_block{BlockState:"minecraft:$",Time:1} 8.5 94 8.5 ; travel 30
+each sand anvil | plot buried $ ; cmd setblock 8 85 8 powder_snow ; watch 8 80 8 8 86 8 ; put falling_block{BlockState:"minecraft:$",Time:1} 8.5 85.5 8.5 ; travel 24
+each sand anvil | plot light $ ; cmd setblock 8 85 8 powder_snow ; watch 8 80 8 8 86 8 ; put falling_block{BlockState:"minecraft:$",Time:1} 8.5 87 8.5 ; travel 24
+each sand anvil | plot heavy $ ; cmd setblock 8 85 8 powder_snow ; watch 8 80 8 8 86 8 ; put falling_block{BlockState:"minecraft:$",Time:1} 8.5 94 8.5 ; travel 30
+plot resting
+cmd setblock 8 85 8 stone
+put item{Item:{id:diamond,count:1},Motion:[0d,0d,0d]} 8.5 86 8.5
+travel 5
+cmd setblock 8 85 8 powder_snow
+travel 24
 plot rail
 cmd fill 5 80 8 12 80 8 rail[shape=east_west]
 cmd setblock 8 81 8 cobweb
@@ -54,4 +60,40 @@ cmd setblock 8 81 10 stone
 cmd setblock 8 81 8 bubble_column[drag=false] strict
 put trident{Motion:[0.0d,0.0d,0.9d],NoGravity:1b,Owner:[I;0,0,0,1],pickup:1b,item:{id:"minecraft:trident",components:{"minecraft:enchantments":{"minecraft:loyalty":3}}}} 8.5 81.5 7.5
 travel 24
-each cobweb powder_snow bubble_column[drag=false] bubble_column[drag=true] | plot hook $ ; cmd item replace entity Alice weapon.mainhand with fishing_rod ; Alice air ; Alice line 0 0 0.9 ; cmd fill 8 81 7 8 81 10 $ strict ; travel 5
+each cobweb powder_snow | plot hook $ ; cmd item replace entity Alice weapon.mainhand with fishing_rod ; Alice air ; Alice line 0 0 0.9 ; seedhook ; cmd fill 8 81 7 8 81 10 $ strict ; travel 5
+
+plot hook rise
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+Alice air
+Alice line 0 0 0.9
+seedhook
+cmd fill 7 80 4 9 81 10 glass strict
+cmd fill 8 80 4 8 80 10 soul_sand strict
+cmd fill 8 81 4 8 81 10 bubble_column[drag=false] strict
+travel 5
+plot hook sink
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+Alice air
+Alice line 0 0 0.9
+seedhook
+cmd fill 7 80 4 9 81 10 glass strict
+cmd fill 8 80 4 8 80 10 magma_block strict
+cmd fill 8 81 4 8 81 10 bubble_column[drag=true] strict
+travel 5
+plot stasis
+column soul_sand
+put ender_pearl 8.5 93.5 8.5
+speed 0 -1.5 0
+travel 80
+plot incline
+cmd fill 5 80 8 7 80 8 rail[shape=east_west] strict
+cmd setblock 8 80 8 rail[shape=ascending_east] strict
+cmd setblock 8 81 8 cobweb strict
+cmd setblock 9 80 8 stone strict
+cmd setblock 9 81 8 rail[shape=east_west] strict
+put minecart 7.5 80.0625 8.5
+speed 0.4 0 0
+travel 12
+each water bubble_column[drag=false] bubble_column[drag=true] | plot lift $ ; cmd setblock 8 82 8 $ strict ; put falling_block{BlockState:"minecraft:sand",Time:1} 8.5 82.5 8.5 ; speed 0 0.4 0 ; travel 25
+each water bubble_column[drag=false] bubble_column[drag=true] | plot through $ ; cmd setblock 8 84 8 $ strict ; put falling_block{BlockState:"minecraft:sand",Time:1} 8.5 85.5 8.5 ; travel 23
+each water bubble_column[drag=false] bubble_column[drag=true] | plot drift $ ; cmd setblock 8 84 8 $ strict ; put falling_block{BlockState:"minecraft:sand",Time:1} 8.5 84.5 8.5 ; speed 0.6 0 0 ; travel 10

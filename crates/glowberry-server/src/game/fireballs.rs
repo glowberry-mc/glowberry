@@ -757,6 +757,9 @@ impl Game {
         }
         let fireball = self.entities.fireball_mut(slot);
         if fireball.looks_ahead() {
+            if fireball.fall > 0. && projectile::touches_water(&self.world, fireball.body()) {
+                fireball.fall = 0.;
+            }
             return;
         }
         let wet = projectile::touches_water(&self.world, fireball.body());

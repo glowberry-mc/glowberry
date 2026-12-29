@@ -243,6 +243,9 @@ final class StandProbe {
                 clock.setFrozen(Boolean.parseBoolean(words[1]));
                 clock.tick();
             }
+            case "edge" -> {
+                for (var entity : entities()) entity.setPos(9.0 + entity.getBbWidth() / 2.0 - 0.03, 85.7, 8.5);
+            }
             // put pig{Age:-9} 8.5 80 8.5: a summon that fits in one word for "each"
             case "put" -> {
                 int brace = words[1].indexOf('{');
@@ -274,10 +277,13 @@ final class StandProbe {
             case "tick" -> {
                 for (int i = 0; i < Integer.parseInt(words[1]); i++) tick();
             }
+            case "seedhook" -> clients.get("Alice").player.fishing.getRandom().setSeed(42);
             case "speed" -> {
                 for (var entity : entities()) entity.setDeltaMovement(number(words, 1), number(words, 2), number(words, 3));
             }
             case "hazards", "travel" -> {
+                if (words[0].equals("travel")) for (var entity : entities())
+                    out.println("phase " + name(entity.getId()) + " " + (entity.getId() & 3));
                 for (int i = 0; i < Integer.parseInt(words[1]); i++) {
                     tick();
                     states();
