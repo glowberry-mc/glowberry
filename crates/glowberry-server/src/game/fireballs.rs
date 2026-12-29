@@ -398,6 +398,16 @@ impl Game {
         // Nothing splashes on its first turn. Spit and bullets only look before
         // they move, everything else once it has.
         let splashed = fireball.looks_ahead() && fireball.soaked.enters(wet) && !first;
+        // A thrown item already in a column gets a push before its launch
+        // step as well as the one where that step ends.
+        if first && !rocket && !spit && fireball.thrown().is_some_and(|kind| !kind.is_wind()) {
+            crate::entity::physics::BlockContact::flight(
+                &self.world,
+                fireball.body(),
+                [0.; 3],
+                &mut fireball.velocity,
+            );
+        }
         if !spit && !guided {
             fireball.accelerate(wet);
         }
@@ -557,8 +567,18 @@ impl Game {
             self.broadcast_projectile_motion(slot, fireball.id, fireball.velocity);
             self.deflect_sound(victim);
         } else if rocket {
-            let movement = crate::entity::physics::collide(&self.world, &bounds, fireball.velocity);
+            // Thrust survives the move even when the block shortens it.
+            let wanted = fireball.snare.scale(fireball.velocity);
+            let movement = crate::entity::physics::collide(&self.world, &bounds, wanted);
             fireball.pos = std::array::from_fn(|i| before[i] + movement.delta[i]);
+            fireball.snare = crate::entity::physics::BlockContact::slides(
+                &self.world,
+                fireball.body(),
+                [movement.delta, wanted],
+                false,
+                &mut fireball.velocity,
+            )
+            .snare;
             let hit_rocket = hit.is_some() || (block.is_some() && fireball.stars() != 0);
             arrived = true;
             self.ball_arrives(slot, first, before);
@@ -713,6 +733,20 @@ impl Game {
             return;
         }
         self.press_in_flight(slot, before);
+        let fireball = self.entities.fireball_mut(slot);
+        if !matches!(fireball.thrown(), Some(Thrown::Rocket { .. })) {
+            let delta = std::array::from_fn(|i| fireball.pos[i] - before[i]);
+            let contact = crate::entity::physics::BlockContact::flight(
+                &self.world,
+                fireball.body(),
+                delta,
+                &mut fireball.velocity,
+            );
+            if contact.submerged || !contact.surfaces.is_empty() {
+                fireball.fall = 0.;
+            }
+            self.bubble_particles(contact.surfaces);
+        }
         let fireball = self.entities.fireball_mut(slot);
         // A small fireball starts burning after its first move.
         if !first && slot.pool() == FIREBALLS {

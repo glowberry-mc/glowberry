@@ -28,6 +28,7 @@ pub struct PrimedTnt {
     pub cause_id: Option<std::num::NonZeroI32>,
     pub fuse: i16,
     pub on_ground: bool,
+    pub snare: super::physics::Snare,
     pub fall: f64,
     pub removed: bool,
     pub sync: MotionSync,
@@ -47,6 +48,7 @@ impl PrimedTnt {
             cause_id: None,
             fuse,
             on_ground: false,
+            snare: Default::default(),
             fall: 0.,
             removed: false,
             sync: MotionSync {
@@ -76,8 +78,8 @@ impl PrimedTnt {
         if extra.is_none_or(|extra| extra.bool("NoGravity") != Some(true)) {
             self.velocity[1] -= 0.04;
         }
-        let wanted = self.velocity;
-        let moved = physics::collide(terrain, &self.bounds(), wanted);
+        let wanted = self.snare.take_move(&mut self.velocity);
+        let moved = physics::collide_body(terrain, &self.bounds(), wanted, self.fall, false);
         moved.apply_to(&mut self.pos, wanted);
         for axis in 0..3 {
             if moved.collided[axis] {
@@ -97,13 +99,17 @@ impl PrimedTnt {
                 &mut self.velocity,
             );
         }
-        physics::BlockContact::apply(
+        let contact = physics::BlockContact::apply(
             terrain,
             bounds,
             [moved.delta, wanted],
             self.on_ground,
             &mut self.velocity,
         );
+        self.snare = contact.snare;
+        if self.snare != physics::Snare::Free || contact.slid {
+            self.fall = 0.;
+        }
         self.velocity = self.velocity.map(|v| v * f64::from(0.98_f32));
         if self.on_ground {
             let [x, y, z] = self.velocity;

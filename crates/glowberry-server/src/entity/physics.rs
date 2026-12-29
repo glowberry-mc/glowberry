@@ -672,17 +672,24 @@ impl Floor<'_> {
         }
     }
 
-    pub(super) fn contact(&mut self, wanted: [f64; 3], velocity: &mut [f64; 3]) -> BlockContact {
+    pub(super) fn contact<const SNARES: bool>(
+        &mut self,
+        wanted: [f64; 3],
+        velocity: &mut [f64; 3],
+    ) -> BlockContact {
         if self.grounded {
             self.hold_back(velocity);
         }
         let falls = velocity[1] < SLIDE_FROM;
-        BlockContact::touch(
+        BlockContact::touch::<SNARES>(
             self.terrain,
             *self.bounds,
             [self.delta, wanted],
             velocity,
-            |state| column_or_honey(self.terrain, state, falls),
+            |state| {
+                column_or_honey(self.terrain, state, falls)
+                    .or_else(|| SNARES.then(|| snag(self.terrain, state)).flatten())
+            },
         )
     }
 }
@@ -690,9 +697,37 @@ impl Floor<'_> {
 /// How far inside its box a body has to be before it touches a block.
 const INSET: f64 = 1.0e-5_f32 as f64;
 
+/// A block slows the next attempted move, even after a fast crossing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Snare {
+    #[default]
+    Free,
+    Web,
+    Powder,
+}
+
+impl Snare {
+    pub fn scale(self, [x, y, z]: [f64; 3]) -> [f64; 3] {
+        let (across, down) = match self {
+            Self::Free => return [x, y, z],
+            Self::Web => (0.25, f64::from(0.05_f32)),
+            Self::Powder => (f64::from(0.9_f32), 1.5),
+        };
+        [x * across, y * down, z * across]
+    }
+
+    pub fn take_move(&mut self, velocity: &mut [f64; 3]) -> [f64; 3] {
+        if *self == Self::Free {
+            return *velocity;
+        }
+        std::mem::take(self).scale(std::mem::take(velocity))
+    }
+}
+
 /// What the blocks a body went through this tick did to it.
 #[derive(Debug, Default, PartialEq)]
 pub struct BlockContact {
+    pub snare: Snare,
     /// Inside a bubble column, under more water.
     pub submerged: bool,
     /// Bubble columns it broke the surface of.
@@ -706,6 +741,7 @@ pub struct BlockContact {
 enum Touch {
     /// A bubble column, and whether it pulls down.
     Column(bool),
+    Snare(Snare),
     Honey,
 }
 
@@ -720,33 +756,44 @@ impl BlockContact {
         grounded: bool,
         velocity: &mut [f64; 3],
     ) -> Self {
-        Floor::new(terrain, &bounds, delta, grounded).contact(wanted, velocity)
+        Floor::new(terrain, &bounds, delta, grounded).contact::<true>(wanted, velocity)
     }
 
-    /// The same for a body that works out its own bubble columns. Returns
-    /// whether it slid down honey.
+    /// Projectiles fly through webs but still take each column impulse.
+    pub fn flight(
+        terrain: &dyn Terrain,
+        bounds: Aabb,
+        delta: [f64; 3],
+        velocity: &mut [f64; 3],
+    ) -> Self {
+        let falls = velocity[1] < SLIDE_FROM;
+        Self::touch::<false>(terrain, bounds, [delta, delta], velocity, |state| {
+            column_or_honey(terrain, state, falls)
+        })
+    }
+
+    /// Boats and rockets handle their own buoyancy.
     pub fn slides(
         terrain: &dyn Terrain,
         bounds: Aabb,
         path: [[f64; 3]; 2],
         grounded: bool,
         velocity: &mut [f64; 3],
-    ) -> bool {
+    ) -> Self {
         if grounded {
             Floor::new(terrain, &bounds, path[0], true).hold_back(velocity);
         }
-        velocity[1] < SLIDE_FROM
-            && Self::touch(terrain, bounds, path, velocity, |state| {
-                honey(terrain, state, true)
-            })
-            .slid
+        let falls = velocity[1] < SLIDE_FROM;
+        Self::touch::<true>(terrain, bounds, path, velocity, |state| {
+            snag(terrain, state).or_else(|| honey(terrain, state, falls))
+        })
     }
 
     /// Hardly anything is ever next to a block that acts on it, so this looks
     /// at all of those around the whole move before it goes [`along`].
     ///
     /// [`along`]: Self::along
-    fn touch(
+    fn touch<const SNARES: bool>(
         terrain: &dyn Terrain,
         bounds: Aabb,
         path: [[f64; 3]; 2],
@@ -761,7 +808,12 @@ impl BlockContact {
                 cell(bounds.max[i] - INSET - delta[i].min(0.)).saturating_add(1)
             }),
         ];
-        if !Self::nears(&mut blocks, around, velocity[1] < SLIDE_FROM, &touch) {
+        if !Self::nears(
+            &mut blocks,
+            around,
+            SNARES || velocity[1] < SLIDE_FROM,
+            &touch,
+        ) {
             return Self::default();
         }
         Self::along(terrain, bounds, path, velocity, |pos| touch(blocks.at(pos)))
@@ -870,6 +922,10 @@ impl BlockContact {
     ) {
         let drag = match touch {
             Touch::Column(drag) => drag,
+            Touch::Snare(snare) => {
+                self.snare = snare;
+                return;
+            }
             Touch::Honey => {
                 self.slid |= slide(bounds, pos, velocity);
                 return;
@@ -917,6 +973,17 @@ fn column_or_honey(terrain: &dyn Terrain, state: BlockState, falls: bool) -> Opt
     match crate::block::bubble::drag(state) {
         Some(down) => Some(Touch::Column(down)),
         None => honey(terrain, state, falls),
+    }
+}
+
+fn snag(terrain: &dyn Terrain, state: BlockState) -> Option<Touch> {
+    if state.data().is_air() {
+        return None;
+    }
+    match terrain.landing_rule(state) {
+        LandingRule::Web => Some(Touch::Snare(Snare::Web)),
+        LandingRule::Powder => Some(Touch::Snare(Snare::Powder)),
+        _ => None,
     }
 }
 
@@ -1176,6 +1243,40 @@ fn on_full_cube(terrain: &dyn Terrain, bbox: &Aabb, dy: f64) -> bool {
         state.data().collision.boxes()
     };
     fills_cube(boxes)
+}
+
+/// A long fall compresses the top of powder. A falling block also hits
+/// the sides, and rests on the full block after a short fall.
+pub fn collide_body(
+    terrain: &dyn Terrain,
+    bbox: &Aabb,
+    delta: [f64; 3],
+    fall: f64,
+    solid: bool,
+) -> Moved {
+    if !solid && fall <= 2.5 {
+        return collide(terrain, bbox, delta);
+    }
+    let height = if fall > 2.5 { f64::from(0.9_f32) } else { 1. };
+    let swept = Aabb {
+        min: std::array::from_fn(|i| bbox.min[i] + delta[i].min(0.)),
+        max: std::array::from_fn(|i| bbox.max[i] + delta[i].max(0.)),
+    };
+    let mut boxes = SmallVec::<[Aabb; 8]>::new();
+    let mut powder = SmallVec::<[Aabb; 2]>::new();
+    boxes.extend(collisions_with(terrain, &swept, |pos, state, _, _| {
+        if !state.data().is_air() && terrain.landing_rule(state) == LandingRule::Powder {
+            let min = [pos.x, pos.y, pos.z].map(f64::from);
+            powder.push(Aabb {
+                min,
+                max: [min[0] + 1., min[1] + height, min[2] + 1.],
+            });
+        }
+    }));
+    boxes.extend(powder);
+    clip_with_border(terrain, bbox, delta, |moving, axis, distance| {
+        clip(&boxes, moving, axis, distance)
+    })
 }
 
 pub fn collide_with_support<const LAVA: bool, const POWDER: bool>(

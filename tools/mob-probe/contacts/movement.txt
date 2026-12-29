@@ -1,0 +1,57 @@
+affected
+cmd gamemode creative @a
+group ice_ball item{Item:{id:diamond,count:1},Motion:[0d,0d,0d]} experience_orb{Value:7,Motion:[0d,0d,0d]} falling_block{BlockState:"minecraft:sand",Time:1} tnt{fuse:200} armor_stand minecart chest_minecart hopper_minecart furnace_minecart command_block_minecart spawner_minecart tnt_minecart oak_boat oak_chest_boat bamboo_raft bamboo_chest_raft arrow spectral_arrow trident ender_pearl snowball egg splash_potion lingering_potion experience_bottle wind_charge breeze_wind_charge fireball small_fireball dragon_fireball wither_skull shulker_bullet llama_spit firework_rocket{LifeTime:200} eye_of_ender area_effect_cloud end_crystal
+each group | plot web $ ; cmd setblock 8 85 8 cobweb ; put $ 8.5 86 8.5 ; travel 24
+each group | plot snow $ ; cmd setblock 8 85 8 powder_snow ; put $ 8.5 86 8.5 ; travel 24
+each group | plot deep $ ; cmd setblock 8 85 8 powder_snow ; put $ 8.5 90 8.5 ; travel 20
+each group | plot inside $ ; cmd setblock 8 85 8 cobweb ; put $ 8.5 85.5 8.5 ; travel 5
+each group | plot sideways $ ; cmd setblock 8 85 8 powder_snow ; put $ 7.5 85.5 8.5 ; speed 0.6 0 0 ; travel 5
+each group | plot fast $ ; cmd setblock 8 85 8 cobweb ; put $ 6.5 85.5 8.5 ; speed 3 0 0 ; travel 3
+each group | plot placed $ ; put $ 8.5 80 8.5 ; travel 4 ; cmd setblock 8 80 8 cobweb ; speed 0.3 0 0 ; travel 4
+each group | plot berry $ ; cmd setblock 8 84 8 dirt ; cmd setblock 8 85 8 sweet_berry_bush[age=3] ; put $ 8.5 85.5 8.5 ; speed 0.2 0 0 ; travel 5
+each group | plot honey $ ; cmd setblock 8 85 8 honey_block ; put $ 8.5 86 8.5 ; speed 0.2 -0.2 0 ; travel 5
+each group | plot side $ ; cmd setblock 8 85 8 honey_block ; put $ 9 85.8 8.5 ; speed 0 -0.3 0 ; travel 4
+each group | plot slime $ ; cmd setblock 8 85 8 slime_block ; put $ 8.5 86 8.5 ; speed 0.2 -0.2 0 ; travel 5
+each group | plot soul $ ; cmd setblock 8 85 8 soul_sand ; put $ 8.5 86 8.5 ; speed 0.2 -0.2 0 ; travel 5
+each group | plot up $ ; column soul_sand ; put $ 8.5 82.5 8.5 ; travel 40
+each group | plot down $ ; column magma_block ; put $ 8.5 82.5 8.5 ; travel 12
+each group | plot surface_up $ ; column soul_sand ; put $ 8.5 92.5 8.5 ; travel 5
+each group | plot surface_down $ ; column magma_block ; put $ 8.5 92.5 8.5 ; travel 5
+each sand anvil | plot buried $ ; cmd setblock 8 85 8 powder_snow ; put falling_block{BlockState:"minecraft:$",Time:1} 8.5 85.5 8.5 ; travel 24
+each sand anvil | plot light $ ; cmd setblock 8 85 8 powder_snow ; put falling_block{BlockState:"minecraft:$",Time:1} 8.5 87 8.5 ; travel 24
+each sand anvil | plot heavy $ ; cmd setblock 8 85 8 powder_snow ; put falling_block{BlockState:"minecraft:$",Time:1} 8.5 94 8.5 ; travel 30
+plot rail
+cmd fill 5 80 8 12 80 8 rail[shape=east_west]
+cmd setblock 8 81 8 cobweb
+put minecart 6.5 80.0625 8.5
+speed 0.4 0 0
+travel 12
+plot rider
+cmd setblock 8 85 8 cobweb
+put oak_boat 8.5 86 8.5
+cmd ride Alice mount @e[type=oak_boat,limit=1]
+travel 8
+plot rocket
+cmd fill 8 84 8 8 85 8 cobweb
+put firework_rocket{LifeTime:200} 8.5 83 8.5
+speed 0 0.5 0
+travel 24
+plot embedded
+cmd setblock 9 82 8 stone
+put arrow 8.5 82.5 8.5
+speed 1 0 0
+travel 3
+column soul_sand
+travel 5
+plot pierce
+put arrow{PierceLevel:3b,Motion:[6d,0d,0d],NoGravity:1b} 5.5 82.5 8.5
+cmd summon cow 7.5 82 8.5 {NoAI:1b}
+cmd summon cow 9.5 82 8.5 {NoAI:1b}
+cmd setblock 8 82 8 bubble_column[drag=false] strict
+travel 2
+plot loyalty
+cmd setblock 8 81 10 stone
+cmd setblock 8 81 8 bubble_column[drag=false] strict
+put trident{Motion:[0.0d,0.0d,0.9d],NoGravity:1b,Owner:[I;0,0,0,1],pickup:1b,item:{id:"minecraft:trident",components:{"minecraft:enchantments":{"minecraft:loyalty":3}}}} 8.5 81.5 7.5
+travel 24
+each cobweb powder_snow bubble_column[drag=false] bubble_column[drag=true] | plot hook $ ; cmd item replace entity Alice weapon.mainhand with fishing_rod ; Alice air ; Alice line 0 0 0.9 ; cmd fill 8 81 7 8 81 10 $ strict ; travel 5

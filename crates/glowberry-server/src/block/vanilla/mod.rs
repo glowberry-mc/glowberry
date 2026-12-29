@@ -117,6 +117,7 @@ impl Rules {
                 "moving_piston" => rules.register(block, &simple::MOVING_PISTON),
                 "wither_rose" => rules.register(block, &WITHER_ROSE),
                 "hay_block" => rules.register_landing(block, LandingRule::Cushioned),
+                "cobweb" => rules.register_landing(block, LandingRule::Web),
                 "honey_block" => rules.register_landing(block, LandingRule::Sticky),
                 "powder_snow" => {
                     rules.register(block, &ice::POWDER_SNOW);

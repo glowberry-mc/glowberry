@@ -25,6 +25,7 @@ pub struct FallingBlock {
     pub id: i32,
     pub state: BlockState,
     pub age: i32,
+    pub snare: super::physics::Snare,
     pub fall_distance: f64,
     pub damage_per_block: f32,
     pub max_damage: i32,
@@ -51,6 +52,7 @@ impl FallingBlock {
             id: 0,
             state,
             age: 0,
+            snare: Default::default(),
             fall_distance: 0.0,
             damage_per_block: 0.0,
             max_damage: 40,
@@ -80,8 +82,9 @@ impl FallingBlock {
         if !self.no_gravity {
             self.velocity[1] -= 0.04;
         }
-        let wanted = self.velocity;
-        let moved = physics::collide(terrain, &self.bounds(), wanted);
+        let wanted = self.snare.take_move(&mut self.velocity);
+        let moved =
+            physics::collide_body(terrain, &self.bounds(), wanted, self.fall_distance, true);
         for (axis, delta) in moved.delta.into_iter().enumerate() {
             self.pos[axis] += delta;
         }
@@ -113,7 +116,10 @@ impl FallingBlock {
             self.on_ground,
             &mut self.velocity,
         );
-        if contact.slid {
+        self.snare = contact.snare;
+        if contact.submerged {
+            self.fall_distance = 0.;
+        } else if contact.slid || self.snare != physics::Snare::Free {
             self.fall_distance = -moved.delta[1];
         }
     }

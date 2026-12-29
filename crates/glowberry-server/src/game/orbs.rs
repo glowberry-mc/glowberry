@@ -109,11 +109,11 @@ impl Orb {
                 }
             }
         }
-        let moved = physics::collide(world, &self.hitbox(), self.velocity);
-        self.on_ground = moved.landed(self.velocity[1]);
-        let wanted = self.velocity;
+        let wanted = self.snare.take_move(&mut self.velocity);
+        let moved = physics::collide_body(world, &self.hitbox(), wanted, self.fall, false);
+        self.on_ground = moved.landed(wanted[1]);
         let fall_speed = wanted[1];
-        moved.apply_to(&mut self.pos, self.velocity);
+        moved.apply_to(&mut self.pos, wanted);
         self.fall = physics::fall_after(
             self.fall,
             moved.delta[1],
@@ -142,14 +142,18 @@ impl Orb {
         } else if moved.collided[1] {
             self.velocity[1] = 0.0;
         }
-        let bubbles = physics::BlockContact::apply(
+        let contact = physics::BlockContact::apply(
             world,
             self.hitbox(),
             [moved.delta, wanted],
             self.on_ground,
             &mut self.velocity,
-        )
-        .surfaces;
+        );
+        self.snare = contact.snare;
+        if !self.on_ground && (self.snare != physics::Snare::Free || contact.slid) {
+            self.fall = (-moved.delta[1]).max(0.);
+        }
+        let bubbles = contact.surfaces;
         for axis in &mut self.velocity {
             *axis *= drag;
         }
@@ -231,6 +235,7 @@ impl Game {
             ticks: 0,
             target: None,
             on_ground: false,
+            snare: Default::default(),
             fall: 0.,
             saved: Default::default(),
         };

@@ -26,6 +26,8 @@ pub enum LandingRule {
     Bed,
     /// Cancel damage.
     Powder,
+    /// Catches a moving body on its next move.
+    Web,
     /// Add 2.5 blocks to the fall and double the damage.
     Stalagmite,
 }

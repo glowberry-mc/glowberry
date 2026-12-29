@@ -3405,7 +3405,7 @@ impl Mob {
             }
         }
         if self.health > 0.0 {
-            let contact = floor.contact(wanted, &mut self.vel);
+            let contact = floor.contact::<false>(wanted, &mut self.vel);
             if contact.submerged {
                 self.fall = 0.0;
             } else if contact.slid {

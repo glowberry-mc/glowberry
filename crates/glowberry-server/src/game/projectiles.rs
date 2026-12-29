@@ -615,6 +615,10 @@ impl Game {
 
         // Contact can light or douse the arrow before this very impact.
         arrow.pos = hit.map_or(stop, |(_, time, _)| path.point(time));
+        let delta = std::array::from_fn(|i| arrow.pos[i] - origin[i]);
+        let contact =
+            physics::BlockContact::flight(&self.world, arrow.hitbox(), delta, &mut arrow.velocity);
+        self.bubble_particles(contact.surfaces);
         self.press_in_flight(slot, before);
         *portal = portal.or(self.arrow_contact(slot, origin));
 
