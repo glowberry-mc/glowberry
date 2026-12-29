@@ -501,6 +501,9 @@ fn riders_and_attributes_cross_dimensions() {
     assert!(!succeeds(&mut replay, "ride Bob mount @e[tag=p,limit=1]"));
     assert!(!succeeds(&mut replay, "ride @e[tag=p,limit=1] mount Bob"));
     assert_eq!(result(&mut replay, "attribute Bob max_health get"), 30);
+    let bob = replay.game.locate(2).unwrap();
+    replay.game.acknowledge_spawn(bob);
+    replay.game.enter(Dimension::Overworld);
     assert!(succeeds(&mut replay, "damage Bob 3 generic"));
     assert!(succeeds(&mut replay, "rotate Bob 40 5"));
     replay.game.enter(Dimension::Nether);

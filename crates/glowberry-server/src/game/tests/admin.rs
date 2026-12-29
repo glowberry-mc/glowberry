@@ -41,6 +41,7 @@ fn public_announcements_reach_the_log_once() {
     let (_dir, mut game, _alice) = joined_game();
     let log = crate::test_log::capture(|| {
         let _bob = join_reader(&mut game, 2, "bob");
+        game.acknowledge_spawn(1);
         commands::console(&mut game, r#"tellraw bob "PrivateMarker""#);
         commands::console(&mut game, "advancement grant bob only story/mine_stone");
         commands::console(&mut game, "kill bob");

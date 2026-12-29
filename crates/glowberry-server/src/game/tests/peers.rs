@@ -619,6 +619,8 @@ fn respawn_restores_the_wearers_attributes_and_the_next_pairing() {
         if nether {
             game.change_dimension(1, Dimension::Nether, spawn, [0.; 2], false);
         }
+        let i = game.locate(2).unwrap();
+        game.acknowledge_spawn(i);
         commands::console(&mut game, "kill bob");
         let i = game.locate(2).unwrap();
         assert!(game.players[i].vitals.is_dead());
