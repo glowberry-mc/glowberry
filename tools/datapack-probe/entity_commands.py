@@ -92,7 +92,13 @@ class Watched(teleport.Probe):
         """Sixty ticks or so, enough for every tracker to have its turn."""
         self.server.idle(0.12)
         for viewer in self.viewers:
-            viewer.client.barrier()
+            client = viewer.client
+            previous = client.last_tp_id
+            client.barrier()
+            # An orb pickup can dismount Bob during the barrier. His reply
+            # must reach the server before Alice reads his position.
+            if client.last_tp_id != previous:
+                client.barrier()
 
     def batch(self, *lines):
         """Several commands whose replies don't matter, sent together."""
