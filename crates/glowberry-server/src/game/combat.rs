@@ -613,7 +613,7 @@ impl Game {
                     );
                 if self.melee_hit(index, other, 0, kind, collateral, Some(0.4), &weapon) {
                     self.melee_thorns(index, other);
-                    self.weapon_effects(other, &weapon, context, true);
+                    self.weapon_effects(other, &weapon, other.melee_context(self), true);
                 }
             }
             self.attack_particles(
@@ -782,7 +782,7 @@ impl Game {
             match target {
                 Living::Mob(slot) => self.entities.mob_mut(slot).ignite(flame),
                 Living::Player(i) if target.health(self) > 0. => self.set_player_alight(i, flame),
-                Living::Stand(slot) if target.health(self) > 0. => {
+                Living::Stand(slot) if self.entities.stand(slot).health > 0. => {
                     self.entities.stand_mut(slot).ignite(flame)
                 }
                 _ => {}

@@ -290,6 +290,9 @@ impl Game {
                 self.hurt(index, DamageKind::SweetBerryBush, 1.0);
             }
         }
+        if self.players[index].vitals.is_dead() {
+            return;
+        }
         // A dry player's negative timer counts up to ignition. Once lit,
         // contact replaces the tick just spent and sometimes adds one more.
         if contact.ignites() {
@@ -303,14 +306,17 @@ impl Game {
                 self.set_player_alight(index, 160);
             }
         } else if contact.lava_hits == 0 && !burning {
-            self.players[index].projectile_fire = -20;
+            self.players[index].extinguish();
         }
         for &(kind, amount) in &contact.damage {
             self.hurt(index, kind, amount);
+            if self.players[index].vitals.is_dead() {
+                return;
+            }
         }
         if !contact.water.is_empty() {
             self.use_cauldron_water(contact, Some(index));
-            self.players[index].projectile_fire = -20;
+            self.players[index].extinguish();
             self.cauldron_extinguish_sound(pos, 7);
         } else if contact.lava_hits > 0 {
             self.set_player_alight(index, LAVA_FIRE_TICKS);
@@ -324,7 +330,7 @@ impl Game {
                 || self.world.rains_at(block_at(pos))
                 || super::effects::in_powder_snow(&self.world, player.hitbox())
             {
-                player.projectile_fire = -20;
+                player.extinguish();
             } else if invulnerable {
                 player.projectile_fire = 1;
             }

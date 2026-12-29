@@ -1440,7 +1440,7 @@ impl Game {
         let projectile_fire = data
             .as_ref()
             .and_then(|data| data.data.short("Fire"))
-            .unwrap_or(0);
+            .unwrap_or(Player::FRESH_FIRE);
         let effects = data
             .as_ref()
             .map_or_else(crate::effects::Effects::default, |data| {
