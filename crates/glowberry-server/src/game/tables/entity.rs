@@ -438,7 +438,7 @@ fn ask(decoder: &mut Decoder, key: &str, tag: &Tag) -> Decoded<Ask> {
             })
         }
         "type_specific/lightning" => {
-            // Lightning is never anybody a table or a command can ask about.
+            // Strike history lives on the game, outside the entity snapshot.
             let map = Map::of(tag)?;
             map.maybe("blocks_set_on_fire", Bounds::whole)?;
             map.maybe("entity_struck", |tag| EntityTest::read(decoder, tag))?;

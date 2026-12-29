@@ -17,13 +17,14 @@ pub mod transform;
 
 pub use transform::Transform;
 
-pub const NAMES: [&str; 6] = [
+pub const NAMES: [&str; 7] = [
     "minecraft:block_display",
     "minecraft:item_display",
     "minecraft:text_display",
     "minecraft:interaction",
     "minecraft:marker",
     "minecraft:leash_knot",
+    "minecraft:lightning_bolt",
 ];
 
 /// What vanilla saves for any entity.
@@ -68,7 +69,7 @@ const DRAWN: [&str; 12] = [
 ];
 
 /// And for each of [`NAMES`] alone.
-const OWN: [&[&str]; 6] = [
+const OWN: [&[&str]; 7] = [
     &["block_state"],
     &["item", "item_display"],
     &[
@@ -84,6 +85,7 @@ const OWN: [&[&str]; 6] = [
     &["width", "height", "response", "attack", "interaction"],
     &[],
     &["block_pos"],
+    &["visual"],
 ];
 
 fn known(kind: usize, key: &str) -> bool {
@@ -294,6 +296,7 @@ pub enum Kind {
         clicks: Option<Box<Clicks>>,
     },
     Marker,
+    Lightning { visual: bool },
     // A summoned knot has its own UUID and tags even without any leads.
     Knot {
         age: u8,
@@ -341,7 +344,7 @@ impl Prop {
         // A new display has clients start interpolating once more on its
         // first tick.
         let dirty = match kind {
-            Kind::Interaction { .. } | Kind::Marker | Kind::Knot { .. } => 0,
+            Kind::Interaction { .. } | Kind::Marker | Kind::Lightning { .. } | Kind::Knot { .. } => 0,
             _ => 1 << play::DISPLAY_START,
         };
         Self {
@@ -368,6 +371,7 @@ impl Prop {
             Kind::Interaction { .. } => 3,
             Kind::Marker => 4,
             Kind::Knot { .. } => 5,
+            Kind::Lightning { .. } => 6,
         }]
     }
 
@@ -392,7 +396,7 @@ impl Prop {
     }
 
     pub fn carries(&self) -> bool {
-        !matches!(self.kind, Kind::Marker | Kind::Knot { .. })
+        !matches!(self.kind, Kind::Marker | Kind::Lightning { .. } | Kind::Knot { .. })
     }
 
     pub fn anchored(&self, pos: [f64; 3]) -> [f64; 3] {
@@ -405,7 +409,7 @@ impl Prop {
     pub fn is_display(&self) -> bool {
         !matches!(
             self.kind,
-            Kind::Interaction { .. } | Kind::Marker | Kind::Knot { .. }
+            Kind::Interaction { .. } | Kind::Marker | Kind::Lightning { .. } | Kind::Knot { .. }
         )
     }
 
@@ -639,7 +643,7 @@ impl Prop {
                     !response,
                 );
             }
-            Kind::Marker | Kind::Knot { .. } => {}
+            Kind::Marker | Kind::Lightning { .. } | Kind::Knot { .. } => {}
         }
         read(&values)
     }
@@ -803,7 +807,8 @@ impl Prop {
                 }
             }
             4 => Kind::Marker,
-            _ => Kind::Knot { age: 0 },
+            5 => Kind::Knot { age: 0 },
+            _ => Kind::Lightning { visual: flag("visual") },
         };
         let mut prop = Self::new(kind, uuid, pos);
         prop.pos = prop.anchored(pos);
@@ -864,7 +869,7 @@ impl Prop {
                     }
                 }
             }
-            Kind::Marker | Kind::Knot { .. } => {}
+            Kind::Marker | Kind::Lightning { .. } | Kind::Knot { .. } => {}
         }
         for (key, value) in self.extra.iter().flat_map(|extra| extra.iter()) {
             nbt.insert(key, value.clone());

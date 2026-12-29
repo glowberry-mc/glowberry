@@ -673,13 +673,16 @@ impl Entities {
         )
     }
 
+    fn temporary(&self, slot: Slot) -> bool {
+        slot.pool() == super::PROPS && matches!(self.prop(slot).kind, super::prop::Kind::Knot { .. } | super::prop::Kind::Lightning { .. })
+    }
+
     fn with_riders(&self, id: i32, entity: StoredEntity, include_dying: bool) -> EntityTree {
         let mut passengers = Vec::new();
         for i in self.links.seats_of(id) {
             // Player ids are absent from the pools and have their own files.
             if let Some(child) = self.by_id(self.links.seats[i].1)
-                // A knot rides but never appears in the mount's passenger data.
-                && !self.is_knot(child)
+                && !self.temporary(child)
                 && let Some(tree) = self.snapshot_tree_with(child, include_dying)
             {
                 passengers.push(tree);
@@ -708,7 +711,7 @@ impl Entities {
     }
 
     pub fn snapshot(&self, slot: Slot) -> Option<StoredEntity> {
-        if self.is_knot(slot) || self.root(slot) != slot {
+        if self.temporary(slot) || self.root(slot) != slot {
             return None;
         }
         if !self.links.may_have_riders(slot) {

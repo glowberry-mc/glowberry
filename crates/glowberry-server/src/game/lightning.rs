@@ -2,12 +2,11 @@
 //! A summoned bolt instead lands at the coordinates the command supplied.
 
 use glowberry_anvil::Difficulty;
-use glowberry_data::{Aabb, EntityTypeId, property::Direction, tags};
+use glowberry_data::{Aabb, property::Direction, tags};
 use glowberry_protocol::{
-    encode,
     packets::{
         block::BlockPos,
-        play::{self, GameMode},
+        play::GameMode,
     },
 };
 use glowberry_terrain::random::{Legacy, Rng};
@@ -17,6 +16,7 @@ use super::{Game, fixtures::Force};
 use crate::{
     block::{Precipitation, burning_at, flags, relative, strike_rod},
     entity::{
+        prop::{Kind, Prop},
         ARROWS, BOATS, CARTS, CRYSTALS, FALLING_BLOCKS, ITEMS, ORBS, Slot, TNT, intersects,
         mob::{
             block_at, nether,
@@ -156,10 +156,19 @@ impl Game {
     }
 
     pub(super) fn strike(&mut self, position: [f64; 3], visual: bool, cause: Option<i32>) -> i32 {
+        let mut prop = Prop::new(Kind::Lightning { visual }, crate::host::uuid().as_u128(), position);
+        prop.id = self.next_entity_id;
+        self.next_entity_id += 1;
+        let id = prop.id;
+        self.install_bolt(prop, visual, cause);
+        id
+    }
+
+    pub(super) fn install_bolt(&mut self, prop: Prop, visual: bool, cause: Option<i32>) -> Slot {
+        let id = prop.id;
+        let position = prop.pos;
         let mut random = Legacy::new(self.rng.next_u64() as i64);
         let flashes = 1 + random.next_int_below(3);
-        let id = self.next_entity_id;
-        self.next_entity_id += 1;
         self.bolts.push(Bolt {
             id,
             position,
@@ -171,29 +180,16 @@ impl Game {
             fires: 0,
             hit: SmallVec::new(),
         });
-        let packet = encode(&play::AddEntity {
-            entity_id: id,
-            uuid: crate::host::uuid(),
-            kind: i32::from(EntityTypeId::from_name(NAME).unwrap().0),
-            position,
-            pitch: 0.0,
-            yaw: 0.0,
-            head_yaw: 0.0,
-            data: 0,
-            velocity: [0.0; 3],
-        });
-        let chunk = ChunkPos::of_block(block_at(position));
-        for player in &self.players {
-            if player.chunks.sent.contains(&chunk) {
-                player.out.bundle(std::slice::from_ref(&packet), &[]);
-            }
-        }
-        id
+        self.entities.add_prop(prop)
     }
 
     pub(super) fn tick_lightning(&mut self) {
         let mut bolts = std::mem::take(&mut self.bolts);
         bolts.retain_mut(|bolt| {
+            let Some(slot) = self.entities.by_id(bolt.id).filter(|&s| !self.entities.removed(s)) else {
+                return false;
+            };
+            bolt.position = self.entities.prop(slot).pos;
             let pos = block_at(bolt.position);
             if bolt.wait == 2 {
                 if !bolt.visual
@@ -226,7 +222,7 @@ impl Game {
             if bolt.wait < 0 {
                 if bolt.flashes == 0 {
                     self.lightning_criteria(bolt);
-                    self.broadcast_in(self.dimension(), &play::RemoveEntities(&[bolt.id]));
+                    self.entities.discard(slot);
                     return false;
                 }
                 if -bolt.wait > bolt.random.next_int_below(10) {
@@ -257,7 +253,7 @@ impl Game {
         // on the next tick of the flash, never in place of its predecessor.
         let mut victims = SmallVec::<[Slot; 8]>::new();
         self.entities.visit_sections(&area, |slot| {
-            if self
+            if self.entities.identity(slot).0 != bolt.id && self
                 .entities
                 .bounds(slot)
                 .is_some_and(|bounds| intersects(&bounds, &area))

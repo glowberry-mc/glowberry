@@ -66,6 +66,33 @@ fn slots(game: &Game) -> Vec<crate::entity::Slot> {
 }
 
 #[test]
+fn summoned_lightning_is_selectable_until_its_last_flash() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    console(&mut game, "forceload add 0 0");
+    console(&mut game, "summon lightning_bolt 10 30 10 {Tags:[b]}");
+    console(&mut game, "tag @e[type=lightning_bolt,tag=b] add check");
+    console(&mut game, "tp @e[tag=check] 12 32 11");
+    console(&mut game, "data merge entity @e[tag=check,limit=1] {Glowing:1b}");
+    let slot = slots(&game)[0];
+    let (id, _, pos) = game.entities.identity(slot);
+    assert_eq!(pos, [12.5,32.,11.5]);
+    assert_eq!(game.entities.snapshot_data(slot).unwrap().bool("Glowing"), Some(true));
+    assert!(game.entities.snapshot(slot).is_none());
+    for tick in 1..=40 {
+        game.tick();
+        game.enter(Dimension::Overworld);
+        if game.entities.by_id(id).is_none() {
+            assert!(tick >= 5);
+            return;
+        }
+        assert_eq!(game.bolts[0].position, pos);
+    }
+    panic!("bolt survived all its flashes");
+}
+
+#[test]
 fn commands_move_a_restored_fence_knot_and_its_lead() {
     let dir = tempfile::tempdir().unwrap();
     let mut game = open_game(dir.path());

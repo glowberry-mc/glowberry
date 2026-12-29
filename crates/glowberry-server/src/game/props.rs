@@ -1,4 +1,4 @@
-//! Displays, interactions, markers and leash knots.
+//! Displays, interactions, markers, lightning and leash knots.
 //! They answer clicks and commands, and tell players what changed.
 use bytes::Bytes;
 use glowberry_data::{EntityTypeId, game_event};
@@ -75,6 +75,9 @@ impl Game {
     /// Puts one in the world, once what it says has been worked out. Text
     /// that makes no sense shows nothing, and is kept for whoever can read it.
     pub(super) fn install_prop(&mut self, mut prop: Prop) -> Slot {
+        if let Kind::Lightning { visual } = prop.kind {
+            return self.install_bolt(prop, visual, None);
+        }
         let words = prop
             .words_mut()
             .filter(|words| words.text.as_str().is_none());

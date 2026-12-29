@@ -1,5 +1,5 @@
 use super::*;
-use crate::game::{lightning::NAME as LIGHTNING, mobs::SummonError};
+use crate::game::mobs::SummonError;
 
 pub(super) fn register(commands: &mut Dispatcher) {
     let mut kind = Builder::argument("entity", CommandArgument::Resource("minecraft:entity_type"))
@@ -18,7 +18,6 @@ pub(super) fn register(commands: &mut Dispatcher) {
 
 pub(super) fn suggest_types(game: &Game, _: usize, prefix: &str) -> Vec<Suggestion> {
     game.summonable_types()
-        .chain([LIGHTNING])
         .filter(|name| {
             name.starts_with(prefix)
                 || name
@@ -65,12 +64,8 @@ pub(super) fn spawn(
     let Some(Argument::String(kind)) = context.get("entity") else {
         unreachable!("summon needs an entity type");
     };
-    let kind = match kind.as_ref() {
-        "lightning_bolt" | LIGHTNING => LIGHTNING,
-        _ => game
-            .summonable_name(kind)
-            .ok_or_else(|| CommandError::new("commands.summon.failed"))?,
-    };
+    let kind = game.summonable_name(kind)
+        .ok_or_else(|| CommandError::new("commands.summon.failed"))?;
     const LIMITS: [f64; 3] = [30_000_000.0, 20_000_000.0, 30_000_000.0];
     if pos
         .iter()
@@ -87,13 +82,6 @@ pub(super) fn spawn(
         }
         _ => None,
     };
-    if kind == LIGHTNING {
-        Ok(game.strike(
-            pos,
-            nbt.as_ref().and_then(|n| n.bool("visual")).unwrap_or(false),
-            None,
-        ))
-    } else {
         let slot = game.summon_command(kind, pos, nbt).map_err(|error| {
             CommandError::new(match error {
                 SummonError::InvalidData => "commands.summon.failed",
@@ -118,4 +106,3 @@ pub(super) fn spawn(
         }
         Ok(game.entities.identity(slot).0)
     }
-}
