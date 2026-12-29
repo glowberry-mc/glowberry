@@ -91,10 +91,8 @@ impl Game {
     /// The others need an immediate teleport.
     pub(super) fn show_put(&mut self, slot: Slot) {
         if !slot.is_mob()
-            && !matches!(
-                slot.pool(),
-                BOATS | CARTS | STANDS | PROPS | FANGS | OMINOUS_ITEMS
-            )
+            && !matches!(slot.pool(), BOATS | CARTS | STANDS | FANGS | OMINOUS_ITEMS)
+            && (slot.pool() != PROPS || self.entities.prop(slot).is_knot())
         {
             let id = self.entities.identity(slot).0;
             let packet = self.put_packet(slot);

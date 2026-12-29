@@ -820,6 +820,11 @@ impl Entities {
         debug_assert_eq!(slot.pool(), PROPS);
         self.props.get(slot)
     }
+
+    pub(crate) fn is_knot(&self, slot: Slot) -> bool {
+        slot.pool() == PROPS && self.prop(slot).is_knot()
+    }
+
     pub fn prop_mut(&mut self, slot: Slot) -> &mut prop::Prop {
         debug_assert_eq!(slot.pool(), PROPS);
         self.props.get_mut(slot)
@@ -1658,6 +1663,7 @@ impl Entities {
             STANDS => self.stand(slot).eye()[1] - self.stand(slot).pos[1],
             TNT => 0.15,
             WIND_CHARGES | FRAMES | PAINTINGS => 0.,
+            PROPS if self.prop(slot).is_knot() => 0.0625,
             PROPS => self.prop(slot).tall() * SHARE,
             EYES | OMINOUS_ITEMS => 0.25 * SHARE,
             FANGS => 0.8 * SHARE,
@@ -1801,6 +1807,10 @@ impl Entities {
         match slot.pool() {
             FRAMES => self.frame_mut(slot).anchor = mob::block_at(to),
             PAINTINGS => self.painting_mut(slot).anchor = mob::block_at(to),
+            PROPS => {
+                let prop = self.prop_mut(slot);
+                *prop.pos_mut() = prop.anchored(to);
+            }
             CUSHIONS => self.cushion_mut(slot).move_to(to),
             CRYSTALS => self.crystal_mut(slot).pos = to,
             EYES => self.eye_mut(slot).pos = to,

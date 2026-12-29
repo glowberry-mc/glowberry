@@ -10,7 +10,7 @@ use super::super::replay::{Replay, component, hex, json, plain};
 use super::*;
 
 /// What Glowberry can't summon or select yet.
-const MISSING: [&str; 4] = ["crystal", "eye", "lightning", "knot"];
+const MISSING: [&str; 3] = ["crystal", "eye", "lightning"];
 
 /// A cart in the Nether sends something to the overworld.
 const LATE: [&str; 2] = ["the_nether sends one home", "the_nether cart goes home"];
@@ -385,7 +385,8 @@ fn replay_lines(mode: &str, text: &str) -> Vec<String> {
             MISSING
                 .iter()
                 .any(|n| line.contains(&format!("tag={n},")) || line.contains(&format!("[{n}]")))
-                || line.contains("leash_knot")
+                // A post shared by leashed mobs is separate from a summoned knot.
+                || mode == "leads" && line.contains("leash_knot")
         };
         match row[0] {
             "layout" => skipping = false,

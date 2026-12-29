@@ -27,10 +27,7 @@ fn centre(pos: BlockPos) -> [f64; 3] {
     [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5)
 }
 
-pub(super) fn knot_position(pos: BlockPos) -> [f64; 3] {
-    let [x, y, z] = centre(pos);
-    [x, y - 0.125, z]
-}
+pub(super) use crate::entity::riding::knot_position;
 
 fn squared(delta: [f64; 3]) -> f64 {
     delta.into_iter().map(|d| d * d).sum()
@@ -350,10 +347,21 @@ impl Game {
 
     /// Takes a knot off its fence. Returns whether there was one.
     pub(super) fn break_knot(&mut self, id: i32) -> bool {
-        let Some(pos) = self.entities.links.knot(id).map(|k| k.pos) else {
+        let pos = if let Some(knot) = self.entities.links.knot(id) {
+            let pos = knot.pos;
+            self.entities.links.remove_knot(id);
+            pos
+        } else if let Some(slot) = self.entities.by_id(id)
+            && self.entities.is_knot(slot)
+            && !self.entities.removed(slot)
+        {
+            let pos = block_at(self.entities.prop(slot).pos);
+            self.unseat(id);
+            self.entities.discard(slot);
+            pos
+        } else {
             return false;
         };
-        self.entities.links.remove_knot(id);
         self.untrack_entities(&[id]);
         self.entity_sound("minecraft:item.lead.untied", knot_position(pos), 1., 1.);
         true

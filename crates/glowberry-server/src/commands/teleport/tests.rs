@@ -66,11 +66,64 @@ fn slots(game: &Game) -> Vec<crate::entity::Slot> {
 }
 
 #[test]
+fn a_summoned_knot_follows_its_block_until_the_support_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    console(&mut game, "gamerule spawn_mobs false");
+    console(&mut game, "forceload add 0 0");
+    console(
+        &mut game,
+        "summon leash_knot 4 -60 4 {Tags:[k],block_pos:[I;9,-60,6]}",
+    );
+    let slot = slots(&game)[0];
+    let (id, _, pos) = game.entities.identity(slot);
+    assert_eq!(pos, [4.5, -59.625, 4.5]);
+    assert!(!game.entities.carries(slot));
+    assert_eq!(game.entities.eye_height(slot), 0.0625);
+    assert!(game.entities.snapshot_data(slot).is_some());
+    assert!(game.entities.snapshot(slot).is_none());
+    console(&mut game, "tp @e[tag=k] 5.3 -58.2 7.8");
+    for _ in 0..100 {
+        game.tick();
+        game.enter(Dimension::Overworld);
+    }
+    assert_eq!(
+        game.entities.identity(game.entities.by_id(id).unwrap()).2,
+        [5.5, -58.625, 7.5]
+    );
+    game.tick();
+    game.enter(Dimension::Overworld);
+    assert!(game.entities.by_id(id).is_none());
+}
+
+#[test]
+fn a_summoned_knot_breaks_on_damage() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    console(
+        &mut game,
+        "summon leash_knot 4 -60 4 {Tags:[k],block_pos:[I;4,-60,4]}",
+    );
+    let slot = slots(&game)[0];
+    console(&mut game, "damage @e[tag=k,limit=1] 3 generic");
+    assert!(game.entities.removed(slot));
+    game.tick();
+    game.enter(Dimension::Overworld);
+    assert!(slots(&game).is_empty());
+}
+
+#[test]
 fn teleport_clears_an_ominous_spawners_saved_motion() {
     let dir = tempfile::tempdir().unwrap();
     let mut game = open_game(dir.path());
     load(&mut game, ChunkPos { x: 0, z: 0 });
-    summon(&mut game, "ominous_item_spawner", ",spawn_item_after_ticks:50L,item:{id:stone,count:1}");
+    summon(
+        &mut game,
+        "ominous_item_spawner",
+        ",spawn_item_after_ticks:50L,item:{id:stone,count:1}",
+    );
     let slot = slots(&game)[0];
     assert_eq!(game.entities.ominous_item(slot).saved.motion(), [1.; 3]);
     console(&mut game, "tp @e[tag=moved] 7.25 -58 6.75");

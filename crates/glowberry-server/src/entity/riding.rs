@@ -175,6 +175,14 @@ pub struct Knot {
     pub mobs: smallvec::SmallVec<[i32; 2]>,
 }
 
+pub(crate) fn knot_position(pos: BlockPos) -> [f64; 3] {
+    [
+        f64::from(pos.x) + 0.5,
+        f64::from(pos.y) + 0.375,
+        f64::from(pos.z) + 0.5,
+    ]
+}
+
 impl Links {
     fn seats_of(&self, vehicle: i32) -> std::ops::Range<usize> {
         let first = self.seats.partition_point(|&(id, _)| id < vehicle);
@@ -545,7 +553,7 @@ impl Entities {
     /// Whether anything can sit on it.
     pub fn carries(&self, slot: Slot) -> bool {
         match Vehicle::of(slot) {
-            Some(Vehicle::Prop(slot)) => !self.prop(slot).is_marker(),
+            Some(Vehicle::Prop(slot)) => self.prop(slot).carries(),
             vehicle => vehicle.is_some(),
         }
     }
@@ -652,7 +660,7 @@ impl Entities {
             }
             Vehicle::Prop(slot) => {
                 let prop = self.prop_mut(slot);
-                prop.pos = pos;
+                prop.pos = prop.anchored(pos);
                 prop.sync_pos();
             }
             Vehicle::Cushion(slot) => self.cushion_mut(slot).move_to(pos),
@@ -744,6 +752,8 @@ impl Entities {
         for i in self.links.seats_of(id) {
             // Player ids are absent from the pools and have their own files.
             if let Some(child) = self.by_id(self.links.seats[i].1)
+                // A knot rides but never appears in the mount's passenger data.
+                && !self.is_knot(child)
                 && let Some(tree) = self.snapshot_tree_with(child, include_dying)
             {
                 passengers.push(tree);
@@ -772,7 +782,7 @@ impl Entities {
     }
 
     pub fn snapshot(&self, slot: Slot) -> Option<StoredEntity> {
-        if self.root(slot) != slot {
+        if self.is_knot(slot) || self.root(slot) != slot {
             return None;
         }
         if !self.links.may_have_riders(slot) {

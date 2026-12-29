@@ -1,6 +1,5 @@
-//! Displays, interactions and markers: things a command puts in the world
-//! that never act on their own. They share a pool, and anything they are
-//! rarely given is boxed or kept as the NBT it came in.
+//! Displays, interactions, markers and standalone leash knots share a pool.
+//! Anything they are rarely given is boxed or kept as the NBT it came in.
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -18,12 +17,13 @@ pub mod transform;
 
 pub use transform::Transform;
 
-pub const NAMES: [&str; 5] = [
+pub const NAMES: [&str; 6] = [
     "minecraft:block_display",
     "minecraft:item_display",
     "minecraft:text_display",
     "minecraft:interaction",
     "minecraft:marker",
+    "minecraft:leash_knot",
 ];
 
 /// What vanilla saves for any entity.
@@ -68,7 +68,7 @@ const DRAWN: [&str; 12] = [
 ];
 
 /// And for each of [`NAMES`] alone.
-const OWN: [&[&str]; 5] = [
+const OWN: [&[&str]; 6] = [
     &["block_state"],
     &["item", "item_display"],
     &[
@@ -83,6 +83,7 @@ const OWN: [&[&str]; 5] = [
     ],
     &["width", "height", "response", "attack", "interaction"],
     &[],
+    &["block_pos"],
 ];
 
 fn known(kind: usize, key: &str) -> bool {
@@ -293,6 +294,10 @@ pub enum Kind {
         clicks: Option<Box<Clicks>>,
     },
     Marker,
+    // A summoned knot has its own UUID and tags even without any leads.
+    Knot {
+        age: u8,
+    },
 }
 
 /// Bits of [`Prop::flags`].
@@ -336,7 +341,7 @@ impl Prop {
         // A new display has clients start interpolating once more on its
         // first tick.
         let dirty = match kind {
-            Kind::Interaction { .. } | Kind::Marker => 0,
+            Kind::Interaction { .. } | Kind::Marker | Kind::Knot { .. } => 0,
             _ => 1 << play::DISPLAY_START,
         };
         Self {
@@ -362,6 +367,7 @@ impl Prop {
             Kind::Text(_) => 2,
             Kind::Interaction { .. } => 3,
             Kind::Marker => 4,
+            Kind::Knot { .. } => 5,
         }]
     }
 
@@ -381,8 +387,26 @@ impl Prop {
         matches!(self.kind, Kind::Marker)
     }
 
+    pub fn is_knot(&self) -> bool {
+        matches!(self.kind, Kind::Knot { .. })
+    }
+
+    pub fn carries(&self) -> bool {
+        !matches!(self.kind, Kind::Marker | Kind::Knot { .. })
+    }
+
+    pub fn anchored(&self, pos: [f64; 3]) -> [f64; 3] {
+        match self.kind {
+            Kind::Knot { .. } => super::riding::knot_position(super::mob::block_at(pos)),
+            _ => pos,
+        }
+    }
+
     pub fn is_display(&self) -> bool {
-        !matches!(self.kind, Kind::Interaction { .. } | Kind::Marker)
+        !matches!(
+            self.kind,
+            Kind::Interaction { .. } | Kind::Marker | Kind::Knot { .. }
+        )
     }
 
     /// The stack an item display shows.
@@ -614,7 +638,7 @@ impl Prop {
                     !response,
                 );
             }
-            Kind::Marker => {}
+            Kind::Marker | Kind::Knot { .. } => {}
         }
         read(&values)
     }
@@ -636,7 +660,9 @@ impl Prop {
         self.set(flag::GROUNDED, edited.is(flag::GROUNDED));
         self.extra = edited.extra;
         self.look = edited.look;
-        self.kind = edited.kind;
+        if !self.is_knot() {
+            self.kind = edited.kind;
+        }
         self.rotation = edited.rotation;
         if self.velocity() != velocity {
             self.set(flag::PUSHED, true);
@@ -775,9 +801,11 @@ impl Prop {
                         .then(|| Box::new(clicks)),
                 }
             }
-            _ => Kind::Marker,
+            4 => Kind::Marker,
+            _ => Kind::Knot { age: 0 },
         };
         let mut prop = Self::new(kind, uuid, pos);
+        prop.pos = prop.anchored(pos);
         if prop.is_display() {
             prop.set_look(read_look(nbt));
         }
@@ -835,7 +863,7 @@ impl Prop {
                     }
                 }
             }
-            Kind::Marker => {}
+            Kind::Marker | Kind::Knot { .. } => {}
         }
         for (key, value) in self.extra.iter().flat_map(|extra| extra.iter()) {
             nbt.insert(key, value.clone());
