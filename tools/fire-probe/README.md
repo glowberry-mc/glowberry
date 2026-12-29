@@ -63,8 +63,8 @@ with competing rods, with a roof over one rod and with a torch over the
 other. It resets the selection seed for each column. Separate columns
 check a cow three blocks east and a spectator three blocks south.
 A bolt summoned beside a rod keeps the command coordinates in vanilla.
-Glowberry also accepts `{visual:1b}` to
-request the cosmetic behaviour tested directly on vanilla's bolt.
+Summoned bolts ignore `{visual:1b}`. The probe sets the cosmetic flag
+directly for the harmless flashes that accompany skeleton traps.
 
 The replay checks the ordered block changes and scheduled ticks for a
 rod and two lamps, the first two ticks of damage and conversions, both

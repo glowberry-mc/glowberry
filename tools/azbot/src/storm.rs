@@ -10,13 +10,14 @@ use azalea::{
     entity::metadata::{Creeper, IsPowered, Pig, ZombifiedPiglin},
     prelude::*,
     protocol::packets::game::{ClientboundGamePacket, c_game_event::EventType},
-    registry::builtin::BlockKind,
+    registry::builtin::{BlockKind, EntityKind},
     world::WorldName,
 };
 use eyre::{Result, ensure};
 
 use super::buckets::{wait_for, wait_for_spawn};
 
+static TRAP_FLASH: AtomicBool = AtomicBool::new(false);
 static SURGE: AtomicBool = AtomicBool::new(false);
 static WEATHER: Mutex<Vec<(EventType, f32)>> = Mutex::new(Vec::new());
 
@@ -30,6 +31,11 @@ pub(super) async fn handle(bot: Client, event: Event) -> Result<()> {
             std::process::exit(0);
         }
         Event::Packet(packet) => match &*packet {
+            ClientboundGamePacket::AddEntity(entity)
+                if entity.entity_type == EntityKind::LightningBolt =>
+            {
+                TRAP_FLASH.store(true, Ordering::Relaxed);
+            }
             ClientboundGamePacket::UpdateAdvancements(update) => {
                 if update.progress.values().any(|criteria| {
                     criteria
@@ -97,8 +103,16 @@ async fn check(bot: &Client) -> Result<()> {
             && bot.nearest_entity_by::<(), With<Pig>>(|_| true)?.is_some())
     })
     .await?;
-    // Storms redirect to the tip. A command always strikes its exact point.
-    bot.write_command_packet("summon lightning_bolt 10 -59 8 {visual:1b}");
+    // A nearby player springs the trap. Its flash must leave the pig alone.
+    bot.write_command_packet("summon skeleton_horse 6 -60 8 {SkeletonTrap:1b}");
+    wait_for(bot, "missing trap lightning", || {
+        Ok(TRAP_FLASH.load(Ordering::Relaxed))
+    })
+    .await?;
+    bot.write_command_packet("kill @e[type=skeleton]");
+    bot.write_command_packet("kill @e[type=skeleton_horse]");
+    // A command outside the pig's reach must not redirect to the nearby rod.
+    bot.write_command_packet("summon lightning_bolt 8 -59 12");
     bot.wait_ticks(3).await;
     ensure!(
         property(rod, "powered").as_deref() == Some("false"),
@@ -108,7 +122,7 @@ async fn check(bot: &Client) -> Result<()> {
         bot.nearest_entity_by::<(), With<Pig>>(|_| true)?.is_some(),
         "cosmetic strike transformed pig"
     );
-    bot.write_command_packet("summon lightning_bolt 8 -59 8");
+    bot.write_command_packet("summon lightning_bolt 8 -59 8 {visual:1b}");
     wait_for(bot, "rod did not power the lamp", || {
         Ok(property(rod, "powered").as_deref() == Some("true")
             && property(lamp, "lit").as_deref() == Some("true"))

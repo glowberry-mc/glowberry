@@ -1424,7 +1424,7 @@ fn group(trace: &str) -> (Grouped<'_>, Vec<&str>) {
         let tick: i32 = fields.next().unwrap().parse().unwrap();
         let kind = fields.next().unwrap();
         let mut rest = fields.next().unwrap_or("").to_owned();
-        // Extra flashes keep a cosmetic bolt alive for a random number of ticks.
+        // Extra flashes keep a bolt alive for a random number of ticks.
         if case == "bulb_rod" && kind == "n" && rest.starts_with("lightning_bolt ") {
             continue;
         }
