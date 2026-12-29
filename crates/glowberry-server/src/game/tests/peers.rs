@@ -353,7 +353,46 @@ fn observers_reconstruct_a_random_walk_across_corrections() {
 }
 
 #[test]
-fn a_spectator_dismount_refreshes_viewers_on_the_next_world_step() {
+fn a_frozen_rider_disappears_on_confirmation_with_a_distant_third_player() {
+    let (_dir, mut game, _alice) = joined_game();
+    let _bob = join_reader(&mut game, 2, "bob");
+    let _carol = join_reader(&mut game, 3, "carol");
+    let chunk = ChunkPos { x: 0, z: 0 };
+    super::super::entity_chunks::tests::load(&mut game, chunk);
+    for player in &mut game.players[..2] {
+        player.chunks.sent.insert(chunk);
+    }
+    game.players[0].position = [0.5, -60., 0.5];
+    game.players[1].position = [2.5, -60., 9.5];
+    game.players[2].position = [160.5, -60., 8.5];
+    game.set_frozen(true);
+    commands::console(&mut game, "summon cow 7.5 -60 4.5 {NoAI:1b,NoGravity:1b}");
+    commands::console(&mut game, "ride bob mount @e[type=cow,limit=1]");
+    assert_ne!(game.players[1].controls.vehicle, 0);
+    let bob = game.players[1].entity_id;
+    let check = |game: &mut Game, visible| {
+        game.advance_pace();
+        game.sync_peers();
+        assert_eq!(game.players[0].peers.contains(&bob), visible);
+        assert!(!game.players[2].peers.contains(&bob));
+    };
+    game.step_ticks(1);
+    check(&mut game, true);
+    game.set_game_mode(1, GameMode::Spectator);
+    assert_eq!(game.players[1].controls.vehicle, 0);
+    check(&mut game, true);
+    game.step_ticks(1);
+    check(&mut game, true);
+    let exit = game.players[1].awaiting_teleport.unwrap();
+    game.apply_packet(1, play::Serverbound::AcceptTeleportation(exit));
+    check(&mut game, false);
+    game.step_ticks(1);
+    check(&mut game, false);
+    game.shutdown();
+}
+
+#[test]
+fn spectator_camera_changes_refresh_existing_pairings() {
     let (_dir, mut game, _alice) = joined_game();
     let _bob = join_reader(&mut game, 2, "bob");
     for player in &mut game.players {
@@ -362,18 +401,7 @@ fn a_spectator_dismount_refreshes_viewers_on_the_next_world_step() {
     }
     let alice = game.players[0].entity_id;
     let bob = game.players[1].entity_id;
-    game.players[1].controls.vehicle = 123;
-    game.sync_peers();
-    assert!(game.players[0].peers.contains(&bob));
-
-    game.set_frozen(true);
-    game.advance_pace();
-    game.players[1].controls.vehicle = 0;
     game.set_game_mode(1, GameMode::Spectator);
-    game.sync_peers();
-    assert!(game.players[0].peers.contains(&bob));
-    game.step_ticks(1);
-    game.advance_pace();
     game.sync_peers();
     assert!(!game.players[0].peers.contains(&bob));
     assert!(game.players[1].peers.contains(&alice));
