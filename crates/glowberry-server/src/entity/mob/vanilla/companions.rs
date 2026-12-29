@@ -331,7 +331,7 @@ static WOLF_TYPE: MobType = MobType {
         item_use: Some(ItemUse::Companion(Companion::Wolf)),
         after_move: Some(crate::game::Game::dry_wolf),
         tame_prey: Some(skeleton_prey),
-        player_credit: Some(|mob| owner(mob).is_some()),
+        credit_owner: Some(owner),
         prey: Some(|prey, world| {
             skeleton_prey(prey)
                 || matches!(

@@ -1266,19 +1266,25 @@ impl Game {
         } else {
             attacker.map(|attacker| attacker.inventory.main_hand().clone())
         };
-        let player_credit = attacker.is_some()
-            || attack
+        let player_credit = if attacker.is_some() {
+            Some(100)
+        } else {
+            attack
                 .cause
                 .and_then(|(id, _)| self.entities.by_id(id))
                 .filter(|slot| slot.is_mob())
-                .is_some_and(|slot| {
+                .and_then(|slot| {
                     let source = self.entities.mob(slot);
-                    source
-                        .ty
-                        .hooks
-                        .player_credit
-                        .is_some_and(|credit| credit(source))
-                });
+                    source.ty.hooks.credit_owner?(source)
+                })
+                .map(|owner| {
+                    if self.all_players().any(|p| p.uuid == owner) {
+                        100
+                    } else {
+                        -100
+                    }
+                })
+        };
         let drop_bonus = weapon.as_ref().map_or(0.0, |weapon| {
             enchanting::modify(
                 weapon,
@@ -1414,8 +1420,8 @@ impl Game {
             .map_or(0., |retaliate| retaliate(mob, source, melee));
         let (id, pos) = (mob.id, mob.pos);
         let lost_health = mob.health < previous_health;
-        if player_credit {
-            mob.player_damage_ticks = 100;
+        if let Some(ticks) = player_credit {
+            mob.player_damage_ticks = ticks;
         }
         if kind != DamageKind::Spit
             && !mob.ty.hooks.mount.is_some_and(vanilla::mounts::Kind::llama)
@@ -1650,7 +1656,7 @@ impl Game {
                 }
                 self.drop_piglin_inventory(slot, false);
                 let mob = self.entities.mob(slot);
-                if !fed && mob.player_damage_ticks > 0 {
+                if !fed && mob.player_damage_ticks != 0 {
                     let points = loot::mob_experience(mob, &mut self.rng);
                     self.spawn_experience(pos, points);
                 }
