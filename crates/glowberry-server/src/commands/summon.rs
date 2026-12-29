@@ -71,6 +71,12 @@ pub(super) fn spawn(
     {
         return Err(CommandError::new("commands.summon.invalidPosition"));
     }
+    if let Some(ty) = glowberry_data::EntityTypeId::from_name(kind)
+        .and_then(|id| game.world.mob_registry().get(id))
+        && !ty.can_hatch(game.world.difficulty())
+    {
+        return Err(CommandError::new("commands.summon.failed.peaceful"));
+    }
     let nbt = match context.get("nbt") {
         Some(Argument::NbtCompound(nbt)) => {
             let mut data = nbt.clone();
@@ -102,4 +108,14 @@ pub(super) fn spawn(
         game.finalise_raider(slot);
     }
     Ok(slot)
+}
+
+#[test]
+fn peaceful_summon_rejects_before_inserting() {
+    let (_dir, mut game, _packets) = crate::game::tests::joined_game();
+    game.world
+        .set_difficulty(glowberry_anvil::Difficulty::Peaceful);
+    assert_eq!(probe_run(&mut game, "summon zombie 8 -60 8"), [None]);
+    assert_eq!(probe_run(&mut game, "summon piglin 8 -60 8"), [Some(1)]);
+    game.shutdown();
 }
