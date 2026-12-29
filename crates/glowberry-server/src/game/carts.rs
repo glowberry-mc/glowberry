@@ -342,6 +342,9 @@ impl Game {
         if path.splashed {
             self.body_splashes(slot);
         }
+        if self.vehicle_contact(slot) {
+            return;
+        }
         let powered = path.activator == Some(true);
         if kind == Kind::Rideable && powered {
             self.eject_vehicle(id);

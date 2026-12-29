@@ -141,6 +141,7 @@ impl Game {
                     .clamp(0.0, 127.0) as u8;
                 arrow.set_stack(shot.ammunition);
                 arrow.fire = enchanting::projectile_fire_ticks(&shot.weapon);
+                arrow.fire_visible = arrow.fire > 0;
                 arrow.weapon = shot.weapon;
                 self.entities.add_arrow(arrow);
             }
@@ -336,8 +337,11 @@ impl Game {
         let arrow = self.entities.arrow_mut(slot);
         if arrow.fire > 0 {
             arrow.fire -= 1;
-            arrow.changed |= arrow.fire == 0;
         }
+        // A flash later this tick can add a single fire tick which expires
+        // on the next flight before the client ever sees it.
+        arrow.changed |= arrow.fire_visible != (arrow.fire > 0);
+        arrow.fire_visible = arrow.fire > 0;
         arrow.removed |= arrow.pos[1] < f64::from(self.world.min_y() - 64);
         self.entities.refile(slot, before);
     }
@@ -1062,7 +1066,7 @@ fn metadata(arrow: &Arrow) -> Bytes {
     let mut values = SmallVec::<[_; 7]>::from_slice(&[
         (
             play::ENTITY_SHARED_FLAGS,
-            EntityData::Byte(u8::from(arrow.fire > 0)),
+            EntityData::Byte(u8::from(arrow.fire_visible)),
         ),
         (play::ENTITY_NO_GRAVITY, EntityData::Bool(arrow.no_gravity)),
         (play::ARROW_FLAGS, EntityData::Byte(flags)),

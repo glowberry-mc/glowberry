@@ -17,7 +17,7 @@ use super::{Game, fixtures::Force};
 use crate::{
     block::{Precipitation, burning_at, flags, relative, strike_rod},
     entity::{
-        ITEMS, ORBS, Slot, intersects,
+        ARROWS, BOATS, CARTS, CRYSTALS, FALLING_BLOCKS, ITEMS, ORBS, Slot, TNT, intersects,
         mob::{
             block_at, nether,
             vanilla::{copper, creeper, storm},
@@ -283,17 +283,43 @@ impl Game {
             self.channelled_lightning(cause, &hit);
         }
         for slot in victims {
+            if self.entities.removed(slot) {
+                continue;
+            }
             let id = self.entities.identity(slot).0;
             let first = !bolt.hit.contains(&id);
             if first {
                 bolt.hit.push(id);
             }
             match slot.pool() {
+                CRYSTALS => {
+                    self.hit_crystal(slot, None, false);
+                }
+                FALLING_BLOCKS => {
+                    let block = self.entities.falling_block_mut(slot);
+                    block.fire = block.fire.saturating_add(1);
+                }
+                TNT => {
+                    let tnt = self.entities.tnt_mut(slot);
+                    tnt.fire = tnt.fire.saturating_add(1);
+                }
+                BOATS | CARTS => {
+                    let saved = &mut self.entities.cargo_mut(slot).saved;
+                    saved.fire = saved.fire.saturating_add(1);
+                    self.hurt_vehicle_contact(slot, DamageKind::LightningBolt, 5.);
+                }
+                ARROWS => {
+                    let arrow = self.entities.arrow_mut(slot);
+                    arrow.fire = arrow.fire.saturating_add(1);
+                }
                 ITEMS => {
+                    let saved = &mut self.entities.item_mut(slot).saved;
+                    saved.fire = saved.fire.saturating_add(1);
                     self.hurt_item(slot, NAME, 5.0);
                 }
                 ORBS => {
                     let orb = self.entities.orb_mut(slot);
+                    orb.saved.fire = orb.saved.fire.saturating_add(1);
                     if orb.saved.hurt(5.0) == Some(true) {
                         orb.count = 0;
                     }

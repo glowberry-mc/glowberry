@@ -16,6 +16,7 @@ pub const NAME: &str = "minecraft:falling_block";
 #[derive(Clone)]
 pub struct FallingBlock {
     pub portal_cooldown: u16,
+    pub fire: i16,
     pub uuid: u128,
     pub pos: [f64; 3],
     pub velocity: [f64; 3],
@@ -46,6 +47,7 @@ impl FallingBlock {
             rotation: [0.0; 2],
             origin: block_at(pos),
             portal_cooldown: 0,
+            fire: 0,
             id: 0,
             state,
             age: 0,

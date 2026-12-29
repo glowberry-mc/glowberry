@@ -221,9 +221,12 @@ impl Game {
         }
         if drop_vehicle {
             let (kind, name) = self.entities.description(slot);
-            let item = ItemId::from_name(kind)
-                .or_else(|| ItemId::from_name("minecraft:minecart"))
-                .unwrap();
+            let drop = if slot.pool() == BOATS {
+                kind
+            } else {
+                self.entities.cart(slot).kind.drop_name()
+            };
+            let item = ItemId::from_name(drop).unwrap();
             let mut stack = ItemStack::new(item, 1, None);
             if let Some(name) = name {
                 stack = stack.with_component(

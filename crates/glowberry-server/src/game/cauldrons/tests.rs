@@ -554,24 +554,23 @@ fn a_fast_burning_arrow_touches_water_on_its_path_out_of_a_cauldron() {
 }
 
 #[test]
-fn cauldron_fire_resistance_is_only_checked_when_touched_by_lava() {
+fn a_fireproof_drop_survives_a_lava_cauldron() {
     let (_dir, mut game) = test_world();
-    let pos = [3.5, -59.75, 4.5];
-    let bounds = Aabb {
-        min: pos.map(|v| v - 0.1),
-        max: pos.map(|v| v + 0.1),
-    };
-    assert_eq!(
-        game.small_entity_cauldron(game.world.block_contact(bounds, false), pos, 0, |_| panic!(
-            "no lava"
-        )),
-        (0, None)
-    );
     game.world.set_block(CLICK, block::LAVA_CAULDRON).unwrap();
-    assert_eq!(
-        game.small_entity_cauldron(game.world.block_contact(bounds, false), pos, 0, |_| true),
-        (0, None)
+    game.spawn_item(
+        [3.5, -59.75, 4.5],
+        [0.; 3],
+        stack("netherite_ingot", 1),
+        0,
+        None,
     );
+    let slot = game.entities.at(0);
+    for _ in 0..3 {
+        game.tick_drop_contact(slot, game.entities.identity(slot).2);
+    }
+    let item = game.entities.item(slot);
+    assert!(!item.removed);
+    assert_eq!(item.saved.fire, 0);
 }
 
 fn burn_packets(packets: &mut OutboundReceiver) -> usize {
@@ -584,7 +583,7 @@ fn burn_packets(packets: &mut OutboundReceiver) -> usize {
     while let Ok(bytes) = packets.try_recv() {
         let mut reader = Reader::new(&bytes);
         if reader.varint().unwrap() == Sound::ID && reader.varint().unwrap() == burn {
-            assert_eq!(reader.varint().unwrap(), 6, "neutral sound category");
+            assert_eq!(reader.varint().unwrap(), 8, "ambient sound category");
             count += 1;
         }
     }
@@ -592,7 +591,7 @@ fn burn_packets(packets: &mut OutboundReceiver) -> usize {
 }
 
 #[test]
-fn lava_burns_items_on_the_tenth_tick_or_on_death_and_orbs_on_each_hit() {
+fn periodic_fire_finishes_drops_before_a_second_cauldron_hit() {
     let (_dir, mut game) = test_world();
     let pos = [3.5, -59.75, 4.5];
     let mut packets = join(&mut game);
@@ -602,19 +601,19 @@ fn lava_burns_items_on_the_tenth_tick_or_on_death_and_orbs_on_each_hit() {
         game.spawn_item(pos, [0.0; 3], stack("stick", 1), 0, None);
         let slot = game.entities.at(game.entities.len() - 1);
         game.entities.item_mut(slot).age = age;
-        game.tick_item_cauldron(slot);
+        game.tick_drop_contact(slot, game.entities.identity(slot).2);
         assert!(!game.entities.item(slot).removed);
         assert_eq!(burn_packets(&mut packets), sounds_on_first_hit);
-        game.tick_item_cauldron(slot);
+        game.tick_drop_contact(slot, game.entities.identity(slot).2);
         assert!(game.entities.item(slot).removed);
-        assert_eq!(burn_packets(&mut packets), 1);
+        assert_eq!(burn_packets(&mut packets), 0);
     }
     game.add_experience_orb(pos, 3);
     let slot = game.entities.orb_slots().next().unwrap();
     for remaining in [1, 0] {
-        game.tick_orb_cauldron(slot);
+        game.tick_drop_contact(slot, game.entities.identity(slot).2);
         assert_eq!(game.entities.orb(slot).count, remaining);
-        assert_eq!(burn_packets(&mut packets), 1);
+        assert_eq!(burn_packets(&mut packets), remaining as usize);
     }
 }
 
@@ -629,7 +628,7 @@ fn experience_orb_pairing_omits_the_default_fire_flag() {
         (0, &[9, 8, 1, 3, 0xff][..]),
         (300, &[9, 0, 0, 1, 8, 1, 3, 0xff][..]),
     ] {
-        orb.saved.fire = fire;
+        orb.saved.fire_visible = fire > 0;
         let [_, data] = orb.pairing(0);
         let mut reader = Reader::new(&data);
         assert_eq!(reader.varint().unwrap(), play::SetEntityData::ID);

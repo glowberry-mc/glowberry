@@ -49,6 +49,13 @@ impl Kind {
         KINDS.into_iter().find(|kind| kind.name() == id)
     }
 
+    pub fn drop_name(self) -> &'static str {
+        match self {
+            Self::Spawner | Self::Command => Self::Rideable.name(),
+            _ => self.name(),
+        }
+    }
+
     pub fn storage(self) -> Option<StorageKind> {
         match self {
             Self::Chest => Some(StorageKind::Chest),

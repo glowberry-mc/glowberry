@@ -273,6 +273,9 @@ impl Game {
                 .game_event(&self.rules, game_event::SPLASH, before, false, None);
         }
         self.entities.refile(slot, before);
+        if !gone && self.vehicle_contact(slot) {
+            return;
+        }
         if path.bubbling > 0 && self.world.listening() {
             self.bubbles_break(slot, driver, path.bubbling);
         }
@@ -420,7 +423,10 @@ impl Game {
 }
 
 fn metadata(boat: &Boat) -> Bytes {
-    let mut values = SmallVec::<[_; 6]>::new();
+    let mut values = SmallVec::<[_; 7]>::new();
+    if boat.cargo.saved.fire_visible {
+        values.push((play::ENTITY_SHARED_FLAGS, EntityData::Byte(1)));
+    }
     values.extend([
         (8, EntityData::VarInt(i32::from(boat.hurt_ticks))),
         (
@@ -451,7 +457,11 @@ pub(super) fn pairing(boat: &Boat) -> SmallVec<[Bytes; 2]> {
         head_yaw: 0.,
         data: 0,
     }));
-    if boat.hurt > 0. || boat.paddles != [false; 2] || boat.bubbles > 0 {
+    if boat.cargo.saved.fire_visible
+        || boat.hurt > 0.
+        || boat.paddles != [false; 2]
+        || boat.bubbles > 0
+    {
         out.push(metadata(boat));
     }
     out

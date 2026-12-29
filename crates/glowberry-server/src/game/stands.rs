@@ -60,7 +60,7 @@ fn title(stand: &Stand) -> Option<Text> {
 
 fn shared_flags(stand: &Stand) -> u8 {
     let effects = stand.effects.shared_flags();
-    let burning = stand.fire > 0 || stand.extra_flag("HasVisualFire");
+    let burning = stand.is(Flags::FIRE_VISIBLE) || stand.extra_flag("HasVisualFire");
     let glowing = stand.glowing() || effects & 64 != 0;
     u8::from(burning) | u8::from(stand.is(Flags::INVISIBLE)) << 5 | u8::from(glowing) << 6
 }
@@ -667,6 +667,12 @@ impl Game {
         self.live_stand(slot, first);
         if self.entities.stand(slot).removed() {
             return;
+        }
+        // The visible flag is sampled before this turn's block contact.
+        let stand = self.entities.stand_mut(slot);
+        if stand.is(Flags::FIRE_VISIBLE) != (stand.fire > 0) {
+            stand.set(Flags::FIRE_VISIBLE, stand.fire > 0);
+            stand.set(Flags::DIRTY, true);
         }
         self.move_stand(slot, before.0);
         let stand = self.entities.stand_mut(slot);
