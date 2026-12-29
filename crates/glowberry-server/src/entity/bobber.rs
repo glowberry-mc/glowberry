@@ -166,7 +166,7 @@ impl Bobber {
         target: Option<i32>,
         rain: bool,
         sky: bool,
-    ) -> Option<Ripple> {
+    ) -> (Option<Ripple>, physics::BubbleSurfaces) {
         self.ticks = self.ticks.wrapping_add(1);
         Immersion::of(terrain, self.bounds()).carry(&mut self.velocity);
         let at = block_at(self.pos);
@@ -200,7 +200,7 @@ impl Bobber {
                 self.velocity[0] *= 0.3;
                 self.velocity[1] *= 0.2;
                 self.velocity[2] *= 0.3;
-                return None;
+                return (None, Default::default());
             }
             if let Some(id) = target {
                 self.phase = Phase::Attached { id, settled: false };
@@ -237,20 +237,21 @@ impl Bobber {
         }
 
         let wanted = self.snare.take_move(&mut self.velocity);
-        let movement = physics::collide(terrain, &self.bounds(), wanted);
+        let movement = physics::collide_body(terrain, &self.bounds(), wanted, self.fall, false);
         self.grounded = if movement.landed(wanted[1]) {
             self.grounded + 1
         } else {
             0
         };
         movement.apply_to(&mut self.pos, wanted);
-        let contact = physics::BlockContact::apply(
+        let mut contact = physics::BlockContact::apply(
             terrain,
             self.bounds(),
             [movement.delta, wanted],
             self.grounded(),
             &mut self.velocity,
         );
+        contact.snare = contact.snare.after_fall(self.fall);
         self.snare = contact.snare;
         self.fall = if self.grounded() || wet || !contact.surfaces.is_empty() {
             0.
@@ -267,7 +268,7 @@ impl Bobber {
         if self.flying() && (self.grounded() || movement.collided[0] || movement.collided[2]) {
             self.velocity = [0.0; 3];
         }
-        ripple
+        (ripple, contact.surfaces)
     }
 
     fn fish(&mut self, terrain: &dyn Terrain, rain: bool, sky: bool) -> Option<Ripple> {

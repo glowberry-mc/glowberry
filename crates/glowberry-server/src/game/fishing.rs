@@ -316,11 +316,12 @@ impl Game {
             let rain = self.world.rains_at(above)
                 && self.world.precipitation_at_surface(at) == Some(Precipitation::Rain);
             let sky = self.world.sees_sky(above);
-            if let Some(ripple) =
+            let (ripple, surfaces) =
                 self.entities
                     .bobber_mut(slot)
-                    .step(&self.world, target, rain, sky)
-            {
+                    .step(&self.world, target, rain, sky);
+            self.bubble_particles(surfaces);
+            if let Some(ripple) = ripple {
                 self.fishing_ripple(id, before, ripple);
             }
             if let Some(landing) = landing {
@@ -355,7 +356,7 @@ impl Game {
         let ray = Ray::between(hook.pos, end);
         // One that has come to rest touches what it lies on without landing again.
         let wall = (hook.velocity != [0.0; 3])
-            .then(|| ray.collision_face(&self.world))
+            .then(|| ray.projectile_face(&self.world, hook.fall))
             .flatten();
         let mut stop = wall.map_or(1.0, |(_, _, t)| t);
         let landing = wall.map(|(at, _, fraction)| Landing::Block(at, fraction));

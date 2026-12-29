@@ -157,14 +157,6 @@ impl Ray {
             .map(|(pos, _, time)| (pos, time))
     }
 
-    /// Like `collision`, with the face the ray enters through.
-    pub(super) fn collision_face(
-        &self,
-        world: &block::BlockView<'_>,
-    ) -> Option<(BlockPos, Direction, f64)> {
-        self.trace(world, Fluids::Ignore, Shape::Collision)
-    }
-
     /// A projectile starting against a face advances a thousandth of its
     /// step into the block before the impact is reported.
     pub(super) fn projectile_face(

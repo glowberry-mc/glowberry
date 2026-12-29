@@ -569,7 +569,13 @@ impl Game {
         } else if rocket {
             // Thrust survives the move even when the block shortens it.
             let wanted = fireball.snare.scale(fireball.velocity);
-            let movement = crate::entity::physics::collide(&self.world, &bounds, wanted);
+            let movement = crate::entity::physics::collide_body(
+                &self.world,
+                &bounds,
+                wanted,
+                fireball.fall,
+                false,
+            );
             fireball.pos = std::array::from_fn(|i| before[i] + movement.delta[i]);
             fireball.on_ground = movement.landed(wanted[1]);
             fireball.fall = crate::entity::physics::fall_after(
@@ -586,7 +592,7 @@ impl Game {
                 &mut speed,
             );
             fireball.snare = contact.snare;
-            if contact.breaks_fall() {
+            if !fireball.on_ground && contact.breaks_fall() {
                 fireball.fall = (-movement.delta[1]).max(0.);
             }
             let hit_rocket = hit.is_some() || (block.is_some() && fireball.stars() != 0);
