@@ -550,7 +550,15 @@ impl Game {
             entity.remove("Passengers");
             placed = self.summon_command(name, at, Some(entity));
         }
-        // Nothing is left of an item without a stack, though it still counts.
+        // An empty stack is already marked removed. Its item still has
+        // to fit, and a successful attempt still counts towards the reset.
+        if let Ok(slot) = placed
+            && self.entities.removed(slot)
+        {
+            self.entities
+                .remove_where(|entities, other| entities.root(other) == slot);
+            placed = Err(SummonError::InvalidData);
+        }
         let area = placed.as_ref().map_or_else(
             |_| {
                 let [x, y, z] = at;
@@ -1303,6 +1311,38 @@ mod tests {
             }
             game.entities.remove_where(|_, _| true);
         }
+    }
+
+    #[test]
+    fn empty_stacks_still_have_to_fit_before_a_spawner_resets() {
+        use crate::{
+            block_entity::BlockEntityData,
+            game::{
+                commands::{console, probe_tag},
+                entity_chunks::tests::{join_probe, load, open_game},
+            },
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = open_game(dir.path());
+        let pos = BlockPos::new(8, 160, 8);
+        load(&mut game, ChunkPos::of_block(pos));
+        join_probe(&mut game, [8.5, 160., 5.]);
+        console(&mut game, "fill 4 159 4 12 159 12 grass_block");
+        game.world.set_block(pos, block::SPAWNER);
+        let data = probe_tag(
+            "{id:\"minecraft:mob_spawner\",Delay:0s,MinSpawnDelay:1s,MaxSpawnDelay:9s,SpawnCount:3s,\
+             SpawnData:{entity:{id:item,Item:{id:nothing,count:1}}}}",
+        );
+        game.world
+            .set_block_entity(pos, BlockEntityData::from_nbt(Box::new(data)));
+        for (seed, delay) in [(31, 0), (104_760, 8)] {
+            game.spawning.random.reseed(seed);
+            game.tick_spawners();
+            let saved = game.world.ticker_nbt(pos, TickerKind::Spawner).unwrap();
+            assert_eq!(saved.int("Delay"), Some(delay));
+            assert!(game.entities.all_slots().next().is_none());
+        }
+        game.shutdown();
     }
 
     /// Ordinary spawners with settings of every sort, a tick at a time.
