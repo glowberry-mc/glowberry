@@ -398,6 +398,33 @@ impl Entities {
         })
     }
 
+    /// A bounded selector reaches the parts through the owner's box.
+    pub(crate) fn part_slots<'a>(
+        &'a self,
+        slot: Slot,
+        area: &Aabb,
+    ) -> impl Iterator<Item = Slot> + use<'a> {
+        let body = slot.is_mob().then(|| self.mob(slot));
+        let count = body
+            .and_then(|mob| mob.ty.hooks.parts)
+            .filter(|_| intersects(area, &self.volume(slot)))
+            .map_or(0, mob::Parts::count);
+        (1..=count).filter_map(move |n| self.by_id(body?.id + i32::from(n)))
+    }
+
+    pub(crate) fn place_parts(&mut self, slot: Slot) {
+        let mob = self.mobs[slot.pool() - FIRST_MOB].get(slot);
+        let Some(parts) = mob.ty.hooks.parts else {
+            return;
+        };
+        let owner = mob.id;
+        for (offset, &Aabb { min, max }) in (1..).zip((parts.boxes)(mob)) {
+            let slot = self.by_id[&(owner + offset)];
+            self.props.get_mut(slot).pos =
+                [(min[0] + max[0]) * 0.5, min[1], (min[2] + max[2]) * 0.5];
+        }
+    }
+
     /// Every part of a living body near `area`, wherever the rest of it is.
     pub fn visit_parts(&self, area: &Aabb, mut visit: impl FnMut(Slot, u8, Aabb)) {
         for &(id, _) in &self.jointed {
@@ -952,7 +979,19 @@ impl Entities {
         // A saved endpoint is only attached once its holder resolves.
         entity.flags.set_leashed(false);
         if let Some(parts) = entity.ty.hooks.parts {
-            self.jointed.push((id, parts.count));
+            self.jointed.push((id, parts.count()));
+            // Parts share the prop pool and id lookup, but only the owner goes
+            // into the section and turn lists. Its turn places all the parts.
+            for (offset, &(width, height)) in (1..).zip(parts.sizes) {
+                let kind = prop::Kind::Part {
+                    kind: entity.type_id,
+                    width: width as f32,
+                    height: height as f32,
+                };
+                let mut part = prop::Prop::new(kind, crate::host::uuid().as_u128(), [0.; 3]);
+                part.id = id + offset;
+                self.by_id.insert(part.id, self.props.add(PROPS, part));
+            }
         }
         let slot = self.mobs[pool - FIRST_MOB].add(pool, entity);
         self.insert(slot, id, pos)
@@ -1042,6 +1081,9 @@ impl Entities {
                 (!stand.removed() && (include_dying || stand.health > 0.))
                     .then(|| StoredEntity::Stand(stand.clone()))
             }
+            // Only command data can snapshot a part. Neither a save nor a
+            // dimension transfer can recreate one without the owner.
+            PROPS if !include_dying && self.prop(slot).is_part() => None,
             PROPS => (!self.removed(slot)).then(|| StoredEntity::Prop(self.prop(slot).clone())),
             CUSHIONS => {
                 (!self.removed(slot)).then(|| StoredEntity::Cushion(self.cushion(slot).clone()))
@@ -1450,7 +1492,18 @@ impl Entities {
             self.by_id.remove(&id);
             self.refitted.remove(&id);
             if slot.is_mob() {
-                self.jointed.retain(|&(jointed, _)| jointed != id);
+                if let Some(parts) = self.mob(slot).ty.hooks.parts {
+                    self.jointed.retain(|&(jointed, _)| jointed != id);
+                    for n in 1..=parts.count() {
+                        let part = self.by_id.remove(&(id + i32::from(n))).unwrap();
+                        if self.pass.is_some() {
+                            self.discard(part);
+                            self.gone.push(part);
+                        } else {
+                            self.props.remove(part);
+                        }
+                    }
+                }
                 self.attackers.remove(&id);
                 self.neutral_pending.remove(&id);
                 self.door_breaks.remove(&id);
@@ -1542,6 +1595,9 @@ impl Entities {
 
     /// Moves an entity from the section list of one place to that of another.
     pub fn file(&mut self, slot: Slot, from: [f64; 3], to: [f64; 3]) {
+        if slot.pool() == PROPS && self.prop(slot).is_part() {
+            return;
+        }
         let (from, to) = (section_of(from), section_of(to));
         if from != to {
             if slot.is_projectile() {

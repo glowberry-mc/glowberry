@@ -296,6 +296,12 @@ pub enum Kind {
         clicks: Option<Box<Clicks>>,
     },
     Marker,
+    /// A command target owned by a mob. Never tracked or saved on its own.
+    Part {
+        kind: glowberry_data::EntityTypeId,
+        width: f32,
+        height: f32,
+    },
     Lightning {
         visual: bool,
     },
@@ -347,6 +353,7 @@ impl Prop {
         // first tick.
         let dirty = match kind {
             Kind::Interaction { .. }
+            | Kind::Part { .. }
             | Kind::Marker
             | Kind::Lightning { .. }
             | Kind::Knot { .. } => 0,
@@ -374,6 +381,7 @@ impl Prop {
             Kind::Item { .. } => 1,
             Kind::Text(_) => 2,
             Kind::Interaction { .. } => 3,
+            Kind::Part { kind, .. } => return kind.name(),
             Kind::Marker => 4,
             Kind::Knot { .. } => 5,
             Kind::Lightning { .. } => 6,
@@ -392,6 +400,10 @@ impl Prop {
         }
     }
 
+    pub fn is_part(&self) -> bool {
+        matches!(self.kind, Kind::Part { .. })
+    }
+
     pub fn is_marker(&self) -> bool {
         matches!(self.kind, Kind::Marker)
     }
@@ -401,7 +413,10 @@ impl Prop {
     }
 
     pub fn temporary(&self) -> bool {
-        matches!(self.kind, Kind::Knot { .. } | Kind::Lightning { .. })
+        matches!(
+            self.kind,
+            Kind::Knot { .. } | Kind::Lightning { .. } | Kind::Part { .. }
+        )
     }
 
     pub fn carries(&self) -> bool {
@@ -421,7 +436,11 @@ impl Prop {
     pub fn is_display(&self) -> bool {
         !matches!(
             self.kind,
-            Kind::Interaction { .. } | Kind::Marker | Kind::Lightning { .. } | Kind::Knot { .. }
+            Kind::Interaction { .. }
+                | Kind::Part { .. }
+                | Kind::Marker
+                | Kind::Lightning { .. }
+                | Kind::Knot { .. }
         )
     }
 
@@ -495,7 +514,7 @@ impl Prop {
         let [x, y, z] = self.pos;
         let (half, height) = match self.kind {
             Kind::Knot { .. } => (0.1875, 0.5),
-            Kind::Interaction { width, height, .. } => {
+            Kind::Part { width, height, .. } | Kind::Interaction { width, height, .. } => {
                 (f64::from(width.abs()) * 0.5, f64::from(height.max(0.0)))
             }
             _ => (0.0, 0.0),
@@ -510,6 +529,7 @@ impl Prop {
     /// interaction never given a size has a box but no height here.
     pub fn tall(&self) -> f64 {
         match self.kind {
+            Kind::Part { height, .. } => f64::from(height),
             Kind::Interaction { width, height, .. } if [width, height] != [1.0; 2] => {
                 f64::from(height)
             }
@@ -655,7 +675,7 @@ impl Prop {
                     !response,
                 );
             }
-            Kind::Marker | Kind::Lightning { .. } | Kind::Knot { .. } => {}
+            Kind::Part { .. } | Kind::Marker | Kind::Lightning { .. } | Kind::Knot { .. } => {}
         }
         read(&values)
     }
@@ -882,7 +902,7 @@ impl Prop {
                     }
                 }
             }
-            Kind::Marker | Kind::Lightning { .. } | Kind::Knot { .. } => {}
+            Kind::Part { .. } | Kind::Marker | Kind::Lightning { .. } | Kind::Knot { .. } => {}
         }
         for (key, value) in self.extra.iter().flat_map(|extra| extra.iter()) {
             nbt.insert(key, value.clone());

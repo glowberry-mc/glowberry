@@ -63,6 +63,11 @@ impl Entities {
         mobs: &MobRegistry,
         now: i64,
     ) -> Option<Edited> {
+        // A part advertises the owner's type, but decoding it as that mob
+        // would apply a mob edit to a prop slot.
+        if slot.pool() == PROPS && self.prop(slot).is_part() {
+            return None;
+        }
         let mut before = self.snapshot_data(slot)?;
         before.remove("Passengers");
         before.insert("id", self.saved_fields(slot).0);

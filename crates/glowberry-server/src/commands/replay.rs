@@ -1087,3 +1087,36 @@ fn kick_confirms_before_departure() {
         .collect();
     assert_eq!(keys, ["commands.kick.success", "multiplayer.player.left"]);
 }
+
+#[test]
+fn only_bounded_searches_find_body_parts() {
+    let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+    replay.join("Alice");
+    replay.arrive();
+    replay.run("tp @s 0 -58 0");
+    replay.run(r#"summon ender_dragon 0 10 0 {NoAI:1b,Tags:["root"]}"#);
+    replay.tick();
+    for (command, result) in [
+        ("execute if entity @e[type=ender_dragon]", "1"),
+        ("execute if entity @e[type=ender_dragon,distance=0..]", "1"),
+        (
+            "execute if entity @e[type=ender_dragon,distance=..100]",
+            "9",
+        ),
+        (
+            "tag @e[type=ender_dragon,distance=..100,tag=!root,limit=1] add wing",
+            "1",
+        ),
+        (
+            "execute as @e[tag=wing,distance=..100] run data get entity @s Tags",
+            "1",
+        ),
+        ("kill @e[tag=wing,distance=..100]", "1"),
+        (
+            "execute if entity @e[type=ender_dragon,distance=..100]",
+            "8",
+        ),
+    ] {
+        assert_eq!(replay.value(command).1, ["1", result], "{command}");
+    }
+}

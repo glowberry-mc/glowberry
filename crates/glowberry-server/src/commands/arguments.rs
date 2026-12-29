@@ -751,7 +751,13 @@ impl Selector {
                 let entities = slots
                     .iter()
                     .filter(|&&slot| !pool.removed(slot) && present(pool.identity(slot).0))
-                    .map(move |&slot| (Target::Entity(dim, slot), Found::Entity(pool, slot)));
+                    .flat_map(move |&slot| {
+                        let parts = pool
+                            .part_slots(slot, &area)
+                            .filter(|&part| !pool.removed(part));
+                        std::iter::once(slot).chain(parts)
+                    })
+                    .map(move |slot| (Target::Entity(dim, slot), Found::Entity(pool, slot)));
                 player.into_iter().chain(entities)
             });
             return query.pick(game, source, found);
