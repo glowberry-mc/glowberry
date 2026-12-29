@@ -565,9 +565,20 @@ impl Game {
         self.swing(index, Hand::Main);
         let health = target.health(self);
         let extra = if whole { knockback } else { 0. };
+        // Only the primary victim gets their old motion back after the
+        // knockback packet. A sweep keeps its impulse on the server too.
+        let previous = match target {
+            Living::Player(i) => Some((self.players[i].conn, self.players[i].motion.velocity)),
+            _ => None,
+        };
         if !self.melee_hit(index, target, part, kind, damage, Some(extra), &weapon) {
             self.dull_thud(pos);
             return;
+        }
+        if let Some((conn, velocity)) = previous
+            && let Some(player) = self.players.iter_mut().find(|p| p.conn == conn)
+        {
+            player.motion.velocity = velocity;
         }
         if knockback > 0.0 {
             self.set_sprinting(index, false);

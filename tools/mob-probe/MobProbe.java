@@ -2530,6 +2530,7 @@ public final class MobProbe {
                     case "projectiles" -> projectiles(server.overworld());
                     case "burn-edges" -> burnEdges(server.overworld());
                     case "burning" -> burning(server.overworld());
+                    case "hit-motion" -> hitMotion(server.overworld());
                     case "sweeps" -> sweeps(server.overworld());
                     case "player-fields" -> playerFields(server.overworld());
                     case "combat" -> combat(server.overworld());
@@ -4233,6 +4234,78 @@ public final class MobProbe {
             }
         }
         world.getServer().getPlayerList().remove(p);
+    }
+
+    static void hitMotion(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        pushFloor(world, false);
+        var attacker = new CombatClient();
+        var defender = new CombatClient();
+        var a = attacker.join(world, "Alice");
+        var b = defender.join(world, "Bob");
+        for (var p : List.of(a, b)) {
+            p.setGameMode(GameType.SURVIVAL);
+            p.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100);
+        }
+        var spikes = new ItemStack(Items.IRON_CHESTPLATE);
+        spikes.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.THORNS), 10);
+        for (String hit : List.of("direct", "sweep", "smash", "arrow", "blast", "thorns")) {
+            for (String pose : List.of("still", "running", "air")) {
+                boolean thorns = hit.equals("thorns"), smash = hit.equals("smash");
+                var victim = thorns ? a : b;
+                var client = thorns ? attacker : defender;
+                a.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(smash ? Items.MACE : Items.DIAMOND_SWORD));
+                b.setItemSlot(EquipmentSlot.CHEST, thorns ? spikes.copy() : ItemStack.EMPTY);
+                for (int i = 0; i < 40; i++) {
+                    a.setPos(8, 100, 4);
+                    b.setPos(9, 100, 6);
+                    a.tick(); a.doTick(); b.tick(); b.doTick();
+                }
+                for (var p : List.of(a, b)) {
+                    p.setHealth(100);
+                    p.setOnGround(true);
+                    p.setDeltaMovement(Vec3.ZERO);
+                    p.setKnownMovement(Vec3.ZERO);
+                    p.setSprinting(false);
+                    p.setYRot(0);
+                    p.setXRot(0);
+                    p.fallDistance = 0;
+                }
+                if (smash) { a.setOnGround(false); a.fallDistance = 5; }
+                if (pose.equals("air")) { victim.setOnGround(false); victim.setPos(victim.position().add(0, 0.5, 0)); }
+                victim.setSprinting(pose.equals("running"));
+                var speed = switch (pose) {
+                    case "running" -> new Vec3(0.28, 0, 0);
+                    case "air" -> new Vec3(0.1, -0.2, 0);
+                    default -> Vec3.ZERO;
+                };
+                victim.setKnownMovement(speed);
+                victim.setDeltaMovement(speed);
+                client.drain();
+                for (int t = -1; t <= 4; t++) {
+                    if (t == 0) switch (hit) {
+                        case "blast" -> world.explode(null, 9, 101, 4, 2, net.minecraft.world.level.Level.ExplosionInteraction.NONE);
+                        case "arrow" -> {
+                            var arrow = EntityTypes.ARROW.create(world, EntitySpawnReason.COMMAND);
+                            arrow.setPos(9, 101, 5);
+                            arrow.setDeltaMovement(0, 0, 1);
+                            arrow.setOwner(a);
+                            b.hurtServer(world, world.damageSources().arrow(arrow, a), 6);
+                        }
+                        case "sweep" -> {
+                            var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8, 100, 6);
+                            a.connection.handleAttack(new ServerboundAttackPacket(pig.getId()));
+                            pig.discard();
+                        }
+                        default -> a.connection.handleAttack(new ServerboundAttackPacket(b.getId()));
+                    }
+                    if (t > 0) { victim.tick(); victim.doTick(); }
+                    dump.printf("%s %s %d %s %s %s%n", hit, pose, t, victim.getHealth(), vector(victim.getDeltaMovement()), client.drain());
+                }
+            }
+        }
+        world.getServer().getPlayerList().remove(a);
+        world.getServer().getPlayerList().remove(b);
     }
 
     static void sweeps(ServerLevel world) throws Exception {

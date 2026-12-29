@@ -190,7 +190,7 @@ impl Terrain for Nearby<'_> {
 
 #[derive(Default)]
 pub(super) struct Motion {
-    velocity: [f32; 3],
+    pub(super) velocity: [f32; 3],
     /// Zero on foot, otherwise one plus completed ticks modulo the wear interval.
     wing: u8,
     packets: u8,
