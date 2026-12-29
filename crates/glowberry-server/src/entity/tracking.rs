@@ -1,5 +1,12 @@
 use super::*;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum FlightUpdates {
+    Changes,
+    AlwaysMoveAndTurn,
+    PositionOnly,
+}
+
 /// Tracking belongs to a live slot. Saves and cross-level transfers only
 /// carry the body, and a reused slot starts a fresh update cycle.
 pub(crate) struct Tracking {
@@ -8,10 +15,11 @@ pub(crate) struct Tracking {
     pub angles: [u8; 2],
     pub phase: u8,
     pub grounded: bool,
+    pub urgent: bool,
     pub powder: bool,
     pub burning: bool,
     pub next_burning: bool,
-    pub position_only: bool,
+    pub mode: FlightUpdates,
     pub collided: bool,
     pub updates: u16,
 }
@@ -33,10 +41,11 @@ impl Tracking {
             angles: rotation.map(glowberry_protocol::packets::play::pack_angle),
             grounded,
             phase: 0,
+            urgent: false,
             powder: false,
             burning: false,
             next_burning: false,
-            position_only: false,
+            mode: FlightUpdates::Changes,
             collided: false,
             updates: 0,
         }

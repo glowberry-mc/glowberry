@@ -1,4 +1,5 @@
 use super::*;
+use crate::entity::FlightUpdates;
 
 impl Game {
     pub(super) fn sync_fixed(&mut self, slot: Slot, viewers: bool) {
@@ -59,7 +60,8 @@ impl Game {
         let phase = track.phase;
         track.phase = (phase + 1) % 60;
         let powder = std::mem::take(&mut track.powder);
-        if !dirty && !powder && !phase.is_multiple_of(interval) {
+        let urgent = std::mem::take(&mut track.urgent);
+        if !urgent && !dirty && !powder && !phase.is_multiple_of(interval) {
             return;
         }
         if self.entities.removed(slot) {
@@ -73,15 +75,14 @@ impl Game {
             _ => self.entities.velocity(slot),
         };
         let track = self.entities.tracking_mut(slot);
-        let arrow = slot.pool() == ARROWS;
+        let force_pose = track.mode == FlightUpdates::AlwaysMoveAndTurn;
         let angles = rotation.map(play::pack_angle);
-        let turned = arrow || track.angles != angles;
-        let moved = arrow || phase == 0 || moved(track.base, pos);
+        let turned = force_pose || track.angles != angles;
+        let moved = force_pose || phase == 0 || moved(track.base, pos);
         track.updates += 1;
-        let absolute = (track.collided && slot.pool() == FALLING_BLOCKS)
-            || track.grounded != grounded
-            || track.updates > 400;
-        let motion = !track.position_only && velocity_changed(track.velocity.map(f64::from), speed);
+        let absolute = track.collided || track.grounded != grounded || track.updates > 400;
+        let motion = track.mode != FlightUpdates::PositionOnly
+            && velocity_changed(track.velocity.map(f64::from), speed);
         if motion {
             track.velocity = speed.map(|v| v as f32);
         }
@@ -99,7 +100,7 @@ impl Game {
         }
         let [yaw, pitch] = rotation;
         let movement = step_packet_with_refresh(
-            arrow || phase == 0,
+            force_pose || phase == 0,
             id,
             [from, pos],
             [yaw, pitch, yaw],

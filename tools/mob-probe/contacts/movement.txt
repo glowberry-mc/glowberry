@@ -161,6 +161,19 @@ seedhook
 cmd setblock 8 84 5 powder_snow strict
 travel 10
 each arrow snowball | plot reload $ ; cmd fill 7 81 7 9 87 9 water strict ; put $ 8.5 85 8.5 ; travel 3 ; reload e1 ; travel 3
+each fireball falling_block{BlockState:"minecraft:sand",Time:1} armor_stand arrow experience_orb{Value:7} | plot fresh $ ; freeze true ; put $ 8.5 95 8.5 ; speed 0.05 0 0 ; travel 6 ; freeze false ; travel 17
+each fireball falling_block{BlockState:"minecraft:sand",Time:1} armor_stand arrow experience_orb{Value:7} | plot mid $ ; put $ 8.5 95 8.5 ; speed 0.05 0 0 ; travel 1 ; freeze true ; travel 22 ; freeze false ; travel 7
+plot stopped
+cmd fill 10 80 8 10 89 8 stone
+put falling_block{BlockState:"minecraft:sand",Time:1} 9.1 83 8.5
+speed 1 0 0
+travel 1
+freeze true
+travel 22
+freeze false
+travel 2
+each fireball small_fireball | plot trough $ ; cmd fill 7 84 7 11 84 9 stone ; cmd fill 8 85 8 10 85 8 water strict ; put $ 8.5 85.5 8.5 ; speed 0.2 0 0 ; travel 12
+each fireball small_fireball | plot vertical $ ; cmd fill 7 84 7 9 84 9 stone ; cmd fill 7 85 7 9 85 9 water strict ; put $ 8.5 85.1 8.5 ; speed 0 0.2 0 ; travel 12
 improved
 plot improved_flat
 cmd fill 5 80 8 12 80 8 rail[shape=east_west]

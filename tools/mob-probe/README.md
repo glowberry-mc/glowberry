@@ -2238,6 +2238,11 @@ each tick for both viewers, including the velocity values. Recordings with
 the `cart_steps` marker also cover improved minecart steps. Pairing before
 `travel` must leave the tracker clock alone. Use `GLOWBERRY_CONTACT_PACKETS`
 with a fresh file path to list packet differences by plot, tick and viewer.
+For late joins, put `pairing_bytes` at the start of a script to record
+the spawn packet bytes, including packed velocity. During `freeze true`
+the tracker still advances on each `travel` tick. Use `freeze false`
+before starting the next plot. Strict fills must go through the command
+path. Clearing the previous plot can still leave scheduled fluid ticks.
 
 The `hazards` replay uses the same two clients. Run
 `tools/replays.sh record "$ref" hazards` twice with separate directories,

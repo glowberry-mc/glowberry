@@ -659,7 +659,12 @@ impl Game {
         }
         let stand = self.entities.stand_mut(slot);
         let first = stand.ticks == 0;
-        stand.ticks = stand.ticks.wrapping_add(1).max(1);
+        // Zero marks a new stand. All freezing and infinite effect periods divide 600.
+        stand.ticks = if stand.ticks == 600 {
+            1
+        } else {
+            stand.ticks + 1
+        };
         if stand.undisturbed(&self.world) {
             self.shove_carts(slot);
             return;
@@ -953,6 +958,9 @@ impl Game {
     pub(super) fn sync_stand(&mut self, slot: Slot, has_viewers: bool) {
         let stand = self.entities.stand_mut(slot);
         let urgent = stand.is(Flags::URGENT);
+        let phase = stand.tracking_phase;
+        stand.tracking_phase = (phase + 1) % 60;
+        let frozen = std::mem::take(&mut stand.freeze_changed);
         let dirty = stand.take(Flags::DIRTY);
         let angles = [stand.yaw, stand.pitch].map(play::pack_angle);
         let ground = stand.grounded();
@@ -965,23 +973,21 @@ impl Game {
         };
         let nudged = distance_squared(stand.sent_vel.map(f64::from), velocity) > 1.0e-7;
         if !dirty
+            && !frozen
             && !urgent
             && !landed
             && !nudged
             && angles == stand.sent_angles
             && stand.resting()
             && stand.sent_pos == stand.pos
-            && stand.ticks % 60 != 1
+            && phase != 0
         {
             return;
         }
         let (id, pos) = (stand.id, stand.pos);
         let mut updates = SmallVec::<[Bytes; 3]>::new();
-        if dirty && has_viewers {
-            updates.push(metadata(stand, Look::Changing));
-        }
-        if urgent || dirty || stand.ticks.saturating_sub(1).is_multiple_of(3) || !has_viewers {
-            let refresh = stand.ticks % 60 == 1;
+        if urgent || dirty || frozen || phase.is_multiple_of(3) || !has_viewers {
+            let refresh = phase == 0;
             let moving = moved(stand.sent_pos, pos) || refresh;
             let movement = super::items::step_packet_with_refresh(
                 refresh,
@@ -1010,6 +1016,17 @@ impl Game {
             stand.sent_angles = angles;
             stand.set(Flags::SENT_GROUNDED, ground);
             stand.set(Flags::URGENT, false);
+        }
+        if dirty && has_viewers {
+            updates.push(metadata(stand, Look::Changing));
+        } else if frozen && has_viewers {
+            updates.push(encode(&play::SetEntityData {
+                entity_id: id,
+                values: &[(
+                    play::ENTITY_TICKS_FROZEN,
+                    EntityData::VarInt(i32::from(stand.frozen_ticks)),
+                )],
+            }));
         }
         for body in updates {
             self.broadcast_entity(id, body);

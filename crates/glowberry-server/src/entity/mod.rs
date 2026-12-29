@@ -35,7 +35,7 @@ pub mod tnt;
 mod tracking;
 
 use tracking::Tracked;
-pub(crate) use tracking::Tracking;
+pub(crate) use tracking::{FlightUpdates, Tracking};
 
 use std::{collections::HashMap, hash::BuildHasherDefault, sync::Arc};
 
@@ -777,7 +777,10 @@ impl Entities {
         let slot = self.arrows.add(
             ARROWS,
             Tracked {
-                tracking: Tracking::new(pos, entity.velocity, entity.rotation, entity.on_ground),
+                tracking: Tracking {
+                    mode: FlightUpdates::AlwaysMoveAndTurn,
+                    ..Tracking::new(pos, entity.velocity, entity.rotation, entity.on_ground)
+                },
                 body: entity,
             },
         );

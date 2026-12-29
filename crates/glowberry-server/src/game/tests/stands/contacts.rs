@@ -32,7 +32,9 @@ fn contacts_match_vanilla() {
             watch = true;
             continue;
         }
-        if action == "improved" {
+        if let Some(frozen) = action.strip_prefix("freeze ") {
+            replay.game.set_frozen(frozen.parse().unwrap());
+        } else if action == "improved" {
             replay.game.world.set_cart_experiment(true);
         } else if action == "reload e1" {
             let game = &mut replay.game;
@@ -707,5 +709,150 @@ fn shot_types_keep_their_own_movement_and_velocity_intervals() {
                 "{kind} tick {tick}"
             );
         }
+    }
+}
+
+#[test]
+fn punching_mid_flight_updates_both_the_existing_and_next_viewer() {
+    let mut replay = Replay::new();
+    for kind in ["fireball", "wind_charge"] {
+        replay.step("plot");
+        replay.game.players[1].position[0] = 200.;
+        replay.step(&format!(
+            "cmd summon {kind} 8.5 81.5 7.5 {{acceleration_power:0d,Motion:[0.05d,0d,0d]}}"
+        ));
+        let id = replay.entity("last");
+        for _ in 0..6 {
+            replay.game.tick();
+        }
+        updates(&mut replay.clients[0], id);
+        assert!(replay.game.deflect_fireball(0, id));
+        assert!(updates(&mut replay.clients[0], id).is_empty());
+        replay.game.tick();
+        assert_eq!(
+            updates(&mut replay.clients[0], id),
+            [
+                clientbound::SET_ENTITY_MOTION,
+                clientbound::MOVE_ENTITY_POS_ROT
+            ]
+        );
+        let slot = replay.game.entities.by_id(id).unwrap();
+        let ball = replay.game.entities.fireball(slot);
+        let (pos, velocity, rotation) =
+            (ball.pos, ball.velocity, ball.rotation.map(play::pack_angle));
+        replay.game.players[1].position[0] = 8.5;
+        replay.game.tick();
+        let mut paired = false;
+        while let Ok(body) = replay.clients[1].packets.try_recv() {
+            let mut r = Reader::new(&body);
+            if r.varint().unwrap() == clientbound::ADD_ENTITY && r.varint().unwrap() == id {
+                r.uuid().unwrap();
+                r.varint().unwrap();
+                assert_eq!(std::array::from_fn(|_| r.f64().unwrap()), pos);
+                let speed = r.packed_vector().unwrap();
+                assert!((0..3).all(|i| (velocity[i] - speed[i]).abs() < 0.0001));
+                assert_eq!(
+                    [r.u8().unwrap(), r.u8().unwrap()],
+                    [rotation[1], rotation[0]]
+                );
+                paired = true;
+            }
+        }
+        assert!(paired);
+    }
+}
+
+#[test]
+fn frozen_stands_do_not_repeat_the_first_move_and_fire_needs_physics() {
+    let mut replay = Replay::new();
+    replay.step("plot");
+    replay.step("cmd summon armor_stand 8.5 95 8.5");
+    let stand = replay.entity("last");
+    replay.game.tick();
+    updates(&mut replay.clients[0], stand);
+    replay.game.set_frozen(true);
+    replay.step("cmd summon fireball 10 95 8");
+    let ball = replay.entity("last");
+    let slot = replay.game.entities.by_id(ball).unwrap();
+    for _ in 0..6 {
+        replay.game.tick();
+        assert!(updates(&mut replay.clients[0], stand).is_empty());
+        assert!(!replay.game.entities.tracking(slot).burning);
+    }
+    replay.game.set_frozen(false);
+    replay.game.tick();
+    assert!(!replay.game.entities.tracking(slot).burning);
+    replay.game.tick();
+    assert!(replay.game.entities.tracking(slot).burning);
+}
+
+#[test]
+fn a_hook_leaving_powder_for_a_stand_waits_for_its_next_regular_move() {
+    let mut replay = Replay::new();
+    replay.step("plot");
+    replay.step("cmd item replace entity Alice weapon.mainhand with fishing_rod");
+    replay.step("cmd setblock 8 81 7 powder_snow");
+    replay.step("cmd summon armor_stand 8.5 80 8.4");
+    let stand = replay.entity("last");
+    replay.packet(
+        0,
+        play::Serverbound::UseItem(UseItem {
+            hand: Hand::Main,
+            sequence: 1,
+            yaw: 0.,
+            pitch: 0.,
+        }),
+    );
+    let id = replay.game.players[0].bobber.unwrap().get();
+    let slot = replay.game.entities.by_id(id).unwrap();
+    replay.game.entities.bobber_mut(slot).velocity = [0., 0., 0.9];
+    for _ in 0..3 {
+        replay.game.tick();
+    }
+    assert_eq!(replay.game.entities.bobber(slot).target(), Some(stand));
+    updates(&mut replay.clients[0], id);
+    for tick in 4..=6 {
+        replay.game.tick();
+        let expected = (tick == 6).then_some(clientbound::MOVE_ENTITY_POS);
+        assert_eq!(
+            updates(&mut replay.clients[0], id),
+            expected.as_slice(),
+            "tick {tick}"
+        );
+    }
+}
+
+#[test]
+fn late_fireball_flags_follow_water_and_preserve_glow() {
+    let mut replay = Replay::new();
+    for (extra, flags) in [
+        ("", 0),
+        ("Glowing:1b", 64),
+        ("Glowing:1b,HasVisualFire:1b", 65),
+    ] {
+        replay.step("plot");
+        replay.game.players[1].position[0] = 200.;
+        replay.step("cmd fill 7 84 7 9 86 9 water strict");
+        replay.step(&format!("cmd summon fireball 8.5 85 8.5 {{{extra}}}"));
+        let id = replay.entity("last");
+        for _ in 0..3 {
+            replay.game.tick();
+        }
+        replay.game.players[1].position[0] = 8.5;
+        replay.game.tick();
+        let mut seen = None;
+        while let Ok(body) = replay.clients[1].packets.try_recv() {
+            let mut r = Reader::new(&body);
+            if r.varint().unwrap() == clientbound::SET_ENTITY_DATA && r.varint().unwrap() == id {
+                let first = r.u8().unwrap();
+                if first == play::ENTITY_SHARED_FLAGS {
+                    assert_eq!(r.varint().unwrap(), 0);
+                    seen = Some(r.u8().unwrap());
+                } else {
+                    seen.get_or_insert(0);
+                }
+            }
+        }
+        assert_eq!(seen, Some(flags), "{extra}");
     }
 }

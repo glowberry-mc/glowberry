@@ -403,7 +403,7 @@ impl Game {
             Living::Mob(slot) => self.entities.mob_mut(slot).sync.mark_effects_changed(),
             Living::Stand(slot) => {
                 let stand = self.entities.stand_mut(slot);
-                stand.set(crate::entity::stand::Flags::DIRTY, true);
+                stand.freeze_changed = true;
             }
         }
     }

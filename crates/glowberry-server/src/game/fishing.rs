@@ -334,11 +334,7 @@ impl Game {
             }
             if let Some(mob) = deflector {
                 self.deflect_sound(mob);
-                let motion = encode(&play::SetEntityMotion {
-                    entity_id: id,
-                    velocity: self.entities.bobber(slot).velocity,
-                });
-                self.broadcast_entity(id, motion);
+                self.entities.tracking_mut(slot).urgent = true;
             }
         }
         self.entities.refile(slot, before);
