@@ -734,6 +734,22 @@ fn functions_accept_snbt_text_and_reject_invalid_components() {
 }
 
 #[test]
+fn invalid_arguments_discard_the_function_before_it_can_run() {
+    let commands = library(&[
+        ("t:colour", "waypoint modify Alice color hex gggggg"),
+        ("t:criteria", "scoreboard objectives add x missing"),
+        ("t:height", "execute positioned over bad run list"),
+        ("t:type", "say hi\nsummon unknown"),
+        ("t:valid", "summon player"),
+    ])
+    .unwrap();
+    assert!(commands.function("t:valid").is_some());
+    for id in ["t:type", "t:criteria", "t:colour", "t:height"] {
+        assert!(commands.function(id).is_none(), "{id}");
+    }
+}
+
+#[test]
 fn a_refused_function_leaves_nothing_behind() {
     let good = ("t:good", "say hi\n$say $(v)");
     let alone = library(&[good]).unwrap();

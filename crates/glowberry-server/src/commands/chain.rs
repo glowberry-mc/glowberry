@@ -5,7 +5,7 @@ pub(super) use tree::{register, storage};
 
 #[cfg(test)]
 pub(super) mod tests;
-use crate::world::chunk::{ChunkPos, HEIGHTMAPS};
+use crate::world::chunk::ChunkPos;
 use arguments::Target;
 use glowberry_protocol::packets::block::BlockPos;
 use std::rc::Rc;
@@ -336,10 +336,9 @@ impl Branch {
                 }
             }
         } else if ctx.has_literal("over") {
-            let kind = HEIGHTMAPS
-                .iter()
-                .position(|(key, _)| key.eq_ignore_ascii_case(ctx.word("heightmap")))
-                .ok_or_else(|| CommandError::new("argument.heightmap.invalid"))?;
+            let Some(&Argument::Heightmap(kind)) = ctx.get("heightmap") else {
+                unreachable!()
+            };
             let [x, _, z] = s.pos.map(|n| n.floor() as i32);
             let chunk = game
                 .world
