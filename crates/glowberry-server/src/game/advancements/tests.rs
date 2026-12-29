@@ -769,10 +769,16 @@ fn action_criteria_match_vanilla() {
     // Exercise the default namespace without a second, fully qualified listener.
     Server::write(
         &dir.path().join("datapacks/actions"),
-        &[(
-            "data/minecraft/advancement/adventure/crafters_crafting_crafters.json",
-            r#"{"criteria":{"crafted":{"trigger":"minecraft:crafter_recipe_crafted","conditions":{"recipes":"crafter"}}}}"#,
-        )],
+        &[
+            (
+                "data/minecraft/advancement/adventure/crafters_crafting_crafters.json",
+                r#"{"criteria":{"crafted":{"trigger":"minecraft:crafter_recipe_crafted","conditions":{"recipes":"crafter"}}}}"#,
+            ),
+            (
+                "data/test/advancement/short.json",
+                r#"{"criteria":{"crafted":{"trigger":"minecraft:recipe_crafted","conditions":{"recipes":"crafting_table"}}}}"#,
+            ),
+        ],
     );
     let mut game = open_game(dir.path());
     let pos = BlockPos::new(8, 140, 8);
@@ -781,6 +787,17 @@ fn action_criteria_match_vanilla() {
     game.players[0].awaiting_teleport = None;
     game.players[0].game_mode = GameMode::Survival;
     let stack = |name| ItemStack::new(ItemId::from_name(name).unwrap(), 1, None);
+    game.players[0]
+        .inventory
+        .recipe_book_mut()
+        .crafted("minecraft:crafting_table", &[]);
+    game.menu_criteria(0);
+    assert!(
+        game.players[0]
+            .progress
+            .done(tree::find("test:short").unwrap())
+    );
+
     let mut actual = Vec::new();
     game.world.set_block(pos, glowberry_data::block::JUKEBOX);
     for name in ["music_disc_cat", "music_disc_13", "air", "music_disc_13"] {

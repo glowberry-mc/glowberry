@@ -156,6 +156,17 @@ pub struct AdminLists {
 }
 
 impl AdminLists {
+    /// Keep notices and permission changes in order, but replace each
+    /// changed file only once at the end of the management request.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn batch(&mut self, defer: bool) {
+        let dir = self.dir.as_deref();
+        self.ops.batch(dir, defer);
+        self.whitelist.batch(dir, defer);
+        self.banned_players.batch(dir, defer);
+        self.banned_ips.batch(dir, defer);
+    }
+
     /// Fails if a ban list can't be read, since starting without it would
     /// lift every ban. Without the operators or the whitelist nobody gets in
     /// who shouldn't, so those start empty.

@@ -35,6 +35,7 @@ fn trade_limit(player: &Player) {
 // A pending level can also mean the queue is full or a map is still on its way.
 fn check_level_draw(villager: &Villager, trader: i32, draws: &Draws, player: &Player) {
     if villager.pending_level
+        && glowberry_data::villagers::trade_sets(villager.profession_name()).is_some()
         && draws.len() < MAX_DRAWS
         && !draws.iter().any(|d| d.trader == trader)
     {

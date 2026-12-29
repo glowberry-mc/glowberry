@@ -823,7 +823,7 @@ fn within(value: &Value, range: std::ops::RangeInclusive<i32>) -> Result<i32, St
     }
 }
 
-fn lists<T>(game: &Game, run: impl FnOnce(&mut crate::admin::AdminLists) -> T) -> T {
+pub(super) fn lists<T>(game: &Game, run: impl FnOnce(&mut crate::admin::AdminLists) -> T) -> T {
     run(&mut game.shared.admin.write().expect("admin lock poisoned"))
 }
 

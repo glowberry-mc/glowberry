@@ -222,6 +222,23 @@ fn a_wandering_trader_stopped_at_its_last_set_leaves_the_others_undrawn() {
 }
 
 #[test]
+fn a_jobless_villager_has_no_trade_draw_to_exhaust() {
+    if !alone() {
+        return;
+    }
+    let mut replay = Replay::open(tempfile::tempdir().unwrap(), CONFIG);
+    join(&mut replay);
+    run(
+        &mut replay,
+        r#"summon villager 1 -60 0.5 {NoAI:1b,Tags:[first],Xp:10,"glowberry:pending_level":1b,Offers:{Recipes:[]},VillagerData:{profession:"minecraft:none",level:1,type:"minecraft:plains"}}"#,
+    );
+    replay.chat();
+    assert!(menu(&mut replay, "saved").is_empty());
+    assert!(lines(&replay.chat()).is_empty());
+    replay.game.shutdown();
+}
+
+#[test]
 fn a_level_that_stops_is_rewarded_once() {
     if !alone() {
         return;

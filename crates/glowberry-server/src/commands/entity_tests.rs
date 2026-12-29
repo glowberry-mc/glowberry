@@ -891,6 +891,38 @@ fn an_empty_item_summon_leaves_only_its_passenger() {
 }
 
 #[test]
+fn only_the_rider_gets_a_second_seat_packet() {
+    use glowberry_data::packets::play::clientbound::{PLAYER_POSITION, SET_PASSENGERS};
+    let mut replay = open(&[]);
+    replay.frozen = true;
+    replay.run("summon cow 4.5 -60 9.5 {NoAI:1b,Tags:[mount]}");
+    replay.tick();
+    for (command, expected) in [
+        (
+            "ride Bob mount @e[tag=mount,limit=1]",
+            [PLAYER_POSITION, SET_PASSENGERS, SET_PASSENGERS],
+        ),
+        (
+            "gamemode spectator Bob",
+            [SET_PASSENGERS, PLAYER_POSITION, SET_PASSENGERS],
+        ),
+    ] {
+        replay.seen = Some(Vec::new());
+        replay.run(command);
+        let seen = replay.seen.take().unwrap();
+        let packets = |name: &str| {
+            seen.iter()
+                .filter(|(who, _)| who == name)
+                .map(|(_, bytes)| glowberry_protocol::Reader::new(bytes).varint().unwrap())
+                .filter(|&kind| matches!(kind, SET_PASSENGERS | PLAYER_POSITION))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(packets("Alice"), [SET_PASSENGERS]);
+        assert_eq!(packets("Bob"), expected);
+    }
+}
+
+#[test]
 fn a_removed_mount_releases_the_player_before_it_disappears() {
     use glowberry_data::packets::play::clientbound as id;
     let mut replay = open(&[]);
