@@ -15,7 +15,7 @@ use crate::{
     vitals::Difficulty,
 };
 
-pub(super) fn holds_ice_ball(mob: &super::Mob) -> bool {
+fn holds_ice_ball(mob: &super::Mob) -> bool {
     mob.equipment_data("mainhand")
         .and_then(|held| held.str("id"))
         .and_then(glowberry_data::ItemId::from_name)
@@ -23,30 +23,36 @@ pub(super) fn holds_ice_ball(mob: &super::Mob) -> bool {
 }
 
 impl Game {
-    pub(super) fn frostbite_attack(&mut self, slot: Slot, victim: Living, visible: bool) -> Target {
+    // A held ice ball also serves as a melee weapon at close range.
+    pub(super) fn frostbite_throws(&self, slot: Slot, victim: Living) -> bool {
+        let mob = self.entities.mob(slot);
+        if !holds_ice_ball(mob) {
+            return false;
+        }
         let (target, _, bounds) = self.melee_target(victim);
         let feet = target.feet;
-        let mob = self.entities.mob(slot);
-        let melee = mob.ty.hostile.as_ref().unwrap().melee.as_ref().unwrap();
         let distance = distance_squared(mob.pos, feet);
-        let was_throwing = mob.state[4] & frostbite::THROWING != 0;
+        let was_throwing = mob.goal_target == victim.id(self) && mob.goals.using_ranged_weapon();
         let switch_distance = if was_throwing { 9.0 } else { 25.0 };
-        let throws = holds_ice_ball(mob)
-            && distance <= 16.0 * 16.0
+        let melee = mob.ty.hostile.as_ref().unwrap().melee.as_ref().unwrap();
+        distance <= 16.0 * 16.0
             && (distance >= switch_distance
                 || mob.partial_path_to(block_at(feet))
-                    && !super::hostile::armed_reach(mob, bounds, melee.reach));
-        let mut memory = mob.goals.hostile();
-        let mob = self.entities.mob_mut(slot);
-        if throws != was_throwing {
-            mob.state[4] ^= frostbite::THROWING;
-            memory.attack_cooldown = 0;
-            memory.melee_ticks = 0;
-        }
-        if !throws {
-            return self.melee_goal(slot, victim, melee, memory, Some(visible));
-        }
+                    && !super::hostile::armed_reach(mob, bounds, melee.reach))
+    }
 
+    pub(super) fn throw_ice_ball(
+        &mut self,
+        slot: Slot,
+        victim: Living,
+        sight: Option<bool>,
+    ) -> Target {
+        let (target, eyes, bounds) = self.melee_target(victim);
+        let feet = target.feet;
+        let mob = self.entities.mob_mut(slot);
+        let distance = distance_squared(mob.pos, feet);
+        let visible = sight.unwrap_or_else(|| super::hostile::sees(mob, eyes, &self.world));
+        let mut memory = mob.goals.hostile();
         let difficulty = self.world.difficulty();
         let [min, max] = match difficulty {
             Difficulty::Easy => [60.0, 60.0],

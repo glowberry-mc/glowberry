@@ -235,7 +235,9 @@ impl Game {
         if let Some(end) = mob.visiting() {
             return Some(away(end, 1.3, 0.));
         }
-        if !mob.goal_update() || !mob.on_ground {
+        if !mob.goal_update()
+            || (!mob.on_ground && !crate::entity::physics::in_water(&self.world, mob.pos))
+        {
             return target;
         }
         let wolf = self.nearby_companion(mob.pos, 6., |other| {

@@ -202,7 +202,7 @@ impl Game {
                 mob.goals.set_hostile(state);
                 mob.reset_navigation();
             }
-            return self.raider_goal(slot, Some(Living::Mob(patient)), hostile);
+            return self.raider_goal(slot, Some(Living::Mob(patient)), hostile, false);
         }
         let mob = self.entities.mob(slot);
         let update = mob.goal_update();
@@ -270,6 +270,24 @@ impl Game {
         };
         let mut acquired_neutral = None;
         if update {
+            // A blow gives the next search a target, even in daylight. The
+            // melee goal still waits for its own turn to start chasing.
+            if mob.ty.hooks.melee_check_interval != 0
+                && mob.ty.hooks.neutral.is_none()
+                && let Some(&(attacker, tick)) = self.entities.attackers.get(&mob.id)
+                && mob.ticks.wrapping_sub(tick) <= 1
+                && hostile
+                    .ranged
+                    .as_ref()
+                    .is_none_or(|weapon| weapon.hand(mob).is_none())
+                && let Some(index) = self
+                    .players
+                    .iter()
+                    .position(|p| p.entity_id == attacker && valid(p))
+            {
+                target = Some(index);
+                prey = None;
+            }
             target = target.filter(|&index| {
                 let player = &self.players[index];
                 if distance_squared(mob.pos, player.position) > hold * hold
@@ -389,13 +407,15 @@ impl Game {
         {
             self.lower_weapon(slot);
         }
+        let victim = target.map(Living::Player).or_else(|| prey.map(Living::Mob));
+        let throw_at = victim.filter(|&v| frostbite && self.frostbite_throws(slot, v));
         let mob = self.entities.mob_mut(slot);
         let interval = mob.ty.hooks.melee_check_interval;
-        let ranged = hostile
-            .ranged
-            .as_ref()
-            .is_some_and(|weapon| weapon.hand(mob).is_some())
-            || frostbite && super::frostbite::holds_ice_ball(mob);
+        let ranged = throw_at.is_some()
+            || hostile
+                .ranged
+                .as_ref()
+                .is_some_and(|weapon| weapon.hand(mob).is_some());
         if interval != 0 && (hostile.ranged.is_some() || frostbite) {
             mob.goals.switch_weapon(&mut state, interval, ranged);
         }
@@ -411,9 +431,6 @@ impl Game {
             // interrupt a walk to the bank either.
             if mob.ty.hooks.attack != Some(AttackGoal::Gusts) && !mob.ty.hooks.seeks_shore {
                 mob.reset_navigation();
-            }
-            if frostbite {
-                mob.state[4] &= !crate::entity::mob::vanilla::frostbite::THROWING;
             }
         }
         let delayed = waiting && state.waiting(interval, update, id != 0);
@@ -442,7 +459,11 @@ impl Game {
                     target.is_some_and(|index| can_see(&self.world, mob, &self.players[index]))
                 })
             };
-            let moving = pursue(mob, update, distance, &visible) && !delayed;
+            let moving = pursue(mob, update, distance, &visible);
+            if moving && delayed {
+                mob.goals.set_hostile(state);
+                return None;
+            }
             state.melee_ticks = u8::from(moving && target.is_some());
             mob.goals.set_hostile(state);
             return target
@@ -462,6 +483,13 @@ impl Game {
                     })
                 });
         }
+        if matches!(
+            mob.ty.hooks.attack,
+            Some(AttackGoal::Raider(_) | AttackGoal::Witch | AttackGoal::Vex)
+        ) {
+            mob.goals.set_hostile(state);
+            return self.raider_goal(slot, victim, hostile, delayed);
+        }
         if delayed {
             mob.goals.set_hostile(state);
             mob.set_aggressive(false);
@@ -479,41 +507,15 @@ impl Game {
         }
         if let Some(AttackGoal::Beam { elder }) = mob.ty.hooks.attack {
             mob.goals.set_hostile(state);
-            let victim = target.map(Living::Player).or_else(|| prey.map(Living::Mob));
             return self.guardian_goal(slot, elder, victim, update);
-        }
-        if matches!(
-            mob.ty.hooks.attack,
-            Some(AttackGoal::Raider(_) | AttackGoal::Witch | AttackGoal::Vex)
-        ) {
-            mob.goals.set_hostile(state);
-            let victim = target.map(Living::Player).or_else(|| prey.map(Living::Mob));
-            return self.raider_goal(slot, victim, hostile);
         }
         if mob.ty.hooks.attack == Some(AttackGoal::Gusts) {
             mob.goals.set_hostile(state);
-            let victim = target.map(Living::Player).or_else(|| prey.map(Living::Mob));
             return self.gust_goal(slot, victim);
         }
-        if frostbite {
+        if let Some(victim) = throw_at {
             mob.goals.set_hostile(state);
-            let victim = if let Some(index) = target {
-                Living::Player(index)
-            } else if let Some(slot) = prey {
-                Living::Mob(slot)
-            } else {
-                mob.set_aggressive(false);
-                return None;
-            };
-            let visible = sight.unwrap_or_else(|| {
-                let mob = self.entities.mob(slot);
-                match victim {
-                    Living::Player(index) => can_see(&self.world, mob, &self.players[index]),
-                    Living::Mob(slot) => sees(mob, mob_eyes(self.entities.mob(slot)), &self.world),
-                    Living::Stand(slot) => sees(mob, self.entities.stand(slot).eye(), &self.world),
-                }
-            });
-            return Some(self.frostbite_attack(slot, victim, visible));
+            return Some(self.throw_ice_ball(slot, victim, sight));
         }
         match mob.ty.hooks.attack {
             Some(AttackGoal::LargeFireball) => {

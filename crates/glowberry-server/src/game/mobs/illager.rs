@@ -58,10 +58,14 @@ impl Game {
         slot: Slot,
         victim: Option<Living>,
         hostile: &Hostile,
+        delayed: bool,
     ) -> Option<Target> {
         let attack = self.entities.mob(slot).ty.hooks.attack?;
         if attack == AttackGoal::Vex {
             return self.vex_goal(slot, victim);
+        }
+        if victim.is_some() {
+            illager::celebrate(self.entities.mob_mut(slot), false);
         }
         if attack == AttackGoal::Raider(Role::Ravager) && self.ravager_busy(slot) {
             return Some(Target {
@@ -70,13 +74,14 @@ impl Game {
                 pursuit: Some(Pursuit::Hold),
             });
         }
-        if attack == AttackGoal::Raider(Role::Illusioner) {
-            if victim.is_some() {
-                illager::celebrate(self.entities.mob_mut(slot), false);
-            }
-            if let Some(goal) = self.illusion_goal(slot, victim) {
-                return Some(goal);
-            }
+        if delayed {
+            self.entities.mob_mut(slot).set_aggressive(false);
+            return None;
+        }
+        if attack == AttackGoal::Raider(Role::Illusioner)
+            && let Some(goal) = self.illusion_goal(slot, victim)
+        {
+            return Some(goal);
         }
         let raid = victim.is_none().then(|| self.raid_of(slot)).flatten();
         let raiding = raid.is_some();
