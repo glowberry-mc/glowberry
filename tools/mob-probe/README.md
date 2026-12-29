@@ -1312,6 +1312,11 @@ Phantom deterrence needs a live phantom type. Track these limits in #24.
 
 ## Idle walks
 
+Record and replay `walk-edges` with `tools/replays.sh`. The plot asks
+for a level destination on each uniform floor across 1,024 seeds. It
+also checks the idle count after hits that cost no health and follows
+a fox's passenger immediately after eating chorus fruit and a tick later.
+
 Run `tools/mob-probe/run.sh "$D" idle-walks` in a fresh directory. To
 repeat just a few species, append their names, for example `pig zombie`.
 The plot measures the first horizontal movement of more than 0.01 blocks

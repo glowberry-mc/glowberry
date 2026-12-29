@@ -536,3 +536,109 @@ fn walk_surfaces_match_vanilla() {
     game.shutdown();
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
+
+#[test]
+fn walk_edges_match_vanilla() {
+    use crate::game::commands;
+    let Some(path) = std::env::var_os("GLOWBERRY_WALK_EDGES") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let (_dir, mut game) = arena();
+    game.players[0].game_mode = GameMode::Spectator;
+    for x in -1..=1 {
+        for z in -1..=1 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    let start = [8.5, 100., 8.5];
+    let mut rides = 0;
+    for row in trace.lines() {
+        game.entities.remove_where(|_, _| true);
+        let fields: Vec<_> = row.split_whitespace().collect();
+        match fields[..] {
+            ["floor", floor, count] => {
+                commands::console(&mut game, &format!("fill -4 99 -4 20 99 20 {floor} strict"));
+                let slot = game
+                    .summon("minecraft:pig", start, Compound::new())
+                    .unwrap();
+                let chosen = (0..1024)
+                    .filter(|seed| {
+                        game.rng = crate::rng::Rng::seeded(seed * 100003);
+                        game.stroll_place(slot, [10, 0]).is_some()
+                    })
+                    .count();
+                assert_eq!(chosen, count.parse::<usize>().unwrap(), "{row}");
+            }
+            ["hit", mode, hit, lost, idle] => {
+                commands::console(&mut game, "fill -4 99 -4 20 99 20 stone");
+                let slot = game
+                    .summon(
+                        "minecraft:pig",
+                        start,
+                        Compound::new().with("Invulnerable", mode == "invulnerable"),
+                    )
+                    .unwrap();
+                game.tick();
+                if mode == "cooldown" {
+                    game.damage_mob(slot, 2., "minecraft:generic", None, 0, false);
+                }
+                if mode == "absorbed" {
+                    commands::console(&mut game, "effect give @e[type=pig] absorption 5");
+                }
+                let mob = game.entities.mob_mut(slot);
+                mob.set_idle_ticks(120);
+                let before = mob.health;
+                let accepted = game.apply_mob_hit(
+                    slot,
+                    if mode == "zero" { 0. } else { 1. },
+                    "minecraft:generic",
+                    HitSource::melee(None),
+                    0,
+                    false,
+                );
+                let mob = game.entities.mob(slot);
+                assert_eq!(accepted, hit == "true", "{row}");
+                assert_eq!(before - mob.health, lost.parse::<f32>().unwrap(), "{row}");
+                assert_eq!(mob.idle_ticks(), idle.parse::<u16>().unwrap(), "{row}");
+            }
+            ["ride", moved, riding, carried, after, near] => {
+                let fox = game
+                    .summon("minecraft:fox", start, Compound::new())
+                    .unwrap();
+                let rider = game
+                    .summon("minecraft:chicken", start, Compound::new())
+                    .unwrap();
+                game.entities.mount(fox, rider);
+                let seat = game.entities.mob(rider).pos;
+                let aboard = |game: &Game| {
+                    game.entities.links.vehicle(game.entities.mob(rider).id)
+                        == Some(game.entities.mob(fox).id)
+                };
+                game.rng = crate::rng::Rng::seeded(rides * 100003);
+                game.mob_eats(fox, &loot::farm_stack("chorus_fruit", 1));
+                assert_eq!(
+                    game.entities.mob(fox).pos != start,
+                    moved == "true",
+                    "{row}"
+                );
+                assert_eq!(aboard(&game), riding == "true", "{row}");
+                assert_eq!(
+                    game.entities.mob(rider).pos != seat,
+                    carried == "true",
+                    "{row}"
+                );
+                game.tick();
+                assert_eq!(aboard(&game), after == "true", "{row}");
+                assert_eq!(
+                    distance_squared(game.entities.mob(fox).pos, game.entities.mob(rider).pos) < 4.,
+                    near == "true",
+                    "{row}"
+                );
+                rides += 1;
+            }
+            _ => panic!("{row}"),
+        }
+    }
+    assert_eq!(rides, 32);
+}
