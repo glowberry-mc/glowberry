@@ -1,4 +1,4 @@
-//! Displays, interactions, markers and summoned leash knots.
+//! Displays, interactions, markers and leash knots.
 //! They answer clicks and commands, and tell players what changed.
 use bytes::Bytes;
 use glowberry_data::{EntityTypeId, game_event};

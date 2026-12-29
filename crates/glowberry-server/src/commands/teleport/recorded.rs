@@ -385,8 +385,6 @@ fn replay_lines(mode: &str, text: &str) -> Vec<String> {
             MISSING
                 .iter()
                 .any(|n| line.contains(&format!("tag={n},")) || line.contains(&format!("[{n}]")))
-                // A post shared by leashed mobs is separate from a summoned knot.
-                || mode == "leads" && line.contains("leash_knot")
         };
         match row[0] {
             "layout" => skipping = false,

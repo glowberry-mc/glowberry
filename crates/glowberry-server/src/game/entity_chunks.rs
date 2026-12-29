@@ -537,6 +537,15 @@ impl Game {
             unload
         });
 
+        // A fence can unload before the animal in the neighbouring chunk.
+        // Keep the saved anchor and resolve it again when both chunks are back.
+        if unload && !gone.is_empty() {
+            for lead in &mut self.entities.links.leads {
+                if matches!(lead.target, crate::entity::riding::LeadTarget::Fence(_)) && gone.contains(&lead.holder) {
+                    lead.holder = 0;
+                }
+            }
+        }
         for (&pos, state) in &self.entity_chunks {
             if state.saved_live && selected(&self.entities, pos) {
                 chunks.entry(pos).or_default();

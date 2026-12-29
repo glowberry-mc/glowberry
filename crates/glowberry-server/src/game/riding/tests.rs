@@ -119,7 +119,7 @@ fn a_fence_and_its_summoned_knot_share_the_same_leads() {
     }
     game.tick();
     game.enter(crate::world::Dimension::Overworld);
-    assert!(game.entities.links.knots().is_empty());
+    assert_eq!(game.entities.knots().count(), 1);
     assert_eq!(game.entities.identity(slot).1, uuid);
     assert!(game.entities.snapshot(slot).is_none());
     game.players[0].sneaking = true;
@@ -197,7 +197,7 @@ fn nested_riders_and_a_shared_knot_survive_a_chunk_crossing() {
     let expected = uuids(&game);
     assert_eq!(expected.len(), 6);
     game.tick_entities();
-    assert_eq!(game.entities.links.knots().len(), 1);
+    assert_eq!(game.entities.knots().count(), 1);
     game.save_entities();
     // Save before the next tick has moved the passengers to the new chunk.
     let before = game.entities.mob(root).pos;
@@ -210,12 +210,12 @@ fn nested_riders_and_a_shared_knot_survive_a_chunk_crossing() {
     load(&mut game, EAST);
     game.tick_entities();
     assert_eq!(game.entities.len(), 5);
-    assert!(game.entities.links.knots().is_empty());
+    assert!(game.entities.knots().next().is_none());
     load(&mut game, WEST);
     game.tick_entities();
-    assert_eq!(game.entities.len(), 6);
+    assert_eq!(game.entities.len(), 7);
     assert_eq!(uuids(&game), expected);
-    let [knot] = game.entities.links.knots() else {
+    let [knot] = &game.entities.knots().collect::<Vec<_>>()[..] else {
         panic!("expected a single knot")
     };
     assert_eq!(game.entities.links.leads.len(), 3);
@@ -285,9 +285,9 @@ fn nested_riders_and_a_shared_knot_survive_a_chunk_crossing() {
         assert_eq!(game.entities.mob(slot).ticks, ticks + 1);
     }
     game.world.set_block(fence, block::AIR);
+    for _ in 0..100 { game.tick_entities(); }
     game.tick_entities();
-    game.tick_entities();
-    assert!(game.entities.links.knots().is_empty());
+    assert!(game.entities.knots().next().is_none());
     assert_eq!(game.entities.links.leads.len(), 1);
     assert_eq!(game.entities.links.leads[0].holder, pig_id);
     assert_eq!(
@@ -1359,7 +1359,7 @@ fn replay_leads(game: &mut Game, packets: &mut crate::net::OutboundReceiver, tra
     while packets.try_recv().is_ok() {}
     assert!(game.tie_fence(0, fence));
     check(packets, game, "tie");
-    let knot = game.entities.links.knots()[0].id;
+    let knot = game.entities.knots().next().unwrap().id;
     for &(slot, tied) in &herd {
         let mob = game.entities.mob(slot);
         let i = game.entities.links.lead(mob.id).unwrap();
@@ -1380,7 +1380,7 @@ fn replay_leads(game: &mut Game, packets: &mut crate::net::OutboundReceiver, tra
     assert!(game.tie_fence(0, fence));
     check(packets, game, "sneak");
     game.players[0].sneaking = false;
-    let knot = game.entities.links.knots()[0].id;
+    let knot = game.entities.knots().next().unwrap().id;
     game.players[0].tracking.insert(knot);
     assert!(game.use_knot(0, knot, true));
     check(packets, game, "punch");

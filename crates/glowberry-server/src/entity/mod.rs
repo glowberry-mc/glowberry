@@ -717,6 +717,11 @@ impl Entities {
             .filter(|slot| slot.pool() == ITEMS)
     }
 
+    #[cfg(test)]
+    pub(crate) fn knots(&self) -> impl Iterator<Item = &prop::Prop> {
+        self.all_slots().filter(|&s| self.is_knot(s) && !self.removed(s)).map(|s| self.prop(s))
+    }
+
     pub fn all_slots(&self) -> impl Iterator<Item = Slot> + '_ {
         self.order.iter().copied()
     }
@@ -1456,7 +1461,7 @@ impl Entities {
             pending.next();
         }
         self.order.truncate(kept);
-        self.prune_links(&mut gone);
+        self.prune_links(&gone);
         gone
     }
 

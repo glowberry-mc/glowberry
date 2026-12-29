@@ -66,6 +66,23 @@ fn slots(game: &Game) -> Vec<crate::entity::Slot> {
 }
 
 #[test]
+fn commands_move_a_restored_fence_knot_and_its_lead() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    console(&mut game, "forceload add 0 0");
+    console(&mut game, "setblock 4 -60 4 oak_fence");
+    console(&mut game, "summon cow 3 -60 4 {NoAI:1b,leash:[I;4,-60,4]}");
+    game.tick();
+    console(&mut game, "tag @e[type=leash_knot] add tied");
+    console(&mut game, "data merge entity @e[tag=tied,limit=1] {Glowing:1b}");
+    console(&mut game, "tp @e[tag=tied,nbt={Glowing:1b}] 6 -60 4");
+    let cow = game.entities.mob_slots().next().unwrap();
+    let data = game.entities.snapshot_data(cow).unwrap();
+    assert_eq!(data.int_array("leash"), Some([6, -60, 4].as_slice()));
+}
+
+#[test]
 fn a_summoned_knot_follows_its_block_until_the_support_check() {
     let dir = tempfile::tempdir().unwrap();
     let mut game = open_game(dir.path());

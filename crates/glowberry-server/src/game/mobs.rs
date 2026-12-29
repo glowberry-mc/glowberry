@@ -453,7 +453,6 @@ impl Game {
             }
         }
         self.cramming_limit = prev_cramming;
-        self.tick_knots();
     }
 
     pub(super) fn tick_tree(&mut self, slot: Slot, shade: u8, parent: Option<(Vehicle, i32)>) {
