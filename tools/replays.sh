@@ -151,6 +151,7 @@ mob damage GLOWBERRY_DAMAGE_TRACE replay_vanilla_damage
 mob armour-timing GLOWBERRY_ARMOUR_TIMING armour_timing_matches_vanilla
 mob worn GLOWBERRY_WORN worn_matches_vanilla
 mob animal-gear GLOWBERRY_ANIMAL_GEAR animal_gear_matches_vanilla
+mob mount-clicks GLOWBERRY_MOUNT_CLICKS mount_clicks_match_vanilla
 mob falls GLOWBERRY_FALL_TRACE 'tests::fall_immunity_matches_vanilla'
 mob falls-pack GLOWBERRY_FALL_PACK_TRACE packed_fall_immunity_matches_vanilla
 mob effects GLOWBERRY_EFFECT_TRACE game::effects
