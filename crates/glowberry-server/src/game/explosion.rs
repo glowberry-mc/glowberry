@@ -1155,6 +1155,66 @@ mod tests {
     }
 
     #[test]
+    fn cached_cart_rays_preserve_drain_order() {
+        let centre = [-24.5, -20.0, -32.5];
+        let rail = block_at(centre);
+        let support = rail.offset([0, -1, 0]);
+        let world = TerrainFixture(&|pos| match pos {
+            p if p == rail => block::RAIL,
+            p if p == support => block::STONE,
+            _ => block::AIR,
+        });
+        let mut cached = HashSet::new();
+        // Clone the empty set so both traces have the same random hash keys.
+        let mut uncached = cached.clone();
+        let mut rng = CarverRandom::new(42);
+        trace(
+            &world,
+            centre,
+            10.0,
+            Interaction::PrimedCart,
+            || rng.next_f32(),
+            &mut cached,
+        );
+
+        // A primed cart passes through the rail and its support without
+        // reaching either. Everywhere else is air. Insert every ray's hits,
+        // including duplicates, as the set supplies the order for shuffling.
+        let mut reference = CarverRandom::new(42);
+        for x in 0..16 {
+            for y in 0..16 {
+                for z in 0..16 {
+                    if [x, y, z].into_iter().all(|v| (1..15).contains(&v)) {
+                        continue;
+                    }
+                    let ray = [x, y, z].map(|v| f64::from(v as f32 / 15.0 * 2.0 - 1.0));
+                    let length = distance_squared(ray, [0.0; 3]).sqrt();
+                    let step = ray.map(|v| v / length * f64::from(0.3_f32));
+                    let mut energy = 10.0 * (0.7 + reference.next_f32() * 0.6);
+                    let mut point = centre;
+                    let mut previous = None;
+                    while energy > 0.0 {
+                        let pos = block_at(point);
+                        if previous != Some(pos) && pos != rail && pos != support {
+                            uncached.insert(pos);
+                        }
+                        previous = Some(pos);
+                        push(&mut point, step);
+                        energy -= 0.22500001;
+                    }
+                }
+            }
+        }
+        assert_eq!(rng.next_f32(), reference.next_f32());
+        assert!(uncached.iter().any(|p| p.y < rail.y - 8));
+        assert!(uncached.iter().any(|p| p.y > rail.y + 7));
+        assert_eq!(cached.len(), uncached.len());
+        for (index, (hit, expected)) in cached.drain().zip(uncached.drain()).enumerate() {
+            assert_eq!(hit, expected, "drain position {index}");
+        }
+    }
+
+    #[test]
     fn waterlogged_slab_shields_the_block_while_a_dry_slab_breaks() {
         let world = TerrainFixture(&|pos| {
             let slab = BlockId::from_name("minecraft:oak_slab")
