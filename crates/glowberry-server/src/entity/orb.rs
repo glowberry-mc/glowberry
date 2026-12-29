@@ -1,5 +1,7 @@
 //! Experience orb state, shared by the simulation and entity chunk IO.
 
+pub const UPDATE_INTERVAL: u8 = 20;
+
 use super::saved::SavedFields;
 
 #[derive(Clone)]

@@ -10,77 +10,133 @@ use super::{arrow, fireball};
 pub struct ProjectileType {
     pub name: &'static str,
     pub pool: usize,
+    pub interval: u8,
+    /// The client predicts spit velocity after the launch impulse.
+    pub launch_only: bool,
 }
 
 pub const ARROW: ProjectileType = ProjectileType {
     name: arrow::NAME,
     pool: super::ARROWS,
+    interval: 20,
+    launch_only: false,
 };
 
 pub const SPECTRAL: ProjectileType = ProjectileType {
     name: "minecraft:spectral_arrow",
     pool: super::ARROWS,
+    interval: 20,
+    launch_only: false,
 };
 pub const TRIDENT: ProjectileType = ProjectileType {
     name: "minecraft:trident",
     pool: super::ARROWS,
+    interval: 20,
+    launch_only: false,
 };
 pub const ROCKET: ProjectileType = ProjectileType {
     name: "minecraft:firework_rocket",
     pool: super::ROCKETS,
+    interval: 10,
+    launch_only: false,
 };
 
 pub const SMALL_FIREBALL: ProjectileType = ProjectileType {
     name: fireball::SMALL_NAME,
     pool: super::FIREBALLS,
+    interval: 10,
+    launch_only: false,
 };
 
 pub const LARGE_FIREBALL: ProjectileType = ProjectileType {
     name: fireball::LARGE_NAME,
     pool: super::LARGE_FIREBALLS,
+    interval: 10,
+    launch_only: false,
 };
 
 pub const ICE_BALL: ProjectileType = ProjectileType {
     name: fireball::ICE_NAME,
     pool: super::ICE_BALLS,
+    interval: 10,
+    launch_only: false,
 };
 
 pub const SPIT: ProjectileType = ProjectileType {
     name: "minecraft:llama_spit",
     pool: super::SNOWBALLS,
+    interval: 10,
+    launch_only: true,
 };
 pub const SNOWBALL: ProjectileType = ProjectileType {
     name: "minecraft:snowball",
     pool: super::SNOWBALLS,
+    interval: 10,
+    launch_only: false,
 };
 pub const EGG: ProjectileType = ProjectileType {
     name: "minecraft:egg",
     pool: super::EGGS,
+    interval: 10,
+    launch_only: false,
 };
 pub const BOTTLE: ProjectileType = ProjectileType {
     name: "minecraft:experience_bottle",
     pool: super::BOTTLES,
+    interval: 10,
+    launch_only: false,
 };
 pub const SPLASH: ProjectileType = ProjectileType {
     name: "minecraft:splash_potion",
     pool: super::SPLASH_POTIONS,
+    interval: 10,
+    launch_only: false,
 };
 pub const LINGERING: ProjectileType = ProjectileType {
     name: "minecraft:lingering_potion",
     pool: super::LINGERING_POTIONS,
+    interval: 10,
+    launch_only: false,
 };
 pub const PEARL: ProjectileType = ProjectileType {
     name: "minecraft:ender_pearl",
     pool: super::PEARLS,
+    interval: 10,
+    launch_only: false,
 };
 pub const WIND: ProjectileType = ProjectileType {
     name: "minecraft:wind_charge",
     pool: super::WIND_CHARGES,
+    interval: 10,
+    launch_only: false,
 };
 
 pub const GUST: ProjectileType = ProjectileType {
     name: "minecraft:breeze_wind_charge",
     pool: super::WIND_CHARGES,
+    interval: 10,
+    launch_only: false,
+};
+
+pub const SKULL: ProjectileType = ProjectileType {
+    name: fireball::SKULL_NAME,
+    pool: super::LARGE_FIREBALLS,
+    interval: 10,
+    launch_only: false,
+};
+
+pub const BULLET: ProjectileType = ProjectileType {
+    name: fireball::BULLET_NAME,
+    pool: super::LARGE_FIREBALLS,
+    interval: 3,
+    launch_only: false,
+};
+
+pub const BREATH: ProjectileType = ProjectileType {
+    name: fireball::BREATH_NAME,
+    pool: super::LARGE_FIREBALLS,
+    interval: 10,
+    launch_only: false,
 };
 
 pub const TYPES: &[ProjectileType] = &[
@@ -90,18 +146,9 @@ pub const TYPES: &[ProjectileType] = &[
     ROCKET,
     SMALL_FIREBALL,
     LARGE_FIREBALL,
-    ProjectileType {
-        name: fireball::SKULL_NAME,
-        pool: super::LARGE_FIREBALLS,
-    },
-    ProjectileType {
-        name: fireball::BULLET_NAME,
-        pool: super::LARGE_FIREBALLS,
-    },
-    ProjectileType {
-        name: fireball::BREATH_NAME,
-        pool: super::LARGE_FIREBALLS,
-    },
+    SKULL,
+    BULLET,
+    BREATH,
     ICE_BALL,
     SNOWBALL,
     SPIT,

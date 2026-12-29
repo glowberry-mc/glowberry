@@ -1130,5 +1130,8 @@ fn clearing_a_blue_skull_updates_viewers_but_not_new_pairings() {
         values: &[(8, EntityData::Bool(false))],
     });
     assert!(std::iter::from_fn(|| packets.try_recv().ok()).any(|body| body == reset));
-    assert_eq!(pairing(game.entities.fireball(slot)).len(), 1);
+    assert_eq!(
+        pairing(game.entities.fireball(slot), game.entities.tracking(slot)).len(),
+        1
+    );
 }

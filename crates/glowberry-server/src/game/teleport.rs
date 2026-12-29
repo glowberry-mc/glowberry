@@ -98,9 +98,7 @@ impl Game {
             let packet = self.put_packet(slot);
             self.broadcast_entity(id, packet);
             // Its next step counts from what viewers were just told.
-            if self.entities.is_guided(slot) {
-                self.entities.fireball_mut(slot).mark_sent();
-            }
+            self.entities.reset_movement_base(slot);
         }
     }
 

@@ -820,7 +820,6 @@ fn read_item(nbt: &Compound, base: Base, summoned: bool) -> Option<DroppedItem> 
             base: base.pos,
             velocity: base.velocity,
             on_ground: base.on_ground,
-            ticks: 1,
             ..SyncState::default()
         },
         saved: SavedFields::read(
@@ -1713,6 +1712,7 @@ fn read_crystal(nbt: &Compound, base: Base) -> Option<Crystal> {
         None
     };
     Some(Crystal {
+        sent_velocity: None,
         id: 0,
         uuid: base.uuid,
         pos: base.pos,
@@ -1981,11 +1981,6 @@ fn read_fireball(nbt: &Compound, base: Base, name: &str) -> Fireball {
     entity.payload = if name == fireball::BULLET_NAME {
         fireball::Payload::Guided(Box::new(fireball::Guidance {
             target: read_uuid(nbt, "Target").unwrap_or(0),
-            sent: base.pos,
-            angles: base
-                .rotation
-                .map(glowberry_protocol::packets::play::pack_angle),
-            delay: 0,
             direction: nbt
                 .byte("Dir")
                 .filter(|d| (0..6).contains(d))

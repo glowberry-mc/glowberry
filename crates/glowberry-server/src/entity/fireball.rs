@@ -41,10 +41,6 @@ pub struct Guidance {
     pub direction: Option<u8>,
     pub remaining: i32,
     pub course: [f64; 3],
-    /// Relative movement is measured from the last position shown to viewers.
-    pub sent: [f64; 3],
-    pub angles: [u8; 2],
-    pub delay: u8,
 }
 
 pub const ICE_NAME: &str = "minecraft:ice_ball";
@@ -106,16 +102,6 @@ pub struct Fireball {
 }
 
 impl Fireball {
-    /// Viewers know where a guided shot is now.
-    pub fn mark_sent(&mut self) {
-        if let Payload::Guided(guide) = &mut self.payload {
-            guide.sent = self.pos;
-            guide.angles = self
-                .rotation
-                .map(glowberry_protocol::packets::play::pack_angle);
-        }
-    }
-
     pub fn thrown(&self) -> Option<Thrown> {
         match self.payload {
             Payload::Item { kind, .. } => Some(kind),
@@ -203,20 +189,22 @@ impl Fireball {
         self.rotation = angles(self.velocity);
     }
 
-    pub fn name(&self) -> &'static str {
-        if self.guided() {
-            BULLET_NAME
-        } else if let Some(kind) = self.thrown() {
-            kind.projectile().name
-        } else if let Some(blast) = self.blast() {
-            match blast {
-                Blast::Skull { .. } => SKULL_NAME,
-                Blast::Breath => BREATH_NAME,
-                Blast::Fireball(_) => LARGE_NAME,
-            }
-        } else {
-            SMALL_NAME
+    pub fn projectile(&self) -> &'static super::projectile::ProjectileType {
+        use super::projectile::*;
+        match self.payload {
+            Payload::Guided(_) => &BULLET,
+            Payload::Item { kind, .. } => kind.projectile(),
+            Payload::Ball { blast, .. } => match blast {
+                Some(Blast::Skull { .. }) => &SKULL,
+                Some(Blast::Breath) => &BREATH,
+                Some(Blast::Fireball(_)) => &LARGE_FIREBALL,
+                None => &SMALL_FIREBALL,
+            },
         }
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.projectile().name
     }
 
     /// Whether the shot leaves even a fragile target whole.

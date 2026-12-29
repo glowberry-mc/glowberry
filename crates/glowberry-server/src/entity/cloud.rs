@@ -24,6 +24,8 @@ pub struct Cloud {
     pub radius_on_use: f32,
     pub on_ground: bool,
     pub removed: bool,
+    pub sent_velocity: [f32; 3],
+    pub first_update: bool,
     /// Drawn as a dragon's breath.
     pub breath: bool,
     pub contents: ItemStack,
@@ -51,6 +53,8 @@ impl Cloud {
             radius_on_use: -0.5,
             on_ground: false,
             removed: false,
+            sent_velocity: [0.; 3],
+            first_update: true,
             breath: false,
             saved: SavedFields::default(),
             recipients: Vec::new(),

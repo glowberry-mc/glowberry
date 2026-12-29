@@ -243,7 +243,10 @@ shuffled block positions, affected entities, loot and player impulses.
 Those buffers allocate on demand. Block writes, drops and light updates
 use the same storage as other edits.
 
-Arrows occupy 192 B in their own pool. Flight, pickup, ownership and ground
+On x86-64, an arrow occupies 256 B in its pool. Of that, 48 B track the
+last movement sent to viewers and the update clock. The same inline state
+is used for other shots, fishing hooks, flying eyes, orbs and falling blocks.
+It stays out of save snapshots. Flight, pickup, ownership and ground
 state stay inline. Enchanted weapons and tipped ammunition share item
 component patches. Extra save fields and pierced-target lists allocate only
 when present. Stuck arrows reuse their support check until a block edit or

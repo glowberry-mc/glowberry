@@ -32,6 +32,10 @@ pub mod riding;
 pub mod saved;
 pub mod stand;
 pub mod tnt;
+mod tracking;
+
+use tracking::Tracked;
+pub(crate) use tracking::Tracking;
 
 use std::{collections::HashMap, hash::BuildHasherDefault, sync::Arc};
 
@@ -309,18 +313,18 @@ struct Pass {
 #[derive(Default)]
 pub struct Entities {
     items: Pool<DroppedItem>,
-    orbs: Pool<Orb>,
-    arrows: Pool<Arrow>,
-    falling_blocks: Pool<FallingBlock>,
+    orbs: Pool<Tracked<Orb>>,
+    arrows: Pool<Tracked<Arrow>>,
+    falling_blocks: Pool<Tracked<FallingBlock>>,
     tnt: Pool<PrimedTnt>,
-    fireballs: Pool<Fireball>,
-    large_fireballs: Pool<Fireball>,
-    thrown: [Pool<Fireball>; BOBBERS - ICE_BALLS],
-    bobbers: Pool<Bobber>,
+    fireballs: Pool<Tracked<Fireball>>,
+    large_fireballs: Pool<Tracked<Fireball>>,
+    thrown: [Pool<Tracked<Fireball>>; BOBBERS - ICE_BALLS],
+    bobbers: Pool<Tracked<Bobber>>,
     clouds: Pool<Cloud>,
     boats: Pool<Boat>,
     carts: Pool<Cart>,
-    eyes: Pool<Eye>,
+    eyes: Pool<Tracked<Eye>>,
     fangs: Pool<Fangs>,
     crystals: Pool<Crystal>,
     frames: Pool<frame::Frame>,
@@ -422,27 +426,27 @@ impl Entities {
 
     pub fn orb(&self, slot: Slot) -> &Orb {
         debug_assert_eq!(slot.pool(), ORBS);
-        self.orbs.get(slot)
+        &self.orbs.get(slot).body
     }
 
     pub fn orb_mut(&mut self, slot: Slot) -> &mut Orb {
         debug_assert_eq!(slot.pool(), ORBS);
-        self.orbs.get_mut(slot)
+        &mut self.orbs.get_mut(slot).body
     }
 
     pub fn arrow(&self, slot: Slot) -> &Arrow {
         debug_assert_eq!(slot.pool(), ARROWS);
-        self.arrows.get(slot)
+        &self.arrows.get(slot).body
     }
 
     pub fn arrow_mut(&mut self, slot: Slot) -> &mut Arrow {
         debug_assert_eq!(slot.pool(), ARROWS);
-        self.arrows.get_mut(slot)
+        &mut self.arrows.get_mut(slot).body
     }
 
     pub fn falling_block(&self, slot: Slot) -> &FallingBlock {
         debug_assert_eq!(slot.pool(), FALLING_BLOCKS);
-        self.falling_blocks.get(slot)
+        &self.falling_blocks.get(slot).body
     }
 
     pub fn tnt(&self, slot: Slot) -> &PrimedTnt {
@@ -520,25 +524,33 @@ impl Entities {
             .filter(move |(_, cloud)| !cloud.removed && intersects(&area, &cloud.bounds()))
     }
 
-    pub fn add_cloud(&mut self, entity: Cloud) -> Slot {
+    pub fn add_cloud(&mut self, mut entity: Cloud) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
+        entity.first_update = true;
+        entity.sent_velocity = entity.saved.motion().map(|v| v as f32);
         let slot = self.clouds.add(CLOUDS, entity);
         self.insert(slot, id, pos)
     }
 
     pub fn bobber(&self, slot: Slot) -> &Bobber {
         debug_assert_eq!(slot.pool(), BOBBERS);
-        self.bobbers.get(slot)
+        &self.bobbers.get(slot).body
     }
 
     pub fn bobber_mut(&mut self, slot: Slot) -> &mut Bobber {
         debug_assert_eq!(slot.pool(), BOBBERS);
-        self.bobbers.get_mut(slot)
+        &mut self.bobbers.get_mut(slot).body
     }
 
     pub fn add_bobber(&mut self, entity: Bobber) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
-        let slot = self.bobbers.add(BOBBERS, entity);
+        let slot = self.bobbers.add(
+            BOBBERS,
+            Tracked {
+                tracking: Tracking::new(pos, entity.velocity, entity.rotation(), entity.grounded()),
+                body: entity,
+            },
+        );
         self.insert(slot, id, pos)
     }
 
@@ -630,12 +642,12 @@ impl Entities {
 
     pub fn eye(&self, slot: Slot) -> &Eye {
         debug_assert_eq!(slot.pool(), EYES);
-        self.eyes.get(slot)
+        &self.eyes.get(slot).body
     }
 
     pub fn eye_mut(&mut self, slot: Slot) -> &mut Eye {
         debug_assert_eq!(slot.pool(), EYES);
-        self.eyes.get_mut(slot)
+        &mut self.eyes.get_mut(slot).body
     }
 
     pub fn is_guided(&self, slot: Slot) -> bool {
@@ -644,25 +656,27 @@ impl Entities {
 
     pub fn fireball(&self, slot: Slot) -> &Fireball {
         match slot.pool() {
-            LARGE_FIREBALLS => self.large_fireballs.get(slot),
-            FIREBALLS => self.fireballs.get(slot),
-            pool @ ICE_BALLS..=WIND_CHARGES => self.thrown[pool - ICE_BALLS].get(slot),
+            LARGE_FIREBALLS => &self.large_fireballs.get(slot).body,
+            FIREBALLS => &self.fireballs.get(slot).body,
+            pool @ ICE_BALLS..=WIND_CHARGES => &self.thrown[pool - ICE_BALLS].get(slot).body,
             _ => unreachable!("ball projectile slot"),
         }
     }
 
     pub fn fireball_mut(&mut self, slot: Slot) -> &mut Fireball {
         match slot.pool() {
-            LARGE_FIREBALLS => self.large_fireballs.get_mut(slot),
-            FIREBALLS => self.fireballs.get_mut(slot),
-            pool @ ICE_BALLS..=WIND_CHARGES => self.thrown[pool - ICE_BALLS].get_mut(slot),
+            LARGE_FIREBALLS => &mut self.large_fireballs.get_mut(slot).body,
+            FIREBALLS => &mut self.fireballs.get_mut(slot).body,
+            pool @ ICE_BALLS..=WIND_CHARGES => {
+                &mut self.thrown[pool - ICE_BALLS].get_mut(slot).body
+            }
             _ => unreachable!("ball projectile slot"),
         }
     }
 
     pub fn falling_block_mut(&mut self, slot: Slot) -> &mut FallingBlock {
         debug_assert_eq!(slot.pool(), FALLING_BLOCKS);
-        self.falling_blocks.get_mut(slot)
+        &mut self.falling_blocks.get_mut(slot).body
     }
 
     pub fn has_arrows(&self) -> bool {
@@ -748,19 +762,37 @@ impl Entities {
 
     pub fn add_orb(&mut self, entity: Orb) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
-        let slot = self.orbs.add(ORBS, entity);
+        let slot = self.orbs.add(
+            ORBS,
+            Tracked {
+                tracking: Tracking::new(pos, entity.velocity, entity.rotation, entity.on_ground),
+                body: entity,
+            },
+        );
         self.insert(slot, id, pos)
     }
 
     pub fn add_arrow(&mut self, entity: Arrow) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
-        let slot = self.arrows.add(ARROWS, entity);
+        let slot = self.arrows.add(
+            ARROWS,
+            Tracked {
+                tracking: Tracking::new(pos, entity.velocity, entity.rotation, entity.on_ground),
+                body: entity,
+            },
+        );
         self.insert(slot, id, pos)
     }
 
     pub fn add_falling_block(&mut self, entity: FallingBlock) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
-        let slot = self.falling_blocks.add(FALLING_BLOCKS, entity);
+        let slot = self.falling_blocks.add(
+            FALLING_BLOCKS,
+            Tracked {
+                tracking: Tracking::new(pos, entity.velocity, entity.rotation, entity.on_ground),
+                body: entity,
+            },
+        );
         self.insert(slot, id, pos)
     }
 
@@ -770,8 +802,9 @@ impl Entities {
         self.insert(slot, id, pos)
     }
 
-    pub fn add_crystal(&mut self, entity: Crystal) -> Slot {
+    pub fn add_crystal(&mut self, mut entity: Crystal) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
+        entity.sent_velocity = Some(entity.velocity.map(|v| v as f32));
         let slot = self.crystals.add(CRYSTALS, entity);
         self.insert(slot, id, pos)
     }
@@ -843,7 +876,13 @@ impl Entities {
 
     pub fn add_eye(&mut self, entity: Eye) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
-        let slot = self.eyes.add(EYES, entity);
+        let slot = self.eyes.add(
+            EYES,
+            Tracked {
+                tracking: Tracking::new(pos, entity.velocity, entity.rotation, false),
+                body: entity,
+            },
+        );
         self.insert(slot, id, pos)
     }
 
@@ -852,6 +891,7 @@ impl Entities {
             .entries
             .iter()
             .flatten()
+            .map(|p| &p.body)
             .filter(|p| p.player_pearl && !p.removed)
     }
 
@@ -861,6 +901,7 @@ impl Entities {
             .entries
             .iter_mut()
             .flatten()
+            .map(|p| &mut p.body)
             .filter(|p| p.player_pearl && !p.removed && p.owner == owner)
         {
             released = true;
@@ -869,23 +910,17 @@ impl Entities {
         released
     }
 
-    pub fn add_fireball(&mut self, mut entity: Fireball) -> Slot {
+    pub fn add_fireball(&mut self, entity: Fireball) -> Slot {
         let (id, pos) = (entity.id, entity.pos);
-        // A portal gives the shot a new audience in the destination.
-        if let fireball::Payload::Guided(guide) = &mut entity.payload {
-            guide.sent = pos;
-            guide.angles = entity
-                .rotation
-                .map(glowberry_protocol::packets::play::pack_angle);
-            guide.delay = 0;
-        }
-        let slot = if let Some(kind) = entity.thrown() {
-            let pool = kind.projectile().pool;
-            self.thrown[pool - ICE_BALLS].add(pool, entity)
-        } else if entity.blast().is_some() || entity.guided() {
-            self.large_fireballs.add(LARGE_FIREBALLS, entity)
-        } else {
-            self.fireballs.add(FIREBALLS, entity)
+        let pool = entity.projectile().pool;
+        let entry = Tracked {
+            tracking: Tracking::new(pos, entity.velocity, entity.rotation, entity.on_ground),
+            body: entity,
+        };
+        let slot = match pool {
+            FIREBALLS => self.fireballs.add(pool, entry),
+            LARGE_FIREBALLS => self.large_fireballs.add(pool, entry),
+            _ => self.thrown[pool - ICE_BALLS].add(pool, entry),
         };
         self.insert(slot, id, pos)
     }
@@ -1544,7 +1579,7 @@ impl Entities {
 
     /// The speed of anything that has one and can be sped up. A display keeps
     /// its own elsewhere.
-    fn velocity_mut(&mut self, slot: Slot) -> Option<&mut [f64; 3]> {
+    pub(crate) fn velocity_mut(&mut self, slot: Slot) -> Option<&mut [f64; 3]> {
         Some(match slot.pool() {
             ITEMS => &mut self.item_mut(slot).vel,
             ORBS => &mut self.orb_mut(slot).velocity,

@@ -1,5 +1,7 @@
 //! The short flight of an eye of ender.
 
+pub const UPDATE_INTERVAL: u8 = 4;
+
 use glowberry_data::{Aabb, ItemId};
 use glowberry_protocol::item::ItemStack;
 

@@ -48,6 +48,9 @@ pub struct Immersion {
 pub struct Soaked(bool);
 
 impl Soaked {
+    pub fn wet(self) -> bool {
+        self.0
+    }
     pub const WET: Self = Self(true);
 
     /// Notes whether it is in water now. True as it goes in.

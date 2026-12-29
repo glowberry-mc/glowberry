@@ -10,10 +10,7 @@ use glowberry_protocol::{
 };
 use uuid::Uuid;
 
-use super::{
-    Game, Player,
-    items::{position_sync, small_entity_pairing_data},
-};
+use super::{Game, Player, items::small_entity_pairing_data};
 use crate::{
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{ORBS, Slot, current::Immersion, intersects, orb::Orb, physics},
@@ -34,17 +31,17 @@ impl Orb {
         }
     }
 
-    pub(super) fn pairing(&self, kind: i32) -> [Bytes; 2] {
+    pub(super) fn pairing(&self, kind: i32, track: &crate::entity::Tracking) -> [Bytes; 2] {
         let add = encode(&play::AddEntity {
             entity_id: self.id,
             uuid: Uuid::from_u128(self.uuid),
             kind,
-            position: self.pos,
+            position: track.base,
             yaw: self.rotation[0],
             pitch: self.rotation[1],
             head_yaw: 0.0,
             data: 0,
-            velocity: self.velocity,
+            velocity: track.velocity.map(f64::from),
         });
         let data = small_entity_pairing_data(
             self.id,
@@ -59,7 +56,7 @@ impl Orb {
         world: &World,
         players: &[Player],
         rng: &mut crate::rng::Rng,
-    ) -> physics::BubbleSurfaces {
+    ) -> (physics::BubbleSurfaces, bool) {
         let active = |p: &&Player| {
             !p.vitals.is_dead()
                 && p.game_mode != GameMode::Spectator
@@ -168,7 +165,7 @@ impl Orb {
         if self.age >= 6000 || self.pos[1] < physics::Terrain::void(world) {
             self.count = 0;
         }
-        bubbles
+        (bubbles, contact.powder && fall <= 2.5)
     }
 }
 
@@ -247,7 +244,9 @@ impl Game {
                 continue;
             }
             let orb = self.entities.orb(slot);
-            let packets = pairing.get_or_insert_with(|| orb.pairing(self.orb_entity_type));
+            let packets = pairing.get_or_insert_with(|| {
+                orb.pairing(self.orb_entity_type, self.entities.tracking(slot))
+            });
             player.out.bundle(packets, &[]);
             player.tracking.insert(id);
         }
@@ -290,10 +289,11 @@ impl Game {
                 orb.age = orb.age.min(age);
             }
         }
-        let bubbles = self
-            .entities
-            .orb_mut(slot)
-            .tick(&self.world, &self.players, &mut self.rng);
+        let (bubbles, powder) =
+            self.entities
+                .orb_mut(slot)
+                .tick(&self.world, &self.players, &mut self.rng);
+        self.entities.tracking_mut(slot).powder = powder;
         self.entities.refile(slot, before);
         self.body_came_down(slot, before, self.entities.orb(slot).on_ground);
         self.bubble_particles(bubbles);
@@ -362,24 +362,6 @@ impl Game {
             });
             for player in self.players.iter().filter(|p| p.tracking.contains(&orb_id)) {
                 player.send_bytes(packet.clone());
-            }
-        }
-    }
-
-    pub(super) fn sync_orb_movement(&self) {
-        for slot in self.entities.orb_slots() {
-            let orb = self.entities.orb(slot);
-            if orb.count <= 0 || !orb.ticks.is_multiple_of(20) {
-                continue;
-            }
-            let position = position_sync(orb.id, orb.pos, orb.rotation, orb.on_ground);
-            let motion = encode(&play::SetEntityMotion {
-                entity_id: orb.id,
-                velocity: orb.velocity,
-            });
-            for player in self.players.iter().filter(|p| p.tracking.contains(&orb.id)) {
-                player.send_bytes(position.clone());
-                player.send_bytes(motion.clone());
             }
         }
     }
