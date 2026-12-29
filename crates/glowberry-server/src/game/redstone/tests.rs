@@ -1,6 +1,7 @@
 //! Replays `tools/redstone-probe/layouts.txt` and compares every tick with
 //! the trace the probe recorded from vanilla.
 
+pub(crate) mod wires;
 use crate::world::wait::Wait;
 use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
@@ -557,6 +558,19 @@ fn drain_trace(out: &mut String, prefix: &str, layout: &Layout<'_>, game: &mut G
                 )
                 .unwrap();
             }
+            Traced::Neighbour(pos, source, frame) if layout.inside(pos) => {
+                let value = frame.map_or_else(|| "-".to_string(), |index| index.to_string());
+                writeln!(
+                    out,
+                    "{prefix}n {} {} {value}",
+                    layout.at(pos),
+                    source.name()
+                )
+                .unwrap();
+            }
+            Traced::Orientation(pos, index) if layout.inside(pos) => {
+                writeln!(out, "{prefix}orientation {} {index}", layout.at(pos)).unwrap();
+            }
             Traced::Set(pos, state) if layout.inside(pos) => {
                 writeln!(out, "{prefix}s {}={}", layout.at(pos), state.id()).unwrap();
             }
@@ -1061,9 +1075,20 @@ fn transfer_trace(out: &mut String, prefix: &str, layout: &Layout<'_>, game: &Ga
 }
 
 fn run(layouts: &[Layout<'_>]) -> String {
+    run_with_wires(layouts, None)
+}
+
+fn run_with_wires(layouts: &[Layout<'_>], reference: Option<&str>) -> String {
+    let mut lines = reference.map(|r| r.lines().peekable());
     let dir =
         TestWorld(std::env::temp_dir().join(format!("glowberry-redstone-{}", Uuid::new_v4())));
     let mut game = open_game(&dir.0);
+    if reference.is_some() {
+        let mut rules = crate::block::Rules::vanilla();
+        rules.enable_experimental_redstone();
+        game.rules = std::sync::Arc::new(rules);
+        game.world.block_rules = game.rules.clone();
+    }
     // The probe ticks the level alone. Only a time command moves its day clock.
     game.world
         .set_game_rule(find_rule("advance_time").unwrap(), RuleValue::Bool(false));
@@ -1094,8 +1119,17 @@ fn run(layouts: &[Layout<'_>]) -> String {
         }
         // A pig must get the same draws here as when replaying this layout alone.
         game.rng = Rng::seeded(42);
+        let scatter = lines
+            .as_ref()
+            .and_then(|rows| wires::scatter(layout, rows.clone()));
         for tick in 0..=layout.ticks {
             let prefix = format!("{} {tick} ", layout.name);
+            if let Some(lines) = &mut lines {
+                wires::begin(
+                    std::iter::from_fn(|| lines.next_if(|l| l.starts_with(&prefix))),
+                    layout.y,
+                );
+            }
             let mut loaded = false;
             for action in layout.actions.iter().filter(|a| a.due(tick)) {
                 let target = ChunkPos {
@@ -1178,6 +1212,19 @@ fn run(layouts: &[Layout<'_>]) -> String {
                 finish_step(&mut game);
             } else if tick != 0 {
                 step(&mut game);
+            }
+            if let Some((start, position, velocity)) = scatter
+                && tick == start
+            {
+                for i in 0..game.entities.len() {
+                    let slot = game.entities.at(i);
+                    if slot.pool() == crate::entity::ITEMS {
+                        let item = game.entities.item_mut(slot);
+                        assert_eq!(item.ticks, u32::from(tick != 0));
+                        item.pos = position;
+                        item.vel = velocity;
+                    }
+                }
             }
             drain_trace(&mut out, &prefix, layout, &mut game);
             if let Some(mut rx) = packets {

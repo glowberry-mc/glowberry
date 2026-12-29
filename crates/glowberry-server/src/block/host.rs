@@ -302,6 +302,53 @@ fn sitting_cat(entities: &Entities, above: BlockPos) -> bool {
 }
 
 impl Host for World {
+    #[cfg(test)]
+    fn orientation_roll(
+        &mut self,
+        pos: BlockPos,
+        source: glowberry_data::BlockId,
+        start: engine::orientation::Start,
+    ) -> u8 {
+        crate::game::wire_replay::choose(pos, source, start)
+    }
+    #[cfg(test)]
+    fn oriented_neighbour(
+        &mut self,
+        pos: BlockPos,
+        source: glowberry_data::BlockId,
+        frame: Option<engine::orientation::Frame>,
+    ) {
+        if let Some(trace) = &mut self.trace {
+            crate::game::wire_replay::next_call();
+            trace.push(crate::world::Traced::Neighbour(
+                pos,
+                source,
+                frame.map(|f| f.index()),
+            ));
+        }
+    }
+    fn wire_orientations(&mut self, changes: &[(BlockPos, engine::orientation::Frame)]) {
+        #[cfg(test)]
+        if let Some(trace) = &mut self.trace {
+            for &(pos, frame) in changes {
+                crate::game::wire_replay::next_wire();
+                trace.push(crate::world::Traced::Orientation(pos, frame.index()));
+            }
+        }
+        if let Some(queue) = &mut self.debug_events
+            && queue.subscriptions.wires
+        {
+            use glowberry_protocol::packets::play::DebugWire;
+            queue.pending.extend(
+                changes
+                    .iter()
+                    .take(4096usize.saturating_sub(queue.pending.len()))
+                    .map(|&(pos, frame)| {
+                        crate::world::DebugUpdate::Wire(DebugWire(pos, frame.index()))
+                    }),
+            );
+        }
+    }
     fn debug_neighbour(&mut self, pos: BlockPos) {
         if let Some(queue) = &mut self.debug_events {
             queue.push(glowberry_protocol::packets::play::DebugEvent::Neighbour(

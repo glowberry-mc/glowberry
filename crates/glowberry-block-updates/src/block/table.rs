@@ -72,6 +72,7 @@ pub struct Table<W: Host> {
     blocks: Vec<BlockRules<W>>,
     items: Vec<ItemPlacement>,
     vanilla: Vanilla,
+    pub(crate) experimental: bool,
 }
 impl<W: Host> Table<W> {
     /// Resolve a family once, allowing the host to extend its shared callbacks.
@@ -92,6 +93,7 @@ impl<W: Host> Table<W> {
                 .collect(),
             items: vec![ItemPlacement::None; items.entries.len()],
             vanilla: Vanilla::load(),
+            experimental: false,
         };
         for (index, name) in blocks.entries.iter().enumerate() {
             let block = BlockId(index as u16);
@@ -113,6 +115,18 @@ impl<W: Host> Table<W> {
         item_placements(blocks.entries, &mut rules.items);
         rules
     }
+    /// Select the wire walk once, while registering the level's block families.
+    pub fn enable_experimental_redstone(&mut self) {
+        self.experimental = true;
+        for rule in &mut self.blocks {
+            if rule.behaviour.family == Family::Wire {
+                rule.behaviour = &Behaviour::EXPERIMENTAL_WIRE;
+            } else if rule.behaviour.family == Family::Rail {
+                rule.behaviour = &Behaviour::EXPERIMENTAL_RAIL;
+            }
+        }
+    }
+
     pub fn connection_exception(&self, state: BlockState) -> bool {
         self.vanilla.connection_exceptions.contains(&state.block())
     }

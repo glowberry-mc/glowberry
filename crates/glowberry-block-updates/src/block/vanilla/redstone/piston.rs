@@ -61,7 +61,12 @@ impl<W: Host> Behaviour<W> {
         // The base is the part that reads power.
         neighbour_changed: |level, pos, state| {
             if head_has_base(level, pos, state) {
-                level.notify(relative(pos, facing(state).opposite()), level.source());
+                let back = facing(state).opposite();
+                level.directed(
+                    relative(pos, back),
+                    level.source(),
+                    level.incoming.map(|f| f.turn(back)),
+                );
             }
         },
         after_replacement: |level, pos, state, _| {
@@ -675,7 +680,7 @@ pub fn advance<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos) {
             _ => settled,
         };
         level.set_block(pos, settled, flags::DEFAULT | flags::MOVED);
-        level.notify(pos, settled.block());
+        arrived(level, pos, moving, settled);
     }
 }
 
@@ -697,5 +702,25 @@ fn arrive_now<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos) {
         level.settled_by_neighbours(pos, moving.state)
     };
     level.set_block(pos, state, flags::DEFAULT);
-    level.notify(pos, state.block());
+    arrived(level, pos, moving, state);
+}
+
+fn arrived<W: Host>(
+    level: &mut BlockWorld<'_, W>,
+    pos: BlockPos,
+    moving: MovingBlock,
+    state: BlockState,
+) {
+    let source = state.block();
+    let frame = level.rules.experimental.then(|| {
+        let out = if moving.extending {
+            moving.facing
+        } else {
+            moving.facing.opposite()
+        };
+        level
+            .draw_frame(pos, source, crate::block::orientation::Start::Output(out))
+            .turn(out)
+    });
+    level.directed(pos, source, frame);
 }

@@ -33,7 +33,8 @@ fn main() -> Result<(), Error> {
   inclusive corners in overworld coordinates (y from -64 to 319). Chunks
   allocate on the first change. Uniform sections store a single state. Filling untouched air with air costs no
   chunks. A piston stops if the stroke would move a block
-  outside the box.
+  outside the box. Use `Sim::experimental_redstone(min, max)` for the wire
+  behaviour of a world created with `redstone_experiments`.
 - `set(pos, state)` writes a state and notifies its neighbours. `fill(min,
   max, state)` accepts any two opposite corners, checks both and orders each
   axis independently. It includes both ends and writes in ascending order,

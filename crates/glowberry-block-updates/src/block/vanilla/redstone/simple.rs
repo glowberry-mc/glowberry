@@ -136,8 +136,20 @@ pub fn switch_strong_power(state: BlockState, towards: glowberry_data::property:
 /// A switch that changed tells its own neighbours and those of the block it
 /// is mounted on, which it powers strongly.
 pub fn notify_switch<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
-    level.notify_neighbours(pos, state.block());
-    level.notify_neighbours(relative(pos, holder_direction(state)), state.block());
+    let front = holder_direction(state);
+    let frame = level
+        .rules
+        .experimental
+        .then(|| crate::block::orientation::Frame {
+            front,
+            up: if front.is_horizontal() {
+                Direction::Up
+            } else {
+                state.get(FACING).unwrap_or(Direction::North)
+            },
+        });
+    level.fan(pos, state.block(), None, frame);
+    level.fan(relative(pos, front), state.block(), None, frame);
 }
 
 pub fn switch_removed<W: Host>(

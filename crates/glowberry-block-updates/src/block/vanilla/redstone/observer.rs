@@ -74,6 +74,16 @@ fn output<W: Host>(
 fn notify_behind<W: Host>(level: &mut BlockWorld<'_, W>, pos: BlockPos, state: BlockState) {
     let facing = facing(state);
     let behind = relative(pos, facing.opposite());
-    level.notify(behind, state.block());
-    level.notify_neighbours_except(behind, facing, state.block());
+    let frame = level.rules.experimental.then(|| {
+        let out = facing.opposite();
+        level
+            .draw_frame(
+                behind,
+                state.block(),
+                crate::block::orientation::Start::Output(out),
+            )
+            .turn(out)
+    });
+    level.directed(behind, state.block(), frame);
+    level.fan(behind, state.block(), Some(facing), frame);
 }

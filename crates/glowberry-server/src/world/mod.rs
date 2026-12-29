@@ -207,6 +207,8 @@ impl LightWorld for Loaded<'_> {
 #[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) enum Traced {
+    Neighbour(BlockPos, glowberry_data::BlockId, Option<u8>),
+    Orientation(BlockPos, u8),
     Ticker(BlockPos),
     Set(BlockPos, BlockState),
     // The vanilla probe observes requests, even those that never run.
@@ -612,6 +614,7 @@ pub(crate) struct SolidBody {
 
 #[derive(Clone, Copy)]
 pub(crate) enum DebugUpdate {
+    Wire(glowberry_protocol::packets::play::DebugWire),
     Event(glowberry_protocol::packets::play::DebugEvent),
     Block(glowberry_protocol::packets::play::BlockListener),
     Entity(glowberry_protocol::packets::play::EntityListener),

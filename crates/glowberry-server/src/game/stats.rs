@@ -115,13 +115,14 @@ impl Game {
             if let Some(chart) = &self.tick_chart {
                 for viewer in &chart.viewers {
                     if players.iter().any(|player| player.conn == viewer.conn) {
+                        wanted.wires |= viewer.request.wires;
                         wanted.neighbours |= viewer.request.neighbours;
                         wanted.events |= viewer.request.events;
                         wanted.listeners |= viewer.request.listeners;
                     }
                 }
             }
-            if wanted.neighbours || wanted.events || wanted.listeners {
+            if wanted.wires || wanted.neighbours || wanted.events || wanted.listeners {
                 world
                     .debug_events
                     .get_or_insert_with(Default::default)
@@ -181,6 +182,10 @@ impl Game {
                                     DebugEvent::Game(_, [x, _, z]) => ChunkPos::containing(x, z),
                                 })
                         }
+                        DebugUpdate::Wire(value) => {
+                            viewer.request.wires
+                                && player.chunks.sent.contains(&ChunkPos::of_block(value.0))
+                        }
                         DebugUpdate::Block(value) => {
                             viewer.request.listeners
                                 && player.chunks.sent.contains(&ChunkPos::of_block(value.0))
@@ -194,6 +199,7 @@ impl Game {
                             packet
                                 .get_or_insert_with(|| match event {
                                     DebugUpdate::Event(event) => encode(&event),
+                                    DebugUpdate::Wire(value) => encode(&value),
                                     DebugUpdate::Block(value) => encode(&value),
                                     DebugUpdate::Entity(value) => encode(&value),
                                 })

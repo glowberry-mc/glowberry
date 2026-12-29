@@ -65,6 +65,14 @@ add light 'tools/light-harness/run.sh $D' 'GLOWBERRY_LIGHT_REF=$D' '-p glowberry
 
 # Redstone: the usual layouts, then the ones kept in files of their own
 add redstone 'tools/redstone-probe/run.sh $D' 'GLOWBERRY_REDSTONE_TRACE=$D/vanilla.txt' redstone_traces
+for plot in wires wire-edges wire-holdout wire-steps; do
+    add "redstone-$plot" "python3 tools/redstone-probe/$plot.py > \$D/layouts.txt; tools/redstone-probe/run.sh wires \$D \$D/layouts.txt" \
+        'GLOWBERRY_REDSTONE_LAYOUTS=$D/layouts.txt GLOWBERRY_WIRE_TRACE=$D/vanilla.txt' experimental_wire_traces
+done
+add redstone-wire-cuts 'tools/redstone-probe/run.sh wires $D tools/redstone-probe/wire-cuts.txt' \
+    'GLOWBERRY_REDSTONE_LAYOUTS=$repo/tools/redstone-probe/wire-cuts.txt GLOWBERRY_WIRE_TRACE=$D/vanilla.txt' experimental_wire_traces
+add redstone-wire-viewers 'python3 tools/redstone-probe/viewers.py $D' \
+    'GLOWBERRY_WIRE_VIEWERS=$D/packets.txt' 'drive tools/redstone-probe/viewers.py'
 for plot in containers shelves playlist song-end sparse place double chains long-chain repower creative hoppers pistons \
     bridge posreset order comparator hopperclock reinsert pots reload sculk-reload wither commands edits switches; do
     add "redstone-$plot" "tools/redstone-probe/run.sh \$D \$repo/tools/redstone-probe/$plot.txt" \
