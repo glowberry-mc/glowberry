@@ -75,8 +75,9 @@ tick 3
 cmd execute if block 9 79 8 frosted_ice
 cmd fill 5 79 5 11 79 11 stone
 plot soul speed
+# Keep random boot wear out of the movement and equipment comparison.
 cmd fill 5 79 5 11 79 11 soul_sand
-cmd summon armor_stand 8.5 80 8.5 {equipment:{feet:{id:"minecraft:iron_boots",count:1,components:{"minecraft:enchantments":{"minecraft:soul_speed":3}}}}}
+cmd summon armor_stand 8.5 80 8.5 {equipment:{feet:{id:"minecraft:iron_boots",count:1,components:{"minecraft:unbreakable":{},"minecraft:enchantments":{"minecraft:soul_speed":3}}}}}
 tick 3
 cmd attribute @e[type=armor_stand,limit=1] movement_speed get
 cmd data merge entity @e[type=armor_stand,limit=1] {Motion:[0.4,0.0,0.0]}
