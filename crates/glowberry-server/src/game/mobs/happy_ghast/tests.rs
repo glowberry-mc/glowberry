@@ -10,7 +10,7 @@ use glowberry_protocol::{
     Clientbound, Reader,
     packets::{
         block::{BlockPos, EntitySound, LevelEvent, PlayerInput},
-        play::{EntityEvent, SetEntityLink, SetPassengers, Sound, VehiclePosition},
+        play::{EntityEvent, SetEntityLink, SetEquipment, SetPassengers, Sound, VehiclePosition},
     },
 };
 

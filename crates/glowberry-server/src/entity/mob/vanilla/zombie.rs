@@ -405,7 +405,7 @@ pub(super) static CAMEL: MobType = MobType {
     }),
     riding: &Riding {
         follows_rider: true,
-        ..mounts::CAMEL_RIDING
+        ..mounts::camel_riding("minecraft:entity.camel_husk.saddle")
     },
     hooks: MobHooks {
         land_stroll: LandStroll::Roam,

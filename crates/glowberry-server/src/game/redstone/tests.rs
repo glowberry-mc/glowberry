@@ -2571,3 +2571,255 @@ fn vibration_dispatch_benchmark() {
         );
     }
 }
+
+#[test]
+fn animal_gear_matches_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_ANIMAL_GEAR") else {
+        return;
+    };
+    let rows = fs::read_to_string(path).unwrap();
+    assert_eq!(rows.lines().count(), 2630);
+    animal_gear(&rows);
+}
+
+#[test]
+fn animal_gear_on_young_mounts() {
+    animal_gear(
+        "donkey chest 3 box true 1 0 true false 1
+mule chest 3 hand true 1 0 true false 1
+horse saddle 3 box true 0 0 true false 0
+horse saddle 3 hand true 0 0 true false 0
+horse diamond_horse_armor 3 box true 0 0 true false 0
+horse diamond_horse_armor 3 hand true 1 0 false false 0
+llama red_carpet 3 box true 1 0 true false 0
+donkey saddle 3 box true 0 1 false false 0
+donkey chest 21 box false 1 0 true true 1
+zombie_nautilus diamond_nautilus_armor 1 box false 0 0 true false 1",
+    );
+}
+
+fn animal_gear(rows: &str) {
+    use crate::{
+        entity::{mob::vanilla::companions, saved::StoredEntity},
+        game::GameMode,
+        loot::farm_stack,
+    };
+    use glowberry_nbt::Compound;
+    use glowberry_protocol::packets::block::Hand;
+    let dir = TestWorld(std::env::temp_dir().join(format!("gear-{}", Uuid::new_v4())));
+    let mut game = open_game(&dir.0);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let pos = [8.5, 96., 8.5];
+    let mut packets = join_probe(&mut game, pos);
+    game.players[0].game_mode = GameMode::Survival;
+    game.players[0].awaiting_teleport = None;
+    game.world.set_day_time(18000);
+    let at = BlockPos::new(8, 96, 9);
+    let dispenser = state("dispenser[facing=north]");
+    game.world.set_block(at, dispenser);
+    let mut errors = Vec::new();
+    for line in rows.lines() {
+        let (scene, evidence) = line.split_once(" | ").unwrap_or((line, ""));
+        let fields: Vec<_> = scene.split_whitespace().collect();
+        let [
+            kind,
+            item,
+            flags,
+            mode,
+            baby,
+            left,
+            loose,
+            fitted,
+            next,
+            death,
+        ] = fields[..]
+        else {
+            panic!("{line}")
+        };
+        let flags = flags.parse::<u8>().unwrap();
+        let stack = farm_stack(item, 1);
+        let stack = stack.with_count(i32::from(stack.max_stack_size().min(2)));
+        let name = if item == "saddle" { "saddle" } else { "body" };
+        let data = Compound::new()
+            .with("NoAI", true)
+            .with("NoGravity", true)
+            .with("Tame", flags & 1 != 0)
+            .with("Age", if baby == "true" { -1000 } else { 0 })
+            .with("ChestedHorse", item == "chest" && flags & 4 != 0);
+        let kind = format!("minecraft:{kind}");
+        let slot = game.summon(&kind, pos, data).unwrap();
+        let mob = game.entities.mob_mut(slot);
+        if flags & 1 != 0 {
+            companions::tame(mob, game.players[0].uuid);
+        }
+        if flags & 4 != 0 && item != "chest" {
+            mob.set_equipment(name, &stack.with_count(1), None);
+        }
+        let id = mob.id;
+        game.players[0].tracking.insert(id);
+        game.players[0].position = if flags & 32 != 0 {
+            pos
+        } else {
+            [8.5, 96., 6.5]
+        };
+        if flags & 8 != 0 {
+            game.climb_aboard(0, id);
+        }
+        let second = (flags & 16 != 0).then(|| {
+            game.summon(
+                &kind,
+                pos,
+                Compound::new()
+                    .with("Tame", true)
+                    .with("NoAI", true)
+                    .with("NoGravity", true),
+            )
+            .unwrap()
+        });
+        step(&mut game);
+        game.sync_mob(slot, true);
+        while packets.try_recv().is_ok() {}
+        game.world.trace = Some(Vec::new());
+        let remaining = if mode == "box" {
+            let mut storage =
+                StorageBlockEntity::new(StorageKind::for_block(dispenser.block()).unwrap());
+            storage.set_slot(0, stack.clone());
+            game.world
+                .set_block_entity(at, BlockEntityData::Storage(storage));
+            let mut level = blocks!(game);
+            crate::block::dispenser::fire(&mut level, at, dispenser);
+            let effects = level.effects;
+            game.apply_effects(effects);
+            game.world
+                .block_entity(at)
+                .and_then(|b| b.as_storage())
+                .map_or(0, |s| s.items[0].count())
+        } else {
+            game.players[0]
+                .inventory
+                .set_slot(HOTBAR.start, stack.clone());
+            game.interact_mob(0, id, Hand::Main);
+            game.players[0].inventory.main_hand().count()
+        };
+        step(&mut game);
+        game.sync_mob(slot, true);
+        let trace = game.world.trace.take().unwrap();
+        if !evidence.is_empty() {
+            let equips = trace
+                .iter()
+                .filter(|e| matches!(e, Traced::Heard(glowberry_data::game_event::EQUIP, _)))
+                .count();
+            assert_eq!(equips, evidence.matches("equip@").count(), "{line}");
+            if mode == "box" || equips > 0 || evidence.contains("data:19=true") {
+                check_gear_packets(&mut packets, id, evidence, &stack);
+            }
+        }
+        let wears = |slot| {
+            let saved = StoredEntity::Mob(game.entities.mob(slot).clone())
+                .into_nbt()
+                .unwrap();
+            if item == "chest" {
+                saved.bool("ChestedHorse") == Some(true)
+            } else {
+                saved
+                    .compound("equipment")
+                    .and_then(|e| e.compound(name))
+                    .and_then(|s| s.str("id"))
+                    == Some(stack.item().name())
+            }
+        };
+        let first = wears(slot);
+        let other = second.is_some_and(wears);
+        let drops = |game: &Game| {
+            game.entities
+                .slots()
+                .map(|s| &game.entities.item(s).stack)
+                .filter(|s| s.item() == stack.item())
+                .map(ItemStack::count)
+                .sum::<i32>()
+        };
+        let floor = drops(&game);
+        if game.players[0].controls.vehicle != 0 {
+            game.dismount(0);
+        }
+        game.damage_mob(slot, 10000., "minecraft:generic_kill", None, 0, true);
+        let fallen = drops(&game) - floor;
+        let got = format!("{remaining} {floor} {first} {other} {fallen}");
+        if got != format!("{left} {loose} {fitted} {next} {death}") {
+            errors.push(format!("{scene} got {got}"));
+        }
+        game.entities.remove_where(|_, _| true);
+        game.players[0].tracking.remove(&id);
+        while packets.try_recv().is_ok() {}
+    }
+    game.shutdown();
+    assert!(
+        errors.is_empty(),
+        "{} mismatches\n{}",
+        errors.len(),
+        errors.join("\n")
+    );
+}
+
+fn check_gear_packets(
+    packets: &mut crate::net::OutboundReceiver,
+    id: i32,
+    evidence: &str,
+    stack: &ItemStack,
+) {
+    use glowberry_protocol::{
+        Clientbound, Reader,
+        packets::{
+            block::{LevelEvent, Sound},
+            play::{SetEntityData, SetEquipment},
+        },
+    };
+    let mut seen = Vec::new();
+    while let Ok(packet) = packets.try_recv() {
+        let mut r = Reader::new(&packet);
+        match r.varint().unwrap() {
+            Sound::ID => {
+                let sound = glowberry_data::SoundEventId((r.varint().unwrap() - 1) as u16).name();
+                if sound.contains(".ambient") {
+                    continue;
+                }
+                let channel = match r.varint().unwrap() {
+                    4 => "BLOCKS",
+                    6 => "NEUTRAL",
+                    _ => "other",
+                };
+                seen.push(format!(
+                    "{}:{channel}",
+                    sound.trim_start_matches("minecraft:")
+                ));
+            }
+            LevelEvent::ID => seen.push(format!(
+                "level:{}",
+                i32::from_be_bytes(r.bytes(4).unwrap().try_into().unwrap())
+            )),
+            SetEquipment::ID if r.varint().unwrap() == id => {
+                let name = match r.bytes(1).unwrap()[0] {
+                    6 => "BODY",
+                    7 => "SADDLE",
+                    _ => panic!("{evidence}"),
+                };
+                assert_eq!(r.varint().unwrap(), 1);
+                assert_eq!(r.varint().unwrap(), i32::from(stack.item().0));
+                seen.push(format!("equipment:[({name}, 1 {})]", stack.item().name()));
+            }
+            SetEntityData::ID if r.varint().unwrap() == id && evidence.contains("data:19=true") => {
+                if crate::game::mobs::shown(&mut r).any(|field| field == "19=true") {
+                    seen.push("data:19=true".into());
+                }
+            }
+            _ => {}
+        }
+    }
+    let events = evidence.split_once(" | ").unwrap().0;
+    let expected = events[1..events.len() - 1]
+        .split(", ")
+        .filter(|e| !e.contains(".ambient") && !e.contains('@') && !e.starts_with("progress:"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    assert_eq!(seen.join(", "), expected, "{evidence}");
+}

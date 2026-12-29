@@ -221,7 +221,7 @@ pub fn seen(packets: &mut OutboundReceiver, names: &HashMap<i32, String>) -> Vec
 }
 
 /// Metadata values up to the first of a kind none of these mobs has.
-fn shown(reader: &mut Reader) -> impl Iterator<Item = String> {
+pub(in crate::game) fn shown(reader: &mut Reader) -> impl Iterator<Item = String> {
     std::iter::from_fn(|| {
         loop {
             let key = reader.bytes(1).unwrap()[0];

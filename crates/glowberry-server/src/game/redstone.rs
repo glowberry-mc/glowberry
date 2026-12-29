@@ -393,12 +393,19 @@ impl super::Game {
             }
             Dispense::Target(target, slot, stack, next) => {
                 let pulse = crate::block::dispenser::Pulse { pos, facing, slot };
-                let success =
-                    self.dispenser_target(crate::block::relative(pos, facing), target, &stack);
+                let outcome =
+                    self.try_dispenser_target(crate::block::relative(pos, facing), target, &stack);
                 let mut level = blocks!(self);
-                pulse.resume(&mut level, &stack, target, next, success);
+                pulse.resume(
+                    &mut level,
+                    &stack,
+                    target,
+                    next,
+                    !matches!(outcome, targets::Outcome::Miss),
+                );
                 let effects = level.effects;
                 self.apply_effects(effects);
+                outcome.notify(self, &stack);
             }
             Dispense::Boat(kind, at, stack) => {
                 let yaw = match facing {

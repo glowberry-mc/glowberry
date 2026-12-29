@@ -34,8 +34,7 @@ pub(super) enum Action<'a> {
     Ignite,
     Transform(u32),
     Charge,
-    // The target entity isn't registered yet. Continue to the next action.
-    Unavailable,
+    EquipChest,
 }
 
 impl<'a> Action<'a> {
@@ -67,7 +66,7 @@ impl<'a> Action<'a> {
             "charge_respawn_anchor" => Self::Charge,
             "equip_sulfur_cube" => Self::Swallow,
             "brush_armadillo" => Self::Brush,
-            "equip_chest" => Self::Unavailable,
+            "equip_chest" => Self::EquipChest,
             "spawn_wither_from_wither_skeleton_skull" => Self::Wither,
             _ => return None,
         })
@@ -126,7 +125,7 @@ pub(super) fn actions(stack: &ItemStack) -> impl Iterator<Item = Action<'_>> {
     };
     // A failed target leaves the world unchanged. Trying it again cannot
     // help, and inline lists must not nest an unbounded number of callbacks.
-    let mut tried = [false; 6];
+    let mut tried = [false; 7];
     list.and_then(Tag::as_list)
         .unwrap_or_default()
         .iter()
@@ -139,6 +138,7 @@ pub(super) fn actions(stack: &ItemStack) -> impl Iterator<Item = Action<'_>> {
                 Action::Swallow => 3,
                 Action::Ignite => 4,
                 Action::Brush => 5,
+                Action::EquipChest => 6,
                 _ => return true,
             };
             !std::mem::replace(&mut tried[index], true)

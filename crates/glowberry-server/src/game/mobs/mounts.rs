@@ -61,6 +61,57 @@ impl Game {
         );
     }
 
+    pub(super) fn body_equipped(
+        &mut self,
+        slot: Slot,
+        stack: ItemStack,
+        sound: Option<glowberry_data::SoundEventId>,
+    ) {
+        let mob = self.entities.mob(slot);
+        let id = mob.id;
+        if let Some(sound) = sound.filter(|_| !mob.flags.silent()) {
+            self.entity_sound(sound.name(), mob.pos, 1., 1.);
+        }
+        self.gear_event(slot, &ItemStack::EMPTY, &stack);
+        self.broadcast_entity(
+            id,
+            encode(&play::SetEquipment {
+                entity_id: id,
+                slots: &[(6, stack)],
+            }),
+        );
+    }
+
+    pub(in crate::game) fn fit_pack_chest(&mut self, slot: Slot, source: i32) -> bool {
+        let mob = self.entities.mob(slot);
+        let Some(sound) = mob.ty.hooks.mount.and_then(Kind::chest_sound) else {
+            return false;
+        };
+        if !mounts::tame(mob) || mounts::columns(mob) != 0 {
+            return false;
+        }
+        let id = mob.id;
+        // Adding columns changes every player slot number in this menu.
+        for i in 0..self.players.len() {
+            if self.players[i]
+                .open_container
+                .as_ref()
+                .and_then(OpenContainer::vehicle_id)
+                == Some(id)
+            {
+                self.close_open_container(i, true);
+            }
+        }
+        let mob = self.entities.mob_mut(slot);
+        Arc::make_mut(mob.extra.get_or_insert_with(Default::default)).insert("ChestedHorse", true);
+        mob.sync.dirty = true;
+        if !mob.flags.silent() {
+            let pos = mob.pos;
+            self.entity_sound_from(sound, pos, 1., 1., source);
+        }
+        true
+    }
+
     /// Hands a click to a mount. `None` leaves it to the rest, and otherwise
     /// it says whether the click did anything.
     pub(super) fn use_mount(
@@ -78,33 +129,16 @@ impl Game {
         let player = &self.players[index];
         let id = mob.id;
         let tame = mounts::tame(mob);
-        if !tame && kind == Kind::Skeleton {
-            // Even a foal takes a saddle here, without letting the player ride.
-            if crate::inventory::equipment_slot(held) != Some(glowberry_data::EquipmentSlot::Saddle)
-                || !crate::inventory::equipment::wearable(held, mob.type_id)
-                    .is_some_and(|gear| gear.equip_on_interact)
-                || !mob.equipment("saddle").is_empty()
-            {
-                return Some(false);
-            }
-            let saddle = held.with_count(1);
-            let sound = mob
-                .ty
-                .riding
-                .saddle
-                .as_ref()
-                .filter(|_| !mob.flags.silent())
-                .map(|rules| (rules.sound, mob.pos));
-            if player.game_mode != GameMode::Creative {
-                self.players[index].inventory.consume(hand == Hand::Off, 1);
-            }
-            self.entities.mob_mut(slot).equip_loot("saddle", &saddle);
-            self.gear_event(slot, &ItemStack::EMPTY, &saddle);
-            self.sync_mount_equipment(slot);
-            if let Some((sound, pos)) = sound {
-                self.entity_sound(sound, pos, 1., 1.);
-            }
-            return Some(true);
+        let gear = crate::inventory::equipment_slot(held);
+        let saddle = gear == Some(glowberry_data::EquipmentSlot::Saddle);
+        let chest = kind.pack_item(held.item());
+        let fitting = saddle || chest || gear == Some(glowberry_data::EquipmentSlot::Body);
+        if !tame && kind == Kind::Skeleton
+            || fitting && self.entities.links.riders(id).next().is_some()
+            || saddle && tame && mob.age < 0
+        {
+            // Only the item's own interaction remains when the mount declines the click.
+            return Some(self.saddle_by_hand(index, slot, hand));
         }
         if kind == Kind::Trader && mob.flags.leashed() && !tame {
             return Some(false);
@@ -162,36 +196,21 @@ impl Game {
         } else if !tame && !held.is_empty() {
             // It shies away from the hand, and that is heard.
             return Some(true);
+        } else if chest && mounts::columns(mob) == 0 {
+            if !self.fit_pack_chest(slot, 6) {
+                return Some(false);
+            }
         } else if mob.age < 0 {
             return Some(false);
-        } else if tame && kind.pack() && mounts::columns(mob) == 0 && name == "minecraft:chest" {
-            // Adding columns changes every player slot number in this menu.
-            for i in 0..self.players.len() {
-                if self.players[i]
-                    .open_container
-                    .as_ref()
-                    .and_then(OpenContainer::vehicle_id)
-                    == Some(id)
-                {
-                    self.close_open_container(i, true);
-                }
-            }
-            let mob = self.entities.mob_mut(slot);
-            Arc::make_mut(mob.extra.get_or_insert_with(Default::default))
-                .insert("ChestedHorse", true);
-            let packet = metadata(mob, false);
-            self.broadcast_entity(id, packet);
         } else if tame
             && !held.is_empty()
-            && crate::inventory::equipment::wearable(held, mob.type_id).is_some()
-            && crate::inventory::equipment_slot(held) == Some(glowberry_data::EquipmentSlot::Body)
+            && gear == Some(glowberry_data::EquipmentSlot::Body)
+            && let Some(gear) = crate::inventory::equipment::wearable(held, mob.type_id)
             && mob.equipment("body").is_empty()
         {
-            self.entities
-                .mob_mut(slot)
-                .equip_loot("body", &held.with_count(1));
-            self.gear_event(slot, &ItemStack::EMPTY, held);
-            self.sync_mount_equipment(slot);
+            let stack = held.with_count(1);
+            self.entities.mob_mut(slot).equip_loot("body", &stack);
+            self.body_equipped(slot, stack, gear.sound);
         } else {
             if tame && self.riding_interaction(index, slot, hand) {
                 return Some(true);

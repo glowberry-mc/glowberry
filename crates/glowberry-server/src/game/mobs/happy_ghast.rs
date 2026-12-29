@@ -2,11 +2,7 @@
 //! A grown one drifts as a ghast does, until somebody rides it or stands on it.
 
 use glowberry_data::{Aabb, tags};
-use glowberry_protocol::{
-    encode,
-    item::ItemStack,
-    packets::{block::Hand, play::SetEquipment},
-};
+use glowberry_protocol::packets::block::Hand;
 use smallvec::SmallVec;
 
 use super::{
@@ -63,7 +59,7 @@ pub(crate) fn handle(game: &mut Game, index: usize, slot: Slot, hand: Hand) -> b
     if mob.age < 0 || player.sneaking {
         return false;
     }
-    let (id, pos, silent) = (mob.id, mob.pos, mob.flags.silent());
+    let id = mob.id;
     if !harnessed(mob) {
         let held = player
             .inventory
@@ -80,17 +76,7 @@ pub(crate) fn handle(game: &mut Game, index: usize, slot: Slot, hand: Hand) -> b
         if player.game_mode != GameMode::Creative {
             game.players[index].inventory.consume(hand == Hand::Off, 1);
         }
-        game.gear_event(slot, &ItemStack::EMPTY, &stack);
-        game.broadcast_entity(
-            id,
-            encode(&SetEquipment {
-                entity_id: id,
-                slots: &[(6, stack)],
-            }),
-        );
-        if let Some(sound) = gear.sound.filter(|_| !silent) {
-            game.entity_sound(sound.name(), pos, 1., 1.);
-        }
+        game.body_equipped(slot, stack, gear.sound);
     } else if player.controls.vehicle != id {
         let player = &game.players[index];
         if player.sleep.bed.is_some() || game.entities.links.riders(id).count() >= SEATS {
