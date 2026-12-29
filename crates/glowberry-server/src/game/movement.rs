@@ -706,7 +706,10 @@ impl Game {
     }
 
     pub(super) fn tick_movement(&mut self, index: usize) {
-        self.sync_hit_motion(index);
+        // With no observer there is no stream to retain the pre-drag speed.
+        if self.players[index].stream.is_none() {
+            self.sync_hit_motion(index);
+        }
         let p = &mut self.players[index];
         // Prediction can land a tick before the client reports touching down.
         if p.motion.packets != 0

@@ -77,7 +77,10 @@ fn tracked_hit_keeps_momentum_and_sends_both_updates_to_observers() {
         entity_id: id,
         velocity: [0.125, 0.3608, 0.4],
     });
-    assert_eq!(motion_packets(&mut clients[1], id), [expected.clone()]);
+    assert_eq!(
+        motion_packets(&mut clients[1], id),
+        std::slice::from_ref(&expected)
+    );
     assert_eq!(
         motion_packets(&mut clients[0], id),
         [expected.clone(), expected]
@@ -454,6 +457,10 @@ fn diagonal_drift_survives_until_the_next_hit() {
 }
 
 fn check_spawn(game: &mut Game, index: usize, velocity: [f64; 3]) {
+    let p = &game.players[index];
+    let mut spawn = p.add_entity(game.player_entity_type);
+    spawn.position = p.stream.as_ref().unwrap().spawn_position(p.position);
+    spawn.velocity = velocity;
     let mut late = join_probe(game, [6., 100., 6.]);
     game.players
         .last_mut()
@@ -463,8 +470,6 @@ fn check_spawn(game: &mut Game, index: usize, velocity: [f64; 3]) {
         .insert(ChunkPos { x: 0, z: 0 });
     game.sync_peers();
     let p = &game.players[index];
-    let mut spawn = p.add_entity(game.player_entity_type);
-    spawn.velocity = velocity;
     let expected = encode(&spawn);
     let spawned = std::iter::from_fn(|| late.try_recv().ok()).find(|body| {
         let mut r = Reader::new(body);

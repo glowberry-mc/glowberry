@@ -729,7 +729,6 @@ impl Game {
         let together =
             all_paired && (max_x - min_x).powi(2) + (max_z - min_z).powi(2) <= range.powi(2);
         for i in 0..self.players.len() {
-            self.sync_hit_motion(i);
             let (before, rest) = self.players.split_at_mut(i);
             let (player, after) = rest.split_first_mut().unwrap();
             if player.credits_pending || player.body_gone() {
@@ -745,6 +744,7 @@ impl Game {
                         }
                     }
                 }
+                self.sync_hit_motion(i);
                 continue;
             }
             let id = player.entity_id;
@@ -792,9 +792,10 @@ impl Game {
                     viewer.send_bytes(packet.clone());
                 }
             }
+            self.sync_hit_motion(i);
             if updates.is_none() {
-                player.stream = None;
-                player.moved = false;
+                self.players[i].stream = None;
+                self.players[i].moved = false;
             }
         }
     }

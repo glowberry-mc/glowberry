@@ -46,7 +46,6 @@ pub(super) struct Combat {
     pub last_attacker: i32,
     pub attacker_type: u16,
     pub credit: u8,
-    /// Kill credit expires before the client leaves combat.
     flags: u8,
     started: u32,
     // Checked every 20 ticks and expires after 300. Only the low bits matter.
@@ -58,6 +57,7 @@ pub(super) struct Combat {
     spin_weapon: ItemStack,
 }
 
+/// Kill credit expires before the client leaves combat.
 const IN_COMBAT: u8 = 1;
 const HIT_MOTION: u8 = 2;
 
@@ -72,6 +72,7 @@ const SPIN_TICKS: u8 = 20;
 impl Player {
     pub(super) fn mark_hit_motion(&mut self) {
         self.combat.flags |= HIT_MOTION;
+        self.peer_impulse(false);
     }
 
     pub(super) fn record_hit(&mut self, living_source: bool) {
@@ -315,10 +316,9 @@ impl Game {
             return;
         }
         p.combat.flags &= !HIT_MOTION;
-        p.peer_impulse(false);
         let packet = play::SetEntityMotion {
             entity_id: p.entity_id,
-            velocity: p.motion.velocity(),
+            velocity: p.tracked_velocity(),
         };
         self.broadcast_player(packet.entity_id, encode(&packet));
     }
