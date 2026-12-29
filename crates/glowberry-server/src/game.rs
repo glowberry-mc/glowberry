@@ -897,7 +897,7 @@ struct ChunkSender {
     sent: FastSet<ChunkPos>,
     /// Last horizontal position, view radius and broadcast percentage checked
     /// against this set of chunks. Invalidate on delivery and view changes.
-    /// The last flag records the mount at the previous unfrozen world tick.
+    /// The last flag keeps a frozen spectator paired until the exit teleport is confirmed.
     peer_view: Option<([f64; 2], i32, u16, bool)>,
     /// Waiting to be sent, nearest last so `pop` takes the nearest.
     pending: Vec<ChunkPos>,

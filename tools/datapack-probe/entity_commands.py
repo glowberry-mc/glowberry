@@ -828,7 +828,15 @@ def ride(p):
             (f"ride {a} mount {b}", f"damage {b} 100"), (f"ride Bob mount {b}", f"damage {b} 100"), (f"ride Bob mount {b}", "gamemode spectator Bob", f"ride Bob mount {c}", "gamemode survival Bob")):
         trio(p, " then ".join(commands))
         for command in commands:
-            p.tp(command, "a", "b", "c", "Bob", keys=keys, ticks=1)
+            if command == "gamemode spectator Bob":
+                # Alice reads before Bob acknowledges the exit teleport. Drain
+                # her packets again while frozen to see what the reply changed.
+                p.tp(command, "a", "b", "c", "Bob", keys=keys)
+                p.see()
+                p.step(1)
+                p.state("a", "b", "c", "Bob", keys=keys)
+            else:
+                p.tp(command, "a", "b", "c", "Bob", keys=keys, ticks=1)
     for name in ("off_and_on", "kill_mount", "kill_rider", "move_mount"):
         trio(p, name)
         p.tp(f"function p:{name}", "a", "b", "c", keys=keys, ticks=1)

@@ -688,10 +688,16 @@ impl Game {
                 continue;
             }
             let [x, _, z] = player.position;
-            // The seat packet goes out even while frozen. The visibility
-            // check after dismount waits for the next world step.
-            let mounted = if self.pace.is_still() {
-                player.chunks.peer_view.is_some_and(|view| view.3)
+            // A seat empties immediately. While frozen, even a world step
+            // can precede the rider confirming the exit teleport.
+            let was_mounted = player.chunks.peer_view.is_some_and(|view| view.3);
+            let mounted = if self.pace.frozen()
+                && player.game_mode == play::GameMode::Spectator
+                && player.controls.vehicle == 0
+            {
+                was_mounted && player.awaiting_teleport.is_some()
+            } else if self.pace.is_still() {
+                was_mounted
             } else {
                 player.controls.vehicle != 0
             };
@@ -802,7 +808,12 @@ impl Player {
             percentage,
         ) && self.chunks.sent.contains(&chunk)
             && (player.game_mode != play::GameMode::Spectator
-                || self.game_mode == play::GameMode::Spectator && player.camera.is_none())
+                || self.game_mode == play::GameMode::Spectator && player.camera.is_none()
+                // A distant peer can force a full scan during a frozen dismount.
+                // Never pair a new viewer during the wait.
+                || player.controls.vehicle == 0
+                    && player.chunks.peer_view.is_some_and(|view| view.3)
+                    && self.peers.contains(&player.entity_id))
     }
 
     fn forget_peer(&mut self, entities: &Entities, id: i32, gone: &mut Option<bytes::Bytes>) {

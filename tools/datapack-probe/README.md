@@ -260,7 +260,8 @@ the client sees the bases first, then any modifiers from retained equipment.
 Later viewers still see the bases even if Bob lost his equipment.
 
 In `ride`, Bob switches to spectator while mounted. Alice sees his seat empty
-while frozen and stops tracking him on the next world step. In `attribute_lives`,
+while frozen and stops tracking him when Bob confirms the exit teleport.
+Read Alice again after Bob replies or the removal appears a step late. In `attribute_lives`,
 wait for Bob to finish changing dimension before asking for attributes. In
 `deaths`, compare the weapon change separately from the killing blow. Each
 `same_block` case clears old drops and removes the random drops from `destroy` before a hopper can pick them up.
