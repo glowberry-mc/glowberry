@@ -15,7 +15,7 @@ pub(super) struct Fresh {
     packs: Packs,
     lists: Option<Lists>,
     /// The packs change something that is only read as the server starts.
-    restart: bool,
+    restart: Option<String>,
 }
 
 pub(super) enum Answer {
@@ -132,6 +132,13 @@ impl Work {
     fn load(&self, selection: &Selection) -> Result<Fresh, String> {
         let loaded = Loaded::read(selection)?;
         let restart = loaded.registries.needs_restart(self.entries);
+        // Validate the next start without registering levels or writing markers.
+        // Vanilla still reloads recipes, functions and tags on a bad dimension.
+        let dimension_error = if restart {
+            loaded.registries.dimensions(&self.folders.world).err()
+        } else {
+            None
+        };
         let Loaded {
             layers,
             below,
@@ -160,7 +167,14 @@ impl Work {
             templates,
             packs: selection.packs(),
             lists: selection.lists(),
-            restart: restart || trades_changed,
+            restart: (restart || trades_changed).then(|| match dimension_error {
+                Some(reason) => format!("Fix before restarting: {reason}"),
+                None => {
+                    "The packs change what is only read as the server starts, such as enchantments \
+                    and damage types. Restart the server to apply that."
+                        .into()
+                }
+            }),
         })
     }
 }
@@ -264,9 +278,7 @@ fn swap(game: &mut Game, source: Option<Sender>, fresh: Result<Fresh, String>) {
     game.swap_tables(fresh.tables);
     hold_load(game);
     functions::replace(game, fresh.functions);
-    if fresh.restart {
-        let text = "The packs change what is only read as the server starts, such as enchantments \
-                    and damage types. Restart the server to apply that.";
+    if let Some(text) = fresh.restart {
         warn!("{text}");
         if let Some(source) = source {
             source.complain(game, red(Text::plain(text)));

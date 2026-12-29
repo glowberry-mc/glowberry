@@ -412,6 +412,8 @@ BROKEN = {
     "loot": {"data/t/loot_table/x.json": "{"},
     "predicate": {"data/t/predicate/x.json": "{"},
     "biome": {"data/t/worldgen/biome/x.json": "{"},
+    "dimension": {"data/t/dimension/x.json": "{"},
+    "dimension_type": {"data/t/dimension_type/x.json": "{"},
     "enchantment": {"data/t/enchantment/x.json": "{"},
     "damage_type": {"data/minecraft/damage_type/fall.json": "{"},
     "meta": {"meta": "{"},

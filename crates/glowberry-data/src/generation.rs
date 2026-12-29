@@ -156,8 +156,13 @@ impl<'a> Generation<'a> {
         tags.key(index, name)
     }
 
-    /// A tag's members in vanilla's order. None for a tag these tables have
-    /// no place for, which only newer ones know.
+    pub fn sorted(&self, key: TagKey) -> &'a [u16] {
+        let tags = &self.tags[usize::from(key.registry)];
+        let tag = tags.tags.get(usize::from(key.index));
+        tag.map_or(&[], |tag| tags.members(tag, tag.sorted))
+    }
+
+    /// Members in vanilla's order, empty for a tag only newer tables know.
     pub fn ids(&self, key: TagKey) -> &'a [u16] {
         let tags = &self.tags[usize::from(key.registry)];
         let tag = tags.tags.get(usize::from(key.index));
@@ -249,19 +254,21 @@ impl TagKey {
         current().ids(self)
     }
 
+    /// Sorted members from one generation for a search spanning several ticks.
+    pub fn snapshot<const N: usize>(keys: [Self; N]) -> [&'static [u16]; N] {
+        let generation = current();
+        keys.map(|key| generation.sorted(key))
+    }
+
     /// Whether the entry with this id is in the tag.
     #[inline]
     pub fn contains(self, id: impl Into<u32>) -> bool {
         let Ok(id) = u16::try_from(id.into()) else {
             return false;
         };
-        let tags = &current().tags[usize::from(self.registry)];
-        let Some(tag) = tags.tags.get(usize::from(self.index)) else {
-            return false;
-        };
         // Ore targets often match the first member or miss the entire
         // range. Only search the interior when the endpoints leave a gap.
-        match tags.members(tag, tag.sorted) {
+        match current().sorted(self) {
             [] => false,
             [only] => id == *only,
             [first, rest @ .., last] => {

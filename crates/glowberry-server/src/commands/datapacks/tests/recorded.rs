@@ -215,11 +215,15 @@ fn replay(mode: &str) {
     let mut world = Some(new);
     let (mut compared, mut scheduled, mut saved) = (0, false, false);
     let (mut skipping, mut from_console) = (false, false);
+    let mut dimension_warning = None;
     let mut joining: Option<Tags> = None;
     let mut menu = Menu::default();
     while let Some(row) = rows.next() {
         if row[0] == "case" {
             skipping = JUDGED_OTHERWISE.contains(&row[1]);
+            if matches!(row[1], "dimension" | "dimension_type") {
+                dimension_warning = Some(format!("data/t/{}/x.json", row[1]));
+            }
         }
         if skipping && row[0] != "files" {
             continue;
@@ -435,7 +439,18 @@ fn replay(mode: &str) {
                     let (_, name) = NAMES.iter().find(|(known, _)| *known == id)?;
                     sent(name, r.bytes(r.remaining()).unwrap())
                 });
-                let found = told(found.collect());
+                let mut found = told(found.collect());
+                // Check Glowberry's extra diagnostic, then compare every vanilla packet.
+                if let Some(path) = dimension_warning.take() {
+                    let at = found
+                        .iter()
+                        .position(|s| {
+                            matches!(s, Sent::Line(line)
+                        if line.starts_with("Fix before restarting:") && line.contains(&path))
+                        })
+                        .expect("warning about the broken dimension file");
+                    found.remove(at);
+                }
                 let mut theirs = Vec::new();
                 while let Some(row) = rows.next_if(|row| row[0] == "packet") {
                     theirs.extend(sent(row[2], &player.blob(row[3])));

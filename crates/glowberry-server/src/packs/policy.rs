@@ -33,6 +33,8 @@ pub fn verdict(kind: Kind<'_>, namespace: &str, baked: bool) -> Verdict {
         Kind::Tags(_) => Verdict::Refuse,
         // Generating vanilla terrain into a world made with other terrain
         // leaves seams that never go away, so this is never just a warning.
+        // Generation can only place templates that exist in the baked input.
+        Kind::Element("structure") if !baked => Verdict::Apply,
         Kind::Element(kind) if changes_world_generation(kind, namespace) => Verdict::Refuse,
         Kind::Element("structure" | "recipe" | "advancement" | "villager_trade" | "trade_set") => {
             Verdict::Apply
@@ -166,8 +168,6 @@ pub fn applied(filter: &Filter) -> bool {
 fn changes_world_generation(kind: &str, namespace: &str) -> bool {
     kind.starts_with("worldgen/")
         || matches!(kind, "dimension" | "dimension_type")
-        // A template of the pack's own is only placed by world generation
-        // files, which are refused already. One of vanilla's is placed by
-        // vanilla's structures.
+        // A filter can still hide a template that generation uses.
         || (kind == "structure" && namespace == "minecraft")
 }

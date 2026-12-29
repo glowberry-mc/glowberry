@@ -237,6 +237,71 @@ fn a_reload_replaces_everything_a_pack_supplies() {
 }
 
 #[test]
+fn generation_allows_reordering_membership_tests_but_not_random_choices() {
+    use glowberry_data::{BlockId, tags::block};
+    if !alone() {
+        return;
+    }
+    let mut replay = open();
+    for (key, allowed) in [
+        (block::CAMPFIRES, true),
+        (block::FEATURES_CANNOT_REPLACE, true),
+        (block::WALL_CORALS, false),
+    ] {
+        let ids = key.ids();
+        let reversed: Vec<_> = ids.iter().rev().copied().collect();
+        assert_ne!(ids, reversed);
+        let names: Vec<_> = reversed.iter().map(|&id| BlockId(id).name()).collect();
+        let path = format!(
+            "data/minecraft/tags/block/{}.json",
+            key.name().strip_prefix("minecraft:").unwrap()
+        );
+        let body = serde_json::json!({"replace":true,"values":names});
+        put(&world(&replay), "p", &[(path.clone(), body.to_string())]);
+        let replies = run(&mut replay, "reload");
+        if allowed {
+            assert_eq!(key.ids(), reversed, "{replies:?}");
+        } else {
+            assert_eq!(key.ids(), ids);
+            assert!(
+                replies.iter().any(|line| line.contains(&path)),
+                "{replies:?}"
+            );
+        }
+    }
+    replay.game.shutdown();
+}
+
+#[test]
+fn reload_warns_about_bad_dimensions_without_installing_them() {
+    if !alone() {
+        return;
+    }
+    let mut replay = open();
+    let world = world(&replay);
+    for (kind, body) in [
+        ("dimension", r#"{"type":"t:missing","generator":{}}"#),
+        ("dimension_type", "{}"),
+    ] {
+        let file = format!("data/t/{kind}/x.json");
+        let mut files = version(2);
+        files.push((file.clone(), body.into()));
+        put(&world, "p", &files);
+        let replies = run(&mut replay, "reload");
+        assert!(
+            replies
+                .iter()
+                .any(|line| line.contains(&file) && line.contains("Fix before restarting")),
+            "{replies:?}"
+        );
+        assert!(has("t:fuel", "sand"));
+        assert!(!world.join("dimensions/t/x").exists());
+        assert_eq!(Dimension::registered().len(), 3);
+    }
+    replay.game.shutdown();
+}
+
+#[test]
 fn a_broken_pack_changes_nothing_and_says_why() {
     if !alone() {
         return;
@@ -758,6 +823,11 @@ fn pack_templates_follow_reloads_and_yield_to_world_files() {
             .unwrap();
     };
     let pack = dir.path().join("datapacks/p/data/p/structure");
+    write(
+        &dir.path()
+            .join("datapacks/p/data/minecraft/structure/t/new.nbt"),
+        block::IRON_BLOCK,
+    );
     write(&pack.join("a.nbt"), block::GOLD_BLOCK);
     write(&pack.join("b.nbt"), block::GOLD_BLOCK);
     write(&pack.join("room.nbt"), block::STONE);
@@ -779,6 +849,14 @@ fn pack_templates_follow_reloads_and_yield_to_world_files() {
         assert_eq!(replay.value(&command).1[1], "1");
         replay.game.world.block(BlockPos::new(x, -60, 4))
     };
+    assert_eq!(
+        replay.value("place template minecraft:t/new 7 -60 4").1[1],
+        "1"
+    );
+    assert_eq!(
+        replay.game.world.block(BlockPos::new(7, -60, 4)),
+        block::IRON_BLOCK
+    );
     assert_eq!(place(&mut replay, "a", 4), block::GOLD_BLOCK);
     assert_eq!(place(&mut replay, "b", 5), block::DIAMOND_BLOCK);
     write(&pack.join("a.nbt"), block::IRON_BLOCK);

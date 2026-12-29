@@ -17,12 +17,13 @@ fn kinds_match_vanilla() {
         .collect();
     assert!(!expected.is_empty());
     let registry = StaticRegistry::get(REGISTRY).unwrap();
+    let kinds = Kinds::new([]);
     let actual = (0..glowberry_data::BLOCK_STATE_COUNT)
         .map(|id| BlockState(id as u16))
         .filter_map(|state| {
             Some((
                 u32::from(state.0),
-                registry.entries[usize::from(kind(state)?)],
+                registry.entries[usize::from(kinds.kind(state)?)],
             ))
         })
         .collect();
@@ -33,7 +34,7 @@ fn kinds_match_vanilla() {
 fn saved_chunks_keep_ties_and_skip_only_more_distant_chunks() {
     let from = BlockPos::new(16, 64, 8);
     let bell = glowberry_data::block::BELL;
-    let kinds = Kinds::new([kind(bell).unwrap()]);
+    let kinds = Kinds::new(0..32);
     for (bells, expected, reads) in [
         (&[17, 15][..], Some(15), 2),
         (&[15][..], Some(15), 2),
@@ -63,4 +64,31 @@ fn saved_chunks_keep_ties_and_skip_only_more_distant_chunks() {
         assert_eq!(result.recv().unwrap().map(|point| point.at[0]), expected);
         assert_eq!(count, reads, "bells at {bells:?}");
     }
+}
+
+#[test]
+fn a_search_classifies_blocks_with_the_tags_it_started_with() {
+    use crate::packs::tests::{Server, alone};
+    use glowberry_data::block;
+    if !alone() {
+        return;
+    }
+    let server = Server::new("poi-snapshot");
+    let from = BlockPos::new(0, 64, 0);
+    let start = || Search::new(from, Kinds::new(0..32));
+    let before = start();
+    assert_eq!(before.kinds.kind(block::STONE), None);
+    server.pack(
+        "world/datapacks/poi",
+        &[(
+            "data/minecraft/tags/block/lightning_rods.json",
+            r#"{"values":["stone"]}"#,
+        )],
+    );
+    let mut config = server.config();
+    config.inline_io = true;
+    let world = World::open(&config).unwrap();
+    assert!(start().kinds.kind(block::STONE).is_some());
+    assert_eq!(before.kinds.kind(block::STONE), None);
+    world.shutdown();
 }

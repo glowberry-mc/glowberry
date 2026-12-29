@@ -34,7 +34,7 @@ const SLOTS: [Dimension; 5] = [
     Dimension::Pack4,
 ];
 
-pub(crate) fn check_file(kind: &str, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn check_file(kind: &str, value: &Value) -> Result<(), String> {
     fn bounded(value: &Value, left: usize) -> bool {
         left > 0
             && match value {
@@ -43,8 +43,7 @@ pub(crate) fn check_file(kind: &str, bytes: &[u8]) -> Result<(), String> {
                 _ => true,
             }
     }
-    let value: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-    if !bounded(&value, 32) {
+    if !bounded(value, 32) {
         return Err("dimension data exceeds 32 levels".into());
     }
     // The generic client encoder strips this field before type comparison.
@@ -52,7 +51,7 @@ pub(crate) fn check_file(kind: &str, bytes: &[u8]) -> Result<(), String> {
         return Err("unsupported dimension type field spawn_conditions".into());
     }
     if kind == "dimension" {
-        keys(&value, &["type", "generator"])?;
+        keys(value, &["type", "generator"])?;
         if !value["type"].is_string() || !value["generator"].is_object() {
             return Err("expected a dimension type id and generator".into());
         }

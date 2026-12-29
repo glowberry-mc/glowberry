@@ -186,12 +186,8 @@ impl Report {
                     report.registries.insert(format!("data/{path}"), bytes);
                     continue;
                 }
-                Kind::Element(kind @ ("dimension" | "dimension_type"))
-                    if namespace != "minecraft" =>
-                {
+                Kind::Element("dimension" | "dimension_type") if namespace != "minecraft" => {
                     let bytes = read(&path, MAX_RESOURCE, true)?;
-                    crate::world::dimension::pack::check_file(kind, &bytes)
-                        .map_err(|error| io::Error::other(format!("data/{path}: {error}")))?;
                     report.registries.insert(format!("data/{path}"), bytes);
                     continue;
                 }

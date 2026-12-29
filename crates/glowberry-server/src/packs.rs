@@ -330,6 +330,8 @@ impl Registries {
                 .unwrap()
                 .json(path)
                 .map_err(|error| format!("{file}: {error}"))?;
+            crate::world::dimension::pack::check_file(kind, &value)
+                .map_err(|error| format!("{file}: {error}"))?;
             let mut custom = None;
             let mut list = None;
             if kind == "dimension"
