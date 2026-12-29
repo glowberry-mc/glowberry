@@ -630,8 +630,8 @@ fn a_dolphin_leaves_the_driver_when_the_boat_stops_or_the_driver_gets_out() {
     let hull = game
         .summon("minecraft:oak_boat", [10.5, 79.6, 8.5], Compound::new())
         .unwrap();
-    game.players[0].awaiting_teleport = None;
     game.interact_boat(0, hull, Hand::Main);
+    game.players[0].awaiting_teleport = None;
     for (step, following) in [(0.2, true), (0., false), (0.2, true)] {
         for _ in 0..3 {
             let x = game.entities.boat(hull).pos[0] + step;
@@ -691,8 +691,8 @@ fn dolphin_boats_match_vanilla() {
         game.entities.boat_mut(hull).rotation[0] = -90.;
         game.players[0].position = [start, 80., 8.5];
         game.players[0].yaw = -90.;
-        game.players[0].awaiting_teleport = None;
         game.interact_boat(0, hull, Hand::Main);
+        game.players[0].awaiting_teleport = None;
         game.players[0].last_tick_position = game.players[0].position;
         for t in 1..=120 {
             if mode == "leave" && t == 61 {
