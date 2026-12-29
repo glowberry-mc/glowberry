@@ -18,6 +18,8 @@ pub(super) struct Pace {
     /// Ticks a frozen world still runs. They count down whether or not it is
     /// frozen.
     steps: i32,
+    /// A tick function can start a sprint while the last step runs.
+    pub(super) stepping: bool,
     sprint: Option<Sprint>,
     /// Nobody is online: see `pause.rs`. Clients never hear of it.
     paused: bool,
@@ -49,6 +51,7 @@ impl Pace {
             interval: TICK,
             frozen,
             steps: 0,
+            stepping: false,
             sprint: None,
             paused: false,
             still: false,
@@ -105,6 +108,7 @@ impl Pace {
             return;
         }
         self.still = self.frozen && self.steps == 0;
+        self.stepping = self.frozen && self.steps > 0;
         self.steps = (self.steps - 1).max(0);
         if let Some(sprint) = &mut self.sprint {
             if std::mem::take(&mut sprint.starting) {
@@ -187,13 +191,10 @@ impl Game {
     pub(super) fn sprint(&mut self, ticks: i32) -> bool {
         let sprint = Sprint {
             left: ticks,
-            starting: self
-                .pace
-                .sprint
-                .as_ref()
-                .map_or(self.pace.frozen && self.pace.steps == 0, |previous| {
-                    previous.starting
-                }),
+            starting: self.pace.sprint.as_ref().map_or(
+                self.pace.frozen && self.pace.steps == 0 && !self.pace.stepping,
+                |previous| previous.starting,
+            ),
             ran: 0,
             began: Instant::now(),
             refreeze: self.pace.frozen,
