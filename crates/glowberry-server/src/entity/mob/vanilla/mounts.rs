@@ -20,6 +20,9 @@ impl Kind {
     pub const fn camel(self) -> bool {
         matches!(self, Camel | Husk)
     }
+    pub fn equine(self) -> bool {
+        matches!(self, Horse | Donkey | Mule | Zombie | Skeleton)
+    }
     pub fn llama(self) -> bool {
         matches!(self, Llama | Trader)
     }

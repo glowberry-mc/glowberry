@@ -232,6 +232,53 @@ fn tracking_sees_the_mount_push_before_the_player_push() {
 }
 
 #[test]
+fn food_interrupts_an_idle_glance() {
+    let mut replay = setup();
+    replay.game.rng = crate::rng::Rng::seeded(42);
+    for kind in ["horse", "donkey", "mule", "zombie_horse", "skeleton_horse"] {
+        plot(&mut replay);
+        step(
+            &mut replay,
+            &format!("cmd summon {kind} 8.5 80 8.5 {{Tame:1b}}"),
+        );
+        let slot = replay.game.entities.by_id(replay.entity("last")).unwrap();
+        step(&mut replay, "tick 1");
+        assert_eq!(replay.game.entities.mob(slot).pitch, 0., "{kind}");
+        if kind == "horse" {
+            crate::entity::mob::vanilla::feud::set_glance(replay.game.entities.mob_mut(slot), 20);
+            step(
+                &mut replay,
+                "cmd item replace entity Alice weapon.mainhand with golden_carrot",
+            );
+            step(&mut replay, "tick 2");
+            assert!(replay.game.entities.mob(slot).pitch < 0.);
+            step(&mut replay, "cmd clear Alice");
+            step(&mut replay, "tick 2");
+            assert_eq!(replay.game.entities.mob(slot).pitch, 0.);
+        }
+    }
+    replay.game.shutdown();
+}
+
+#[test]
+fn a_pushed_cart_sends_motion_after_its_next_move() {
+    let mut replay = setup();
+    plot(&mut replay);
+    step(&mut replay, "Alice at 4 80 8.5");
+    step(&mut replay, "cmd summon minecart 8.5 80 8.5");
+    step(&mut replay, "tick 4");
+    step(&mut replay, "Alice at 8 80 8.5");
+    let contact = step(&mut replay, "tick 1");
+    let moved = step(&mut replay, "tick 1");
+    for viewer in ["Alice", "Bob"] {
+        let motion = format!("{viewer} 1 motion e1");
+        assert!(!contact.contains(&motion), "{contact:?}");
+        assert!(moved.contains(&motion), "{moved:?}");
+    }
+    replay.game.shutdown();
+}
+
+#[test]
 fn boarding_matches_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_BOARDING_TRACE") else {
         return;
