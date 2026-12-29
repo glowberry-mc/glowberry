@@ -6,8 +6,8 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 mode=trace
-if [ "$1" = bench ]; then
-    mode=bench
+if [[ "$1" = bench || "$1" = wires ]]; then
+    mode=$1
     shift
 fi
 work="$(realpath -m "$1")"
@@ -28,6 +28,9 @@ fi
 libraries="$(unzip -p "$bundle" META-INF/libraries.list | awk -F '\t' -v base="$data/libraries/" 'NF { print base $3 }' | paste -sd :)"
 classpath="$jar:$libraries"
 classes="$repo/target/tools/RedstoneProbe"
+if [ "$mode" = wires ]; then
+    classes="$work/classes"
+fi
 agent="$classes/agent.jar"
 mkdir -p "$classes" "$work"
 if [ ! "$agent" -nt "$here/RedstoneProbe.java" ] || [ ! "$agent" -nt "$here/ProbeAgent.java" ]; then
@@ -42,7 +45,7 @@ if [ "$mode" = bench ]; then
 fi
 cd "$work"
 probe() {
-    nice -n 15 java -Xmx2g -javaagent:"$agent" -cp "$classes:$classpath" RedstoneProbe "$@"
+    nice -n 15 java -Xmx2g -javaagent:"$agent=$mode" -cp "$classes:$classpath" RedstoneProbe "$@"
 }
 
 # Each restart needs its own world and pair of JVMs. Keep the traces in

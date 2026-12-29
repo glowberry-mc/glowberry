@@ -30,6 +30,24 @@ public final class ProbeAgent {
                                     ProtectionDomain domain, byte[] bytes) {
                 if (name == null) return null;
                 try {
+                    if ("wires".equals(arguments)) {
+                        if (name.equals("net/minecraft/world/level/redstone/NeighborUpdater"))
+                            return hook(loader, bytes, "executeUpdate",
+                                "(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/level/block/state/BlockState;"
+                                    + "Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/Block;"
+                                    + "Lnet/minecraft/world/level/redstone/Orientation;Z)V",
+                                code -> code.aload(2).aload(3).aload(4).invokestatic(recorder, "neighbour",
+                                    MethodTypeDesc.ofDescriptor("(" + OBJECT + OBJECT + OBJECT + ")V")));
+                        if (name.equals("net/minecraft/util/debug/LevelDebugSynchronizers")) {
+                            String args = "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/util/debug/DebugSubscription;";
+                            byte[] next = hook(loader, bytes, "sendBlockValue", args + OBJECT + ")V",
+                                code -> code.aload(1).aload(2).aload(3).invokestatic(recorder, "debug",
+                                    MethodTypeDesc.ofDescriptor("(" + OBJECT + OBJECT + OBJECT + ")V")));
+                            return hook(loader, next, "clearBlockValue", args + ")V",
+                                code -> code.aload(1).aload(2).aconst_null().invokestatic(recorder, "debug",
+                                    MethodTypeDesc.ofDescriptor("(" + OBJECT + OBJECT + OBJECT + ")V")));
+                        }
+                    }
                     return switch (name) {
                         case "net/minecraft/world/level/block/entity/HopperBlockEntity",
                              "net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity" -> {
