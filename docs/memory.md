@@ -476,10 +476,11 @@ no second model of it in memory.
 A start is a pure function of the world seed and the terrain's estimate of
 the ground, so generation never keeps a map of them. `Structures` holds a
 cache per dimension with 64 shards of 32 candidate slots, including empty
-ones. Once the total exceeds 8,192 pieces, an insertion can only evict
-starts in its own shard, so this is a soft limit. At 72 bytes per piece
-on x86-64 that is 576 KiB before spare capacity and nested allocations.
-A piece holds
+ones. Above 8,192 pieces, workers look across the shards for the oldest
+start with pieces. This keeps two large starts in one shard from repeatedly
+evicting each other. Workers hold one shard lock at a time, so concurrent
+inserts can briefly exceed the limit. At 72 bytes per piece on x86-64 that
+is 576 KiB before spare capacity and nested allocations. A piece holds
 its box, a template number with rotation and origin, or the direction
 and size of a built piece. A jigsaw piece also keeps its junctions.
 Strongholds keep 128 candidate centres and seeds per world, with one

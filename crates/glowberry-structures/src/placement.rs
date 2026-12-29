@@ -100,7 +100,7 @@ pub trait Terrain {
 
 /// Candidate slots across all shards, including rejected starts.
 const CACHE: usize = 2048;
-/// Soft per-dimension limit. Only the current shard can evict pieces.
+/// Soft per-dimension limit while workers publish starts concurrently.
 const CACHED_PIECES: usize = 8192;
 /// Shards for the start cache, keeping concurrent worker lookups uncontended.
 const SHARDS: usize = 64;
@@ -155,43 +155,32 @@ enum Slot {
 
 #[derive(Default)]
 struct Shard {
-    entries: HashMap<CacheKey, Slot>,
-    /// Insertion order of `Ready` entries and their piece counts for FIFO eviction.
-    order: VecDeque<(CacheKey, usize)>,
-    /// Total pieces currently held by `Ready` entries in this shard.
-    pieces: usize,
+    slots: Mutex<Slots>,
+    /// Oldest start with pieces, or zero. A hint checked again under the lock.
+    oldest: AtomicUsize,
 }
 
-impl Shard {
-    fn insert_ready(
-        &mut self,
-        key: CacheKey,
-        start: Option<Arc<Start>>,
-        total_pieces: &AtomicUsize,
-    ) {
-        let pieces = start.as_ref().map_or(0, |s| s.pieces.len());
-        let total = if pieces > 0 {
-            total_pieces.fetch_add(pieces, Ordering::Relaxed) + pieces
-        } else {
-            total_pieces.load(Ordering::Relaxed)
-        };
-        let mut over_pieces = pieces > 0 && total > CACHED_PIECES;
-        while self.entries.len() >= SHARD_ENTRIES || (over_pieces && self.pieces > 0) {
-            let Some((old_key, old_pieces)) = self.order.pop_front() else {
-                break;
-            };
-            if old_key != key && matches!(self.entries.get(&old_key), Some(Slot::Ready(_))) {
-                self.entries.remove(&old_key);
-                if old_pieces > 0 {
-                    self.pieces = self.pieces.saturating_sub(old_pieces);
-                    let prev = total_pieces.fetch_sub(old_pieces, Ordering::Relaxed);
-                    over_pieces = prev.saturating_sub(old_pieces) > CACHED_PIECES;
-                }
-            }
+#[derive(Default)]
+struct Slots {
+    entries: HashMap<CacheKey, Slot>,
+    /// Ready entries in insertion order. Only starts with pieces get a ticket.
+    order: VecDeque<(CacheKey, usize)>,
+}
+
+impl Slots {
+    fn oldest(&self) -> usize {
+        self.order
+            .iter()
+            .map(|&(_, ticket)| ticket)
+            .find(|&ticket| ticket != 0)
+            .unwrap_or(0)
+    }
+
+    fn evict(&mut self, index: usize, total: &AtomicUsize) {
+        let (key, _) = self.order.remove(index).expect("ready entry");
+        if let Some(Slot::Ready(Some(start))) = self.entries.remove(&key) {
+            total.fetch_sub(start.pieces.len(), Ordering::Relaxed);
         }
-        self.pieces += pieces;
-        self.entries.insert(key, Slot::Ready(start));
-        self.order.push_back((key, pieces));
     }
 }
 
@@ -214,7 +203,8 @@ pub struct Structures {
     has_adapted: bool,
     /// Whether structures start whose pieces place nothing yet.
     unbuilt: bool,
-    shards: Box<[Mutex<Shard>; SHARDS]>,
+    shards: Box<[Shard; SHARDS]>,
+    next_ticket: AtomicUsize,
     total_pieces: AtomicUsize,
 }
 
@@ -405,7 +395,8 @@ impl Structures {
             rings,
             has_adapted,
             unbuilt,
-            shards: Box::new(std::array::from_fn(|_| Mutex::default())),
+            shards: Box::new(std::array::from_fn(|_| Shard::default())),
+            next_ticket: AtomicUsize::new(1),
             total_pieces: AtomicUsize::new(0),
         }
     }
@@ -517,20 +508,37 @@ impl Structures {
         set_index: u16,
         chunk: (i32, i32),
     ) -> Option<Arc<Start>> {
-        let key = (set_index, chunk.0, chunk.1);
-        let shard_lock = &self.shards[shard_of(key)];
+        self.cached_start((set_index, chunk.0, chunk.1), || {
+            let set = bake::set(usize::from(set_index));
+            // An unbuilt structure still takes its square, as it does in
+            // vanilla: no other member of the set starts in its place.
+            self.choose(terrain, &set, chunk).filter(|start| {
+                self.unbuilt
+                    || bake::structure(usize::from(start.structure))
+                        .kind()
+                        .is_placed()
+            })
+        })
+    }
+
+    fn cached_start(
+        &self,
+        key: CacheKey,
+        compute: impl FnOnce() -> Option<Start>,
+    ) -> Option<Arc<Start>> {
+        let shard_lock = &self.shards[shard_of(key)].slots;
         let in_flight = {
-            let mut shard = shard_lock.lock().expect("no panics hold it");
-            match shard.entries.get(&key) {
+            let mut slots = shard_lock.lock().expect("no panics hold it");
+            match slots.entries.get(&key) {
                 Some(Slot::Ready(known)) => return known.clone(),
                 Some(Slot::Pending(waiting)) => {
                     let waiting = Arc::clone(waiting);
-                    drop(shard);
+                    drop(slots);
                     return waiting.wait();
                 }
                 None => {
                     let pending = Arc::new(InFlight::new());
-                    shard
+                    slots
                         .entries
                         .insert(key, Slot::Pending(Arc::clone(&pending)));
                     pending
@@ -540,15 +548,15 @@ impl Structures {
 
         // Ensure waiters are always woken and the pending slot removed if computing panics.
         struct Cleanup<'a> {
-            shard_lock: &'a Mutex<Shard>,
+            shard_lock: &'a Mutex<Slots>,
             key: CacheKey,
             in_flight: Option<Arc<InFlight>>,
         }
         impl Drop for Cleanup<'_> {
             fn drop(&mut self) {
                 if let Some(in_flight) = self.in_flight.take() {
-                    if let Ok(mut shard) = self.shard_lock.lock() {
-                        shard.entries.remove(&self.key);
+                    if let Ok(mut slots) = self.shard_lock.lock() {
+                        slots.entries.remove(&self.key);
                     }
                     in_flight.resolve(None);
                 }
@@ -560,26 +568,62 @@ impl Structures {
             in_flight: Some(in_flight),
         };
 
-        let set = bake::set(usize::from(set_index));
-        // An unbuilt structure still takes its square, as it does in
-        // vanilla: no other member of the set starts in its place.
-        let start = self
-            .choose(terrain, &set, chunk)
-            .filter(|start| {
-                self.unbuilt
-                    || bake::structure(usize::from(start.structure))
-                        .kind()
-                        .is_placed()
-            })
-            .map(Arc::new);
-
+        let start = compute().map(Arc::new);
+        let over = self.insert_ready(key, start.clone());
         let in_flight = cleanup.in_flight.take().expect("pending slot");
-        {
-            let mut shard = shard_lock.lock().expect("no panics hold it");
-            shard.insert_ready(key, start.clone(), &self.total_pieces);
-        }
         in_flight.resolve(start.clone());
+        if over {
+            self.trim_pieces();
+        }
         start
+    }
+
+    /// Returns whether the dimension needs trimming after releasing the shard.
+    fn insert_ready(&self, key: CacheKey, start: Option<Arc<Start>>) -> bool {
+        let shard = &self.shards[shard_of(key)];
+        let mut slots = shard.slots.lock().expect("no panics hold it");
+        while slots.entries.len() >= SHARD_ENTRIES && !slots.order.is_empty() {
+            slots.evict(0, &self.total_pieces);
+        }
+        let pieces = start.as_ref().map_or(0, |s| s.pieces.len());
+        let ticket = if pieces == 0 {
+            0
+        } else {
+            self.next_ticket.fetch_add(1, Ordering::Relaxed).max(1)
+        };
+        slots.entries.insert(key, Slot::Ready(start));
+        slots.order.push_back((key, ticket));
+        shard.oldest.store(slots.oldest(), Ordering::Relaxed);
+        pieces > 0
+            && self.total_pieces.fetch_add(pieces, Ordering::Relaxed) + pieces > CACHED_PIECES
+    }
+
+    /// Two large starts in one shard can otherwise keep evicting each other
+    /// while older starts elsewhere hold most of the dimension's budget.
+    fn trim_pieces(&self) {
+        // Bound retries even if another worker keeps taking the oldest ticket.
+        for _ in 0..CACHE {
+            if self.total_pieces.load(Ordering::Relaxed) <= CACHED_PIECES {
+                break;
+            }
+            let Some((ticket, shard)) = self
+                .shards
+                .iter()
+                .map(|shard| (shard.oldest.load(Ordering::Relaxed), shard))
+                .filter(|&(ticket, _)| ticket != 0)
+                .min_by_key(|&(ticket, _)| ticket)
+            else {
+                break;
+            };
+            let mut slots = shard.slots.lock().expect("no panics hold it");
+            if self.total_pieces.load(Ordering::Relaxed) <= CACHED_PIECES {
+                break;
+            }
+            if let Some(index) = slots.order.iter().position(|&(_, t)| t == ticket) {
+                slots.evict(index, &self.total_pieces);
+                shard.oldest.store(slots.oldest(), Ordering::Relaxed);
+            }
+        }
     }
 
     /// Tries a set's structures until one starts: the only one, or by
@@ -909,6 +953,54 @@ fn spread_candidates_match_vanilla() {
     }
     assert!(tested > 0, "no candidate samples");
     eprintln!("{tested} candidate placements checked");
+}
+
+#[cfg(test)]
+#[test]
+fn piece_pressure_keeps_recent_starts_in_the_same_shard() {
+    use crate::{Piece, PieceKind};
+
+    // Two trial chamber locations that repeatedly displaced each other.
+    let recent = [(0, 17, 7), (0, 3, 136)];
+    let shard = shard_of(recent[0]);
+    assert_eq!(shard_of(recent[1]), shard);
+
+    let structures = Structures::overworld(42);
+    const PIECES: usize = 313;
+    let insert = |key: CacheKey| {
+        let chunk = (key.1, key.2);
+        let _ = structures.cached_start(key, || {
+            let piece = Piece {
+                bounds: Bounds::of_chunk(chunk),
+                kind: PieceKind::BuriedTreasure,
+            };
+            Some(Start {
+                structure: 0,
+                chunk,
+                pieces: vec![piece; PIECES],
+            })
+        });
+    };
+    let capacity = CACHED_PIECES / PIECES;
+    for key in (0..SHARDS as i32)
+        .map(|x| (0, x, 0))
+        .filter(|&key| shard_of(key) != shard)
+        .take(capacity - 1)
+    {
+        insert(key);
+    }
+    for key in recent {
+        insert(key);
+    }
+    assert_eq!(
+        structures.total_pieces.load(Ordering::Relaxed),
+        capacity * PIECES
+    );
+    for key in recent {
+        structures
+            .cached_start(key, || panic!("rebuilt {key:?}"))
+            .unwrap();
+    }
 }
 
 #[cfg(test)]
