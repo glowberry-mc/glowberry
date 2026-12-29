@@ -350,14 +350,6 @@ impl Game {
         self.entities.links.remember_seats(id);
         self.board_player(index, id);
         let player = &mut self.players[index];
-        if let Some(slot) = self.entities.by_id(id).filter(|slot| slot.is_mob())
-            && self.entities.links.riders(id).next() == Some(player.entity_id)
-            && controls(player, self.entities.mob(slot))
-        {
-            let mob = self.entities.mob_mut(slot);
-            // Keep the downward speed that contributes to a grounded dash.
-            mob.vel = [0., if mob.on_ground { mob.vel[1] } else { 0. }, 0.];
-        }
         player.last_tick_position = player.position;
         player.known_movement = [0.; 3];
         player.vitals.fall_distance = 0.;
@@ -711,15 +703,9 @@ impl Game {
             });
         }
         let mob = self.entities.mob_mut(slot);
-        // Taking the reins alone does not turn a jumping mount.
-        if !matches!(steering(mob), Some(Steering::Jump))
-            || player.controls.input.0 & 15 != 0
-            || player.controls.jump.is_some()
-        {
-            mob.yaw = player.yaw;
-            mob.head_yaw = player.yaw;
-            mob.pitch = player.pitch * 0.5;
-        }
+        mob.yaw = player.yaw;
+        mob.head_yaw = player.yaw;
+        mob.pitch = player.pitch * 0.5;
         let mut forward = 1.;
         let mut sideways = 0.;
         let speed = if matches!(steering(mob), Some(Steering::Jump)) {
@@ -1029,19 +1015,6 @@ impl Game {
         self.update_view_centre(index);
     }
 
-    pub(super) fn sync_seats(&mut self) {
-        for (id, before) in std::mem::take(&mut self.entities.links.previous_seats) {
-            if self
-                .entities
-                .by_id(id)
-                .is_some_and(|slot| !self.entities.removed(slot))
-                && self.entities.links.riders(id).ne(before)
-            {
-                self.send_seats(id);
-            }
-        }
-    }
-
     pub(super) fn send_seats(&self, vehicle: i32) {
         self.show_seats(vehicle, &self.players);
     }
@@ -1109,10 +1082,9 @@ impl Game {
     }
 
     pub(super) fn unseat(&mut self, id: i32) {
-        if let Some(parent) = self.detach_rider(id)
-            && !self.entities.links.previous_seats.contains_key(&parent)
-        {
-            self.send_seats(parent);
+        if let Some(parent) = self.entities.links.vehicle(id) {
+            self.entities.links.remember_seats(parent);
+            self.detach_rider(id);
         }
     }
 

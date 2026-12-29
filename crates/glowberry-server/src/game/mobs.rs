@@ -445,6 +445,13 @@ impl Game {
         }
         self.world.blame(Cause::default());
         self.entities.end_pass();
+        // A mount in a waiting chunk had no passenger turn.
+        for index in 0..self.players.len() {
+            let controls = &self.players[index].controls;
+            if controls.vehicle != 0 && controls.input.shift() {
+                self.dismount(index);
+            }
+        }
         self.cramming_limit = prev_cramming;
         self.tick_knots();
     }
@@ -861,17 +868,6 @@ impl Game {
                 around = crate::entity::current::Immersion::of(&self.world, mob.bbox());
             }
         }
-        let mob = self.entities.mob(slot);
-        // A departing rider does not immediately turn the mount's head.
-        let keep_look = (hooks.mount.is_some()
-            && target.is_some_and(|t| t.pursuit.is_none())
-            && self
-                .entities
-                .links
-                .previous_seats
-                .get(&mob.id)
-                .is_some_and(|old| !old.is_empty()))
-        .then_some((mob.head_yaw, mob.pitch));
         let mob = self.entities.mob_mut(slot);
         let mut result = mob.travel(
             &self.world,
@@ -881,10 +877,6 @@ impl Game {
             drive,
             &mut self.rng,
         );
-        if let Some((yaw, pitch)) = keep_look {
-            mob.head_yaw = yaw;
-            mob.pitch = pitch;
-        }
         if flight == Some(FlightGoal::Roost) {
             bat::finish_motion(mob);
             if mob.vehicle != 0 {

@@ -70,7 +70,22 @@ fn plot(replay: &mut Replay) {
 }
 
 fn step(replay: &mut Replay, line: &str) -> Vec<String> {
-    replay.step(line);
+    match line {
+        "freeze true" => replay.step("cmd tick freeze"),
+        "freeze false" => replay.step("cmd tick unfreeze"),
+        // Stand plots handle teleports by moving armour stands directly.
+        line if line.starts_with("cmd tp ") => {
+            console(&mut replay.game, &line[4..]);
+            replay.listen();
+        }
+        "view 2" => {
+            entity_chunks::tests::load(&mut replay.game, ChunkPos { x: 3, z: 0 });
+            for player in &mut replay.game.players {
+                player.view.radius = 2;
+            }
+        }
+        _ => replay.step(line),
+    }
     if line.starts_with("cmd summon ") {
         let id = replay.entity("last");
         let trace = replay.boarding.as_mut().unwrap();
@@ -240,4 +255,210 @@ fn boarding_matches_vanilla() {
         faults.len(),
         faults.join("\n")
     );
+}
+
+#[test]
+fn sneak_is_sampled_once_even_when_the_mount_cannot_tick() {
+    let mut replay = setup();
+    for mode in ["normal", "frozen", "waiting"] {
+        plot(&mut replay);
+        step(&mut replay, "cmd summon minecart 8.5 80 8.5");
+        step(&mut replay, "tick 1");
+        step(
+            &mut replay,
+            "cmd ride Alice mount @e[type=minecart,limit=1]",
+        );
+        step(&mut replay, "tick 1");
+        let id = replay.entity("last");
+        step(&mut replay, "Alice input sneak");
+        step(&mut replay, "Alice input release");
+        step(&mut replay, "tick 1");
+        assert_eq!(replay.game.players[0].controls.vehicle, id);
+        if mode == "frozen" {
+            step(&mut replay, "cmd tick freeze");
+        }
+        step(&mut replay, "Alice input sneak");
+        if mode == "waiting" {
+            replay.game.world.forced.set(ChunkPos { x: 1, z: 0 }, true);
+            replay.game.world.forced.refresh(&[]);
+            assert!(
+                replay
+                    .game
+                    .world
+                    .forced
+                    .entities_wait(ChunkPos { x: 0, z: 0 })
+            );
+            replay.game.tick_dimension();
+        } else {
+            step(&mut replay, "tick 1");
+        }
+        assert_eq!(replay.game.players[0].controls.vehicle, 0, "{mode}");
+        step(&mut replay, "Alice input release");
+        if mode == "frozen" {
+            step(&mut replay, "cmd tick unfreeze");
+        }
+    }
+    replay.game.shutdown();
+}
+
+#[test]
+fn pickup_replaces_the_driver_in_one_update() {
+    let mut replay = setup();
+    for (kind, x) in [("oak_boat", 8.5), ("minecart", 9.5)] {
+        plot(&mut replay);
+        let cart = kind == "minecart";
+        if cart {
+            step(
+                &mut replay,
+                "cmd fill 5 80 8 12 80 8 rail[shape=east_west] strict",
+            );
+        }
+        let motion = if cart { "{Motion:[0.3d,0d,0d]}" } else { "{}" };
+        step(
+            &mut replay,
+            &format!("cmd summon {kind} 8.5 80 8.5 {motion}"),
+        );
+        step(&mut replay, "tick 1");
+        step(
+            &mut replay,
+            &format!("cmd ride Alice mount @e[type={kind},limit=1]"),
+        );
+        step(&mut replay, "tick 1");
+        step(
+            &mut replay,
+            &format!("cmd summon pig {x} 80 8.5 {{NoAI:1b}}"),
+        );
+        assert_eq!(
+            step(&mut replay, "cmd ride Alice dismount"),
+            ["Alice 0 riders e1 []", "Alice 0 correction"]
+        );
+        let packets = step(&mut replay, "tick 1");
+        let seats: Vec<_> = packets.iter().filter(|p| p.contains(" riders ")).collect();
+        assert_eq!(
+            seats,
+            [
+                "Alice 1 riders e1 [e2]",
+                "Bob 1 riders e1 [e2]",
+                "Charlie 1 riders e1 [e2]"
+            ],
+            "{kind}"
+        );
+    }
+    replay.game.shutdown();
+}
+
+#[test]
+fn pairing_precedes_tracking_and_a_departing_viewer_gets_no_list() {
+    let mut replay = setup();
+    plot(&mut replay);
+    step(&mut replay, "cmd summon oak_boat 8.5 80 8.5");
+    step(&mut replay, "tick 1");
+    step(&mut replay, "cmd summon pig 8.5 80 8.5 {NoAI:1b}");
+    let pig = replay.entity("last");
+    replay.game.players[1].tracking.remove(&pig);
+    step(
+        &mut replay,
+        "cmd ride @e[type=pig,limit=1] mount @e[type=oak_boat,limit=1]",
+    );
+    step(&mut replay, "Charlie at 600 80 8");
+    let packets = step(&mut replay, "tick 1");
+    let seats: Vec<_> = packets
+        .iter()
+        .filter(|p| p.contains(" riders ") && !p.starts_with("Alice"))
+        .collect();
+    assert_eq!(
+        seats,
+        ["Bob 1 riders e1 [e2]", "Bob 1 riders e1 [e2]"],
+        "{packets:?}"
+    );
+    assert!(packets.contains(&"Charlie 1 remove e1".to_string()));
+    replay.game.shutdown();
+}
+
+#[test]
+fn moving_cart_reports_seats_before_velocity_and_position() {
+    let mut replay = setup();
+    plot(&mut replay);
+    step(
+        &mut replay,
+        "cmd fill 5 80 8 12 80 8 rail[shape=east_west] strict",
+    );
+    step(
+        &mut replay,
+        "cmd summon minecart 8.5 80 8.5 {Motion:[0.3d,0d,0d]}",
+    );
+    step(&mut replay, "tick 3");
+    step(
+        &mut replay,
+        "cmd ride Alice mount @e[type=minecart,limit=1]",
+    );
+    let packets = step(&mut replay, "tick 1");
+    for who in ["Alice", "Bob"] {
+        let actions: Vec<_> = packets
+            .iter()
+            .filter(|p| p.starts_with(who))
+            .map(|p| p.split_whitespace().nth(2).unwrap())
+            .collect();
+        assert_eq!(actions, ["riders", "motion", "move"]);
+    }
+    replay.game.shutdown();
+}
+
+#[test]
+fn disconnect_updates_the_remaining_seat_on_the_next_tick() {
+    let mut replay = setup();
+    plot(&mut replay);
+    step(&mut replay, "cmd summon oak_boat 8.5 80 8.5");
+    step(&mut replay, "tick 1");
+    for who in ["Charlie", "Alice"] {
+        step(
+            &mut replay,
+            &format!("cmd ride {who} mount @e[type=oak_boat,limit=1]"),
+        );
+    }
+    step(&mut replay, "tick 1");
+    let departure = step(&mut replay, "leave Charlie");
+    assert!(
+        !departure.iter().any(|p| p.contains(" riders ")),
+        "{departure:?}"
+    );
+    let packets = step(&mut replay, "tick 1");
+    let seats: Vec<_> = packets.iter().filter(|p| p.contains(" riders ")).collect();
+    assert_eq!(
+        seats,
+        ["Alice 1 riders e1 [Alice]", "Bob 1 riders e1 [Alice]"]
+    );
+    replay.game.shutdown();
+}
+
+#[test]
+fn boarding_edges_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_BOARDING_EDGES_TRACE") else {
+        return;
+    };
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut replay = setup();
+    let mut plots = 0;
+    let lines: Vec<_> = text.lines().collect();
+    for block in lines.chunk_by(|_, next| !next.starts_with("> ")) {
+        let line = &block[0][2..];
+        if line.starts_with("plot ") {
+            plot(&mut replay);
+            plots += 1;
+        } else if plots > 0 {
+            let actual = step(&mut replay, line);
+            let lists = |line: &&str| line.split_whitespace().nth(2) == Some("riders");
+            assert_eq!(
+                actual
+                    .iter()
+                    .map(String::as_str)
+                    .filter(lists)
+                    .collect::<Vec<_>>(),
+                block[1..].iter().copied().filter(lists).collect::<Vec<_>>(),
+                "plot {plots}, {line}"
+            );
+        }
+    }
+    replay.game.shutdown();
+    assert_eq!(plots, 7);
 }

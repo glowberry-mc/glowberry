@@ -1,0 +1,64 @@
+join Charlie
+plot quick
+cmd summon oak_boat 8.5 80 8.5
+tick 1
+cmd ride Alice mount @e[type=oak_boat,limit=1]
+tick 1
+Alice input sneak
+Alice input release
+tick 1
+tick 1
+plot frozen
+cmd summon minecart 8.5 80 8.5
+tick 1
+cmd ride Alice mount @e[type=minecart,limit=1]
+tick 1
+freeze true
+Alice input sneak
+tick 1
+Alice input release
+tick 1
+freeze false
+tick 1
+plot boat
+cmd summon oak_boat 8.5 80 8.5
+tick 1
+cmd ride Alice mount @e[type=oak_boat,limit=1]
+tick 1
+cmd summon pig 8.5 80 8.5 {NoAI:1b}
+cmd ride Alice dismount
+tick 1
+tick 1
+plot cart
+cmd fill 5 80 8 12 80 8 rail[shape=east_west] strict
+cmd summon minecart 8.5 80 8.5 {Motion:[0.3d,0d,0d]}
+tick 1
+cmd ride Alice mount @e[type=minecart,limit=1]
+tick 1
+cmd summon pig 9.5 80 8.5 {NoAI:1b}
+cmd ride Alice dismount
+tick 1
+tick 1
+plot disconnect
+cmd summon oak_boat 8.5 80 8.5
+tick 1
+cmd ride Charlie mount @e[type=oak_boat,limit=1]
+cmd ride Alice mount @e[type=oak_boat,limit=1]
+tick 1
+leave Charlie
+tick 1
+tick 1
+plot reveal
+view 2
+cmd summon oak_boat 8.5 80 8.5
+cmd summon pig 60 80 8 {NoAI:1b}
+tick 2
+cmd tp @e[type=pig,limit=1] 8 80 8
+cmd ride @e[type=pig,limit=1] mount @e[type=oak_boat,limit=1]
+tick 2
+plot hide
+cmd summon oak_boat 8.5 80 8.5
+tick 1
+cmd ride Alice mount @e[type=oak_boat,limit=1]
+Bob at 80 80 8
+tick 1

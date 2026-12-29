@@ -17,8 +17,6 @@ use smallvec::SmallVec;
 #[cfg(test)]
 mod tests;
 
-type PlayerPushes = SmallVec<[(i32, [f64; 2]); 4]>;
-
 /// Standard living/boat push impulse pointing from `from` towards `to`.
 pub(super) fn push_delta(from: [f64; 3], to: [f64; 3]) -> Option<[f64; 2]> {
     let dx = to[0] - from[0];
@@ -366,31 +364,13 @@ impl Game {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn push_player_entities(&mut self, index: usize) {
-        let mut pushes = SmallVec::new();
-        self.collect_player_pushes(index, &mut pushes);
-        self.apply_player_pushes(pushes);
-    }
-
-    pub(super) fn apply_player_pushes(&mut self, pushes: PlayerPushes) {
-        for (id, [fx, fz]) in pushes {
-            if let Some(slot) = self.entities.by_id(id) {
-                let mob = self.entities.mob_mut(slot);
-                mob.vel[0] -= fx;
-                mob.vel[2] -= fz;
-                mob.sync.mark_urgent();
-            }
-        }
-    }
-
     /// Runs entity pushing and `max_entity_cramming` for a player on their turn.
     ///
     /// Never modifies the player's position or sends motion packets: the client
     /// simulates its own push locally and reports its resulting position.
     /// Sleeping players are not pushable by others, but still push and cram on
     /// their own turn.
-    pub(super) fn collect_player_pushes(&mut self, index: usize, pushes: &mut PlayerPushes) {
+    pub(super) fn push_player_entities(&mut self, index: usize) {
         let player = &self.players[index];
         if player.vitals.is_dead() || player.game_mode == GameMode::Spectator {
             return;
@@ -556,7 +536,9 @@ impl Game {
                 _ => {
                     let other_pos = self.entities.mob(other).pos;
                     if let Some([fx, fz]) = push_delta(other_pos, pos) {
-                        pushes.push((self.entities.mob(other).id, [fx, fz]));
+                        let o = self.entities.mob_mut(other);
+                        o.vel[0] -= fx;
+                        o.vel[2] -= fz;
                     }
                 }
             }

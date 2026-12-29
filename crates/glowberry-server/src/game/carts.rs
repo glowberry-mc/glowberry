@@ -540,8 +540,7 @@ impl Game {
                     && self.entities.stacks(slot, other)
                 {
                     self.mob_event(other, glowberry_data::game_event::ENTITY_MOUNT, pos);
-                    self.entities.mount(slot, other);
-                    self.send_seats(id);
+                    self.pick_up_passenger(slot, other);
                 } else if self.is_pushable_entity(other)
                     && self.entities_may_push(slot, other)
                     && let Some([x, z]) = super::push::push_delta(pos, other_pos)
