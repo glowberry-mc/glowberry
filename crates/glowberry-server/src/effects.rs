@@ -710,6 +710,13 @@ impl Effects {
         self.0.as_ref()?.previous_gear.as_deref()
     }
 
+    /// A break removes the old modifiers even if another slot is awaiting a turn.
+    pub(crate) fn break_gear(&mut self, name: &str) {
+        if let Some(gear) = self.0.as_mut().and_then(|e| e.previous_gear.as_mut()) {
+            gear.remove(name);
+        }
+    }
+
     pub(crate) fn apply_gear(&mut self) {
         if let Some(active) = &mut self.0
             && active.previous_gear.take().is_some()

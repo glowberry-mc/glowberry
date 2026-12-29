@@ -1810,6 +1810,8 @@ public final class MobProbe {
                 cow/sound_variant moody sound_variant bogus
                 villager/variant desert VillagerData bogus
                 villager/variant desert VillagerData {type:bogus}
+                villager/variant desert VillagerData bogus zombie_villager
+                villager/variant desert VillagerData {type:bogus} zombie_villager
                 shulker/color blue Color 3b
                 tropical_fish/base_color red Variant 0
                 tropical_fish/pattern clayfish Variant 0
@@ -2422,7 +2424,7 @@ public final class MobProbe {
             Bootstrap.bootStrap();
             var storage = LevelStorageSource.createDefault(Path.of("worlds")).createAccess("mobs");
             var packs = ServerPacksSource.createPackRepository(storage);
-            boolean live = args[0].equals("item-edges") || args[0].equals("armour-timing") || args[0].equals("walk-surfaces") || args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "egg-components", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
+            boolean live = args[0].equals("worn") || args[0].equals("item-edges") || args[0].equals("armour-timing") || args[0].equals("walk-surfaces") || args[0].equals("idle-walks") || WildlifeProbe.MODES.contains(args[0]) || List.of("reinforcements", "script", "push", "guardian-boxed", "guardian-review", "guardians", "guardian-spawns", "wither-fight", "wither", "paintings", "placement-clicks", "egg-use", "egg-components", "utility", "egg-spawners", "rabbit-gardens", "rabbits", "rabbit-spawns", "wildlife-spawns", "bat-dark", "bat-floor", "bat-night3", "bats", "bat-flight", "bat-spawns", "residency", "leash-long", "portal-review", "portal-blocks", "portal-spawns", "portals", "hearts", "trader-spawns", "village-mobs", "special", "phantoms", "illagers", "patrols", "tamePack", "skelFamily", "catPlots", "companionBehaviour", "companionDetails", "companion-spawns", "companions", "farm-animals", "farm-spawns", "effects", "effects-reactions", "copper", "copper-reach", "aquatic", "aquatic-reload", "water-spawns", "bee-spawns", "bees", "bee-farms", "natural", "slimes", "suffocation", "peaceful", "path", "stray-conversion", "zombie-doors", "mob-pickup", "creeper-drops", "frostbite", "zombie-variants", "variant-spawns", "variant-groups", "swimming", "winter-data",
                 "bee-routes", "wolf-hunts", "noai-motion", "chase", "shulkers", "horse-turns", "rider-physics", "noai-push", "winter-review", "villager-restock", "village", "trade-progress", "trades", "trade-rebalance", "trade-maps", "trade-normal", "trade-repeat", "village-work").contains(args[0]);
             boolean netherMobs = args[0].equals("nether-mobs");
             boolean netherRules = args[0].equals("rules") && args.length > 1 && args[1].equals("nether");
@@ -2484,6 +2486,7 @@ public final class MobProbe {
                     case "effects-reactions" -> effectReactions(server.overworld());
                     case "tuning" -> tuning(server.overworld());
                     case "attributes" -> attributes(server.overworld());
+                    case "worn" -> worn(server.overworld());
                     case "armour-timing" -> armourTiming(server.overworld());
                     case "item-edges" -> itemEdges(server.overworld());
                     case "damage" -> damage(server.overworld());
@@ -3414,6 +3417,107 @@ public final class MobProbe {
         server.getCommands().performPrefixedCommand(src, "damage @e[type=item,limit=1] 5 fall");
         dump.println("item fall " + item.isAlive());
         server.getPlayerList().remove(player);
+    }
+
+    static void worn(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        cmd(world, "time set midnight");
+        cmd(world, "fill 4 79 4 14 79 14 stone");
+        var player = new CombatClient().join(world, "Alice");
+        player.setPos(8, 80, 5);
+        for (String mode : List.of("horse", "wolf")) {
+            var horse = EntityTypes.HORSE.create(world, EntitySpawnReason.COMMAND);
+            var wolf = EntityTypes.WOLF.create(world, EntitySpawnReason.COMMAND);
+            horse.setTamed(true);
+            wolf.tame(player);
+            Mob mob = mode.equals("horse") ? horse : wolf;
+            placeMob(world, mob, 8.5, 80, 8.5);
+            mob.setNoAi(true);
+            tickN(world, 2);
+            for (var item : List.of(mode.equals("horse") ? Items.DIAMOND_HORSE_ARMOR : Items.WOLF_ARMOR, Items.SHEARS)) {
+                player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(item));
+                player.interactOn(mob, InteractionHand.MAIN_HAND, Vec3.ZERO);
+                player.stopRiding();
+                dump.printf("%s %d %s ", mode, mob.getItemBySlot(EquipmentSlot.BODY).getCount(), mob.getAttributeValue(Attributes.ARMOR));
+                tickN(world, 1);
+                dump.println(mob.getAttributeValue(Attributes.ARMOR));
+            }
+            mob.discard();
+        }
+        var pet = placeMob(world, EntityTypes.WOLF.create(world, EntitySpawnReason.COMMAND), 8.5, 80, 8.5);
+        pet.tame(player);
+        var armour = new ItemStack(Items.WOLF_ARMOR);
+        armour.setDamageValue(armour.getMaxDamage() - 1);
+        pet.setItemSlot(EquipmentSlot.BODY, armour);
+        tickN(world, 2);
+        pet.hurtServer(world, world.damageSources().generic(), 2);
+        dump.printf("wolf-break %d %s ", pet.getItemBySlot(EquipmentSlot.BODY).getCount(), pet.getAttributeValue(Attributes.ARMOR));
+        tickN(world, 1);
+        dump.println(pet.getAttributeValue(Attributes.ARMOR));
+        pet.discard();
+        var pos = new BlockPos(8, 80, 9);
+        for (String mode : List.of("dispense", "mixed", "pickup", "break", "mixed-break", "fire", "wall", "enchants")) {
+            var mob = placeMob(world, EntityTypes.ZOMBIE.create(world, EntitySpawnReason.COMMAND), 8.5, 80, 8.5);
+            mob.addTag("subject");
+            mob.setNoAi(!List.of("pickup", "dispense", "mixed").contains(mode));
+            mob.setCanPickUpLoot(true);
+            var chest = new ItemStack(Items.DIAMOND_CHESTPLATE);
+            switch (mode) {
+                case "dispense", "mixed" -> {
+                    tickN(world, 2);
+                    if (mode.equals("mixed")) cmd(world, "item replace entity @e[tag=subject,limit=1] armor.head with iron_helmet");
+                    var state = Blocks.DISPENSER.defaultBlockState();
+                    world.setBlockAndUpdate(pos, state);
+                    ((net.minecraft.world.Container)world.getBlockEntity(pos)).setItem(0, chest);
+                    state.tick(world, pos, world.getRandom());
+                    world.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+                }
+                case "pickup" -> {
+                    tickN(world, 2);
+                    world.addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(world, mob.getX(), mob.getY(), mob.getZ(), chest));
+                    tickN(world, 1);
+                }
+                case "break", "mixed-break" -> {
+                    mob.setDropChance(EquipmentSlot.CHEST, 2.0f);
+                    chest.setDamageValue(chest.getMaxDamage() - 1);
+                    mob.setItemSlot(EquipmentSlot.CHEST, chest);
+                    tickN(world, 2);
+                    if (mode.equals("mixed-break")) cmd(world, "item replace entity @e[tag=subject,limit=1] armor.head with iron_helmet");
+                    chest.hurtAndBreak(1, mob, EquipmentSlot.CHEST);
+                }
+                case "fire", "wall" -> {
+                    mob.setItemSlot(EquipmentSlot.CHEST, chest);
+                    if (mode.equals("fire")) mob.setRemainingFireTicks(40);
+                    else cmd(world, "setblock 8 81 8 stone");
+                    tickN(world, 1);
+                    cmd(world, "setblock 8 81 8 air");
+                }
+                case "enchants" -> {
+                    var registry = world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+                    chest.enchant(registry.getOrThrow(Enchantments.FIRE_PROTECTION), 4);
+                    chest.enchant(registry.getOrThrow(Enchantments.BLAST_PROTECTION), 4);
+                    mob.setItemSlot(EquipmentSlot.CHEST, chest);
+                    for (int i = 0; i < 2; i++) {
+                        dump.print("enchants");
+                        for (int ticks : new int[]{200, 21, 22, 23}) {
+                            mob.setRemainingFireTicks(0);
+                            mob.igniteForTicks(ticks);
+                            dump.print(" " + mob.getRemainingFireTicks());
+                        }
+                        dump.println(" " + mob.getAttributeValue(Attributes.EXPLOSION_KNOCKBACK_RESISTANCE));
+                        mob.setRemainingFireTicks(0);
+                        tickN(world, 1);
+                    }
+                    mob.discard();
+                    continue;
+                }
+            }
+            dump.printf("%s %d %s %s ", mode, mob.getItemBySlot(EquipmentSlot.CHEST).getCount(), mob.getHealth(), mob.getAttributeValue(Attributes.ARMOR));
+            tickN(world, 1);
+            dump.println(mob.getAttributeValue(Attributes.ARMOR));
+            mob.discard();
+        }
+        world.getServer().getPlayerList().remove(player);
     }
 
     static void armourTiming(ServerLevel world) throws Exception {

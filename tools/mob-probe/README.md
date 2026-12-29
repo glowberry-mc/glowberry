@@ -1151,6 +1151,12 @@ world ticks, running and frozen. It summons, equips by command, removes
 a chestplate and restores a saved zombie. Replay with
 `tools/replays.sh run "$ref" armour-timing` after recording the same case.
 
+Record and replay `worn` to check armour immediately after a dispenser,
+pickup, player interaction or break and again one turn later. The last
+rows measure first-turn burning and suffocation, ignition duration and
+blast resistance. `egg-components` also checks the saved villager type
+when a zombie villager egg carries malformed `VillagerData`.
+
 Each damage type hits a grounded player and pig for eight points on Normal.
 Both wear an iron helmet and a Protection III iron chestplate. The trace
 includes the original chestplate bytes, health, wear, exhaustion and velocity.

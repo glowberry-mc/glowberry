@@ -190,6 +190,7 @@ impl Game {
         let id = mob.id;
         if stack.is_empty() {
             mob.unequip("body");
+            mob.effects.break_gear("body");
         } else {
             mob.equip_loot("body", &stack);
         }
