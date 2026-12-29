@@ -11,7 +11,10 @@ pub(super) const GUARDIAN: movement::Water = movement::Water {
 };
 pub(super) const AMPHIBIOUS: movement::Water = movement::Water::AXOLOTL;
 pub(super) const UNDEAD: movement::Water = movement::Water::DROWNED;
-pub(super) const ON_SHORE: movement::Water = movement::Water::SHORE;
+pub(super) const ON_SHORE: movement::Water = movement::Water {
+    dry_stroll: super::frog::carries_eggs,
+    ..movement::Water::SHORE
+};
 pub(super) const OFF_BEACH: movement::Water = movement::Water::BEACH;
 pub(super) const DIVING: movement::Water = movement::Water {
     dives: true,

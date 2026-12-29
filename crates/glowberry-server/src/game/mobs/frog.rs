@@ -130,6 +130,21 @@ impl Game {
             // The step hook launches it once the crouch is over.
             return Some(hold(mob));
         }
+        // Courting pairs stop two cells apart. The parent completing the
+        // courtship still has a mate target on the first turn of its stroll.
+        let target = target.and_then(|mut target| {
+            if matches!(target.pursuit, Some(Pursuit::Breed)) {
+                if frog::carries_eggs(mob) {
+                    return None;
+                }
+                let a = block_at(mob.pos);
+                let b = block_at(target.feet);
+                if a.x.abs_diff(b.x) + a.y.abs_diff(b.y) + a.z.abs_diff(b.z) <= 2 {
+                    target.pursuit = Some(Pursuit::Hold);
+                }
+            }
+            Some(target)
+        });
         if target.is_some_and(|t| t.pursuit.is_some()) {
             if act(mob) != Act::Idle {
                 begin(mob, Act::Idle, 0);
