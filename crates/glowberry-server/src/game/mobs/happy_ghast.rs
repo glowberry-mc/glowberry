@@ -16,8 +16,8 @@ use crate::{
         mob::{
             approach_angle, block_at, heading,
             vanilla::happy_ghast::{
-                Errand, LAZE, drifter_mut, harnessed, hold_still, keep_home, near_ground, settle,
-                slacken, still, treats,
+                Errand, LAZE, drifter_mut, harnessed, hold_still, keep_home, land, near_ground,
+                settle, slacken, still, take_off, treats,
             },
         },
         physics,
@@ -91,11 +91,17 @@ pub(crate) fn handle(game: &mut Game, index: usize, slot: Slot, hand: Hand) -> b
 /// is where it lives.
 pub(crate) fn ridden(game: &mut Game, slot: Slot, aboard: bool) {
     let mob = game.entities.mob_mut(slot);
-    if !aboard {
+    let (pos, silent) = (mob.pos, mob.flags.silent());
+    if aboard {
+        take_off(mob);
+    } else {
         settle(mob);
+        let id = mob.id;
+        let packet =
+            super::super::items::position_sync(id, pos, [mob.yaw, mob.pitch], mob.on_ground);
+        game.broadcast_entity(id, packet);
     }
-    if !mob.flags.silent() {
-        let pos = mob.pos;
+    if !silent {
         game.entity_sound(if aboard { GOGGLES_DOWN } else { GOGGLES_UP }, pos, 1., 1.);
     }
 }
@@ -122,6 +128,9 @@ pub(crate) fn after_move(game: &mut Game, slot: Slot) {
         && mob.ticks.is_multiple_of(SOAKED_HEAL_EVERY)
         && (mob.ticks.is_multiple_of(HEAL_EVERY) || game.soaked(mob, &body));
     let mob = game.entities.mob_mut(slot);
+    if trodden {
+        land(mob);
+    }
     hold_still(mob, trodden);
     slacken(mob);
     if mends {

@@ -260,14 +260,7 @@ impl Game {
             return true;
         }
         let held = player.inventory.slot(hand_slot(player, hand)).clone();
-        let rider = player.entity_id;
-        self.unseat(rider);
-        self.board_player(index, id);
-        self.boarded(index, id);
-        let player = &mut self.players[index];
-        player.last_tick_position = player.position;
-        player.known_movement = [0.; 3];
-        player.vitals.fall_distance = 0.;
+        self.climb_aboard(index, id);
         self.fixture_sound(slot, "sit");
         self.trigger(
             index,

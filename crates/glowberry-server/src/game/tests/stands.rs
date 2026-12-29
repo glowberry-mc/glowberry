@@ -1,5 +1,6 @@
 //! Armour stands against the recordings of `tools/mob-probe/stands`.
 mod hazards;
+mod boarding;
 mod placement;
 use std::collections::BTreeMap;
 
@@ -191,6 +192,7 @@ struct Client {
 }
 
 struct Replay {
+    boarding: Option<boarding::Trace>,
     _dir: TestWorld,
     game: Game,
     clients: Vec<Client>,
@@ -223,6 +225,7 @@ impl Replay {
         }
         console(&mut game, "difficulty normal");
         let mut replay = Self {
+            boarding: None,
             _dir: dir,
             game,
             clients: Vec::new(),
@@ -328,6 +331,9 @@ impl Replay {
         for client in &mut self.clients {
             let who = format!("{} {}", client.name, self.tick);
             while let Ok(packet) = client.packets.try_recv() {
+                if let Some(trace) = &mut self.boarding {
+                    trace.observe(&who, &packet);
+                }
                 let mut reader = Reader::new(&packet);
                 let kind = reader.varint().unwrap();
                 let body = reader.bytes(reader.remaining()).unwrap();
@@ -462,7 +468,11 @@ impl Replay {
                 }
             }
             who => {
-                let index = usize::from(who == "Bob");
+                let index = self
+                    .clients
+                    .iter()
+                    .position(|client| client.name == who)
+                    .unwrap();
                 let off = words.last() == Some(&"off");
                 let hand = if off { Hand::Off } else { Hand::Main };
                 match words[1] {
@@ -476,10 +486,10 @@ impl Replay {
                     }
                     "sneak" => self.game.players[index].sneaking = words[2] == "true",
                     "input" => {
-                        self.game.players[index].sneaking = words[2] == "sneak";
-                        if words[2] == "sneak" {
-                            self.game.dismount(index);
-                        }
+                        let input = glowberry_protocol::packets::block::PlayerInput(
+                            if words[2] == "sneak" { 32 } else { 0 },
+                        );
+                        self.packet(index, play::Serverbound::PlayerInput(input));
                     }
                     "use" => {
                         let face = DIRECTIONS_3D

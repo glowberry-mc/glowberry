@@ -2810,7 +2810,6 @@ impl Game {
                 self.set_sneaking(index, input.shift());
                 if input.shift() {
                     self.release_camera(index);
-                    self.dismount(index);
                 }
             }
             play::Serverbound::PlayerAbilities { flying } => {
@@ -2912,7 +2911,7 @@ impl Game {
         relative: [bool; 5],
         also: i32,
     ) {
-        let seats = self.unseat_player(self.players[index].entity_id);
+        self.unseat_player(index);
         if self.players[index].sleep.bed.is_some() {
             self.leave_bed(index);
             self.sleep_progress(true);
@@ -2932,9 +2931,6 @@ impl Game {
         // Relative position also retains the client's velocity along that axis.
         let relative_flags = relative_flags | ((relative_flags & 7) << 5) | also;
         player.send_teleport(delta, angles, relative_flags);
-        if let Some(packet) = seats {
-            player.send_bytes(packet);
-        }
         player.wind_origin = None;
         player.position = position;
         player.last_tick_position = position;
@@ -3586,6 +3582,7 @@ impl Game {
             self.tick_entities();
             self.tick_lightning();
         }
+        let mut pushes = smallvec::SmallVec::new();
         for player in &mut self.players {
             player.warnings.tick();
         }
@@ -3611,7 +3608,7 @@ impl Game {
             } else {
                 self.tick_player_contact(i);
             }
-            self.push_player_entities(i);
+            self.collect_player_pushes(i, &mut pushes);
             self.tick_player_footing(i);
             self.tick_player_bubbles(i);
             self.tick_portal(i);
@@ -3624,6 +3621,8 @@ impl Game {
         self.pick_up_orbs();
         self.step_on_plates();
         self.sync_entities();
+        // Player contact changes the velocity reported on the next mob turn.
+        self.apply_player_pushes(pushes);
         self.sweep_entities();
         self.sync_orb_movement();
         if !still {

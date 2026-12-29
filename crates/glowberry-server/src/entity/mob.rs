@@ -979,6 +979,8 @@ pub struct MobHooks {
     pub(crate) ridden: Option<RiddenHook>,
     /// Runs when a rider steps off onto it.
     pub(crate) stepped_on: Option<fn(&mut Mob)>,
+    /// Consumes a request for a stepped position update during tracking.
+    pub(crate) take_position_sync: Option<fn(&mut Mob) -> bool>,
     /// Pulls big things along by four ropes instead of one. Runs at each pull.
     pub tows_by_four: Option<fn(&mut Mob)>,
     /// Something it pushes, or that pushes it.
@@ -1392,6 +1394,7 @@ impl MobHooks {
         after_move: None,
         ridden: None,
         stepped_on: None,
+        take_position_sync: None,
         tows_by_four: None,
         touched: None,
         struck: None,
@@ -2874,7 +2877,7 @@ impl Mob {
             };
             if breathes {
                 self.air = kind.air;
-            } else if !(kind.amphibious && self.no_ai) {
+            } else if !(self.no_ai && (kind.amphibious || self.ty.riding.swims())) {
                 self.air = self.air.saturating_sub(1);
                 if self.air <= -20 {
                     self.air = 0;

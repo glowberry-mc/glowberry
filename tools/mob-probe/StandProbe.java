@@ -759,6 +759,7 @@ final class StandProbe {
                 case ClientboundDamageEventPacket p -> lines.add("damage " + name(p.entityId()) + " " + p.sourceType().value().msgId());
                 case ClientboundHurtAnimationPacket p -> lines.add("hurt " + name(p.id()));
                 case ClientboundSetEntityMotionPacket p -> lines.add("motion " + name(p.id()) + " " + MobProbe.vector(p.movement()));
+                case ClientboundPlayerPositionPacket p -> lines.add("correction " + p.change());
                 case ClientboundSetPassengersPacket p -> lines.add("riders " + name(p.getVehicle()) + " "
                     + java.util.Arrays.stream(p.getPassengers()).mapToObj(StandProbe::name).toList());
                 case ClientboundEntityPositionSyncPacket p -> add("sync " + name(p.id()), ClientboundEntityPositionSyncPacket.STREAM_CODEC, p, p.id(), 0, p.position().toString());

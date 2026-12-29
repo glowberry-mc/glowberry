@@ -237,6 +237,13 @@ impl Game {
             .and_then(|rider| self.players.iter().find(|p| p.entity_id == rider));
         let pilot = match driver {
             Some(p) if p.controls.reported => Pilot::Reported,
+            Some(p)
+                if self.entities.links.changed_driver(id, p.entity_id)
+                    && p.controls.input.0 == 0
+                    && p.controls.paddles == [false; 2] =>
+            {
+                Pilot::Reported
+            }
             Some(p) => {
                 let mut keys = p.controls.input;
                 // A paddle packet alone can express forward travel or a turn.

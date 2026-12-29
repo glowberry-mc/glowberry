@@ -446,6 +446,16 @@ covers standing and sneaking players landing on both surfaces.
 
 ## Riding and leads
 
+Run `tools/replays.sh record "$work" boarding carts` and then
+`tools/replays.sh run "$work" boarding carts` with a fresh directory.
+The boarding script records Alice getting on and off, Bob watching and
+Charlie taking the front seat for the second camel seat plots. Tick zero
+is the direct response. Later ticks include tracking. Compare the seat
+lists, position corrections and removals in order for each client.
+Changing the entity IDs can reverse the order of two vehicles' tracking
+updates during a transfer. The cart travel probe sees only tracking,
+including the order of seat, motion and position packets.
+
 Use a fresh directory outside the repository. From the repository root run
 
 ```sh

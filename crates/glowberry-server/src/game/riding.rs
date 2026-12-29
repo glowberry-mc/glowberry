@@ -346,16 +346,23 @@ impl Game {
 
     /// Takes a seat, leaving any other first.
     pub(super) fn climb_aboard(&mut self, index: usize, id: i32) {
-        let player = &self.players[index];
-        if player.controls.vehicle != 0 {
-            self.unseat(player.entity_id);
-        }
+        self.dismount(index);
+        self.entities.links.remember_seats(id);
         self.board_player(index, id);
-        self.boarded(index, id);
         let player = &mut self.players[index];
+        if let Some(slot) = self.entities.by_id(id).filter(|slot| slot.is_mob())
+            && self.entities.links.riders(id).next() == Some(player.entity_id)
+            && controls(player, self.entities.mob(slot))
+        {
+            let mob = self.entities.mob_mut(slot);
+            // Keep the downward speed that contributes to a grounded dash.
+            mob.vel = [0., if mob.on_ground { mob.vel[1] } else { 0. }, 0.];
+        }
         player.last_tick_position = player.position;
         player.known_movement = [0.; 3];
         player.vitals.fall_distance = 0.;
+        player.send_teleport(player.position, [0.; 2], KEEP_ANGLES);
+        self.show_seats(id, &self.players[index..=index]);
     }
 
     pub(super) fn riding_interaction(&mut self, index: usize, slot: Slot, hand: Hand) -> bool {
@@ -704,9 +711,15 @@ impl Game {
             });
         }
         let mob = self.entities.mob_mut(slot);
-        mob.yaw = player.yaw;
-        mob.head_yaw = player.yaw;
-        mob.pitch = player.pitch * 0.5;
+        // Taking the reins alone does not turn a jumping mount.
+        if !matches!(steering(mob), Some(Steering::Jump))
+            || player.controls.input.0 & 15 != 0
+            || player.controls.jump.is_some()
+        {
+            mob.yaw = player.yaw;
+            mob.head_yaw = player.yaw;
+            mob.pitch = player.pitch * 0.5;
+        }
         let mut forward = 1.;
         let mut sideways = 0.;
         let speed = if matches!(steering(mob), Some(Steering::Jump)) {
@@ -1016,21 +1029,26 @@ impl Game {
         self.update_view_centre(index);
     }
 
-    pub(super) fn send_seats(&self, vehicle: i32) {
-        self.broadcast_seats(vehicle, None);
-    }
-
-    pub(super) fn boarded(&self, index: usize, vehicle: i32) {
-        let rider = &self.players[index];
-        if let Some(packet) = self.broadcast_seats(vehicle, Some(rider.entity_id)) {
-            rider.send_bytes(packet);
+    pub(super) fn sync_seats(&mut self) {
+        for (id, before) in std::mem::take(&mut self.entities.links.previous_seats) {
+            if self
+                .entities
+                .by_id(id)
+                .is_some_and(|slot| !self.entities.removed(slot))
+                && self.entities.links.riders(id).ne(before)
+            {
+                self.send_seats(id);
+            }
         }
     }
 
-    /// The rider also gets a personal copy, after the position correction.
-    /// Reuse exactly the passenger list that this viewer can see.
-    fn broadcast_seats(&self, vehicle: i32, rider: Option<i32>) -> Option<bytes::Bytes> {
-        let mut personal = None;
+    pub(super) fn send_seats(&self, vehicle: i32) {
+        self.show_seats(vehicle, &self.players);
+    }
+
+    /// A player gets their own change immediately. Tracking sends the final
+    /// list to all viewers (including that player) if it changed this tick.
+    fn show_seats(&self, vehicle: i32, viewers: &[Player]) {
         let passengers: SmallVec<[_; 2]> = self.entities.links.riders(vehicle).collect();
         let seats = |passengers: &[i32]| {
             encode(&play::SetPassengers {
@@ -1039,11 +1057,7 @@ impl Game {
             })
         };
         let mut full = None;
-        for viewer in self
-            .players
-            .iter()
-            .filter(|p| p.tracking.contains(&vehicle))
-        {
+        for viewer in viewers.iter().filter(|p| p.tracking.contains(&vehicle)) {
             // A mount's changed seat list still names a spectator who
             // vanished from this viewer on the previous dismount.
             let known = |&id: &i32| {
@@ -1059,12 +1073,8 @@ impl Game {
                 let seen: SmallVec<[_; 2]> = passengers.iter().copied().filter(known).collect();
                 seats(&seen)
             };
-            if rider == Some(viewer.entity_id) {
-                personal = Some(packet.clone());
-            }
             viewer.send_bytes(packet);
         }
-        personal
     }
 
     fn dismounted(&mut self, vehicle: Slot, cause: Cause) {
@@ -1089,9 +1099,13 @@ impl Game {
         }
     }
 
-    pub(super) fn unseat_player(&mut self, id: i32) -> Option<bytes::Bytes> {
-        let parent = self.detach_rider(id)?;
-        self.broadcast_seats(parent, Some(id))
+    pub(super) fn unseat_player(&mut self, index: usize) {
+        let vehicle = self.players[index].controls.vehicle;
+        if vehicle != 0 {
+            self.entities.links.remember_seats(vehicle);
+            self.detach_rider(self.players[index].entity_id);
+            self.show_seats(vehicle, &self.players[index..=index]);
+        }
     }
 
     pub(super) fn unseat(&mut self, id: i32) {
@@ -1254,13 +1268,7 @@ impl Game {
                 self.leave_bed(index);
                 self.sleep_progress(true);
             }
-            self.board_player(index, vehicle);
-            let player = &mut self.players[index];
-            player.last_tick_position = player.position;
-            player.known_movement = [0.; 3];
-            player.vitals.fall_distance = 0.;
-            player.send_teleport(player.position, [0.; 2], KEEP_ANGLES);
-            self.boarded(index, vehicle);
+            self.climb_aboard(index, vehicle);
             return true;
         }
         let Some(slot) = self.entities.by_id(id).filter(|&slot| {

@@ -541,7 +541,8 @@ impl Game {
                 .iter()
                 .position(|p| p.entity_id == rider && p.controls.vehicle == id)
             {
-                if self.player_goes_under(index, slot) {
+                if self.players[index].controls.input.shift() || self.player_goes_under(index, slot)
+                {
                     self.dismount(index);
                 } else {
                     self.position_player(index, vehicle);
@@ -860,6 +861,17 @@ impl Game {
                 around = crate::entity::current::Immersion::of(&self.world, mob.bbox());
             }
         }
+        let mob = self.entities.mob(slot);
+        // A departing rider does not immediately turn the mount's head.
+        let keep_look = (hooks.mount.is_some()
+            && target.is_some_and(|t| t.pursuit.is_none())
+            && self
+                .entities
+                .links
+                .previous_seats
+                .get(&mob.id)
+                .is_some_and(|old| !old.is_empty()))
+        .then_some((mob.head_yaw, mob.pitch));
         let mob = self.entities.mob_mut(slot);
         let mut result = mob.travel(
             &self.world,
@@ -869,6 +881,10 @@ impl Game {
             drive,
             &mut self.rng,
         );
+        if let Some((yaw, pitch)) = keep_look {
+            mob.head_yaw = yaw;
+            mob.pitch = pitch;
+        }
         if flight == Some(FlightGoal::Roost) {
             bat::finish_motion(mob);
             if mob.vehicle != 0 {
@@ -2085,6 +2101,11 @@ impl Game {
         mob.sync.clear_arrows_changed();
         mob.sync.clear_effects_changed();
         mob.sync.clear_boost_changed();
+        let stepped = mob
+            .ty
+            .hooks
+            .take_position_sync
+            .is_some_and(|take| take(mob));
         let sync = &mut mob.sync;
         if synchronise {
             let moving = distance_squared(sync.base, pos) >= 7.629_394_5e-6;
@@ -2095,12 +2116,24 @@ impl Game {
                         (pos[i] * 4096.0).round() as i64 - (sync.base[i] * 4096.0).round() as i64,
                     )
                 });
-                let absolute =
-                    ground != sync.on_ground() || moving && delta.iter().any(Result::is_err);
+                let absolute = stepped
+                    || ground != sync.on_ground()
+                    || moving && delta.iter().any(Result::is_err);
                 let movement = if absolute {
                     Some(encode(&play::EntityPositionSync {
                         entity_id: id,
-                        path: play::PositionPath::Linear(pos),
+                        path: if stepped {
+                            play::PositionPath::Stepped {
+                                first: play::PositionStep {
+                                    position: pos,
+                                    ticks: 3,
+                                },
+                                rest: &[],
+                                start_immediately: false,
+                            }
+                        } else {
+                            play::PositionPath::Linear(pos)
+                        },
                         yaw,
                         pitch,
                         head_yaw,
@@ -2134,13 +2167,6 @@ impl Game {
                 } else {
                     None
                 };
-                updates.extend(movement);
-                if !absolute && sync.angles[2] != angles[2] {
-                    updates.push(encode(&play::RotateHead {
-                        entity_id: id,
-                        head_yaw,
-                    }));
-                }
                 let drifts = !seated && distance_squared(sync.velocity, velocity) > 1.0e-7;
                 if sync.urgent() || drifts {
                     updates.push(encode(&play::SetEntityMotion {
@@ -2149,10 +2175,17 @@ impl Game {
                     }));
                     sync.velocity = velocity;
                 }
+                updates.extend(movement);
+                if !absolute && sync.angles[2] != angles[2] {
+                    updates.push(encode(&play::RotateHead {
+                        entity_id: id,
+                        head_yaw,
+                    }));
+                }
             } else {
                 sync.velocity = velocity;
             }
-            if moving || ground != sync.on_ground() || !has_viewers {
+            if stepped || moving || ground != sync.on_ground() || !has_viewers {
                 sync.base = pos;
             }
             sync.angles = angles;
