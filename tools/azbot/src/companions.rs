@@ -41,11 +41,14 @@ pub(super) async fn handle(bot: Client, event: Event) -> eyre::Result<()> {
     Ok(())
 }
 
-async fn tame(bot: &Client, animal: &EntityRef, food: &str) -> eyre::Result<()> {
-    select(bot, food).await?;
+async fn tame(bot: &Client, animal: &EntityRef, food: &str, amount: usize) -> eyre::Result<()> {
+    bot.write_command_packet(&format!("give @s {food} {amount}"));
     ANIMAL.store(animal.minecraft_id()?.0, Relaxed);
     // Sending a second bone before the hearts arrive can undo the sit order.
-    for _ in 0..64 {
+    for attempt in 0..amount {
+        if attempt % 64 == 0 {
+            select(bot, food).await?;
+        }
         RESULT.store(0, Relaxed);
         interact(bot, animal)?;
         wait_for(bot, "missing taming result", || {
@@ -72,16 +75,13 @@ async fn encounter(bot: &Client) -> eyre::Result<()> {
         "gamerule spawn_mobs false",
         "fill 3 -51 0 12 -51 12 stone",
         "tp @s 8.5 -50 3.5",
-        "give @s bone 64",
         "give @s blue_dye",
         "give @s wolf_armor",
-        "give @s cod 64",
-        "give @s wheat_seeds 64",
     ] {
         bot.write_command_packet(cmd);
     }
     let wolf = summoned::<Wolf>(bot, "summon wolf 8.5 -50 5.5 {NoAI:1b}").await?;
-    tame(bot, &wolf, "minecraft:bone").await?;
+    tame(bot, &wolf, "minecraft:bone", 64).await?;
     for sitting in [false, true] {
         interact(bot, &wolf)?;
         wait_for(bot, "wolf pose", || {
@@ -102,9 +102,10 @@ async fn encounter(bot: &Client) -> eyre::Result<()> {
     })
     .await?;
     let cat = summoned::<Cat>(bot, "summon cat 7.5 -50 3.5 {NoAI:1b}").await?;
-    tame(bot, &cat, "minecraft:cod").await?;
+    tame(bot, &cat, "minecraft:cod", 64).await?;
     let bird = summoned::<Parrot>(bot, "summon parrot 9.5 -50 3.5 {Variant:2}").await?;
-    tame(bot, &bird, "minecraft:wheat_seeds").await?;
+    // A parrot accepts one seed in ten. About one in 850 eats a whole stack without taming.
+    tame(bot, &bird, "minecraft:wheat_seeds", 192).await?;
     bot.wait_ticks(100).await;
     wait_for(bot, "parrot shoulder", || {
         Ok(bot.component::<ShoulderParrotLeft>()?.0.0 == Some(2))

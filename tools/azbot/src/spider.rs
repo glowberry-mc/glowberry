@@ -6,7 +6,7 @@ use azalea::{
     ecs::query::With,
     entity::{
         ActiveEffects, EntityDataValue,
-        metadata::{CaveSpider, ExperienceOrb, Spider},
+        metadata::{Aggressive, CaveSpider, ExperienceOrb, Spider},
     },
     prelude::*,
     protocol::packets::game::ClientboundGamePacket,
@@ -77,6 +77,20 @@ pub async fn summoned<T: Component>(bot: &Client, command: &str) -> eyre::Result
         bot.wait_ticks(1).await;
     }
     eyre::bail!("`{command}` never showed up")
+}
+
+/// Target selection is random. Wait for the attack goal before timing the
+/// attack itself. Keep melee mobs out of reach until they raise their arms.
+pub(super) async fn summon_attacker<T: Component>(
+    bot: &Client,
+    command: &str,
+) -> eyre::Result<EntityRef> {
+    let mob = summoned::<T>(bot, command).await?;
+    super::buckets::wait_for_ticks(bot, 200, &format!("no target after `{command}`"), || {
+        Ok(mob.component::<Aggressive>()?.0)
+    })
+    .await?;
+    Ok(mob)
 }
 
 /// Waits up to `ticks` for the player's health to drop.

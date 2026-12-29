@@ -100,7 +100,7 @@ async fn check(bot: &Client) -> Result<()> {
     // The last hour of the night is when every random tick counts.
     bot.write_command_packet("time set 21500");
     bot.write_command_packet("setblock 9 -60 1 turtle_egg[eggs=3,hatch=2]");
-    bot.write_command_packet("gamerule random_tick_speed 400");
+    bot.write_command_packet("gamerule random_tick_speed 2048");
     let hatchlings = || {
         bot.nearest_entities_by::<&AbstractAgeableBaby, With<Turtle>>(
             |baby: &AbstractAgeableBaby| baby.0,

@@ -736,7 +736,7 @@ async fn spread(bot: &Client) -> eyre::Result<()> {
         },
     )
     .await?;
-    bot.write_command_packet("gamerule random_tick_speed 1024");
+    bot.write_command_packet("gamerule random_tick_speed 2048");
     wait_for(bot, "Grass did not spread to dirt", || {
         Ok(plot().any(|at| at != centre && kind(at) == Some(BlockKind::GrassBlock)))
     })

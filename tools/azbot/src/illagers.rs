@@ -1,9 +1,8 @@
-use super::buckets::{select, wait_for, wait_for_spawn, wait_for_ticks};
+use super::buckets::{select, wait_for, wait_for_spawn};
 use azalea::{
     ecs::query::With,
     entity::metadata::{
-        Aggressive, EvokerFangs, Health, Item, ItemItem, Pillager, PillagerIsChargingCrossbow, Vex,
-        Vindicator,
+        EvokerFangs, Health, Item, ItemItem, Pillager, PillagerIsChargingCrossbow, Vex, Vindicator,
     },
     prelude::*,
     registry::builtin::ItemKind,
@@ -97,14 +96,10 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     wait_for(bot, "health did not recover", || Ok(bot.health()? >= 20.)).await?;
     // Target selection is random. Keep the full seven-block chase separate
     // from the wait for the vindicator to notice us.
-    let guard = super::spider::summoned::<Vindicator>(
+    let guard = super::spider::summon_attacker::<Vindicator>(
         bot,
         r#"summon vindicator 8.5 -60 15.5 {equipment:{mainhand:{id:iron_axe}},Health:4.0f,attributes:[{id:"minecraft:movement_speed",base:0.0d}]}"#,
     )
-    .await?;
-    wait_for_ticks(bot, 200, "vindicator never targeted the player", || {
-        Ok(guard.component::<Aggressive>()?.0)
-    })
     .await?;
     let health = bot.health()?;
     bot.write_command_packet("attribute @e[type=vindicator,limit=1] movement_speed base reset");

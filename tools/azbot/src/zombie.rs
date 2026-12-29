@@ -118,10 +118,14 @@ async fn check(bot: &Client) -> eyre::Result<()> {
 
     bot.write_command_packet("weather clear");
     bot.write_command_packet("time set noon");
-    bot.write_command_packet("summon zombie ~ ~ ~4 {NoAI:1b}");
+    // Each exposed zombie has a 4% chance to ignite per tick.
+    for x in [-2, 0, 2] {
+        bot.write_command_packet(&format!("summon zombie ~{x} ~ ~4 {{NoAI:1b}}"));
+    }
     for _ in 0..200 {
-        if let Some(zombie) = bot.nearest_entity_by::<(), With<Zombie>>(|_| true)?
-            && zombie.component::<OnFire>()?.0
+        if bot
+            .nearest_entity_by::<&OnFire, With<Zombie>>(|fire: &OnFire| fire.0)?
+            .is_some()
         {
             println!(
                 "[{}] collected 5 XP and saw a zombie catch fire in daylight",
