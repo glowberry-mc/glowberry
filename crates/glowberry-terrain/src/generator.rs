@@ -53,7 +53,7 @@ pub enum BlockBiomes {
 #[cfg_attr(test, derive(PartialEq))]
 pub struct Chunk {
     pub sections: Vec<Section>,
-    /// Aquifer positions to update after decoration, in generation order.
+    /// Aquifer and surface positions to update after decoration, in generation order.
     /// Each entry indexes one of the 4,096 blocks per section.
     pub fluid_updates: Vec<u32>,
     /// The y of the lowest block: -64 in the overworld, 0 in the Nether.
@@ -1421,6 +1421,17 @@ impl Generator {
             aquifer,
         };
         carve(&mut chunk, &mut carving);
+        // Surface pools follow aquifer updates in column order. A cut through
+        // a pool leaves the aquifer responsible for that position instead.
+        let mut pools = carving.surface_fluids;
+        if !pools.is_empty() {
+            pools.sort_unstable_by_key(|&i| (i & 15, (i >> 4) & 15, std::cmp::Reverse(i >> 8)));
+            if chunk.fluid_updates.is_empty() {
+                chunk.fluid_updates = pools;
+            } else {
+                chunk.fluid_updates.append(&mut pools);
+            }
+        }
         scratch.aquifer = carving.aquifer.into_scratch();
         scratch.biomes = Some(biomes);
         chunk
@@ -2230,6 +2241,16 @@ impl Carving<'_> {
         }
     }
 
+    /// A carver replaces the original cover even if it puts back the same fluid.
+    pub fn set_block(&mut self, chunk: &mut Chunk, x: i32, y: i32, z: i32, state: State) {
+        if !self.surface_fluids.is_empty()
+            && let Ok(i) = self.surface_fluids.binary_search(&chunk.index(x, y, z))
+        {
+            self.surface_fluids.remove(i);
+        }
+        chunk.set_block(x, y, z, state);
+    }
+
     /// What a carved-out block at `x`, `y`, `z` in the chunk holds: what
     /// the aquifer puts where the density is zero, or `None` where it keeps
     /// the block solid. The second value marks fluid due a generation update.
@@ -2607,6 +2628,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn carving_a_surface_pool_back_to_water_exposes_the_aquifer() {
+        let generator = Generator::new(-7_698_004_251_479_945_323);
+        let chunk = generator.generate_carved(&mut Scratch::default(), -44, 5, |chunk, carving| {
+            // The carver opens (-704, 60, 86) under a mangrove swamp.
+            let water = glowberry_data::block::WATER.0;
+            assert_eq!(chunk.block(0, 60, 6), water);
+            assert_eq!(
+                carving.block(chunk, 0, 60, 6),
+                generator.blocks.default_block
+            );
+            let (state, update) = carving.opened(-704, 60, 86);
+            assert_eq!((state, update), (Some(water), false));
+            carving.set_block(chunk, 0, 60, 6, state.unwrap());
+            assert_eq!(carving.block(chunk, 0, 60, 6), water);
+        });
+        assert!(!chunk.fluid_updates.contains(&chunk.index(0, 60, 6)));
+        // Seagrass in the uncut pools at (-43, 6) gets water ticks in this order.
+        let pools = generator.generate(-43, 6);
+        let marked = [(2, 60, 7), (11, 61, 3), (12, 60, 6)].map(|(x, y, z)| pools.index(x, y, z));
+        let ticks: Vec<_> = pools
+            .fluid_updates
+            .into_iter()
+            .filter(|i| marked.contains(i))
+            .collect();
+        assert_eq!(ticks, marked);
     }
 
     #[test]

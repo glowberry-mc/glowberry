@@ -288,7 +288,7 @@ impl Carvable for CarvedTerrain<'_, '_> {
     }
 
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: u16) {
-        self.chunk.set_block(x, y, z, state);
+        self.carving.set_block(self.chunk, x, y, z, state);
     }
 
     fn opened(&mut self, x: i32, y: i32, z: i32) -> Option<u16> {
