@@ -670,6 +670,10 @@ fn replay(trace: &str) -> (usize, Mismatches) {
                     // It works its way out in a random direction.
                     continue;
                 }
+                // StreamProbe advances its tracker once before the first physics tick.
+                if scene.starts_with("resting_") {
+                    sent(game, packets, id);
+                }
                 let mut from = numbers(&[x, y, z]);
                 let group = format!("{} {kind}", scene.trim_end_matches(char::is_numeric));
                 for (i, row) in rows.into_iter().enumerate() {
