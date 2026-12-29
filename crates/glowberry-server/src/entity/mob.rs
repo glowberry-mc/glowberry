@@ -876,7 +876,7 @@ pub struct MobHooks {
     /// Nothing the player with this UUID does hurts it.
     pub trusts: Option<fn(&Mob, u128) -> bool>,
     /// Its hits can qualify the victim for player loot and experience.
-    pub player_credit: Option<fn(&Mob) -> bool>,
+    pub credit_owner: Option<fn(&Mob) -> Option<Uuid>>,
     /// What it hands over as it dies, whatever `mob_drops` says. The slots it
     /// empties are shown empty to its viewers.
     pub belongings: Option<BelongingsHook>,
@@ -1339,7 +1339,7 @@ impl MobHooks {
         immune: None,
         spares_own_type: false,
         trusts: None,
-        player_credit: None,
+        credit_owner: None,
         belongings: None,
         death_drop: None,
         data: None,
@@ -1630,7 +1630,9 @@ pub struct Mob {
     pub data: Option<Box<dyn MobData>>,
     pub sync: MobSync,
     pub ticks: u32,
-    pub player_damage_ticks: u8,
+    /// Counts towards zero. Negative means the owner was offline at the
+    /// last hit, so only experience and equipment qualify, not player loot.
+    pub player_damage_ticks: i8,
     path: Option<Box<navigation::Path>>,
     nav_replan_at: i64,
     /// The queued replan's destination, or a rabbit's current visit.
@@ -2841,7 +2843,7 @@ impl Mob {
         if self.flags.0 >= MobFlags::DAMAGE_TICK {
             self.flags.0 -= MobFlags::DAMAGE_TICK;
         }
-        self.player_damage_ticks = self.player_damage_ticks.saturating_sub(1);
+        self.player_damage_ticks -= self.player_damage_ticks.signum();
         self.sync.tick_arrows();
         if self.health <= 0.0 {
             return false;
