@@ -494,7 +494,7 @@ impl Cycle {
         if world.terrain.game_time().rem_euclid(CREATURE_INTERVAL) != 0 {
             categories &= !(1 << Category::Creature as usize);
         }
-        if world.terrain.difficulty() == Difficulty::Peaceful || !world.terrain.spawn_monsters() {
+        if !world.terrain.spawn_monsters() {
             categories &= !(1 << Category::Monster as usize);
         }
 
@@ -674,10 +674,11 @@ impl Cycle {
                         registered
                     }
                 };
-                if !list
-                    .entries
-                    .iter()
-                    .any(|other| other.entity == entry.entity)
+                if !ty.can_hatch(world.terrain.difficulty())
+                    || !list
+                        .entries
+                        .iter()
+                        .any(|other| other.entity == entry.entity)
                     || (!matches!(
                         kind,
                         NaturalSpawn::Animal { .. }

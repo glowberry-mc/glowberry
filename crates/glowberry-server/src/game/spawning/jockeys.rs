@@ -142,6 +142,9 @@ impl SpawnWorld<'_> {
         let Some(ty) = registry.get(EntityTypeId::from_name(name).unwrap()) else {
             return;
         };
+        if !ty.can_hatch(self.terrain.difficulty()) {
+            return;
+        }
         let mut other = Mob::new(ty, crate::host::uuid().as_u128(), mob.pos);
         other.id = *self.next_id;
         *self.next_id += 1;

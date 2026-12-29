@@ -3049,3 +3049,23 @@ fn difficulty_samples_the_mob_rule_until_monsters_are_toggled() {
     assert!(count(&game) > 0);
     game.world.shutdown();
 }
+
+#[test]
+fn peaceful_nights_spawn_riderless_horses() {
+    let (mut game, _dir, _packets) = night(2);
+    game.change_difficulty(Difficulty::Peaceful);
+    for _ in 0..160 {
+        game.tick();
+    }
+    let mut horses = 0;
+    for slot in game.entities.mob_slots() {
+        let mob = game.entities.mob(slot);
+        if spawns::category(mob.type_id) == Some(Category::Monster) {
+            assert_eq!(mob.type_id.name(), "minecraft:zombie_horse");
+            assert!(game.entities.links.riders(mob.id).next().is_none());
+            horses += 1;
+        }
+    }
+    assert!(horses > 0);
+    game.world.shutdown();
+}
