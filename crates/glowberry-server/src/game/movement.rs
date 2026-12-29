@@ -206,8 +206,13 @@ const PISTON_PUSH: u8 = 8;
 const POSITION_RECEIVED: u8 = 16;
 const WET: u8 = 32;
 const FLAMES: u8 = 64;
+const SPLASHED: u8 = 128;
 
 impl Motion {
+    pub(super) fn splashed(&mut self) {
+        self.flags |= SPLASHED;
+    }
+
     pub(super) fn flames(&self) -> bool {
         self.flags & FLAMES != 0
     }
@@ -839,6 +844,13 @@ impl Game {
         }
         let submerged = physics::eyes_in_water(&terrain, p.actor().eye_position());
         let wet = touches_water(&terrain, p.hitbox());
+        let splash = wet
+            && !p.motion.wet()
+            && p.motion.flags & SPLASHED == 0
+            && p.age > 1
+            && !p.flying
+            && p.game_mode != GameMode::Spectator
+            && p.controls.vehicle == 0;
         let swimming = p.sprinting
             && !p.gliding()
             && !p.flying
@@ -866,6 +878,9 @@ impl Game {
         }
         if before != (p.pose(), p.shared_flags()) {
             self.sync_player_use(index);
+        }
+        if splash {
+            self.player_splash(index);
         }
         if wear {
             // Reservoir sampling picks one usable glider without allocating.

@@ -160,7 +160,13 @@ pub(super) fn toggle_comparator<W: Host>(
         Comparison::Subtract => (Comparison::Compare, 0.5),
     };
     let toggled = set(state, COMPARATOR_MODE, next);
-    level.play_sound(None, pos, "minecraft:block.comparator.click", 0.3, pitch);
+    level.play_sound(
+        Some(actor.entity_id),
+        pos,
+        "minecraft:block.comparator.click",
+        0.3,
+        pitch,
+    );
     level.set_block(pos, toggled, flags::SEND);
     redstone::refresh_output(level, pos, toggled);
     true

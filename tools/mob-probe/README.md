@@ -800,6 +800,13 @@ gliding, asleep, riding and burning with a portal delay. It checks field
 presence and tag types, implicit attribute bases and the values relevant
 to the transition. UUIDs and motion vary between sessions.
 
+## Action listeners
+
+The `listeners` replay checks the ordered sounds received by Alice and
+Bob for ignition, switches, honey, water and a trident throw. A voice
+packet identifies a sound attached to an entity. The `combat` replay
+also checks each listener's mace impact event, position and data.
+
 ## Player combat
 
 Record combat on 26.4 with two survival players and a pig or zombie in a

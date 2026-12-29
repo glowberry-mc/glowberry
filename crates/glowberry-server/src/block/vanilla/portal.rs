@@ -29,19 +29,16 @@ pub fn ignite(
         _ => return None,
     };
     let target = level.block(hit.pos);
-    if target.block() == block::TNT.block() {
-        if !super::redstone::prime(level, hit.pos, Some(actor.entity_id)) {
-            return Some(UseResult::Refused);
-        }
-        level.set_block(hit.pos, block::AIR, flags::DEFAULT);
-        return Some(result);
-    }
     let source = match result {
         UseResult::WoreTool(_) => Sound::PLAYERS,
         _ => Sound::BLOCKS,
     };
     let sound = SoundEventId::from_name(sound).expect("registered ignition sound");
-    if super::interactions::lightable(target) {
+    let tnt = target.block() == block::TNT.block();
+    if tnt || super::interactions::lightable(target) {
+        if tnt && !super::redstone::prime(level, hit.pos, Some(actor.entity_id)) {
+            return Some(UseResult::Refused);
+        }
         use glowberry_terrain::random::Rng;
         let pitch = level.block_random().map_or(1.0, |rng| {
             if matches!(result, UseResult::WoreTool(_)) {
@@ -51,6 +48,10 @@ pub fn ignite(
             }
         });
         level.play_sound_as(hit.pos, sound, source, 1.0, pitch);
+        if tnt {
+            level.set_block(hit.pos, block::AIR, flags::DEFAULT);
+            return Some(result);
+        }
         level.set_block(
             hit.pos,
             super::set(target, glowberry_data::property::LIT, true),

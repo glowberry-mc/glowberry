@@ -1,0 +1,13 @@
+each flint_and_steel fire_charge | plot tnt $ ; cmd setblock 8 80 8 tnt ; cmd item replace entity Alice weapon.mainhand with $ ; Alice use 8 80 8 up 0.5 1 0.5
+each comparator repeater | plot switch $ ; cmd setblock 8 80 8 $ ; Alice use 8 80 8 up 0.5 1 0.5
+each lever stone_button oak_button | plot switch $ ; cmd setblock 8 80 8 $[face=floor] ; Alice use 8 80 8 up 0.5 1 0.5
+each glass_bottle shears | plot hive $ ; cmd setblock 8 80 8 beehive[honey_level=5] ; cmd item replace entity Alice weapon.mainhand with $ ; Alice use 8 80 8 up 0.5 1 0.5
+plot water
+Bob at 9.5 80 8.5
+cmd fill 8 80 5 8 81 5 water
+tick 2
+plot throw
+cmd item replace entity Alice weapon.mainhand with trident
+Alice air
+tick 12
+Alice release
