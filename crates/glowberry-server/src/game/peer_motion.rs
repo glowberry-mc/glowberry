@@ -7,7 +7,7 @@ use super::{Player, items};
 
 pub(super) struct Stream {
     base: [f64; 3],
-    pub(super) velocity: [f32; 3],
+    velocity: [f32; 3],
     previous_yaw: f32,
     samples: u16,
     angles: [u8; 2],
@@ -62,6 +62,14 @@ fn delta(from: [f64; 3], to: [f64; 3]) -> Option<[i16; 3]> {
 }
 
 impl Player {
+    /// Pairing and hurt updates use the speed captured before movement drag.
+    pub(super) fn tracked_velocity(&self) -> [f64; 3] {
+        self.stream
+            .as_ref()
+            .map_or(self.motion.velocity, |s| s.velocity)
+            .map(f64::from)
+    }
+
     pub(super) fn start_stream(&mut self) {
         let angles = [self.yaw, self.pitch].map(play::pack_angle);
         self.stream = Some(Stream {
