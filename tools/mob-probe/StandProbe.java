@@ -1,3 +1,6 @@
+import net.minecraft.world.flag.FeatureFlags;
+import net.minecraft.world.flag.FeatureFlagSet;
+import net.minecraft.world.level.gamerules.GameRules;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -276,6 +279,16 @@ final class StandProbe {
             }
             case "tick" -> {
                 for (int i = 0; i < Integer.parseInt(words[1]); i++) tick();
+            }
+            case "improved" -> {
+                var data = world.getServer().getWorldData();
+                data.setDataConfiguration(data.getDataConfiguration().expandFeatures(
+                    FeatureFlagSet.of(FeatureFlags.MINECART_IMPROVEMENTS)));
+                // GameTestServer built its rules before the experiment was enabled.
+                var rules = GameRules.class.getDeclaredField("rules");
+                rules.setAccessible(true);
+                var expanded = world.getGameRules().copy(world.enabledFeatures());
+                rules.set(world.getGameRules(), rules.get(expanded));
             }
             case "seedhook" -> clients.get("Alice").player.fishing.getRandom().setSeed(42);
             case "speed" -> {

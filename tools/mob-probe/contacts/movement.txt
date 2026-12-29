@@ -99,3 +99,81 @@ each water bubble_column[drag=false] bubble_column[drag=true] | plot through $ ;
 each water bubble_column[drag=false] bubble_column[drag=true] | plot drift $ ; cmd setblock 8 84 8 $ strict ; put falling_block{BlockState:"minecraft:sand",Time:1} 8.5 84.5 8.5 ; speed 0.6 0 0 ; travel 10
 each water bubble_column[drag=false] | plot submerged $ ; cmd fill 0 93 8 7 98 8 $ strict ; put arrow{Motion:[1.25d,0d,0d]} 1.5 95.0 8.5 ; travel 3
 each water bubble_column[drag=false] | plot submerged_from_rest $ ; cmd fill 0 93 8 7 98 8 $ strict ; put arrow 1.5 95.0 8.5 ; travel 3
+plot stacked
+cmd setblock 8 85 8 cobweb strict
+cmd setblock 8 86 8 powder_snow strict
+put armor_stand 8.5 85.25 8.5
+travel 6
+each item{Item:{id:diamond,count:1},Motion:[0d,0d,0d]} experience_orb{Value:7,Motion:[0d,0d,0d]} tnt{fuse:200} | plot straddle cobweb $ ; cmd setblock 8 80 8 cobweb strict ; cmd setblock 9 80 8 powder_snow strict ; put $ 9.0 80 8.5 ; speed 0.05 0 0 ; travel 4
+each item{Item:{id:diamond,count:1},Motion:[0d,0d,0d]} experience_orb{Value:7,Motion:[0d,0d,0d]} tnt{fuse:200} | plot straddle powder_snow $ ; cmd setblock 8 80 8 powder_snow strict ; cmd setblock 9 80 8 cobweb strict ; put $ 9.0 80 8.5 ; speed 0.05 0 0 ; travel 4
+plot boat_bush
+cmd setblock 8 85 8 cobweb strict
+cmd setblock 10 84 8 dirt strict
+cmd setblock 10 85 8 sweet_berry_bush strict
+put oak_boat 6.5 85.5 8.5
+speed 4.4 0 0
+travel 4
+plot web_column
+cmd setblock 8 85 8 cobweb strict
+cmd setblock 9 85 8 bubble_column[drag=false] strict
+put item{Item:{id:diamond,count:1},Motion:[0d,0d,0d]} 8.8 85.5 8.5
+speed 0.6 0 0
+travel 3
+plot web_honey
+cmd setblock 8 85 8 cobweb strict
+cmd setblock 9 85 8 honey_block strict
+put item{Item:{id:diamond,count:1},Motion:[0d,0d,0d]} 8.8 85.7 9.095
+speed 0.6 -0.3 0
+travel 3
+each 8.5 9.1 | plot bush_head $ ; cmd setblock 8 81 8 sweet_berry_bush strict ; put armor_stand $ 80 8.5 ; travel 4 ; speed 0.3 0 0 ; travel 3
+plot bush_edge
+cmd setblock 8 80 8 sweet_berry_bush strict
+put armor_stand 9.1 80 8.5
+travel 4
+speed 0.3 0 0
+travel 3
+plot launch
+cmd setblock 8 85 8 powder_snow strict
+put armor_stand 8.5 82 8.5
+speed 0 3.2 0
+travel 4
+plot diagonal
+cmd setblock 8 85 8 bubble_column[drag=false] strict
+put snowball 8.5 85.5 8.5
+speed 0.9 0 0.9
+travel 3
+plot diagonal_edge
+cmd setblock 9 85 8 bubble_column[drag=false] strict
+put arrow 8.5 85.5 8.5
+speed 0.9 0 0.9
+travel 3
+plot rocket_down
+cmd setblock 8 85 8 powder_snow strict
+put firework_rocket{LifeTime:200} 8.5 90 8.5
+speed 0 -1 0
+travel 12
+plot hook_down
+Alice at 8.5 89 5.5
+cmd item replace entity Alice weapon.mainhand with fishing_rod
+Alice air
+Alice line 0 -1 0
+seedhook
+cmd setblock 8 84 5 powder_snow strict
+travel 10
+each arrow snowball | plot reload $ ; cmd fill 7 81 7 9 87 9 water strict ; put $ 8.5 85 8.5 ; travel 3 ; reload e1 ; travel 3
+improved
+plot improved_flat
+cmd fill 5 80 8 12 80 8 rail[shape=east_west]
+cmd setblock 8 81 8 cobweb
+put minecart 6.5 80.0625 8.5
+speed 0.4 0 0
+travel 12
+plot improved_slope
+cmd fill 5 80 8 7 80 8 rail[shape=east_west] strict
+cmd setblock 8 80 8 rail[shape=ascending_east] strict
+cmd setblock 8 81 8 cobweb strict
+cmd setblock 9 80 8 stone strict
+cmd setblock 9 81 8 rail[shape=east_west] strict
+put minecart 7.5 80.0625 8.5
+speed 0.4 0 0
+travel 12

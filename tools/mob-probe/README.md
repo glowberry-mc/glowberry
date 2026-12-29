@@ -2229,6 +2229,9 @@ and ground contact after each tick, alongside both viewers' packets.
 the dropped item's four-tick rest cycle. `seedhook` sets the hook's random
 seed before it enters the water. `edge` places the side of each body at
 the same distance from honey, regardless of its width.
+Use `reload e1` to save and recreate the entity in the same scene. Its
+new label is `e2`. Put plots that use `improved` last, as it enables
+experimental minecart movement for the rest of the run.
 
 The replay checks motion packet values when both trackers send on the
 same tick. Their update schedules differ. Set `GLOWBERRY_CONTACT_PACKETS`
