@@ -480,7 +480,7 @@ fn replay_lines(mode: &str, text: &str) -> Vec<String> {
                 let line = format!(
                     "execute store success storage probe:out ok int 1 store result storage probe:out n int 1 run {command}"
                 );
-                let heard = trace.send(&line);
+                let mut heard = trace.send(&line);
                 // Vanilla waits for the rider's destination. Without its chunk
                 // the next /data selector cannot find the mount.
                 let game = &mut trace.replay.game;
@@ -491,7 +491,6 @@ fn replay_lines(mode: &str, text: &str) -> Vec<String> {
                         crate::game::entity_chunks::tests::load(game, pos);
                     }
                 }
-                replies = heard.into_iter();
                 let saved = trace
                     .replay
                     .game
@@ -503,7 +502,11 @@ fn replay_lines(mode: &str, text: &str) -> Vec<String> {
                 if layout.starts_with("Bob") {
                     trace.replay.game.tick_player_mounts();
                     trace.replay.game.enter(Dimension::Overworld);
+                    // A ridden command cart can answer while Alice is still
+                    // collecting the replies to the command powering its rail.
+                    heard.extend(trace.replay.chat());
                 }
+                replies = heard.into_iter();
                 trace.sync();
                 trace.replay.chat();
                 ours = trace.seen();
