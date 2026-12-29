@@ -4374,9 +4374,9 @@ public final class MobProbe {
         return v.x + "," + v.y + "," + v.z;
     }
 
-    record HitViewer(List<String> seen) implements ServerEntity.Synchronizer {
+    record HitViewer(List<String> seen, boolean watching) implements ServerEntity.Synchronizer {
         public void sendToTrackingPlayers(Packet<? super ClientGamePacketListener> packet) {
-            if (packet instanceof ClientboundSetEntityMotionPacket p) seen.add("peer:" + exact(p.movement()));
+            if (watching && packet instanceof ClientboundSetEntityMotionPacket p) seen.add("peer:" + exact(p.movement()));
         }
 
         public void sendToTrackingPlayersAndSelf(Packet<? super ClientGamePacketListener> packet) {
@@ -4387,6 +4387,19 @@ public final class MobProbe {
                 java.util.function.Predicate<ServerPlayer> filter) {
             sendToTrackingPlayers(packet);
         }
+    }
+
+    static void arrowHit(ServerLevel world, ServerPlayer a, ServerPlayer b) {
+        var arrow = EntityTypes.ARROW.create(world, EntitySpawnReason.COMMAND);
+        arrow.setPos(9, 101, 5);
+        arrow.setDeltaMovement(0, 0, 1);
+        arrow.setOwner(a);
+        b.hurtServer(world, world.damageSources().arrow(arrow, a), 6);
+    }
+
+    static void blastWall(ServerLevel world, net.minecraft.world.level.block.Block block) {
+        for (int x = 8; x <= 9; x++) for (int y = 100; y <= 102; y++)
+            world.setBlock(new BlockPos(x, y, 5), block.defaultBlockState(), 2);
     }
 
     static void hitMotion(ServerLevel world, boolean tracking) throws Exception {
@@ -4411,9 +4424,15 @@ public final class MobProbe {
         }
         var cases = new ArrayList<>(List.of("direct", "sweep", "smash", "arrow", "blast", "thorns"));
         if (tracking) cases.addAll(List.of("sprint", "enchanted", "partial", "immune", "axe", "weaker",
-            "stronger", "again", "zombie", "ravager", "trident", "snowball", "wind", "jab", "charge", "move", "drift", "ride"));
+            "stronger", "again", "zombie", "ravager", "trident", "snowball", "wind", "jab", "charge", "move", "drift", "ride",
+            "arrowFirst", "swordFirst", "blastShield", "blastCreative", "blastWall", "blastResistance",
+            "teleport", "dimension"));
         for (String hit : cases) {
             var poses = switch (hit) {
+                case "arrowFirst", "swordFirst" -> List.of("watched", "alone");
+                case "teleport", "dimension", "blastShield", "blastCreative", "blastWall", "blastResistance" -> List.of("running");
+                case "arrow", "zombie", "sweep", "thorns" -> tracking
+                    ? List.of("still", "running", "air", "resistant") : List.of("still", "running", "air");
                 case "move" -> List.of("walk", "sprint", "jump", "fall", "sprintJump");
                 case "drift" -> List.of("tiny", "diagonal", "mixed", "edge", "below");
                 default -> List.of("still", "running", "air");
@@ -4422,6 +4441,11 @@ public final class MobProbe {
                 boolean thorns = hit.equals("thorns"), smash = hit.equals("smash");
                 var victim = thorns ? a : b;
                 var client = thorns ? attacker : defender;
+                boolean shield = hit.equals("axe") || hit.equals("blastShield");
+                b.setGameMode(hit.equals("blastCreative") ? GameType.CREATIVE : GameType.SURVIVAL);
+                b.getAbilities().flying = false;
+                b.removeEffect(MobEffects.RESISTANCE);
+                if (hit.equals("blastResistance")) b.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 200, 4));
                 a.stopUsingItem();
                 b.stopUsingItem();
                 var weapon = new ItemStack(switch (hit) {
@@ -4434,14 +4458,15 @@ public final class MobProbe {
                     .getOrThrow(Enchantments.KNOCKBACK), 2);
                 a.setItemSlot(EquipmentSlot.MAINHAND, weapon);
                 b.setItemSlot(EquipmentSlot.FEET, hit.equals("partial") ? new ItemStack(Items.NETHERITE_BOOTS) : ItemStack.EMPTY);
-                b.getAttribute(Attributes.KNOCKBACK_RESISTANCE).setBaseValue(hit.equals("immune") ? 1 : 0);
-                b.setItemSlot(EquipmentSlot.OFFHAND, hit.equals("axe") ? new ItemStack(Items.SHIELD) : ItemStack.EMPTY);
+                for (var p : List.of(a, b)) p.getAttribute(Attributes.KNOCKBACK_RESISTANCE)
+                    .setBaseValue(p == victim && (hit.equals("immune") || pose.equals("resistant")) ? 1 : 0);
+                b.setItemSlot(EquipmentSlot.OFFHAND, shield ? new ItemStack(Items.SHIELD) : ItemStack.EMPTY);
                 b.setItemSlot(EquipmentSlot.CHEST, thorns ? spikes.copy() : ItemStack.EMPTY);
-                for (int i = 0; i < (hit.equals("axe") ? 120 : 40); i++) {
+                for (int i = 0; i < (shield ? 120 : 40); i++) {
                     a.setPos(8, 100, 4);
                     b.setPos(9, 100, 6);
-                    if (hit.equals("axe")) b.setYRot(180);
-                    if (hit.equals("axe") && i == 110) b.startUsingItem(InteractionHand.OFF_HAND);
+                    if (shield) b.setYRot(180);
+                    if (shield && i == 110) b.startUsingItem(InteractionHand.OFF_HAND);
                     a.tick(); a.doTick(); b.tick(); b.doTick();
                 }
                 for (var p : List.of(a, b)) {
@@ -4463,7 +4488,7 @@ public final class MobProbe {
                     case "mixed" -> new Vec3(0.001, 0, 0.004);
                     case "edge" -> new Vec3(0.003, 0, 0);
                     case "below" -> new Vec3(0.00299, 0, 0);
-                    case "running" -> new Vec3(0.28, 0, 0);
+                    case "running", "watched", "alone", "resistant" -> new Vec3(0.28, 0, 0);
                     case "air" -> new Vec3(0.1, -0.2, 0);
                     default -> Vec3.ZERO;
                 };
@@ -4488,7 +4513,7 @@ public final class MobProbe {
                     }
                 }
                 if (hit.equals("sprint")) a.setSprinting(true);
-                if (hit.equals("axe")) { b.setYRot(180); b.setYHeadRot(180); }
+                if (shield) { b.setYRot(180); b.setYHeadRot(180); }
                 if (hit.equals("jab") || hit.equals("charge")) b.setPos(8, b.getY(), 7);
                 var mount = hit.equals("ride") ? placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 9, 100, 6) : null;
                 if (mount != null) {
@@ -4497,10 +4522,10 @@ public final class MobProbe {
                 }
                 var seen = new ArrayList<String>();
                 var tracker = new ServerEntity(world, victim, net.minecraft.world.entity.UpdateInterval.periodic(2),
-                    victim.getType().trackDeltas(), new HitViewer(seen));
+                    victim.getType().trackDeltas(), new HitViewer(seen, !pose.equals("alone")));
                 if (tracking) {
                     tracker.sendChanges();
-                    if (hit.equals("axe") && !b.isBlocking()) throw new IllegalStateException("shield " + pose);
+                    if (shield && !b.isBlocking()) throw new IllegalStateException("shield " + pose);
                 }
                 if (List.of("weaker", "stronger", "again").contains(hit)) {
                     b.hurtServer(world, world.damageSources().playerAttack(a), hit.equals("stronger") ? 2 : 9);
@@ -4514,6 +4539,26 @@ public final class MobProbe {
                 client.drain();
                 for (int t = -1; t <= (tracking ? 0 : 4); t++) {
                     if (t == 0) switch (hit) {
+                        case "blastCreative", "blastShield", "blastWall", "blastResistance" -> {
+                            if (hit.equals("blastWall")) blastWall(world, Blocks.STONE);
+                            world.explode(hit.equals("blastShield") ? new PrimedTnt(world, 9, 101, 4, null) : null, 9, 101, 4, 2, net.minecraft.world.level.Level.ExplosionInteraction.NONE);
+                            if (hit.equals("blastWall")) blastWall(world, Blocks.AIR);
+                        }
+                        case "arrowFirst", "swordFirst", "teleport", "dimension" -> {
+                            a.setSprinting(true);
+                            if (hit.equals("swordFirst")) a.connection.handleAttack(new ServerboundAttackPacket(b.getId()));
+                            arrowHit(world, a, b);
+                            if (hit.equals("arrowFirst")) a.connection.handleAttack(new ServerboundAttackPacket(b.getId()));
+                            boolean cross = hit.equals("dimension");
+                            if (cross || hit.equals("teleport")) {
+                                var server = world.getServer();
+                                String prefix = cross ? "execute in minecraft:the_nether run " : "";
+                                server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), prefix + "tp Bob 11.0 100 6.0");
+                                if (b.getX() != 11 || (b.level() != world) != cross) throw new IllegalStateException(hit);
+                                if (cross) tracker = new ServerEntity(b.level(), b, net.minecraft.world.entity.UpdateInterval.periodic(2),
+                                    b.getType().trackDeltas(), new HitViewer(seen, false));
+                            }
+                        }
                         case "jab" -> a.connection.handlePlayerAction(new ServerboundPlayerActionPacket(
                             ServerboundPlayerActionPacket.Action.STAB, BlockPos.ZERO, net.minecraft.core.Direction.DOWN));
                         case "charge" -> {
@@ -4546,13 +4591,7 @@ public final class MobProbe {
                             shot.discard();
                         }
                         case "blast" -> world.explode(null, 9, 101, 4, 2, net.minecraft.world.level.Level.ExplosionInteraction.NONE);
-                        case "arrow" -> {
-                            var arrow = EntityTypes.ARROW.create(world, EntitySpawnReason.COMMAND);
-                            arrow.setPos(9, 101, 5);
-                            arrow.setDeltaMovement(0, 0, 1);
-                            arrow.setOwner(a);
-                            b.hurtServer(world, world.damageSources().arrow(arrow, a), 6);
-                        }
+                        case "arrow" -> arrowHit(world, a, b);
                         case "sweep" -> {
                             var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8, 100, 6);
                             a.connection.handleAttack(new ServerboundAttackPacket(pig.getId()));

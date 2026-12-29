@@ -833,6 +833,11 @@ a full hit after 11 ticks. They also cover a zombie, ravager, trident,
 snowball, wind charge, spear jab and charge, and hitting a rider. The
 `move` rows feed position packets and client tick ends before a sword hit.
 The `drift` rows test small horizontal speeds together and separately.
+The paired arrow and sprint attacks run in both orders with and without
+an observer. Teleports follow the arrow within the same tick, including
+a transfer to the Nether. The blast rows separate blocked or refused
+damage from Resistance V and a wall that stops the entire impulse.
+The `resistant` pose sets knockback resistance to one.
 Thorns damage varies between runs. Its impulse is repeatable.
 
 ## Player fields

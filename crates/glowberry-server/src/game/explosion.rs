@@ -496,7 +496,7 @@ impl Game {
             resistance,
         );
         let can_be_pushed = player.game_mode != GameMode::Creative || !player.flying;
-        if wind {
+        let hurt = if wind {
             if matches!(blast.interaction, Interaction::Wind)
                 && can_be_pushed
                 && impact.impulse != [0.0; 3]
@@ -505,6 +505,7 @@ impl Game {
                     Some(super::survival::WindOrigin::Charge(player.position[1]));
                 self.players[index].wind_grace = 40;
             }
+            false
         } else {
             let [x, _, z] = player.position;
             self.hurt_with_source(
@@ -517,11 +518,11 @@ impl Game {
                     direction: Some([x - blast.centre[0], z - blast.centre[2]]),
                     ..HitSource::default()
                 },
-            );
-        }
+            )
+        };
         if can_be_pushed && let Some(player) = self.players.iter_mut().find(|p| p.conn == conn) {
             player.add_motion(impact.impulse);
-            if !wind {
+            if hurt {
                 player.mark_hit_motion();
             }
         }

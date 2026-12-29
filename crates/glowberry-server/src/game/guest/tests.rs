@@ -266,3 +266,31 @@ fn invalid_guest_values_leave_the_player_unchanged() {
     assert_eq!(player.experience.progress, 0.0);
     assert!(!game.is_open(Dimension::Nether));
 }
+
+#[test]
+fn lethal_hit_follows_the_victim_after_a_death_hook_reorders_players() {
+    unsafe extern "C" fn reorder(_: *mut c_void, ctx: *mut c_void, _: i64) -> i32 {
+        let call = unsafe { &mut *ctx.cast::<CallCtx<'_>>() };
+        call.game.as_deref_mut().unwrap().players.swap(0, 1);
+        0
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    join_probe(&mut game, [0.; 3]);
+    join_probe(&mut game, [0.; 3]);
+    let mut guest = travelling_guest();
+    guest.on_death = reorder;
+    game.guest = Some(guest);
+    game.players[0].game_mode = crate::game::GameMode::Survival;
+    game.players[0].spawn_protection = 0;
+    game.hurt_from(
+        0,
+        crate::vitals::DamageKind::MobAttack,
+        100.,
+        Some((999, [0., 0., -1.])),
+    );
+    assert!(game.players[1].vitals.is_dead());
+    assert_eq!(game.players[0].motion.velocity(), [0.; 3]);
+    assert_eq!(game.players[1].motion.velocity[2], 0.4);
+    game.shutdown();
+}

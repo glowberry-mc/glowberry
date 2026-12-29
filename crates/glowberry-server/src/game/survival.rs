@@ -1817,7 +1817,7 @@ impl Game {
             player.combat.credit = 100;
         }
         let mut motion = player.motion.velocity();
-        let mut pushed = false;
+        let mut launch = false;
         let scale = player.knockback_scale();
         if animate && blocked == 0. {
             let source_type = kind.id();
@@ -1851,8 +1851,9 @@ impl Game {
                 // The horizontal impulse is the same for a quarter and a
                 // half block. Only the damage and wear follow the fraction.
                 let horizontal = if blocked > 0. { 0.15 * scale } else { strength };
+                // Full resistance still queues an echo of the unchanged speed.
+                launch = true;
                 if scale > 0. {
-                    pushed = true;
                     motion[0] = motion[0] * 0.5 + dx * horizontal / dx.hypot(dz);
                     motion[2] = motion[2] * 0.5 + dz * horizontal / dx.hypot(dz);
                     if player.on_ground {
@@ -1888,7 +1889,7 @@ impl Game {
             && attack.melee_knockback > 0.0
             && scale > 0.0
         {
-            pushed = true;
+            launch = true;
             let extra = attack.melee_knockback * scale;
             motion[0] = motion[0] * 0.5 + x * extra;
             motion[2] = motion[2] * 0.5 + z * extra;
@@ -1943,7 +1944,7 @@ impl Game {
         if health_damage > 0. {
             self.release_parrots(index);
         }
-        if self.players[index].vitals.is_dead() {
+        let index = if self.players[index].vitals.is_dead() {
             let player = &mut self.players[index];
             if player.combat.credit > 0 {
                 player.statistics.add(
@@ -1962,27 +1963,34 @@ impl Game {
             ))
             .then_some(weapon.as_ref().or(attack.melee_weapon))
             .flatten();
-            self.die(
+            let Some(index) = self.die(
                 index,
                 attack.cause.map(|(id, _)| id),
                 named,
                 attack.direct.is_some(),
-            );
-        }
+            ) else {
+                return true;
+            };
+            index
+        } else {
+            index
+        };
         let player = &mut self.players[index];
         if attack.direct_melee {
             // A successful hit during immunity can deal excess damage without
             // launching the victim again. Full resistance still echoes motion.
-            if animate || pushed {
+            if animate || launch {
                 player.send(&play::SetEntityMotion {
                     entity_id: player.entity_id,
                     velocity: motion,
                 });
-                if pushed {
+                // The direct launch consumes any earlier tracked hit this tick.
+                player.clear_hit_motion();
+                if launch && scale > 0. {
                     player.peer_impulse(false);
                 }
             }
-        } else if pushed || attack.push != [0.; 3] {
+        } else if launch || attack.push != [0.; 3] {
             player.motion.velocity = std::array::from_fn(|i| (motion[i] + attack.push[i]) as f32);
             player.mark_hit_motion();
         }
@@ -2013,7 +2021,13 @@ impl Game {
 
     /// Send the death screen and the announcement before dropping the inventory.
     /// `shot` is whether there is something that hit them to name.
-    fn die(&mut self, index: usize, attacker: Option<i32>, weapon: Option<&ItemStack>, shot: bool) {
+    fn die(
+        &mut self,
+        index: usize,
+        attacker: Option<i32>,
+        weapon: Option<&ItemStack>,
+        shot: bool,
+    ) -> Option<usize> {
         self.release_camera(index);
         self.world.caused_event(
             &self.rules,
@@ -2037,10 +2051,7 @@ impl Game {
         let index = if self.guest.is_some() {
             let conn = self.players[index].conn;
             self.guest_player_death(conn);
-            let Some(index) = self.players.iter().position(|p| p.conn == conn) else {
-                return;
-            };
-            index
+            self.players.iter().position(|p| p.conn == conn)?
         } else {
             index
         };
@@ -2210,6 +2221,7 @@ impl Game {
             }
         }
         self.throw_from_inventory(index);
+        Some(index)
     }
 
     /// Only reset inventory tracking and vitals once the destination is ready.

@@ -172,13 +172,38 @@ fn strike(game: &mut Game, hit: &str) {
             game.players[0].tracking.insert(pig);
             game.attack(0, pig);
         }
-        "blast" => game.explode(Explosion {
+        hit if hit.starts_with("blast") => game.explode(Explosion {
             centre: [9., 101., 4.],
             power: 2.,
             fire: false,
             interaction: Interaction::Keep,
-            source: None,
+            source: (hit == "blastShield").then_some(crate::game::explosion::Source {
+                entity_id: 999,
+                cause_id: None,
+                silent: false,
+            }),
         }),
+        "arrowFirst" | "swordFirst" | "teleport" | "dimension" => {
+            if hit == "swordFirst" {
+                game.attack(0, id);
+            }
+            strike(game, "arrow");
+            match hit {
+                "arrowFirst" => game.attack(0, id),
+                "teleport" => game.teleport_player(1, [11., 100., 6.], [0.; 2], [false; 5]),
+                "dimension" => {
+                    game.change_dimension(
+                        1,
+                        crate::world::Dimension::Nether,
+                        [11., 100., 6.],
+                        [0.; 2],
+                        false,
+                    );
+                    load(game, ChunkPos { x: 0, z: 0 });
+                }
+                _ => {}
+            }
+        }
         "arrow" => {
             let a = &game.players[0];
             game.hurt_with_source(
@@ -280,7 +305,7 @@ fn replay(sample: &[&str]) {
         a.on_ground = false;
         a.vitals.fall_distance = 5.;
     }
-    a.sprinting = hit == "sprint";
+    a.sprinting = matches!(hit, "sprint" | "arrowFirst" | "swordFirst");
     let b = &mut game.players[1];
     b.position = if matches!(hit, "jab" | "charge") {
         [8., 100., 7.]
@@ -296,14 +321,28 @@ fn replay(sample: &[&str]) {
             b.inventory.set_slot(8, item("netherite_boots"));
             b.sent_equipment[2] = b.inventory.slot(8).clone();
         }
-        "immune" => {
-            game.change_attribute(
+        "blastCreative" => b.game_mode = GameMode::Creative,
+        "blastWall" => {
+            for x in 8..=9 {
+                for y in 100..=102 {
+                    game.world
+                        .set_block(BlockPos::new(x, y, 5), glowberry_data::block::STONE);
+                }
+            }
+        }
+        "blastResistance" => {
+            use crate::effects::{Effect, EffectId};
+            game.add_effect(
                 Living::Player(1),
-                "minecraft:knockback_resistance",
-                attributes::Change::Base(1.),
+                Effect::new(
+                    EffectId::named("minecraft:resistance").unwrap(),
+                    200,
+                    4,
+                    true,
+                ),
             );
         }
-        "axe" => {
+        "axe" | "blastShield" => {
             b.inventory.set_slot(45, item("shield"));
             b.yaw = 180.;
             use_hand(&mut game, 1, Hand::Off);
@@ -318,6 +357,13 @@ fn replay(sample: &[&str]) {
         }
         _ => {}
     }
+    if hit == "immune" || pose == "resistant" {
+        game.change_attribute(
+            Living::Player(victim),
+            "minecraft:knockback_resistance",
+            attributes::Change::Base(1.),
+        );
+    }
     let p = &mut game.players[victim];
     let id = p.entity_id;
     p.on_ground = pose != "air";
@@ -329,7 +375,7 @@ fn replay(sample: &[&str]) {
         move_before_hit(&mut game, pose);
     } else {
         p.nudge(match pose {
-            "running" => [0.28, 0., 0.],
+            "running" | "watched" | "alone" | "resistant" => [0.28, 0., 0.],
             "air" => [0.1, -0.2, 0.],
             "still" => [0.; 3],
             "tiny" => [0.001, 0., 0.],
@@ -343,7 +389,9 @@ fn replay(sample: &[&str]) {
     if hit == "drift" {
         game.tick_movement(1);
     }
-    watch(&mut game, &mut clients);
+    if pose != "alone" {
+        watch(&mut game, &mut clients);
+    }
     if matches!(hit, "weaker" | "stronger" | "again") {
         let a = &game.players[0];
         game.hurt_from(
@@ -360,8 +408,8 @@ fn replay(sample: &[&str]) {
             while rx.try_recv().is_ok() {}
         }
     }
-    let check = |game: &Game, raw: &str, row: &str| {
-        let v = game.players[victim].motion.velocity();
+    let check = |game: &Game, index: usize, raw: &str, row: &str| {
+        let v = game.players[index].motion.velocity();
         if tracking {
             for (actual, expected) in v.into_iter().zip(vector(raw)) {
                 assert!((actual - expected).abs() < 1e-6, "{row}: {v:?}");
@@ -377,11 +425,12 @@ fn replay(sample: &[&str]) {
         "{}",
         sample[0]
     );
-    check(&game, before, sample[0]);
+    check(&game, victim, before, sample[0]);
     strike(&mut game, hit);
     let row = sample[1];
     let after = row.split_whitespace().collect::<Vec<_>>();
-    let health = game.players[victim].vitals.health;
+    let index = game.players.iter().position(|p| p.entity_id == id).unwrap();
+    let health = game.players[index].vitals.health;
     if hit == "thorns" {
         assert!(health < 100., "{row}");
     } else {
@@ -392,7 +441,7 @@ fn replay(sample: &[&str]) {
         expected_motion(after[5], id, &["motion", "push"]),
         "{row}"
     );
-    check(&game, after[4], row);
+    check(&game, index, after[4], row);
     if tracking {
         game.sync_peers();
         assert_eq!(
@@ -402,18 +451,30 @@ fn replay(sample: &[&str]) {
         );
         assert_eq!(
             motion_packets(&mut clients[1 - victim], id),
-            expected_motion(after[6], id, &["peer", "both"]),
+            if hit == "dimension" || pose == "alone" {
+                Vec::new()
+            } else {
+                expected_motion(after[6], id, &["peer", "both"])
+            },
             "{row}"
         );
         let spawn = after[6]
             .split('/')
             .find_map(|s| s.strip_prefix("spawn:"))
             .unwrap();
-        check_spawn(&mut game, victim, vector(spawn));
+        if hit == "dimension" {
+            // Alice follows Bob after the old tracking relationship ended.
+            let destination = game.dimension();
+            game.enter(crate::world::Dimension::Overworld);
+            game.change_dimension(0, destination, [6., 100., 6.], [0.; 2], false);
+            check_pairing(&mut game, index, vector(spawn), &mut clients[0]);
+        } else {
+            check_spawn(&mut game, index, vector(spawn));
+        }
     }
     for row in &sample[2..] {
         advance(&mut game, victim);
-        check(&game, row.split_whitespace().nth(4).unwrap(), row);
+        check(&game, index, row.split_whitespace().nth(4).unwrap(), row);
     }
     game.shutdown();
 }
@@ -438,7 +499,7 @@ fn hit_tracking_matches_vanilla() {
     };
     let trace = std::fs::read_to_string(path).unwrap();
     let rows = trace.lines().collect::<Vec<_>>();
-    assert_eq!(rows.len(), (22 * 3 + 10) * 2);
+    assert_eq!(rows.len(), 90 * 2);
     for sample in rows.as_chunks::<2>().0 {
         replay(sample);
     }
@@ -457,11 +518,17 @@ fn diagonal_drift_survives_until_the_next_hit() {
 }
 
 fn check_spawn(game: &mut Game, index: usize, velocity: [f64; 3]) {
+    let mut late = join_probe(game, [6., 100., 6.]);
+    check_pairing(game, index, velocity, &mut late);
+}
+
+fn check_pairing(game: &mut Game, index: usize, velocity: [f64; 3], late: &mut OutboundReceiver) {
     let p = &game.players[index];
     let mut spawn = p.add_entity(game.player_entity_type);
-    spawn.position = p.stream.as_ref().unwrap().spawn_position(p.position);
+    if let Some(stream) = &p.stream {
+        spawn.position = stream.spawn_position(p.position);
+    }
     spawn.velocity = velocity;
-    let mut late = join_probe(game, [6., 100., 6.]);
     game.players
         .last_mut()
         .unwrap()
@@ -492,5 +559,118 @@ fn late_observer_gets_the_last_tracked_velocity() {
     game.sync_peers();
     game.tick_movement(1);
     check_spawn(&mut game, 1, [0., 0.4, 0.4]);
+    game.shutdown();
+}
+
+#[test]
+fn unwatched_hit_sends_motion_before_drag() {
+    let (_dir, mut game, mut clients) = arena();
+    let id = game.players[1].entity_id;
+    strike(&mut game, "arrow");
+    game.tick_movement(1);
+    assert_eq!(
+        motion_packets(&mut clients[1], id),
+        [encode(&play::SetEntityMotion {
+            entity_id: id,
+            velocity: [0., 0.4, 0.4],
+        })]
+    );
+    game.shutdown();
+}
+
+#[test]
+fn sprint_hit_slows_only_horizontal_motion() {
+    let (_dir, mut game, _clients) = arena();
+    let a = &mut game.players[0];
+    a.sprinting = true;
+    a.nudge([0.25, -0.125, -0.5]);
+    strike(&mut game, "sprint");
+    assert_eq!(game.players[0].motion.velocity, [0.15, -0.125, -0.3]);
+    game.shutdown();
+}
+
+#[test]
+fn sprint_hit_supersedes_a_pending_arrow_update() {
+    let (_dir, mut game, mut clients) = arena();
+    watch(&mut game, &mut clients);
+    let id = game.players[1].entity_id;
+    let a = &mut game.players[0];
+    a.inventory.set_slot(36, item("diamond_sword"));
+    a.update_attack_item(0);
+    a.sprinting = true;
+    strike(&mut game, "arrow");
+    game.attack(0, id);
+    game.sync_peers();
+    assert_eq!(
+        motion_packets(&mut clients[1], id),
+        [encode(&play::SetEntityMotion {
+            entity_id: id,
+            velocity: [0., 0.4, 0.7],
+        })]
+    );
+    game.shutdown();
+}
+
+#[test]
+fn fully_resisted_arrow_echoes_unchanged_velocity() {
+    let (_dir, mut game, mut clients) = arena();
+    game.change_attribute(
+        Living::Player(1),
+        "minecraft:knockback_resistance",
+        attributes::Change::Base(1.),
+    );
+    game.players[1].nudge([0.25, 0., 0.]);
+    watch(&mut game, &mut clients);
+    let id = game.players[1].entity_id;
+    strike(&mut game, "arrow");
+    game.sync_peers();
+    for rx in &mut clients {
+        assert_eq!(
+            motion_packets(rx, id),
+            [encode(&play::SetEntityMotion {
+                entity_id: id,
+                velocity: [0.25, 0., 0.],
+            })]
+        );
+    }
+    game.shutdown();
+}
+
+#[test]
+fn creative_blast_sends_only_the_additive_push_to_the_victim() {
+    let (_dir, mut game, mut clients) = arena();
+    game.players[1].game_mode = GameMode::Creative;
+    watch(&mut game, &mut clients);
+    let id = game.players[1].entity_id;
+    strike(&mut game, "blast");
+    game.sync_peers();
+    let packets = motion_packets(&mut clients[1], id);
+    assert_eq!(packets.len(), 1);
+    assert_eq!(
+        Reader::new(&packets[0]).varint().unwrap(),
+        ids::ADD_ENTITY_MOTION
+    );
+    game.shutdown();
+}
+
+#[test]
+fn teleport_replaces_pending_arrow_speed_for_all_viewers() {
+    let (_dir, mut game, mut clients) = arena();
+    game.players[1].nudge([0.25, 0., 0.]);
+    watch(&mut game, &mut clients);
+    let id = game.players[1].entity_id;
+    strike(&mut game, "arrow");
+    game.teleport_player(1, [11., 100., 6.], [0.; 2], [false; 5]);
+    game.sync_peers();
+    let reset = encode(&play::SetEntityMotion {
+        entity_id: id,
+        velocity: [0.; 3],
+    });
+    assert_eq!(
+        motion_packets(&mut clients[1], id),
+        std::slice::from_ref(&reset)
+    );
+    assert_eq!(motion_packets(&mut clients[0], id), [reset.clone(), reset]);
+    check_spawn(&mut game, 1, [0.; 3]);
     game.shutdown();
 }
