@@ -83,6 +83,10 @@ impl FallingBlock {
         }
     }
 
+    pub fn apply_drag(&mut self) {
+        self.velocity = self.velocity.map(|speed| speed * f64::from(0.98_f32));
+    }
+
     pub fn advance(&mut self, terrain: &dyn Terrain) -> bool {
         self.age = self.age.saturating_add(1);
         if !self.no_gravity {

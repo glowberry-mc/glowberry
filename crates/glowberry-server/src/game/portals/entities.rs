@@ -409,6 +409,11 @@ impl Game {
 
     /// An ownerless pearl arrives at rest, even when launched with momentum.
     fn leave_gateway(&mut self, root: Slot, target: [f64; 3]) {
+        // Same-level trips finish the falling block's movement step.
+        // Dimension transfers take the velocity before drag.
+        if root.pool() == entity::FALLING_BLOCKS {
+            self.entities.falling_block_mut(root).apply_drag();
+        }
         let velocity = if root.pool() == entity::PEARLS && self.entities.fireball(root).owner == 0 {
             [0.; 3]
         } else {
