@@ -618,18 +618,21 @@ fn kick(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, C
         return Err(CommandError::new("argument.entity.notfound.player"));
     }
     let home = game.dimension();
-    for conn in targets {
+    for &conn in &targets {
         let Some(i) = game.locate(conn) else {
             continue;
         };
         let player = &game.players[i];
         let name = display_name(game.world.board(), player);
         player.send(&play::Disconnect(&reason));
+        player.out.finish();
         let text = Text::translate(
             "commands.kick.success",
             [name.into(), reason.clone().into()],
         );
         feedback_from(game, source, &sender, text);
+    }
+    for conn in targets {
         game.leave(conn, None);
         game.enter(home);
     }

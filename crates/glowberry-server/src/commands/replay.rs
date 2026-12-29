@@ -1140,3 +1140,46 @@ fn waypoint_edits_store_success_with_a_zero_result() {
         );
     }
 }
+
+#[test]
+fn kick_all_confirms_together_and_disconnects_last() {
+    let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
+    for name in ["Alice", "Bob", "Cal"] {
+        replay.join(name);
+    }
+    replay.arrive();
+    replay.run("op Bob");
+    replay.chat_seen = true;
+    replay.seen = Some(Vec::new());
+    let replies = replay.run("kick @a[name=!Alice]");
+    let keys: Vec<_> = replies
+        .iter()
+        .filter_map(translation_key)
+        .map(|(key, _)| key)
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "commands.kick.success",
+            "commands.kick.success",
+            "multiplayer.player.left",
+            "multiplayer.player.left"
+        ]
+    );
+    replay.run("kick Alice");
+    for who in ["Alice", "Bob", "Cal"] {
+        let (_, packet) = replay
+            .seen
+            .as_ref()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(name, _)| name == who)
+            .unwrap();
+        assert_eq!(
+            Reader::new(packet).varint().unwrap(),
+            id::DISCONNECT,
+            "{who}"
+        );
+    }
+}

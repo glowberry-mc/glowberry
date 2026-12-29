@@ -170,7 +170,7 @@ impl Outbound {
     fn enqueue(&self, packets: impl IntoIterator<Item = Bytes>) {
         {
             let mut out = self.queue.outbound.lock().unwrap();
-            if out.receiver_closed || out.overflowed {
+            if out.sender_closed || out.receiver_closed || out.overflowed {
                 return;
             }
             let start = out.packets.len();
@@ -207,12 +207,17 @@ impl Outbound {
     pub(crate) fn release_login(&mut self) {
         self.pending = None;
     }
+
+    /// Drain what is queued, ignoring any later broadcasts during departure.
+    pub(crate) fn finish(&self) {
+        self.queue.outbound.lock().unwrap().sender_closed = true;
+        self.queue.wake_writer.notify_one();
+    }
 }
 
 impl Drop for Outbound {
     fn drop(&mut self) {
-        self.queue.outbound.lock().unwrap().sender_closed = true;
-        self.queue.wake_writer.notify_one();
+        self.finish();
     }
 }
 
