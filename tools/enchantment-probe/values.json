@@ -1,0 +1,28 @@
+{
+  "description": "Value probe",
+  "supported_items": "minecraft:diamond_sword",
+  "weight": 1,
+  "max_level": 3,
+  "min_cost": {"base": 1, "per_level_above_first": 1},
+  "max_cost": {"base": 10, "per_level_above_first": 1},
+  "anvil_cost": 1,
+  "slots": ["mainhand"],
+  "effects": {
+    "minecraft:item_damage": [
+      {
+        "requirements": {"type": "minecraft:random_chance", "chance": 0.5},
+        "effect": {"type": "minecraft:all_of", "effects": []}
+      },
+      {
+        "requirements": {"type": "minecraft:random_chance", "chance": 0.5},
+        "effect": {"type": "minecraft:all_of", "effects": [
+          {"type": "minecraft:add", "value": 1},
+          {"type": "minecraft:all_of", "effects": [
+            {"type": "minecraft:multiply", "factor": 2},
+            {"type": "minecraft:remove_binomial", "chance": 0.5}
+          ]}
+        ]}
+      }
+    ]
+  }
+}

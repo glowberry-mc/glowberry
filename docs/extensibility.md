@@ -498,11 +498,10 @@ Packs can add or replace chat types, damage types, enchantments, armour trim mat
 
 Each registry holds up to 4,096 entries, or 256 for variants. Each registry allows 4,096 spawn condition tests and 1 MiB of network NBT from packs. The enchantments together can have up to 16,384 steps, 256 actions and eight explosions or disks. Unsupported enchantment effects and conditions stop the load and name their file.
 
-Value effects can nest `all_of` to apply arithmetic in order. A `random_chance` can use an explicit constant wherever the effect provides a random stream. An empty `weather_check` always passes.
+Value effects can nest `all_of` up to 32 levels to apply arithmetic in order. Requirements run once per group, even if it is empty. A `random_chance` can use an explicit constant wherever the effect provides a random stream. An empty `weather_check` always passes.
 
 The enchantment baker still refuses these cases.
 
-* A random requirement on a group of value effects needs one shared draw. The baker flattens the group into separate operations, which would draw once each. An empty group with requirements has no operation to carry them.
 * The `exponential` operation has no evaluator. Entity and location actions outside the supported shapes, such as arbitrary summons, disks, explosions and nested action sequences, need their own targets, ordering and limits. The existing actions handle specific forms such as Channeling and Frost Walker.
 * Requirements can only use inputs supplied by their effect. For example, the weather input tracks thunder but lacks rain, and a tool check only sees the item id. Other loot conditions, providers and entity fields need a richer event context before they can be evaluated reliably.
 

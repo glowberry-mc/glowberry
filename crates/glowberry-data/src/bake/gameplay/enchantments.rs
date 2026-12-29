@@ -146,6 +146,7 @@ impl EffectRecord {
     const SOUND: u8 = 15;
     const LIGHTNING: u8 = 16;
     const LUNGE: u8 = 17;
+    const VALUE_GROUP: u8 = 18;
 }
 
 /// A sound or particle parameter sampled each time the effect fires.
@@ -398,6 +399,10 @@ impl Decoder<'_> {
                 sounds,
                 playback: providers(),
             },
+            EffectRecord::VALUE_GROUP => Action::ValueGroup(
+                VALUE_KINDS[usize::from(raw.arg)].1,
+                u16::from_le_bytes([raw.op, raw.padding]),
+            ),
             EffectRecord::VALUE => Action::Value(
                 VALUE_KINDS[usize::from(raw.arg)].1,
                 OPERATIONS[usize::from(raw.op)].1,
@@ -685,35 +690,37 @@ impl Inputs {
     fn for_effect(effect: &EffectRecord) -> Self {
         let mut inputs = Self::default();
         match effect.kind {
-            EffectRecord::VALUE => match VALUE_KINDS[usize::from(effect.arg)].1 {
-                ValueKind::Damage
-                | ValueKind::Knockback
-                | ValueKind::Protection
-                | ValueKind::ArmourEffectiveness
-                | ValueKind::SmashDamage
-                | ValueKind::EquipmentDrops => inputs.combat = true,
-                ValueKind::BlockExperience | ValueKind::AmmoUse => {
-                    inputs.living = true;
-                    inputs.tool = true;
-                    inputs.random =
-                        VALUE_KINDS[usize::from(effect.arg)].1 == ValueKind::BlockExperience;
+            EffectRecord::VALUE | EffectRecord::VALUE_GROUP => {
+                match VALUE_KINDS[usize::from(effect.arg)].1 {
+                    ValueKind::Damage
+                    | ValueKind::Knockback
+                    | ValueKind::Protection
+                    | ValueKind::ArmourEffectiveness
+                    | ValueKind::SmashDamage
+                    | ValueKind::EquipmentDrops => inputs.combat = true,
+                    ValueKind::BlockExperience | ValueKind::AmmoUse => {
+                        inputs.living = true;
+                        inputs.tool = true;
+                        inputs.random =
+                            VALUE_KINDS[usize::from(effect.arg)].1 == ValueKind::BlockExperience;
+                    }
+                    ValueKind::ItemDamage => {
+                        inputs.tool = true;
+                        inputs.random = true;
+                    }
+                    ValueKind::FishingTimeReduction | ValueKind::FishingLuckBonus => {
+                        inputs.living = true;
+                        inputs.random = true;
+                    }
+                    ValueKind::RepairWithXp
+                    | ValueKind::ProjectileCount
+                    | ValueKind::ProjectileSpread => inputs.living = true,
+                    ValueKind::SpinStrength
+                    | ValueKind::ChargeTime
+                    | ValueKind::Piercing
+                    | ValueKind::Loyalty => (),
                 }
-                ValueKind::ItemDamage => {
-                    inputs.tool = true;
-                    inputs.random = true;
-                }
-                ValueKind::FishingTimeReduction | ValueKind::FishingLuckBonus => {
-                    inputs.living = true;
-                    inputs.random = true;
-                }
-                ValueKind::RepairWithXp
-                | ValueKind::ProjectileCount
-                | ValueKind::ProjectileSpread => inputs.living = true,
-                ValueKind::SpinStrength
-                | ValueKind::ChargeTime
-                | ValueKind::Piercing
-                | ValueKind::Loyalty => (),
-            },
+            }
             EffectRecord::LIGHTNING if effect.arg != 0 => inputs.block_hit = true,
 
             EffectRecord::INFLICT => {
@@ -1245,7 +1252,7 @@ impl Baker<'_> {
         let mut raw = EffectRecord::zeroed();
         match component {
             "minecraft:crossbow_charge_time" | "minecraft:trident_spin_attack_strength" => {
-                self.value_effects(out, component, value, &Value::Null)?
+                self.value_effects(out, component, value, 0)?
             }
             "minecraft:prevent_armor_change" | "minecraft:prevent_equipment_drop" => {
                 self.spend()?;
@@ -1278,8 +1285,8 @@ impl Baker<'_> {
                 }
             }
             _ => {
-                let known = VALUE_KINDS.iter().any(|(name, _)| *name == component);
-                if !known && !COMPONENTS.contains(&component) {
+                let value_kind = VALUE_KINDS.iter().position(|(name, _)| *name == component);
+                if value_kind.is_none() && !COMPONENTS.contains(&component) {
                     return Err(self.file.invalid(format!("{component} isn't supported")));
                 }
                 let entries = self.file.array(value, component)?;
@@ -1291,14 +1298,30 @@ impl Baker<'_> {
                         )));
                     }
                     let action = &entry["effect"];
-                    if known && action["type"] == "minecraft:all_of" {
+                    if let Some(index) = value_kind
+                        && action["type"] == "minecraft:all_of"
+                    {
                         let fields: &[&str] = if component == "minecraft:equipment_drops" {
                             &["effect", "requirements", "enchanted"]
                         } else {
                             &["effect", "requirements"]
                         };
                         self.only(component, entry, fields)?;
-                        self.value_effects(out, component, action, &entry["requirements"])?;
+                        if entry["requirements"].is_null() {
+                            self.value_effects(out, component, action, 0)?;
+                        } else {
+                            let start = out.len();
+                            let mut gate = EffectRecord::zeroed();
+                            gate.kind = EffectRecord::VALUE_GROUP;
+                            gate.arg = index as u8;
+                            gate.predicate =
+                                self.predicate(&entry["requirements"], Inputs::for_effect(&gate))?;
+                            out.push(gate);
+                            self.value_effects(out, component, action, 0)?;
+                            // MAX_STEPS bounds the leaf count. Reuse the two unused bytes.
+                            let count = u16::try_from(out.len() - start - 1).unwrap();
+                            [out[start].op, out[start].padding] = count.to_le_bytes();
+                        }
                     } else if component == "minecraft:location_changed"
                         && matches!(
                             action["type"].as_str(),
@@ -1364,40 +1387,34 @@ impl Baker<'_> {
         Ok(())
     }
 
-    /// Flatten ordered arithmetic at bake time. A random requirement must
-    /// be drawn once for the whole group, so it cannot be copied to its leaves.
+    /// Only the outer entry has requirements. Its children run in file order.
     fn value_effects(
         &mut self,
         out: &mut Vec<EffectRecord>,
         component: &str,
         action: &Value,
-        requirements: &Value,
+        depth: u8,
     ) -> Result<(), Error> {
         if action["type"] == "minecraft:all_of" {
+            if depth >= 32 {
+                return Err(self.file.invalid("more than 32 nested value groups"));
+            }
             self.spend()?;
             self.only(component, action, &["type", "effects"])?;
             let children = self.file.array(&action["effects"], "value effects")?;
-            if children.is_empty() && !requirements.is_null() {
-                return Err(self
-                    .file
-                    .invalid("requirements on an empty value group aren't supported"));
+            if children.len() > (MAX_STEPS - self.spent.steps) as usize {
+                return Err(self.file.invalid("too many nested value effects"));
             }
             for child in children {
-                self.value_effects(out, component, child, requirements)?;
+                self.value_effects(out, component, child, depth + 1)?;
             }
+        } else if matches!(
+            component,
+            "minecraft:crossbow_charge_time" | "minecraft:trident_spin_attack_strength"
+        ) {
+            out.push(self.effect(component, action)?);
         } else {
-            let mut effect = if matches!(
-                component,
-                "minecraft:crossbow_charge_time" | "minecraft:trident_spin_attack_strength"
-            ) {
-                self.effect(component, action)?
-            } else {
-                self.effect(component, &json!({"effect": action}))?
-            };
-            let mut inputs = Inputs::for_effect(&effect);
-            inputs.random = false;
-            effect.predicate = self.predicate(requirements, inputs)?;
-            out.push(effect);
+            out.push(self.effect(component, &json!({"effect": action}))?);
         }
         Ok(())
     }
@@ -1836,6 +1853,14 @@ fn unsupported_conditions_and_nested_actions_identify_the_resource() {
         (
             "minecraft:location_changed",
             json!([{"effect":{"type":"minecraft:all_of","effects":[{"type":"test:unknown"}]}}]),
+        ),
+        (
+            "minecraft:item_damage",
+            json!([{"effect":{"type":"minecraft:all_of","effects":[]},"requirements":{"type":"test:unknown"}}]),
+        ),
+        (
+            "minecraft:damage",
+            json!([{"effect":{"type":"minecraft:all_of","effects":[]},"requirements":{"type":"minecraft:random_chance","chance":0.5}}]),
         ),
         ("test:unknown", json!([{}])),
     ] {
