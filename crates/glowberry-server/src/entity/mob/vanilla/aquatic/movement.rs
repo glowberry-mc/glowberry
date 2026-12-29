@@ -15,6 +15,7 @@ pub(in crate::entity::mob::vanilla) struct Water {
     pub reach: [i64; 2],
     /// Moves a point in the air or the ground to the nearest surface.
     pub settles: bool,
+    pub dry_stroll: fn(&Mob) -> bool,
     /// Heads for the first open point it draws, not the nearest of ten.
     pub first: bool,
     /// Try a second set of destinations when every sample fell outside the pool.
@@ -54,6 +55,7 @@ impl Water {
         ground: &navigation::FARM_GROUND,
         reach: [10, 5],
         settles: false,
+        dry_stroll: |_| false,
         first: false,
         retry_dry: false,
         dives: false,
@@ -266,6 +268,7 @@ impl Navigation for Water {
             if !wet && !self.settles {
                 return self.ground.sample(view, mob, rng, false);
             }
+            let dry = !wet && (self.dry_stroll)(mob);
             // At the surface a short swim to the bank takes precedence
             // over picking another place in the pool.
             let submerged = self.settles && open(view, BlockPos::new(at.x, at.y + 1, at.z));
@@ -294,6 +297,7 @@ impl Navigation for Water {
                     // From land a guess can rise through the ground, but
                     // only a pool can draw an unsupported guess down.
                     settle(view, guess).filter(|at| {
+                        if dry { return bank(view, *at); }
                         wet || open(view, *at)
                             || open(view, BlockPos::new(at.x, at.y - 1, at.z))
                             || view

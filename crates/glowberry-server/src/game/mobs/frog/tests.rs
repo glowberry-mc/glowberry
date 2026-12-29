@@ -520,6 +520,38 @@ fn hunting_and_swimming_frogs_match_vanilla() {
 }
 
 #[test]
+fn either_parent_strolls_on_land_after_courtship() {
+    let (_dir, mut game) = arena();
+    for x in 12..=16 {
+        for z in 5..=11 {
+            game.world.set_block(BlockPos::new(x,79,z), block::WATER);
+        }
+    }
+    let mut seen = [false; 2];
+    for _ in 0..12 {
+        game.entities.remove_where(|_, _| true);
+        let pair = [[5.5,80.,8.5], CENTRE].map(|at| summon(&mut game, NAME, at));
+        game.tick_entities();
+        for slot in pair {
+            game.entities.mob_mut(slot).goals.set_in_love(600);
+        }
+        for _ in 0..140 {
+            game.tick_entities();
+            if let Some(i) = pair.iter().position(|&s| frog::carries_eggs(game.entities.mob(s))) {
+                let parent = game.entities.mob(pair[i]);
+                assert_eq!(act(parent), Act::Stroll);
+                if let Some(to) = parent.path_target() {
+                    assert_eq!(to.y, 80);
+                    seen[i] = true;
+                    break;
+                }
+            }
+        }
+    }
+    assert_eq!(seen, [true; 2]);
+}
+
+#[test]
 fn courting_frogs_leave_spawn_when_vanilla_does() {
     let Some(text) = recording("frog-breed") else {
         return;
