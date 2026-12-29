@@ -1540,9 +1540,8 @@ impl Baker<'_> {
                     _ => false,
                 };
                 let n = exponent.values[0];
-                if !positive
-                    && !(exponent.kind == AmountRecord::CONSTANT && n >= 0. && n.fract() == 0.)
-                {
+                let whole = exponent.kind == AmountRecord::CONSTANT && n >= 0. && n.fract() == 0.;
+                if !positive && !whole {
                     return Err(file.invalid("exponential needs a positive base or a constant non-negative integer exponent"));
                 }
                 parameters.push(AmountRecord {
@@ -2149,6 +2148,41 @@ fn particle_and_fall_fields_accept_only_their_own_number_types() {
             );
         }
     }
+}
+
+#[test]
+fn nested_groups_check_depth_and_remaining_steps_before_expanding() {
+    let file = File::resource("enchantment", "test:groups");
+    let mut baker = Baker {
+        file: &file,
+        location_groups: &mut 0,
+        spent: &mut Spent::default(),
+        reader: &mut Reader::default(),
+        out: &mut Writer::new(),
+        values: &mut Writer::new(),
+    };
+    let mut action = json!({"type":"minecraft:add","value":1});
+    for _ in 0..32 {
+        action = json!({"type":"minecraft:all_of","effects":[action]});
+    }
+    let mut out = Vec::new();
+    baker
+        .flatten_effects(&mut out, "minecraft:damage", &action, 0)
+        .unwrap();
+    assert_eq!(out.len(), 1);
+    let too_deep = json!({"type":"minecraft:all_of","effects":[action]});
+    assert!(
+        baker
+            .flatten_effects(&mut out, "minecraft:damage", &too_deep, 0)
+            .is_err()
+    );
+    baker.spent.steps = MAX_STEPS - 2;
+    let too_wide = json!({"type":"minecraft:all_of","effects":[{},{}]});
+    let error = baker
+        .flatten_effects(&mut out, "minecraft:damage", &too_wide, 0)
+        .unwrap_err();
+    assert!(error.to_string().contains("too many nested effects"));
+    assert_eq!(out.len(), 1);
 }
 
 #[test]
