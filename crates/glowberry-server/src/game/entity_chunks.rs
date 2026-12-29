@@ -1427,19 +1427,20 @@ pub(super) mod tests {
         let mut arrow = Arrow::new(1, [1.5, 95.0, 8.5], [1.25, 0.0, 0.0]);
         arrow.id = 1;
         let water = game.entities.add_arrow(arrow);
-        // Captured by stepping a submerged arrow in a vanilla 26.3 test level.
+        // The submerged water plot in the 26.4 contact probe gets air drag
+        // on launch, then water drag from its second turn.
         let trace = [
-            (2.75, 95.0, 0.7500000298023224, -0.05),
+            (2.75, 95.0, 1.237500011920929, -0.05),
             (
-                3.5000000298023224,
+                3.987500011920929,
                 94.95,
-                0.4500000357627876,
+                0.7425000366568568,
                 -0.0800000011920929,
             ),
             (
-                3.95000006556511,
+                4.730000048577786,
                 94.86999999880791,
-                0.2700000321865095,
+                0.44550003969669444,
                 -0.0980000026226044,
             ),
         ];
