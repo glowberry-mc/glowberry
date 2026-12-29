@@ -704,6 +704,24 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn a_batch_writes_once_at_its_end() {
+        let dir = temp_dir("batch");
+        let mut lists = AdminLists::load(&dir, true).unwrap();
+        lists.batch(true);
+        for id in 1..=3 {
+            assert!(lists.whitelist_add(Uuid::from_u128(id), format!("Player{id}")));
+        }
+        assert_eq!(lists.whitelist().len(), 3);
+        assert!(AdminLists::load(&dir, true).unwrap().whitelist().is_empty());
+        lists.batch(false);
+        assert_eq!(AdminLists::load(&dir, true).unwrap().whitelist().len(), 3);
+        // The next change is written straight away again.
+        assert!(lists.whitelist_remove(Uuid::from_u128(1)));
+        assert_eq!(AdminLists::load(&dir, true).unwrap().whitelist().len(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     const PLAYER_FILES: [&str; 3] = [OPS_FILE, WHITELIST_FILE, BANNED_PLAYERS_FILE];
     const FILES: [&str; 4] = [
         OPS_FILE,
