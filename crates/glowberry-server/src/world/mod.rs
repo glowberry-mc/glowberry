@@ -1884,7 +1884,10 @@ impl World {
                                 running_clock |= !hive.occupants().is_empty();
                             }
                         }
-                        chunk.saved_block_clocks_at = running_clock.then(|| self.inventory_clock());
+                        if running_clock {
+                            chunk.save_state =
+                                chunk::SaveState::BlockClocks(self.inventory_clock());
+                        }
                         let [
                             has_hopper,
                             has_daylight,

@@ -392,9 +392,10 @@ impl Saves {
     /// however many copies it has yet to write: a chunk that changes during
     /// a save has to be copied before it does, and a tick can't stand still
     /// for the disk.
-    pub fn send_copy(&self, pos: ChunkPos, chunk: &Chunk, time: i64) {
+    pub fn send_copy(&self, pos: ChunkPos, chunk: &Chunk, time: i64, inhabited: i64) {
         let copy = self.copies.reserve(chunk.heap_bytes());
         let mut chunk = Box::new(chunk.clone());
+        chunk.inhabited_time = inhabited;
         // The original may be part-way through a light drain. Its copy can
         // be read back from the write queue, and has to look settled.
         chunk.light.leave_drain();

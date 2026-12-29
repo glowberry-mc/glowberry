@@ -300,6 +300,15 @@ pub(super) struct GenerationData {
     pub population_light: Option<super::population::PopulationLight>,
 }
 
+/// A pending snapshot already needs writing, so its inhabited time can
+/// occupy the slot otherwise used to detect a running block clock.
+#[derive(Clone, Copy)]
+pub(super) enum SaveState {
+    Clean,
+    BlockClocks(i64),
+    Pending { inhabited: i64 },
+}
+
 #[derive(Clone)]
 pub struct Chunk {
     pub(super) sections: Box<[Section]>,
@@ -316,11 +325,7 @@ pub struct Chunk {
     pub(super) generation: Option<Box<GenerationData>>,
     /// Changed since it was last saved.
     pub(super) dirty: bool,
-    /// The save under way has yet to copy this chunk, which is still as the
-    /// save's tick left it (see `chunks.rs`).
-    pub(super) awaits_save: bool,
-    /// The last save needs another write if it stored a running hopper, jukebox or hive clock.
-    pub(super) saved_block_clocks_at: Option<i64>,
+    pub(super) save_state: SaveState,
 }
 
 impl Chunk {
@@ -363,8 +368,7 @@ impl Chunk {
             retained: None,
             generation: None,
             dirty: false,
-            awaits_save: false,
-            saved_block_clocks_at: None,
+            save_state: SaveState::Clean,
         }
     }
 
@@ -460,8 +464,7 @@ impl Chunk {
             retained: None,
             generation,
             dirty: true,
-            awaits_save: false,
-            saved_block_clocks_at: None,
+            save_state: SaveState::Clean,
         }
     }
 
@@ -501,7 +504,7 @@ impl Chunk {
                 .ticks
                 .as_deref()
                 .is_some_and(|ticks| ticks.has_elapsed(time))
-            || self.block_clocks_changed(time)
+            || self.save_due(time)
     }
 
     /// Whether blocks, light, pending tick delays or running block entity clocks
@@ -512,32 +515,37 @@ impl Chunk {
             .ticks
             .as_deref_mut()
             .is_some_and(|ticks| ticks.take_elapsed(time));
-        let changed =
-            std::mem::take(&mut self.dirty) | light | ticks | self.block_clocks_changed(time);
+        let changed = std::mem::take(&mut self.dirty) | light | ticks | self.save_due(time);
         if changed {
             // A deadline stays fixed as the clock advances. Only chunks whose
             // last write included a running clock need saving again for it.
-            self.saved_block_clocks_at = self
-                .block_entities
-                .iter()
-                .any(|entry| match &entry.data {
-                    BlockEntityData::Storage(store) => {
-                        store.kind == block_entity::StorageKind::Hopper
-                            && store.cooldown_running(time)
-                    }
-                    BlockEntityData::Display(d) => d.contents.playing(),
-                    BlockEntityData::Hive(hive) => !hive.occupants().is_empty(),
-                    BlockEntityData::Spring(spring) => spring.running(),
-                    _ => false,
-                })
-                .then_some(time);
+            self.save_state = if self.block_entities.iter().any(|entry| match &entry.data {
+                BlockEntityData::Storage(store) => {
+                    store.kind == block_entity::StorageKind::Hopper && store.cooldown_running(time)
+                }
+                BlockEntityData::Display(d) => d.contents.playing(),
+                BlockEntityData::Hive(hive) => !hive.occupants().is_empty(),
+                BlockEntityData::Spring(spring) => spring.running(),
+                _ => false,
+            }) {
+                SaveState::BlockClocks(time)
+            } else {
+                SaveState::Clean
+            };
         }
         changed
     }
 
-    fn block_clocks_changed(&self, time: i64) -> bool {
-        self.saved_block_clocks_at
-            .is_some_and(|saved| saved != time)
+    fn save_due(&self, time: i64) -> bool {
+        match self.save_state {
+            SaveState::Clean => false,
+            SaveState::BlockClocks(saved) => saved != time,
+            SaveState::Pending { .. } => true,
+        }
+    }
+
+    pub(super) fn awaits_save(&self) -> bool {
+        matches!(self.save_state, SaveState::Pending { .. })
     }
 
     /// Sets the biome of every section.
