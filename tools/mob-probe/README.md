@@ -2220,6 +2220,21 @@ repeats its steps for every word before the bar, in place of `$`. The
 replay reads the steps back from the recording. Set `GLOWBERRY_STAND_FAULTS`
 to a file for the full list of differences.
 
+The `contacts` replay follows non-mob movement one tick at a time. Record
+twice with `tools/replays.sh record "$ref" contacts` in fresh directories
+and run `tools/replays.sh run "$ref" contacts` for each. In
+`contacts/movement.txt`, `travel` records position, velocity, fall distance
+and ground contact after each tick, alongside both viewers' packets.
+`phase` records the low two bits of the entity ID so the replay can match
+the dropped item's four-tick rest cycle. `seedhook` sets the hook's random
+seed before it enters the water. `edge` places the side of each body at
+the same distance from honey, regardless of its width.
+
+The replay checks motion packet values when both trackers send on the
+same tick. Their update schedules differ. Set `GLOWBERRY_CONTACT_PACKETS`
+to a fresh file path to list every missing or extra motion packet per
+viewer. The per-tick physical checks run independently of that schedule.
+
 The `hazards` replay uses the same two clients. Run
 `tools/replays.sh record "$ref" hazards` twice with separate directories,
 then `tools/replays.sh run "$ref" hazards` for each. Keep the scripts in
