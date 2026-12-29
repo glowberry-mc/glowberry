@@ -333,6 +333,7 @@ fn kill_combines_type_tags_and_exclusions() {
 #[test]
 fn kill_all_removes_the_original_entities_and_leaves_new_drops() {
     let (_dir, mut game) = operator();
+    game.acknowledge_spawn(0);
     for kind in [
         "pig",
         "experience_orb",
