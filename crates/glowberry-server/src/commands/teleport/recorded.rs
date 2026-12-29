@@ -10,7 +10,7 @@ use super::super::replay::{Replay, component, hex, json, plain};
 use super::*;
 
 /// What Glowberry can't summon or select yet.
-const MISSING: [&str; 3] = ["crystal", "eye", "lightning"];
+const MISSING: [&str; 2] = ["crystal", "eye"];
 
 /// A cart in the Nether sends something to the overworld.
 const LATE: [&str; 2] = ["the_nether sends one home", "the_nether cart goes home"];

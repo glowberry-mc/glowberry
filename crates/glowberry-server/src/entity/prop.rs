@@ -400,6 +400,10 @@ impl Prop {
         matches!(self.kind, Kind::Knot { .. })
     }
 
+    pub fn temporary(&self) -> bool {
+        matches!(self.kind, Kind::Knot { .. } | Kind::Lightning { .. })
+    }
+
     pub fn carries(&self) -> bool {
         !matches!(
             self.kind,
