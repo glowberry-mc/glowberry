@@ -525,6 +525,7 @@ fn tracking_range(entities: &Entities, slot: Slot) -> Option<f64> {
         CARTS | OMINOUS_ITEMS => 128.,
         FALLING_BLOCKS | FRAMES | PAINTINGS | CUSHIONS | BOATS | TNT | CLOUDS | STANDS => 160.,
         PROPS if entities.prop(slot).is_marker() => return None,
+        PROPS if matches!(entities.prop(slot).kind, prop::Kind::Lightning { .. }) => 256.,
         PROPS => 160.,
         _ => entities.mob(slot).ty.tracking_range,
     })

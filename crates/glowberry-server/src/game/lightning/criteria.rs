@@ -5,7 +5,7 @@ use crate::game::{advancements::Event, mobs::distance_squared};
 use glowberry_data::Aabb;
 
 impl Game {
-    pub(super) fn lightning_criteria(&mut self, bolt: &Bolt) {
+    pub(super) fn lightning_bystanders(&self, bolt: &Bolt) -> SmallVec<[i32; 8]> {
         let [x, y, z] = bolt.position;
         let area = Aabb {
             min: [x - 15., y - 15., z - 15.],
@@ -14,7 +14,9 @@ impl Game {
         let mut bystanders = SmallVec::<[i32; 8]>::new();
         self.entities.visit_sections(&area, |slot| {
             let id = self.entities.identity(slot).0;
-            if !bolt.hit.contains(&id)
+            if id != bolt.id
+                && !self.entities.removed(slot)
+                && !bolt.hit.contains(&id)
                 && self
                     .entities
                     .bounds(slot)
@@ -32,6 +34,11 @@ impl Game {
                 bystanders.push(p.entity_id);
             }
         }
+        bystanders
+    }
+
+    pub(super) fn lightning_criteria(&mut self, bolt: &Bolt) {
+        let bystanders = self.lightning_bystanders(bolt);
         for i in 0..self.players.len() {
             if distance_squared(self.players[i].position, bolt.position) >= 256. * 256. {
                 continue;

@@ -677,7 +677,8 @@ impl Prop {
         self.set(flag::GROUNDED, edited.is(flag::GROUNDED));
         self.extra = edited.extra;
         self.look = edited.look;
-        if !self.is_knot() {
+        // The support clock and a cosmetic strike's visual flag are runtime state.
+        if !self.temporary() {
             self.kind = edited.kind;
         }
         self.rotation = edited.rotation;
