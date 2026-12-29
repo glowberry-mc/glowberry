@@ -677,7 +677,8 @@ impl Game {
     fn fox_naps(&mut self, slot: Slot) -> bool {
         let mob = self.entities.mob_mut(slot);
         let napping = act(mob) == Act::Nap;
-        if !napping && !waited(mob, fox::DROWSE) {
+        // A walk postpones sleep. Only count quiet goal updates towards a nap.
+        if !napping && (mob.has_path() || !waited(mob, fox::DROWSE)) {
             return false;
         }
         let mob = self.entities.mob(slot);

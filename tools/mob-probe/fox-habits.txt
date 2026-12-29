@@ -85,6 +85,8 @@ case naps 1500
 
 case shelter_day 320
 0 fresh
+# The nap roof extends past the area TrialProbe clears between plots.
+0 cmd fill -24 164 -24 40 164 40 air
 0 cmd gamerule spawn_mobs false
 0 cmd gamerule advance_time false
 0 cmd gamerule advance_weather false

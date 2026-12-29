@@ -359,6 +359,31 @@ fn staged(script: &str, each: impl FnMut(&mut Watch)) -> (TestWorld, Watch) {
 }
 
 #[test]
+fn a_sleepy_fox_finishes_its_walk_before_napping() {
+    let (_dir, watch) = staged(
+        "case walk 80
+        0 cmd time set noon
+        0 cmd fill 0 159 0 16 159 16 grass_block
+        0 cmd fill 0 164 0 16 164 16 stone
+        0 cmd summon fox 4.5 160 8.5",
+        |watch| {
+            let slot = watch.find("E0");
+            let game = &mut watch.replay.game;
+            let mob = game.entities.mob_mut(slot);
+            if mob.ticks != 3 {
+                return;
+            }
+            super::turns_to(mob, Act::Stroll, 0);
+            mob.state[fox::DROWSE] = 0;
+            assert!(game.sets_off(slot, super::BlockPos::new(12, 160, 8), super::Errand::Amble));
+        },
+    );
+    let mob = watch.replay.game.entities.mob(watch.find("E0"));
+    assert!(mob.pos[0] > 12. && fox::has(mob, SLEEPING));
+    watch.replay.game.world.shutdown();
+}
+
+#[test]
 fn a_fox_forgets_a_fight_once_it_is_over() {
     let (_dir, watch) = staged(
         "case bites 300
