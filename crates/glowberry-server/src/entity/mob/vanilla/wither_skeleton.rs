@@ -58,7 +58,8 @@ pub(super) static WITHER_SKELETON: MobType = MobType {
     sounds: &sounds!("wither_skeleton"),
     hooks: MobHooks {
         land_stroll: LandStroll::Climb,
-        avoids: skeleton::SKELETON.hooks.avoids,
+        goal: skeleton::SKELETON.hooks.goal,
+        partial_visits: true,
         disliked_weapons: Some(tags::item::WITHER_SKELETON_DISLIKED_WEAPONS),
         spawn_gear: Some(|mob, _| arm(mob)),
         generated: Some(|mob, _, _, _| arm(mob)),

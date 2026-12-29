@@ -302,7 +302,7 @@ impl Game {
             })?;
             Some(self.entities.mob(monster).pos)
         });
-        let Some(to) = from.and_then(|from| self.escape_from(slot, from, [16, 7])) else {
+        let Some(to) = from.and_then(|from| self.escape_from(slot, from, 7)) else {
             return false;
         };
         self.panda_turns_to(slot, Act::Flee);

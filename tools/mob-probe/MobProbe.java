@@ -12512,12 +12512,21 @@ public final class MobProbe {
             }
             clearMobs(world);
             cmd(world, "summon wolf 4.5 80 4.5 {NoAI:1b,Tags:[\"a\"]}");
-            cmd(world, "summon " + prey + " 7.5 80 4.5 {Tags:[\"b\"],PersistenceRequired:1b}");
             var type = (net.minecraft.world.entity.EntityType<Mob>) BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(prey));
-            Mob sk = only(world, type, "b");
-            double start = sk.position().x;
-            tickN(world, 60);
-            dump.printf("family flee %s %.2f -> %.2f%n", prey, start, sk.position().x);
+            for (int trial = 0; trial < 256; trial++) {
+                cmd(world, "summon " + prey + " 7.5 80 4.5 {Tags:[\"b\"],PersistenceRequired:1b}");
+                Mob sk = only(world, type, "b");
+                int first = 0;
+                for (int tick = 1; tick <= 60; tick++) {
+                    world.tick(() -> true);
+                    if (sk.getX() > 7.51) {
+                        first = tick;
+                        break;
+                    }
+                }
+                dump.printf("family flee %s %d %d%n", prey, trial, first);
+                sk.discard();
+            }
         }
         server.getPlayerList().remove(player);
     }
@@ -12771,16 +12780,6 @@ public final class MobProbe {
                 if (a.getTarget() != null) target = BuiltInRegistries.ENTITY_TYPE.getKey(a.getTarget().getType()).toString();
             }
             dump.printf("hunt %s owned %s prey %s target %s%n", h[0], !h[1].isEmpty(), h[2], target);
-        }
-        // Skeleton near a wolf.
-        clearMobs(world);
-        cmd(world, "summon wolf 4.5 80 4.5 {NoAI:1b,Tags:[\"a\"]}");
-        cmd(world, "summon skeleton 7.5 80 4.5 {Tags:[\"b\"],PersistenceRequired:1b}");
-        {
-            Mob s = only(world, EntityTypes.SKELETON, "b");
-            double start = s.position().x;
-            tickN(world, 60);
-            dump.printf("skeleton flees %.2f -> %.2f%n", start, s.position().x);
         }
         // Defence against another player and retaliation by a tame wolf.
         clearMobs(world);
