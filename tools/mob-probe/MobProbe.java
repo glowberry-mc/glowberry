@@ -2529,6 +2529,7 @@ public final class MobProbe {
                     case "jockeys" -> jockeys(server.overworld());
                     case "projectiles" -> projectiles(server.overworld());
                     case "burn-edges" -> burnEdges(server.overworld());
+                    case "local-rain" -> localRain(server.overworld());
                     case "burning" -> burning(server.overworld());
                     case "hit-motion" -> hitMotion(server.overworld());
                     case "sweeps" -> sweeps(server.overworld());
@@ -4178,6 +4179,129 @@ public final class MobProbe {
         p.connection.handleAttack(new ServerboundAttackPacket(pig.getId()));
         dump.println("stand " + stand.isRemoved() + " " + stand.getRemainingFireTicks() + " " + pig.getRemainingFireTicks());
         list.remove(p);
+    }
+
+    static void localRain(ServerLevel world) throws Exception {
+        forceArea(world, 1);
+        var client = new CombatClient();
+        var player = client.join(world, "Weather");
+        player.setGameMode(GameType.SURVIVAL);
+        player.setNoGravity(true);
+        var trident = new ItemStack(Items.TRIDENT);
+        trident.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.RIPTIDE), 1);
+        var select = ServerLevel.class.getDeclaredMethod("findLightningTargetAround", BlockPos.class);
+        select.setAccessible(true);
+        world.getServer().setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
+        int floor = 99;
+        for (String plot : List.of("desert", "snow", "plains", "taiga", "high", "edge", "vertical", "snowline", "leaves", "glass", "fade")) {
+            for (int x = 4; x <= 11; x++) {
+                world.setBlockAndUpdate(new BlockPos(x, floor, 8), Blocks.AIR.defaultBlockState());
+                world.setBlockAndUpdate(new BlockPos(x, floor + 6, 8), Blocks.AIR.defaultBlockState());
+            }
+            int y = plot.equals("high") ? 250 : plot.equals("taiga") ? 20 : 100;
+            String biome = switch (plot) {
+                case "desert" -> "desert";
+                case "snow" -> "snowy_plains";
+                case "high", "taiga", "snowline" -> "taiga";
+                default -> "plains";
+            };
+            if (plot.equals("vertical")) y = 99;
+            if (plot.equals("snowline")) {
+                cmd(world, "fillbiome 0 12 0 15 64 15 taiga");
+                world.setRainLevel(1);
+                awaitRoofLight(world);
+                y = 20;
+                while (y < 60 && world.isRainingAt(new BlockPos(8, y, 8))) y++;
+                if (y == 20 || y == 60) throw new IllegalStateException("No snow line");
+            }
+            floor = y - 1;
+            cmd(world, "fillbiome 0 " + (y - 8) + " 0 15 " + (y + 8) + " 15 " + biome);
+            if (plot.equals("edge")) cmd(world, "fillbiome 0 92 0 7 108 15 desert");
+            if (plot.equals("vertical")) cmd(world, "fillbiome 0 88 0 15 99 15 desert");
+            for (int x = 4; x <= 11; x++) {
+                var p = new BlockPos(x, y, 8);
+                world.setBlockAndUpdate(p.below(), Blocks.STONE.defaultBlockState());
+                world.setBlockAndUpdate(p.above(5), (switch (plot) {
+                    case "leaves" -> Blocks.OAK_LEAVES;
+                    case "glass" -> Blocks.GLASS;
+                    default -> Blocks.AIR;
+                }).defaultBlockState());
+            }
+            awaitRoofLight(world);
+            for (float level : plot.equals("fade") ? new float[]{0, 0.01f, 0.1f, 0.19f, 0.2f, 0.21f, 1, 0.21f, 0.2f, 0.19f, 0.1f, 0.01f, 0} : new float[]{1}) {
+                world.setRainLevel(level);
+                for (int x = plot.equals("edge") ? 4 : 8; x <= (plot.equals("edge") ? 11 : 8); x++) {
+                    var p = new BlockPos(x, y, 8);
+                    var feet = Vec3.atBottomCenterOf(p);
+                    player.setPos(feet);
+                    player.setDeltaMovement(Vec3.ZERO);
+                    player.setRemainingFireTicks(99);
+                    player.doTick();
+                    player.setItemInHand(InteractionHand.MAIN_HAND, trident);
+                    player.gameMode.useItem(player, world, trident, InteractionHand.MAIN_HAND);
+                    boolean spin = player.isUsingItem();
+                    player.stopUsingItem();
+                    var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), x + 0.5, y, 8.5);
+                    pig.setRemainingFireTicks(99);
+                    pig.tick();
+                    var bolt = (BlockPos) select.invoke(world, p);
+                    pig.discard();
+                    var arrow = new net.minecraft.world.entity.projectile.arrow.Arrow(world, x + 0.5, y + 0.2, 8.5, new ItemStack(Items.ARROW), null);
+                    arrow.setRemainingFireTicks(99);
+                    arrow.tick();
+                    var ender = EntityTypes.ENDERMAN.create(world, EntitySpawnReason.COMMAND);
+                    ender.setPos(feet);
+                    ender.tick();
+                    var dolphin = EntityTypes.DOLPHIN.create(world, EntitySpawnReason.COMMAND);
+                    dolphin.setPos(feet);
+                    dolphin.tick();
+                    var wolf = EntityTypes.WOLF.create(world, EntitySpawnReason.COMMAND);
+                    wolf.setPos(feet);
+                    wolf.setOnGround(true);
+                    wolf.tick();
+                    world.setRainLevel(0);
+                    wolf.setOnGround(true);
+                    wolf.tick();
+                    world.setRainLevel(level);
+                    world.setBlockAndUpdate(p.below(), Blocks.FARMLAND.defaultBlockState());
+                    var soil = world.getBlockState(p.below());
+                    soil.randomTick(world, p.below(), world.getRandom());
+                    int moisture = world.getBlockState(p.below()).getOptionalValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.MOISTURE).orElse(0);
+                    world.setBlockAndUpdate(p.below(), Blocks.CAULDRON.defaultBlockState());
+                    world.getRandom().setSeed(42);
+                    for (int i = 0; i < 256; i++) world.tickPrecipitation(p);
+                    var basin = world.getBlockState(p.below()).getBlock();
+                    world.setBlockAndUpdate(p.below(), Blocks.STONE.defaultBlockState());
+                    world.setBlockAndUpdate(p.below(), Blocks.WATER.defaultBlockState());
+                    player.setPos(feet.add(0, 0, -3));
+                    var rod = new ItemStack(Items.FISHING_ROD);
+                    player.setItemInHand(InteractionHand.MAIN_HAND, rod);
+                    player.gameMode.useItem(player, world, rod, InteractionHand.MAIN_HAND);
+                    var hook = player.fishing;
+                    hook.setPos(feet.add(0, -0.2, 0));
+                    hook.setDeltaMovement(Vec3.ZERO);
+                    hook.setUUID(new UUID(0, world.getGameTime() ^ 42));
+                    hook.getRandom().setSeed(42);
+                    int bite = 0;
+                    for (int t = 1; t <= 2400; t++) {
+                        world.tickNonPassenger(hook);
+                        var changes = hook.getEntityData().getNonDefaultValues();
+                        if (changes != null && changes.stream().anyMatch(e -> e.id() == 9 && e.value().equals(true))) {
+                            bite = t;
+                            break;
+                        }
+                    }
+                    hook.discard();
+                    world.setBlockAndUpdate(p.below(), Blocks.STONE.defaultBlockState());
+                    dump.printf("%s %d %d %s %s %s %b %b %b %b %b %b %s %s %d %s %s %b %s %d %d%n",
+                        plot, x, y, level, world.getBiome(p).getRegisteredName(), world.getBiome(p.above()).getRegisteredName(),
+                        world.isRainingAt(p), world.isRainingAt(p.above()), player.isOnFire(), pig.isOnFire(), arrow.isOnFire(), spin,
+                        ender.getHealth(), saveMob(world, dolphin).get("Moistness"), moisture, BuiltInRegistries.BLOCK.getKey(basin),
+                        bolt.toShortString().replace(" ", ""), world.isRainingAt(bolt), wolf.getWetShade(1), bite, world.getSeaLevel());
+                }
+            }
+        }
+        world.getServer().getPlayerList().remove(player);
     }
 
     static void burning(ServerLevel world) throws Exception {

@@ -10,9 +10,7 @@ use glowberry_protocol::packets::block::BlockPos;
 use glowberry_terrain::random::Rng;
 
 use super::{Behaviour, BlockWorld, has, plants::holds, redstone::prime, set};
-use crate::block::{
-    DirectionExt, HORIZONTAL, NEIGHBOUR_ORDER, Precipitation, Support, flags, relative,
-};
+use crate::block::{DirectionExt, HORIZONTAL, NEIGHBOUR_ORDER, Support, flags, relative};
 
 const LAST_AGE: u8 = 15;
 pub use glowberry_block_updates::block::vanilla::fire::{
@@ -25,9 +23,7 @@ fn roll(level: &mut BlockWorld<'_>, bound: i32) -> i32 {
 }
 
 fn rain(level: &BlockWorld<'_>, pos: BlockPos) -> bool {
-    level.world().is_some_and(|world| {
-        world.rains_at(pos) && world.precipitation_at_surface(pos) == Some(Precipitation::Rain)
-    })
+    level.world().is_some_and(|world| world.rains_at(pos))
 }
 
 fn exposed(level: &BlockWorld<'_>, pos: BlockPos) -> bool {

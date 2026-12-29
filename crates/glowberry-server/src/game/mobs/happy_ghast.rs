@@ -146,7 +146,7 @@ impl Game {
         self.world.dimension().environment() == Dimension::Overworld
             && body.max[1] > low
             && body.min[1] < high
-            || super::super::beacons::rain(&self.world, block_at(mob.pos))
+            || self.world.rains_at(block_at(mob.pos))
     }
 
     pub(super) fn fly_happy_ghast(&mut self, slot: Slot) {

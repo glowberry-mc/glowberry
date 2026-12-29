@@ -327,7 +327,7 @@ impl Game {
         let player = &mut self.players[index];
         if player.projectile_fire > 0 {
             if player.motion.wet()
-                || self.world.rains_at(block_at(pos))
+                || player.in_rain(&self.world)
                 || super::effects::in_powder_snow(&self.world, player.hitbox())
             {
                 player.extinguish();

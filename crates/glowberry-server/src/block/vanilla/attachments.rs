@@ -11,7 +11,7 @@ use glowberry_data::{
 use glowberry_protocol::packets::block::BlockPos;
 
 use super::{Behaviour, has, set};
-use crate::block::{BlockWorld, Precipitation, ProjectileHit, ProjectileKind, flags, relative};
+use crate::block::{BlockWorld, ProjectileHit, ProjectileKind, flags, relative};
 use glowberry_block_updates::block::vanilla::attachments::{
     drop_spike, spike, spike_direction, spike_start, turn_to_dirt,
 };
@@ -104,13 +104,12 @@ pub(in crate::block::vanilla) static FARMLAND: Behaviour = Behaviour {
     family: glowberry_block_updates::block::vanilla::Family::Farmland,
     random_tick: |level, pos, state, _| {
         let above = relative(pos, Direction::Up);
-        let wet = level.world().is_some_and(|world| {
-            world.rains_at(above)
-                && world.precipitation_at_surface(pos) == Some(Precipitation::Rain)
-        }) || (pos.y..=above.y).any(|y| {
-            (pos.z - 4..=pos.z + 4)
-                .any(|z| (pos.x - 4..=pos.x + 4).any(|x| level.is_water(BlockPos::new(x, y, z))))
-        });
+        let wet = level.world().is_some_and(|world| world.rains_at(above))
+            || (pos.y..=above.y).any(|y| {
+                (pos.z - 4..=pos.z + 4).any(|z| {
+                    (pos.x - 4..=pos.x + 4).any(|x| level.is_water(BlockPos::new(x, y, z)))
+                })
+            });
         let moisture = state.get(MOISTURE).unwrap();
         if wet && moisture != 7 {
             level.set_block(pos, set(state, MOISTURE, 7), flags::SEND);

@@ -1547,7 +1547,7 @@ impl World {
 
     /// Rain reaches the ground when the client starts drawing it.
     pub fn rain_falling(&self) -> bool {
-        self.rain_level() > 0.2
+        self.rain_level() >= 0.2
     }
 
     pub fn storm_active(&self) -> bool {
@@ -2441,14 +2441,20 @@ impl World {
     }
 
     pub fn rains_at(&self, pos: BlockPos) -> bool {
-        self.rain_falling()
-            && self.sees_sky(pos)
-            && self
-                .chunks
-                .get(&ChunkPos::of_block(pos))
-                .is_some_and(|chunk| {
-                    pos.y >= chunk.height(2, (pos.x & 15) as usize, (pos.z & 15) as usize)
-                })
+        if !self.rain_falling() {
+            return false;
+        }
+        let Some(chunk) = self.chunks.get(&ChunkPos::of_block(pos)) else {
+            return false;
+        };
+        let (x, z) = ((pos.x & 15) as usize, (pos.z & 15) as usize);
+        pos.y >= chunk.height(2, x, z)
+            && chunk
+                .light
+                .level(glowberry_light::Channel::Sky, x, pos.y, z)
+                == 15
+            && self.precipitation_in(pos, chunk.biome(x, pos.y, z))
+                == Some(crate::block::Precipitation::Rain)
     }
 
     /// The block at a world position. Outside the world, or in a chunk that
@@ -3976,6 +3982,115 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn local_rain_matches_vanilla() {
+        let Some(path) = std::env::var_os("GLOWBERRY_LOCAL_RAIN") else {
+            return;
+        };
+        let trace = std::fs::read_to_string(path).unwrap();
+        assert_eq!(trace.lines().count(), 30);
+        scratch_world("local-rain", |world| {
+            let biomes = glowberry_data::SyncedRegistry::get("minecraft:worldgen/biome").unwrap();
+            let chunk = ChunkPos { x: 0, z: 0 };
+            world.light.chunk_loaded(0, 0);
+            for line in trace.lines() {
+                let fields = line.split_whitespace().collect::<Vec<_>>();
+                let [
+                    plot,
+                    x,
+                    y,
+                    level,
+                    biome,
+                    above,
+                    wet,
+                    higher,
+                    player,
+                    pig,
+                    arrow,
+                    spin,
+                    hp,
+                    damp,
+                    soil,
+                    basin,
+                    target,
+                    strike,
+                    shade,
+                    bite,
+                    sea,
+                ] = fields[..]
+                else {
+                    panic!("{line}")
+                };
+                let x = x.parse().unwrap();
+                let y = y.parse().unwrap();
+                world.sea_level = sea.parse().unwrap();
+                world.set_rain_level(level.parse().unwrap());
+                let p = BlockPos::new(x, y, 8);
+                let roof = BlockPos::new(x, y + 5, 8);
+                world.set_block(
+                    roof,
+                    match plot {
+                        "glass" => block::GLASS,
+                        "leaves" => block::OAK_LEAVES,
+                        _ => block::AIR,
+                    },
+                );
+                world.tick();
+                let id = |name| biomes.id_of(name).unwrap() as u16;
+                world.fill_test_biome(chunk, id(biome));
+                world.fill_biomes(
+                    chunk,
+                    BlockPos::new(x, y + 1, 8),
+                    BlockPos::new(x, y + 3, 8),
+                    id(above),
+                    |_| true,
+                );
+                let rain = world.rains_at(p);
+                assert_eq!(rain, wet == "true", "{line}");
+                let eyes = world.rains_at(BlockPos::new(x, y + 1, 8));
+                assert_eq!(eyes, higher == "true", "{line}");
+                for effect in [player == "false", spin == "true", hp == "39.0"] {
+                    assert_eq!(rain || eyes, effect, "{line}");
+                }
+                for effect in [
+                    pig == "false",
+                    arrow == "false",
+                    damp == "2400",
+                    soil == "7",
+                    shade != "1.0",
+                    bite == "469",
+                ] {
+                    assert_eq!(rain, effect, "{line}");
+                }
+                let [tx, ty, tz] = target
+                    .split(',')
+                    .map(|s| s.parse().unwrap())
+                    .collect::<Vec<_>>()
+                    .try_into()
+                    .unwrap();
+                assert_eq!(
+                    world.rains_at(BlockPos::new(tx, ty, tz)),
+                    strike == "true",
+                    "{line}"
+                );
+                if plot == "snowline" {
+                    assert_eq!(basin, "minecraft:water_cauldron");
+                    assert!(
+                        world.precipitation_at_surface(BlockPos::new(x, y - 1, 8))
+                            == Some(crate::block::Precipitation::Rain)
+                    );
+                }
+                if matches!(plot, "snow" | "high") {
+                    assert_eq!(basin, "minecraft:powder_snow_cauldron");
+                    assert!(
+                        world.precipitation_at_surface(BlockPos::new(x, y - 1, 8))
+                            == Some(crate::block::Precipitation::Snow)
+                    );
+                }
+            }
+        });
+    }
+
+    #[test]
     fn farmland_needs_rain_in_the_local_biome() {
         use crate::block::{BlockWorld, Changes, Rules};
         use glowberry_data::{SyncedRegistry, property::MOISTURE};
@@ -4005,6 +4120,11 @@ pub(crate) mod tests {
                     .unwrap()
                     .fill_biome(biomes.id_of(biome).unwrap() as u16);
                 world.set_block(pos, soil);
+                assert_eq!(
+                    world.rains_at(BlockPos::new(8, 81, 8)),
+                    expected == 7,
+                    "{biome}"
+                );
                 let mut level = BlockWorld::new(world, &rules, &mut changes);
                 (rules.behaviour(soil).random_tick)(&mut level, pos, soil, &mut rng);
                 assert_eq!(world.block(pos).get(MOISTURE), Some(expected), "{biome}");
