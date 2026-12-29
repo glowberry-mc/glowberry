@@ -232,8 +232,15 @@ impl Group {
             | "minecraft:zombie_horse" => 0.2,
             _ => mob.ty.hooks.young_chance,
         };
+        Self::age(mob, index, rng, chance);
+    }
+
+    fn age(mob: &mut Mob, index: u8, rng: &mut CarverRandom, chance: f32) {
         if index > 0 && rng.next_f32() <= chance && chance > 0. {
             mob.set_age(mob.ty.hooks.baby_age);
+            if let Some(born) = mob.ty.hooks.born {
+                born(mob);
+            }
         }
     }
 
@@ -307,10 +314,8 @@ impl Group {
                 initialise(mob);
                 return None;
             }
-            _ if mob.ty.hooks.idle_young_roll => {
-                if index > 0 {
-                    rng.next_f32();
-                }
+            _ if mob.ty.hooks.group_age_roll => {
+                Self::age(mob, index, rng, mob.ty.hooks.young_chance)
             }
             "minecraft:cat" | "minecraft:bee" => self.animal(mob, index, rng),
             nether::BRUTE => nether::equip_brute(mob),

@@ -414,7 +414,8 @@ pub(super) static CAMEL: MobType = MobType {
         write_fields: Some(|_, nbt| {
             nbt.insert("Tame", true);
         }),
-        idle_young_roll: true,
+        group_age_roll: true,
+        young_chance: 0.,
         cluster_limit: 6,
         alert: true,
         mount: Some(mounts::Kind::Husk),
@@ -467,7 +468,8 @@ pub(super) static NAUTILUS: MobType = MobType {
         default: "minecraft:temperate",
     }),
     hooks: MobHooks {
-        idle_young_roll: true,
+        group_age_roll: true,
+        young_chance: 0.,
         lit_spawner: true,
         comfort: Some(Comfort::Anywhere),
         // As the living kind's, but it picks from a list of one first.
