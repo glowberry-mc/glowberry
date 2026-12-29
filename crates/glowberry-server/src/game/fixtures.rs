@@ -125,6 +125,9 @@ impl Game {
             return false;
         }
         let (id, _, pos) = self.entities.identity(slot);
+        if self.entities.is_knot(slot) {
+            return self.break_knot(id);
+        }
         let extra = self.entities.saved_fields(slot).1;
         let invulnerable = extra.and_then(|data| data.bool("Invulnerable")) == Some(true);
         let name = extra.and_then(|data| data.get("CustomName")).cloned();

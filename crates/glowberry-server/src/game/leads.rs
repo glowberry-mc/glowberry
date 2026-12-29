@@ -270,7 +270,7 @@ impl Game {
             .visit_sections(&glowberry_data::Aabb { min: at, max: at }, |slot| {
                 if self.entities.is_knot(slot) && !self.entities.removed(slot) {
                     let prop = self.entities.prop(slot);
-                    if prop.pos == at {
+                    if found.is_none() && prop.pos == at {
                         found = Some(prop.id);
                     }
                 }

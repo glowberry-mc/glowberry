@@ -112,7 +112,7 @@ impl Game {
                     .entity_sets()
                     .find_map(|(dim, _, pool)| Some((dim, pool.by_id(id)?)));
                 let Some((dimension, slot)) = place else {
-                    return self.break_knot(id);
+                    return false;
                 };
                 self.enter(dimension);
                 self.damage_thing(slot, amount, kind, hit)
