@@ -12380,6 +12380,8 @@ public final class MobProbe {
     }
 
     static void catPlots(ServerLevel world) throws Exception {
+        // Keep the observer alive through both nights of coat sampling.
+        cmd(world, "difficulty peaceful");
         forceArea(world, 3);
         var player = new CombatClient().join(world, "Keeper");
         player.teleportTo(0.5, 80, 0.5);
@@ -12415,7 +12417,7 @@ public final class MobProbe {
         for (long day : new long[]{0, 1}) {
             cmd(world, "time set " + (day * 24000 + 18000));
             var hist = new java.util.TreeMap<String, Integer>();
-            for (int n = 0; n < 40; n++) {
+            for (int n = 0; n < 256; n++) {
                 world.getEntities(EntityTypes.CAT, area, e -> true).forEach(Entity::discard);
                 tickN(world, 1);
                 for (int i = 0; i < 2000 && world.getEntities(EntityTypes.CAT, area, e -> true).isEmpty(); i++)

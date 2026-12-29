@@ -809,24 +809,49 @@ fn companion_behaviour_matches_vanilla() {
                 assert_eq!(targets, expected, "{row}");
             }
             ["hutcoat", "day", day, ..] => {
-                use std::collections::BTreeSet;
+                use std::collections::BTreeMap;
                 game.world
                     .set_day_time(day.parse::<i64>().unwrap() * 24000 + 18000);
-                let expected: BTreeSet<_> = row
+                let mut expected: BTreeMap<_, u32> = row
                     .split_once('{')
                     .unwrap()
                     .1
+                    .strip_suffix('}')
+                    .unwrap()
                     .split(", ")
-                    .map(|entry| entry.split_once("@hut=").unwrap().0)
+                    .map(|entry| {
+                        let (coat, count) = entry.split_once("@hut=").unwrap();
+                        (coat, count.parse().unwrap())
+                    })
                     .collect();
-                let mut coats = BTreeSet::new();
-                for _ in 0..256 {
+                // Forty draws regularly miss a legal coat. At 256 the chance
+                // of missing any of the eleven full moon coats is below 1 in a billion.
+                const TRIALS: u32 = 256;
+                assert_eq!(
+                    expected.values().sum::<u32>(),
+                    TRIALS,
+                    "record catPlots again"
+                );
+                let mut coats = BTreeMap::new();
+                for _ in 0..TRIALS {
                     game.entities = Entities::new(game.world.mob_registry());
                     game.spawn_local_cat(BlockPos::new(8, 80, 8), true);
                     let cat = game.entities.mob(game.entities.mob_slots().next().unwrap());
-                    coats.insert(cat.ty.variant_name(cat.variant, false).unwrap());
+                    let coat = cat.ty.variant_name(cat.variant, false).unwrap();
+                    *coats.entry(coat).or_insert(0u32) += 1;
                 }
-                assert_eq!(coats, expected, "{row}");
+                for (coat, count) in coats {
+                    let want = expected
+                        .remove(coat)
+                        .unwrap_or_else(|| panic!("unexpected {coat}: {row}"));
+                    let share = f64::from(count + want) / (2. * f64::from(TRIALS));
+                    let spread = (2. * f64::from(TRIALS) * share * (1. - share)).sqrt();
+                    assert!(
+                        f64::from(count.abs_diff(want)) <= 5. * spread,
+                        "{coat}: {count} vs {want}, {row}"
+                    );
+                }
+                assert!(expected.is_empty(), "missing {expected:?}: {row}");
             }
             ["pvp", "defence", "Stranger"] | ["tame", "retaliate", "Stranger", ..] => {
                 let s = summon(&mut game, "wolf", at);
