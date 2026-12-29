@@ -2587,7 +2587,9 @@ GLOWBERRY_WILDLIFE_TRACE="$ref/traces" cargo test -p glowberry-server --lib -- \
   pitch, with no random lift. The last plot in `event-rates.txt` checks
   whether the item has landed within 15 ticks of being summoned.
   The pool plot counts trials with a dolphin step in 300 ticks. In two
-  batches of 256, vanilla stepped in 35 and 51 trials.
+  batches of 256, vanilla stepped in 35 and 51 trials. A route can start
+  during the fall and finish in the air cell directly above water. In two
+  larger batches vanilla stepped in 173 and 159 of 1,024 trials.
   `dolphin-boats` connects an in-memory packet client and ticks the driver.
   It sends input, paddle and vehicle packets across open water, recording
   both positions and the gap every ten ticks. Across two runs of 48 seeds

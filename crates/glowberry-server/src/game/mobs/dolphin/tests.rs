@@ -713,3 +713,24 @@ fn dolphin_boats_match_vanilla() {
         sample.compare(mode, 1., 5.);
     }
 }
+
+#[test]
+fn a_dolphin_can_route_to_the_surface_from_underwater_and_from_a_fall() {
+    let (_dir, mut game) = pool(5, 12);
+    for height in [78., 81.] {
+        let slot = dolphin(&mut game, [5.5, height, 5.5], Compound::new());
+        let mob = game.entities.mob_mut(slot);
+        assert!(mob.set_off(
+            &game.world,
+            &mut game.pathfinder,
+            BlockPos::new(8, 84, 8),
+            Errand::Stroll
+        ));
+        run(&mut game, slot);
+        let (nodes, _) = game.entities.mob(slot).route().unwrap();
+        assert_eq!(
+            BlockPos::from_packed(*nodes.last().unwrap()),
+            BlockPos::new(8, 80, 8)
+        );
+    }
+}
