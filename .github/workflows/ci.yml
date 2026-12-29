@@ -12,6 +12,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Clean runners never use incremental builds. Keep assertions and optimisation
+# settings unchanged, but leave debug information out of CI builds.
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
 jobs:
   # Prose, docs and the docs site can't change the server or the bots, so a
   # change that only touches those skips the Rust and bot jobs. Anything
@@ -82,20 +89,6 @@ jobs:
       - name: Generate vanilla data
         run: cargo xtask datagen
 
-      # The probes aren't built by Cargo, so check they still compile against
-      # the server jar datagen just fetched.
-      - name: Compile the Java tools
-        run: |
-          data=data/datagen-work
-          classpath="$(find "$data/versions" -name 'server-*.jar' -print -quit):$(find "$data/libraries" -name '*.jar' | sort | paste -sd :)"
-          java .github/scripts/CheckProbes.java "$classpath" tools/*/*.java
-
-      - name: Check the server's default features and run Clippy
-        run: |
-          cargo tree --locked --workspace \
-            --invert glowberry-server --depth 0 --format '{f}' | grep -Fx 'default,plugins'
-          cargo clippy --locked --workspace --all-targets -- -D warnings
-
       - name: Record vanilla loot
         run: tools/run-java.sh tools/loot-probe/LootProbe.java "$RUNNER_TEMP/loot"
 
@@ -138,23 +131,11 @@ jobs:
       - name: Build the server
         run: cargo build --locked -p glowberry-server
 
-      - name: Compare game modes with vanilla
-        run: |
-          python3 tools/admin-probe/modes.py "$RUNNER_TEMP/modes"
-          GLOWBERRY_MODE_TRACE="$RUNNER_TEMP/modes" python3 tools/admin-probe/modes.py target/debug/glowberry
-
-      - name: Compare game rules with vanilla
-        run: |
-          python3 tools/admin-probe/gamerules.py "$RUNNER_TEMP/gamerules"
-          GLOWBERRY_GAMERULE_TRACE="$RUNNER_TEMP/gamerules" python3 tools/admin-probe/gamerules.py target/debug/glowberry
-
-      - name: Compare remote administration with vanilla
-        run: |
-          python3 tools/remote-probe/remote.py "$RUNNER_TEMP/remote"
-          GLOWBERRY_REMOTE_TRACE="$RUNNER_TEMP/remote" python3 tools/remote-probe/remote.py target/debug/glowberry
+      - name: Compare game modes, rules and remote administration with vanilla
+        run: .github/scripts/compare.sh
 
   # Keep the standalone and embedded builds off the native tests' critical path.
-  platforms:
+  simulator:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
@@ -176,6 +157,12 @@ jobs:
       - name: Generate vanilla data
         run: cargo xtask datagen
 
+      - name: Check the server's default features and run Clippy
+        run: |
+          cargo tree --locked --workspace \
+            --invert glowberry-server --depth 0 --format '{f}' | grep -Fx 'default,plugins'
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+
       - name: Check the standalone block simulator
         run: |
           cargo clippy --locked -p glowberry-block-updates -p glowberry-server --no-default-features --all-targets -- -D warnings
@@ -184,14 +171,6 @@ jobs:
             exit 1
           fi
           cargo test --locked -p glowberry-server --no-default-features --features block-updates --lib standalone
-
-      # Bare wasm also catches accidental dependencies on a host RNG.
-      - name: Build the embedded libraries
-        run: |
-          cargo build --locked --target wasm32-unknown-unknown \
-            -p glowberry-bake -p glowberry-terrain -p glowberry-features -p glowberry-structures \
-            -p glowberry-anvil -p glowberry-protocol -p glowberry-light
-          cargo build --locked --target wasm32-unknown-unknown -p glowberry-server --lib --no-default-features --features embedded
 
       - name: Run the standalone block simulator without host imports
         run: |
@@ -203,6 +182,44 @@ jobs:
           assert.deepEqual(WebAssembly.Module.imports(module), []);
           assert.equal(new WebAssembly.Instance(module).exports.piston_qc(200), 2);
           JS
+
+  embedded:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+
+      - name: Cache Cargo downloads
+        uses: actions/cache@v5
+        with: *cargo-cache
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Generate vanilla data
+        run: cargo xtask datagen
+
+      # The probes aren't built by Cargo, so check they still compile against
+      # the server jar datagen just fetched.
+      - name: Compile the Java tools
+        run: |
+          data=data/datagen-work
+          classpath="$(find "$data/versions" -name 'server-*.jar' -print -quit):$(find "$data/libraries" -name '*.jar' | sort | paste -sd :)"
+          java .github/scripts/CheckProbes.java "$classpath" tools/*/*.java
+
+      # Bare wasm also catches accidental dependencies on a host RNG.
+      - name: Build the embedded libraries
+        run: |
+          cargo build --locked --target wasm32-unknown-unknown \
+            -p glowberry-bake -p glowberry-terrain -p glowberry-features -p glowberry-structures \
+            -p glowberry-anvil -p glowberry-protocol -p glowberry-light
+          cargo build --locked --target wasm32-unknown-unknown -p glowberry-server --lib --no-default-features --features embedded
 
       - name: Build the embedded server for WASI and test it natively
         run: |
@@ -225,6 +242,8 @@ jobs:
   # never merged, so they skip staging and the bot shards. Labels are
   # read when a run starts: after removing the label, push or rerun.
   build:
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
     outputs:
       world-version: ${{ steps.version.outputs.world }}
     needs: changes
@@ -312,15 +331,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Balance by elapsed time. Brewing and guardian each take over a minute, and
-        # Timber builds a server of its own first.
+        # Longest modes first, so either worker can take the next short one.
         shard:
-          - village-mobs raid villager-breed end portal-entities gravity piston-entities craft enchant stats advancements loot special-crafting maps decor cushions slime fire storm warden goat-fox
-          - fortress skeleton hostiles end-eye villager village breed path throw projectiles fish aquatic utility combat damage glide execute functions client-config happy-ghast
-          - spawning piglin hopper crafter storage copper wither zombie zombie-variants creeper mob bucket sulphur-cube sleep bees effects enchant-effects chat scoreboard admin remote tick mannequin structure-blocks brew
-          - shulkers dragon enderman nether survival walk-seed-42 plants strider ride companions wildlife minecart boat recipe workstations beacon signs interact consume border trials locations far-mobs sulphur-spring world-edit guardian
-          - special-mobs brush shelves smelt bundles mounts spider redstone sculk walk-flat sea-life ghast illagers cauldron farm farm-animals allay-sniffer transform adventure growth trees spread natural armour-stands command-blocks displays data datapacks settings
-          - timber
+          - brew guardian wither survival hopper sea-life skeleton plants sleep cushions tick wildlife breed signs bundles decor chat
+          - raid villager-breed combat happy-ghast enderman minecart walk-flat village-mobs throw gravity aquatic sulphur-spring scoreboard stats piston-entities growth transform portal-entities recipe
+          - settings fortress fish illagers special-mobs nether bucket beacon glide ride storm locations structure-blocks loot craft farm-animals mannequin world-edit sulphur-cube utility
+          - hostiles interact smelt end dragon slime redstone far-mobs walk-seed-42 remote fire sculk maps enchant-effects mob shulkers path trees displays shelves crafter adventure
+          - warden village end-eye spider allay-sniffer goat-fox enchant consume zombie mounts boat creeper ghast strider armour-stands natural effects command-blocks special-crafting border admin execute
+          - damage trials spawning bees copper zombie-variants functions piglin brush projectiles companions datapacks storage workstations farm villager data advancements cauldron spread client-config
     steps:
       - uses: actions/checkout@v4
 
@@ -338,28 +356,6 @@ jobs:
           key: *bot-key
           fail-on-cache-miss: true
 
-      - uses: actions/setup-java@v4
-        if: matrix.shard == 'timber'
-        with:
-          distribution: temurin
-          java-version: '25'
-
-      - name: Build the Timber server
-        if: matrix.shard == 'timber'
-        env:
-          GLOWBERRY_EULA: 'true'
-          GLOWBERRY_SOURCE: ${{ github.workspace }}
-        run: |
-          rustup toolchain install --profile minimal
-          root=$PWD
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          mkdir "$work/mods"
-          cp -R examples/mods/timber "$work/mods/"
-          cd "$work"
-          binary=$("$root/e2e-bin/glowberry" build | tail -n 1)
-          install -D -m 755 "$binary" "$root/e2e-bin/glowberry-timber"
-
       # Each shard downloads and verifies the pinned jar itself. Fork workflows
       # can restore caches saved on main, so nothing from Mojang is cached.
       - name: Run the bots
@@ -368,29 +364,72 @@ jobs:
           GLOWBERRY_WORLD_VERSION: ${{ needs.build.outputs.world-version }}
           GLOWBERRY_CACHE: ${{ github.workspace }}/cache
           GLOWBERRY_EULA: 'true'
-        # Every mode runs even after one fails, so a rerun shows them all.
+        run: python3 .github/scripts/run-bots.py
+
+  # Start beside the release build. The mod launcher builds for an explicit
+  # target, so build the stock server the same way to reuse its dependencies.
+  timber:
+    needs: [changes, bot]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      GLOWBERRY_EULA: 'true'
+      GLOWBERRY_CACHE: ${{ github.workspace }}/cache
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore the bot
+        uses: actions/cache/restore@v5
+        with:
+          path: *bot-path
+          key: *bot-key
+          fail-on-cache-miss: true
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install --profile minimal
+
+      - name: Cache Cargo downloads
+        uses: actions/cache@v5
+        with: *cargo-cache
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Generate vanilla data
+        run: cargo xtask datagen
+
+      - name: Build the Timber server
+        env:
+          GLOWBERRY_SOURCE: ${{ github.workspace }}
+          GLOWBERRY_BUILD_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          GLOWBERRY_BUILD_SOURCE_REV: ${{ github.sha }}
         run: |
-          failed=()
-          for mode in $BOT_MODES; do
-            echo "::group::$mode"
-            server=e2e-bin/glowberry
-            if [[ $mode == timber ]]; then
-              server=e2e-bin/glowberry-timber
-            fi
-            if ! tools/azbot/run-e2e.sh "$mode" "$server" tools/azbot/target/release/azbot; then
-              failed+=("$mode")
-              echo "::error title=e2e ($mode)::Bot mode $mode failed"
-            fi
-            echo "::endgroup::"
-          done
-          if (( ${#failed[@]} )); then
-            echo "Failed modes: ${failed[*]}" >&2
-            exit 1
-          fi
+          root=$PWD
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          mkdir -p "$work/mods/.build"
+          cp -R examples/mods/timber "$work/mods/"
+          target="$work/mods/.build/target"
+          cargo build --locked --release --target "$host" --target-dir "$target" -p glowberry-server
+          # Exercise the launcher's own jar verification and data generation.
+          mv data/generated "$work/stock"
+          cd "$work"
+          binary=$("$target/$host/release/glowberry" build | tail -n 1)
+          install -D -m 755 "$binary" "$root/e2e-bin/glowberry-timber"
+
+      - name: Run the bot
+        env:
+          BOT_MODES: timber
+        run: python3 .github/scripts/run-bots.py
 
   gate:
     name: CI passed
-    needs: [changes, check, compare, platforms, build, bot, e2e, docs]
+    needs: [changes, check, compare, simulator, embedded, build, bot, e2e, timber, docs]
     if: ${{ !cancelled() }}
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
     permissions:
@@ -402,9 +441,11 @@ jobs:
           CODE: ${{ needs.changes.outputs.code }}
           CHECK_RESULT: ${{ needs.check.result }}
           COMPARE_RESULT: ${{ needs.compare.result }}
-          PLATFORMS_RESULT: ${{ needs.platforms.result }}
+          SIMULATOR_RESULT: ${{ needs.simulator.result }}
+          EMBEDDED_RESULT: ${{ needs.embedded.result }}
           BUILD_RESULT: ${{ needs.build.result }}
           BOT_RESULT: ${{ needs.bot.result }}
+          TIMBER_RESULT: ${{ needs.timber.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
           DOCS_RESULT: ${{ needs.docs.result }}
           EXPERIMENT: ${{ contains(github.event.pull_request.labels.*.name, 'experiment') }}
@@ -413,7 +454,8 @@ jobs:
           if [[ $CODE == true ]]; then
             test "$CHECK_RESULT" = success
             test "$COMPARE_RESULT" = success
-            test "$PLATFORMS_RESULT" = success
+            test "$SIMULATOR_RESULT" = success
+            test "$EMBEDDED_RESULT" = success
             if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
               test "$BUILD_RESULT" = success
             fi
@@ -425,6 +467,7 @@ jobs:
             test "$BOT_RESULT" = success
             if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
               test "$E2E_RESULT" = success
+              test "$TIMBER_RESULT" = success
             fi
           fi
           if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
