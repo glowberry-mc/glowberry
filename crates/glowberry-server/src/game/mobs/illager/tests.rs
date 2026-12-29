@@ -939,7 +939,9 @@ fn mirror_ends_celebration_and_releases_its_cooldown() {
 // full observation window for a mob that wanders out of range.
 fn approaches(count: u64) -> Vec<[u32; 3]> {
     let (_dir, mut game) = arena();
+    // Keep random block ticks in the same five by five plot as the seeded trials.
     game.shared.config.view_distance.set(2);
+    game.shared.config.simulation_distance.set(2);
     crate::game::commands::console(&mut game, "gamerule spawn_mobs false");
     let mut packets = join_probe(&mut game, [8.5, -60., 8.5]);
     let player = &mut game.players[0];
