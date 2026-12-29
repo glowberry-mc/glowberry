@@ -283,7 +283,7 @@ impl DroppedItem {
             BubbleSurfaces::new()
         } else {
             let contact = floor.contact::<true>(wanted, &mut self.vel);
-            self.snare = contact.snare.after_landing(self.on_ground);
+            self.snare = contact.snare.after_fall(self.fall);
             if contact.breaks_fall() {
                 self.fall = 0.;
             }

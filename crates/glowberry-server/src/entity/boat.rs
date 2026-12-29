@@ -338,10 +338,10 @@ impl Boat {
             let path = slides([moved.delta, wanted]);
             let end = slides([[0.; 3]; 2]);
             self.snare = path.snare;
-            if end.bush || end.snare != physics::Snare::Free {
+            if end.snare != physics::Snare::Free {
                 self.snare = end.snare;
-                self.fall = 0.;
-            } else if path.snare != physics::Snare::Free {
+            }
+            if path.bush || self.snare != physics::Snare::Free {
                 self.fall = 0.;
             } else if path.slid || end.slid {
                 self.fall = -moved.delta[1];

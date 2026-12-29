@@ -581,13 +581,7 @@ impl Game {
             return;
         };
         let crystal = self.entities.crystal_mut(slot);
-        let contact = physics::BlockContact::apply(
-            &self.world,
-            bounds,
-            [[0.; 3]; 2],
-            false,
-            &mut crystal.velocity,
-        );
+        let contact = physics::BlockContact::stationary(&self.world, bounds, &mut crystal.velocity);
         self.bubble_particles(contact.surfaces);
         if self
             .world

@@ -106,7 +106,7 @@ impl PrimedTnt {
             self.on_ground,
             &mut self.velocity,
         );
-        self.snare = contact.snare.after_landing(self.on_ground);
+        self.snare = contact.snare.after_fall(self.fall);
         if contact.breaks_fall() {
             self.fall = 0.;
         }

@@ -112,7 +112,8 @@ impl Orb {
         let wanted = self.snare.take_move(&mut self.velocity);
         let moved = physics::collide_body(world, &self.hitbox(), wanted, self.fall, false);
         self.on_ground = moved.landed(wanted[1]);
-        let fall_speed = wanted[1];
+        let fall_speed = self.velocity[1];
+        let fall = self.fall;
         moved.apply_to(&mut self.pos, wanted);
         self.fall = physics::fall_after(
             self.fall,
@@ -149,7 +150,7 @@ impl Orb {
             self.on_ground,
             &mut self.velocity,
         );
-        self.snare = contact.snare.after_landing(self.on_ground);
+        self.snare = contact.snare.after_fall(fall);
         if !self.on_ground && contact.breaks_fall() {
             self.fall = (-moved.delta[1]).max(0.);
         }
