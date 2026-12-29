@@ -236,6 +236,8 @@ def rcon_feedback(server):
             break
     alice.close()
     client.close()
+    # Both callers read the log next. Closing the socket only queues the departure.
+    server.wait(r"System chat: Alice left the game")
     return seen
 
 
