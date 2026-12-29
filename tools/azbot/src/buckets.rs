@@ -291,9 +291,18 @@ pub(super) async fn wait_for_spawn(bot: &Client) -> eyre::Result<()> {
 pub(super) async fn wait_for(
     bot: &Client,
     message: &str,
+    ready: impl FnMut() -> eyre::Result<bool>,
+) -> eyre::Result<()> {
+    wait_for_ticks(bot, 80, message, ready).await
+}
+
+pub(super) async fn wait_for_ticks(
+    bot: &Client,
+    ticks: usize,
+    message: &str,
     mut ready: impl FnMut() -> eyre::Result<bool>,
 ) -> eyre::Result<()> {
-    for _ in 0..40 {
+    for _ in (0..ticks).step_by(2) {
         if ready()? {
             return Ok(());
         }

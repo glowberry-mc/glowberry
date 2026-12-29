@@ -227,8 +227,8 @@ async fn climbing(bot: &Client) -> eyre::Result<()> {
         }
         if tick % 40 == 0
             && let Some(orb) = bot.nearest_entity_by::<(), With<ExperienceOrb>>(|_: ()| true)?
+            && let Ok(at) = orb.position()
         {
-            let at = orb.position()?;
             bot.write_command_packet(&format!("tp @s {:.5} {:.5} {:.5}", at.x, at.y, at.z));
         }
         bot.wait_ticks(1).await;

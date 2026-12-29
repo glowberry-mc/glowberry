@@ -1,8 +1,9 @@
-use super::buckets::{select, wait_for, wait_for_spawn};
+use super::buckets::{select, wait_for, wait_for_spawn, wait_for_ticks};
 use azalea::{
     ecs::query::With,
     entity::metadata::{
-        EvokerFangs, Item, ItemItem, Pillager, PillagerIsChargingCrossbow, Vex, Vindicator,
+        Aggressive, EvokerFangs, Health, Item, ItemItem, Pillager, PillagerIsChargingCrossbow, Vex,
+        Vindicator,
     },
     prelude::*,
     registry::builtin::ItemKind,
@@ -77,8 +78,8 @@ async fn check(bot: &Client) -> eyre::Result<()> {
             bot.nearest_entity_by::<&ItemItem, With<Item>>(|item: &ItemItem| {
                 item.0.kind() == ItemKind::OminousBottle
             })?
+            && let Ok(at) = drop.position()
         {
-            let at = drop.position()?;
             bot.write_command_packet(&format!("tp @s {} -60 {}", at.x, at.z));
         }
         bot.wait_ticks(6).await;
@@ -94,24 +95,27 @@ async fn check(bot: &Client) -> eyre::Result<()> {
     bot.write_command_packet("tp @s 8.5 -60 8.5");
     bot.write_command_packet("effect give @s instant_health 1 3");
     wait_for(bot, "health did not recover", || Ok(bot.health()? >= 20.)).await?;
-    let health = bot.health()?;
-    bot.write_command_packet(
-        "summon vindicator 8.5 -60 15.5 {equipment:{mainhand:{id:iron_axe}},Health:4.0f}",
-    );
-    wait_for(bot, "vindicator never reached the player", || {
-        Ok(bot.health()? < health
-            && bot
-                .nearest_entity_by::<(), With<Vindicator>>(|_| true)?
-                .is_some())
+    // Target selection is random. Keep the full seven-block chase separate
+    // from the wait for the vindicator to notice us.
+    let guard = super::spider::summoned::<Vindicator>(
+        bot,
+        r#"summon vindicator 8.5 -60 15.5 {equipment:{mainhand:{id:iron_axe}},Health:4.0f,attributes:[{id:"minecraft:movement_speed",base:0.0d}]}"#,
+    )
+    .await?;
+    wait_for_ticks(bot, 200, "vindicator never targeted the player", || {
+        Ok(guard.component::<Aggressive>()?.0)
     })
     .await?;
-    let guard = bot
-        .nearest_entity_by::<(), With<Vindicator>>(|_| true)?
-        .ok_or_else(|| eyre::eyre!("missing vindicator"))?;
+    let health = bot.health()?;
+    bot.write_command_packet("attribute @e[type=vindicator,limit=1] movement_speed base reset");
+    wait_for(bot, "vindicator never reached the player", || {
+        Ok(bot.health()? < health)
+    })
+    .await?;
     guard.look_at()?;
     guard.attack();
     wait_for(bot, "vindicator survived", || {
-        Ok(guard.health().is_ok_and(|hp| hp <= 0.) || guard.health().is_err())
+        Ok(guard.get_component::<Health>().is_none_or(|hp| hp.0 <= 0.))
     })
     .await?;
     bot.write_command_packet("effect give @s resistance 30 4");

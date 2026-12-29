@@ -84,7 +84,11 @@ async fn check(bot: &Client, hits: &Hits) -> eyre::Result<()> {
     bot.wait_ticks(65).await;
     bot.write_command_packet("difficulty normal");
     let start = bot.position()?;
+    // A missed fireball can light the ground under the drops. Contact
+    // starts a fresh 160-tick burn, longer than a direct hit's 100 ticks.
+    bot.write_command_packet("gamerule mob_griefing false");
     blaze(bot, hits).await?;
+    bot.write_command_packet("gamerule mob_griefing true");
     leave_blaze_arena(bot, start + Vec3::new(32.0, 0.0, 0.0)).await?;
     wither_skeleton(bot, hits).await?;
     magma_cube(bot, hits).await?;

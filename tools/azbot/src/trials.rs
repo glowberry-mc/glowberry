@@ -1,6 +1,6 @@
 //! Fights a trial for its key, spends that key on a vault, then takes a hit
 //! from a breeze and kills it for its rods.
-use super::buckets::{select, wait_for, wait_for_spawn};
+use super::buckets::{select, wait_for, wait_for_spawn, wait_for_ticks};
 use azalea::{
     BlockPos,
     core::{direction::Direction, entity_id::MinecraftEntityId},
@@ -95,21 +95,6 @@ async fn open_vault(bot: &Client, seq: u32) -> Result<()> {
     Ok(())
 }
 
-/// Waits up to five times as long as `wait_for`, enough for a trial or a vault
-/// to run its course.
-async fn wait_long(
-    bot: &Client,
-    message: &str,
-    mut ready: impl FnMut() -> Result<bool>,
-) -> Result<()> {
-    for _ in 0..4 {
-        if wait_for(bot, message, &mut ready).await.is_ok() {
-            return Ok(());
-        }
-    }
-    wait_for(bot, message, ready).await
-}
-
 async fn check(bot: &Client) -> Result<()> {
     wait_for_spawn(bot).await?;
     for command in [
@@ -134,7 +119,7 @@ async fn check(bot: &Client) -> Result<()> {
     select(bot, "minecraft:netherite_sword").await?;
     for round in 1..=2 {
         let mut mob = None;
-        wait_long(bot, &format!("no mob in round {round}"), || {
+        wait_for_ticks(bot, 400, &format!("no mob in round {round}"), || {
             mob = bot
                 .nearest_entity_by::<(), With<Silverfish>>(|_| true)?
                 .filter(|mob| mob.health().is_ok_and(|health| health > 0.))
@@ -146,7 +131,7 @@ async fn check(bot: &Client) -> Result<()> {
         kill(bot, mob.unwrap()).await?;
     }
     bot.write_command_packet("tp @s 41.5 -59 44.5");
-    wait_long(bot, "the trial paid no key", || {
+    wait_for_ticks(bot, 400, "the trial paid no key", || {
         Ok(count(bot, ItemKind::TrialKey)? == 1)
     })
     .await?;
@@ -164,11 +149,9 @@ async fn check(bot: &Client) -> Result<()> {
     .await?;
     bot.write_command_packet("tp @s 41.5 -60 35.5 180 20");
     // The key itself is gone from the count.
-    wait_long(
-        bot,
-        "the vault paid nothing",
-        || Ok(carried(bot)? >= before),
-    )
+    wait_for_ticks(bot, 400, "the vault paid nothing", || {
+        Ok(carried(bot)? >= before)
+    })
     .await?;
     // It has to finish before it could take another key.
     bot.wait_ticks(200).await;
@@ -193,7 +176,7 @@ async fn check(bot: &Client) -> Result<()> {
     bot.wait_ticks(5).await;
     HIT.store(false, Relaxed);
     bot.write_command_packet("summon breeze 41.5 -60 47.5");
-    wait_long(bot, "the breeze never hit", || {
+    wait_for_ticks(bot, 400, "the breeze never hit", || {
         Ok(HIT.load(Relaxed) && BURST.load(Relaxed))
     })
     .await?;
@@ -208,8 +191,9 @@ async fn check(bot: &Client) -> Result<()> {
         let rod = bot.nearest_entity_by::<&ItemItem, With<Item>>(|item: &ItemItem| {
             item.0.kind() == ItemKind::BreezeRod
         })?;
-        if let Some(rod) = rod {
-            let at = rod.position()?;
+        if let Some(rod) = rod
+            && let Ok(at) = rod.position()
+        {
             bot.write_command_packet(&format!("tp @s {:.3} -60 {:.3}", at.x, at.z));
         }
         Ok(count(bot, ItemKind::BreezeRod)? > 0)
