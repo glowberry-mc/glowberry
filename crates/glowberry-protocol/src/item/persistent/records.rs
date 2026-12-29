@@ -514,11 +514,9 @@ fn registry_or_inline(value: &Value, name: &str, direct: Persist) -> Option<Pers
 
 fn registry_selection(value: &Value, name: &str) -> Option<Persistent> {
     match value {
-        Value::RegistryTag(tag) => Some(if tag.contains(':') {
-            string(&format!("#{tag}"))
-        } else {
-            string(&format!("#minecraft:{tag}"))
-        }),
+        // Keep the input spelling for the lossless saved-component check.
+        // The validated wire value already has a namespace.
+        Value::RegistryTag(tag) => Some(string(&format!("#{tag}"))),
         Value::RegistryList(values) => match values.as_ref() {
             [value] => registry_value(value, name),
             values => Some(list(

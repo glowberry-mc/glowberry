@@ -334,6 +334,13 @@ pub(super) static FOX: MobType = MobType {
                 (21, second),
             ]);
         }),
+        tidy: Some(|data, kept| {
+            if data.str("Type").is_none()
+                && data.get("Type") != kept.and_then(|old| old.get("Type"))
+            {
+                data.remove("Type");
+            }
+        }),
         read_field: Some(read),
         write_fields: Some(|mob, nbt| {
             nbt.insert("Type", if snowy(mob) { "snow" } else { "red" });

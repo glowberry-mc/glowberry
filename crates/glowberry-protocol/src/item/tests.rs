@@ -299,6 +299,8 @@ fn hostile_creative_components_are_rejected() {
         "01010100ffffffff0700",   // unknown component id
         "01010100060208ff",       // truncated NBT
         "0101010006050800016100", // invalid length-delimited payload
+        "01bb08010059017f",       // villager type outside the registry
+        "01bb0801001c130100046c6f6773017fc0000000410400000101", // NaN rule speed
     ] {
         assert!(
             ItemStack::decode_optional(&mut Reader::new(&hex(wire)), StackCodec::Untrusted)
@@ -316,6 +318,29 @@ fn hostile_creative_components_are_rejected() {
     body.put_varint(nbt.len() as i32);
     body.extend_from_slice(&nbt);
     assert!(ItemStack::decode_optional(&mut Reader::new(&body), StackCodec::Untrusted).is_err());
+}
+
+#[test]
+fn short_tool_tags_match_the_namespaced_stack() {
+    let short = read_stack(
+        "01bb0801001c130100046c6f67730140e8000000410400000101",
+        StackCodec::Untrusted,
+    );
+    let full = read_stack(
+        "01bb0801001c1d01000e6d696e6563726166743a6c6f67730140e8000000410400000101",
+        StackCodec::Untrusted,
+    );
+    assert_eq!(short, full);
+    let rule = Compound::new()
+        .with("blocks", "#logs")
+        .with("speed", 7.25_f32);
+    let tool = Compound::new()
+        .with("rules", vec![Tag::from(rule)])
+        .with("default_mining_speed", 8.25_f32);
+    let saved = Compound::new()
+        .with("id", "minecraft:stick")
+        .with("components", Compound::new().with("minecraft:tool", tool));
+    assert_eq!(ItemStack::from_nbt(&saved).unwrap(), full);
 }
 
 #[test]

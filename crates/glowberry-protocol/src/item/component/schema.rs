@@ -75,6 +75,7 @@ const TRIM_MATERIAL: Shape =
 const TRIM_PATTERN: Shape =
     RegistryOrInline("minecraft:trim_pattern", &record!(Identifier, Text, Bool));
 const FIREWORK_EXPLOSION: Shape = record!(VarInt, list!(Int), list!(Int), Bool, Bool);
+const POSITIVE_FLOAT: Shape = FloatRange(f32::from_bits(1), f32::MAX);
 const KINETIC_CONDITION: Shape = record!(Range(0, i32::MAX), Float, Float);
 const FILTERABLE_TEXT: Shape = record!(Text, optional!(Text));
 const FILTERABLE_TITLE: Shape = record!(String(32), optional!(String(32)));
@@ -153,7 +154,7 @@ pub(super) fn component_shape(name: &str) -> Result<Shape, DecodeError> {
         "use_cooldown" => record!(Float, optional!(Identifier)),
         "damage_resistant" => DAMAGE_TYPES,
         "tool" => record!(
-            list!(record!(BLOCKS, optional!(Float), optional!(Bool))),
+            list!(record!(BLOCKS, optional!(POSITIVE_FLOAT), optional!(Bool))),
             Float,
             VarInt,
             Bool,
@@ -360,7 +361,12 @@ impl Shape {
             RegistrySelection(name) => {
                 let count = read_len(r, r.remaining().saturating_add(1))?;
                 if count == 0 {
-                    Value::RegistryTag(r.identifier()?.into())
+                    let id = r.identifier()?;
+                    Value::RegistryTag(if id.contains(':') && !id.starts_with(':') {
+                        id.into()
+                    } else {
+                        format!("minecraft:{}", id.trim_start_matches(':')).into()
+                    })
                 } else {
                     Value::RegistryList(read_elements(r, count - 1, |r| read(Registry(name), r))?)
                 }

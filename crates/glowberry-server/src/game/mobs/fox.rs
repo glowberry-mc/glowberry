@@ -9,7 +9,7 @@ use glowberry_data::{
     Aabb, BlockState, block as blocks,
     property::{AGE, BERRIES},
 };
-use hostile::{attackable, melee_reach, sees};
+use hostile::{armed_reach, attackable, sees};
 use vanilla::{
     companions::owner,
     fox::{self, Act, Mind, act, begin, count_down, has, mind, mind_mut, show, waited},
@@ -621,10 +621,7 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         let mind = mind_mut(mob);
         mind.cooldown = mind.cooldown.saturating_sub(1);
-        if mind.cooldown > 0
-            || !melee_reach(mob.bbox(), bounds, REACH)
-            || !sees(mob, eyes, &self.world)
-        {
+        if mind.cooldown > 0 || !armed_reach(mob, bounds, REACH) || !sees(mob, eyes, &self.world) {
             return;
         }
         mind_mut(mob).cooldown = BITE;

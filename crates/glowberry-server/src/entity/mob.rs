@@ -67,9 +67,12 @@ impl RegisteredMob {
 
     pub(super) fn tidy_variants(self, nbt: &mut glowberry_nbt::Compound) {
         for (key, sound) in [("variant", false), ("sound_variant", true)] {
-            if let Some(name) = nbt.str(key)
-                && self.definition.variant_id(name, sound).is_none()
-            {
+            let Some(value) = nbt.get(key) else { continue };
+            let invalid = match value.as_str() {
+                Some(name) => self.definition.variant_id(name, sound).is_none(),
+                None => self.definition.variant(sound).is_some(),
+            };
+            if invalid {
                 nbt.remove(key);
             }
         }
@@ -396,7 +399,10 @@ impl Mob {
             ] {
                 if let Some(variant) = variant
                     && variant.component == key
-                    && !overridden(field)
+                    && overrides
+                        .and_then(|data| data.str(field))
+                        .and_then(|name| variant.id_of(name))
+                        .is_none()
                     && let Ok(id) = u8::try_from(*value)
                     && SyncedRegistry::get(variant.registry)
                         .is_some_and(|r| usize::from(id) < r.entries.len())

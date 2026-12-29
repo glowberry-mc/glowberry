@@ -2095,10 +2095,21 @@ A direct summon with `{components:{"minecraft:sheep/color":"red"}}` leaves a whi
 Invalid names fail in the item command. A creeper ignores all of these
 components and a mooshroom ignores the two cow components. Hand and
 dispenser agree, including when `entity_data` supplies a conflicting
-field and wins. A spawner keeps only the id from the egg. On a matching
+field and wins. Unknown registry names for the cow’s coat and voice leave
+the egg choice intact. Malformed sheep colour, fox type and villager data
+instead give the default. A spawner keeps only the id from the egg. On a matching
 adult that gives young, the baby takes the component and ignores the
 conflicting data. The replay checks the chosen part of a packed value
 and the whole field when the item fixes it.
+
+## Item edges
+
+Record and replay `item-edges` with `tools/replays.sh`. It pins a fox and
+chicken at two distances and records the first bite within 200 ticks.
+The remaining rows cover saved component decoding, creative slot bytes
+before and after decoding, and reach modifiers on Creative join and
+respawn. A tool rule requires a positive finite speed, including positive
+subnormal values. The default mining speed accepts NaN.
 
 ## Paintings
 
