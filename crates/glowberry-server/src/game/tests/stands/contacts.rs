@@ -201,7 +201,7 @@ fn contacts_match_vanilla() {
                                         _ => panic!("empty movement {line}"),
                                     })
                                 }
-                                "sync" | "motion" | "steps" => Some(kind),
+                                "sync" | "motion" | "steps" | "teleport" => Some(kind),
                                 _ => None,
                             }
                         })
@@ -219,6 +219,7 @@ fn contacts_match_vanilla() {
                             clientbound::MOVE_ENTITY_POS_ROT => "move_rot",
                             clientbound::MOVE_ENTITY_ROT => "rot",
                             clientbound::ENTITY_POSITION_SYNC => "sync",
+                            clientbound::TELEPORT_ENTITY => "teleport",
                             clientbound::MOVE_MINECART_ALONG_TRACK if cart_steps => "steps",
                             _ => continue,
                         };
@@ -640,6 +641,69 @@ fn powder_keeps_sending_positions_after_the_vehicle_stops_accelerating() {
             assert_eq!(
                 updates(&mut replay.clients[0], id),
                 expected,
+                "{kind} tick {tick}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_rocket_against_a_wall_reports_each_push_without_gaining_horizontal_speed() {
+    let mut replay = Replay::new();
+    replay.step("plot");
+    replay.step("cmd fill 10 80 8 10 89 8 stone");
+    replay.step("cmd summon firework_rocket 9.1 83 8.5 {LifeTime:200,Motion:[1d,0d,0d]}");
+    let id = replay.entity("last");
+    for tick in 1..=4 {
+        replay.game.tick();
+        let slot = replay.game.entities.by_id(id).unwrap();
+        assert_eq!(
+            replay.game.entities.velocity(slot),
+            [1.15, 0.04 * f64::from(tick), 0.]
+        );
+        assert_eq!(
+            updates(&mut replay.clients[0], id),
+            [
+                clientbound::SET_ENTITY_MOTION,
+                clientbound::MOVE_ENTITY_POS_ROT
+            ]
+        );
+    }
+}
+
+#[test]
+fn shot_types_keep_their_own_movement_and_velocity_intervals() {
+    use clientbound::{
+        MOVE_ENTITY_POS as POS, MOVE_ENTITY_POS_ROT as BOTH, SET_ENTITY_MOTION as SPEED,
+    };
+    let mut replay = Replay::new();
+    for (kind, moves, speeds, movement) in [
+        ("llama_spit", &[1, 11][..], &[1][..], BOTH),
+        ("eye_of_ender", &[1, 5, 9], &[1], POS),
+        ("fireball", &[1, 2, 11], &[1, 2, 11], BOTH),
+        ("shulker_bullet", &[1, 4, 7, 10], &[1, 4, 7, 10], BOTH),
+    ] {
+        replay.step("plot");
+        replay.step(&format!("cmd summon {kind} 8.5 150 8.5"));
+        let id = replay.entity("last");
+        let all = &mut replay.game.entities;
+        let slot = all.by_id(id).unwrap();
+        let velocity = if slot.pool() == EYES {
+            &mut all.eye_mut(slot).velocity
+        } else {
+            all.velocity_mut(slot).unwrap()
+        };
+        *velocity = [0.05, 0., 0.];
+        for tick in 1..=11 {
+            replay.game.tick();
+            let expected = speeds
+                .contains(&tick)
+                .then_some(SPEED)
+                .into_iter()
+                .chain(moves.contains(&tick).then_some(movement));
+            assert_eq!(
+                updates(&mut replay.clients[0], id),
+                expected.collect::<Vec<_>>(),
                 "{kind} tick {tick}"
             );
         }

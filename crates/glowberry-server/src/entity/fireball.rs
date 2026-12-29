@@ -89,6 +89,7 @@ pub struct Fireball {
     pub has_been_shot: bool,
     pub soaked: Soaked,
     pub on_ground: bool,
+    pub hit_wall: bool,
     pub removed: bool,
     /// Player pearls keep chunks loaded and save with their owner.
     pub player_pearl: bool,
@@ -165,6 +166,7 @@ impl Fireball {
             has_been_shot: false,
             soaked: Soaked::default(),
             on_ground: false,
+            hit_wall: false,
             removed: false,
             player_pearl: false,
             pearl_renewal: 0,
@@ -319,9 +321,12 @@ impl Fireball {
                     ..
                 }
             ) {
-                self.velocity[0] *= 1.15;
+                // A wall keeps the thrust but prevents the next sideways boost.
+                if !self.hit_wall {
+                    self.velocity[0] *= 1.15;
+                    self.velocity[2] *= 1.15;
+                }
                 self.velocity[1] += 0.04;
-                self.velocity[2] *= 1.15;
             }
             if kind.is_wind() {
                 self.push(1.);
