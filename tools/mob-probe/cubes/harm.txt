@@ -1,4 +1,5 @@
 # Damage, death, and what is left of it.
+# Kill only the cubes. Stray experience orbs also emit entity_die on /kill.
 plot kills
 cmd attribute Alice attack_speed base set 1000
 cmd summon sulfur_cube 8.5 80 8.5 {Size:0}
@@ -7,7 +8,7 @@ Alice hit last
 tick 2
 cmd damage @e[type=sulfur_cube,limit=1] 100 player_attack by Alice
 tick 25
-cmd kill @e[type=!player]
+cmd kill @e[type=sulfur_cube]
 tick 25
 cmd summon sulfur_cube 8.5 80 8.5 {Size:1}
 tick 1
@@ -15,7 +16,7 @@ Alice hit last
 tick 2
 cmd damage @e[type=sulfur_cube,limit=1] 100 player_attack by Alice
 tick 25
-cmd kill @e[type=!player]
+cmd kill @e[type=sulfur_cube]
 tick 25
 cmd summon sulfur_cube 8.5 80 8.5 {Size:2}
 tick 1
@@ -23,7 +24,7 @@ Alice hit last
 tick 2
 cmd damage @e[type=sulfur_cube,limit=1] 100 player_attack by Alice
 tick 25
-cmd kill @e[type=!player]
+cmd kill @e[type=sulfur_cube]
 tick 25
 cmd summon sulfur_cube 8.5 80 8.5 {Size:3}
 tick 1
@@ -31,7 +32,7 @@ Alice hit last
 tick 2
 cmd damage @e[type=sulfur_cube,limit=1] 100 player_attack by Alice
 tick 25
-cmd kill @e[type=!player]
+cmd kill @e[type=sulfur_cube]
 tick 25
 plot full
 cmd summon sulfur_cube 8.5 80 8.5 {Size:0,equipment:{body:{id:"minecraft:dirt",count:1}}}
