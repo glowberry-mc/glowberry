@@ -53,6 +53,8 @@ mod rabbit;
 mod ranged;
 #[cfg(test)]
 mod replay;
+#[cfg(test)]
+pub(super) use replay::shown;
 pub(crate) mod shulker;
 mod silverfish;
 mod sniffer;

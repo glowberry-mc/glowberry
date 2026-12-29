@@ -366,7 +366,7 @@ impl Game {
             Hand::Main => player.inventory.main_hand(),
             Hand::Off => player.inventory.off_hand(),
         };
-        let (id, pos, silent) = (mob.id, mob.pos, mob.flags.silent());
+        let id = mob.id;
         let occupied = self.entities.links.riders(id).next().is_some();
         let Some(rules) = &mob.ty.riding.saddle else {
             return false;
@@ -375,30 +375,46 @@ impl Game {
         if mob.age < 0 || horse && !mounts::tame(mob) {
             return false;
         }
-        let mob = self.entities.mob_mut(slot);
-        let saddle = mob.equipment("saddle");
-        let creative = player.game_mode == GameMode::Creative;
-        let (stack, sound) = if crate::inventory::equipment::wearable(tool, mob.type_id)
-            .is_some_and(|gear| gear.equip_on_interact)
-            && let Some(saddle) = put_on_saddle(mob, tool)
+        if inventory::equipment_slot(tool) == Some(glowberry_data::EquipmentSlot::Saddle)
+            && mob.equipment("saddle").is_empty()
         {
-            if !creative {
-                self.players[index].inventory.consume(hand == Hand::Off, 1);
-            }
-            self.gear_event(slot, &ItemStack::EMPTY, &saddle);
-            (saddle, rules.sound)
-        } else {
-            if occupied
-                || player.sneaking
-                || player.sleep.bed.is_some()
-                || (!horse && saddle.is_empty())
-                || mob.ty.is_food(tool.item())
-            {
-                return false;
-            }
-            self.climb_aboard(index, id);
-            return true;
+            return self.saddle_by_hand(index, slot, hand);
+        }
+        if occupied
+            || player.sneaking
+            || player.sleep.bed.is_some()
+            || (!horse && mob.equipment("saddle").is_empty())
+            || mob.ty.is_food(tool.item())
+        {
+            return false;
+        }
+        self.climb_aboard(index, id);
+        true
+    }
+
+    pub(super) fn saddle_by_hand(&mut self, index: usize, slot: Slot, hand: Hand) -> bool {
+        let player = &self.players[index];
+        let tool = player.inventory.slot(super::bows::hand_slot(player, hand));
+        let mob = self.entities.mob_mut(slot);
+        let Some(rules) = &mob.ty.riding.saddle else {
+            return false;
         };
+        if !inventory::equipment::wearable(tool, mob.type_id)
+            .is_some_and(|gear| gear.equip_on_interact)
+        {
+            return false;
+        }
+        let Some(stack) = put_on_saddle(mob, tool) else {
+            return false;
+        };
+        let (id, pos, silent) = (mob.id, mob.pos, mob.flags.silent());
+        if self.players[index].game_mode != GameMode::Creative {
+            self.players[index].inventory.consume(hand == Hand::Off, 1);
+        }
+        if !silent {
+            self.entity_sound(rules.sound, pos, 1., 1.);
+        }
+        self.gear_event(slot, &ItemStack::EMPTY, &stack);
         self.broadcast_entity(
             id,
             encode(&play::SetEquipment {
@@ -406,9 +422,6 @@ impl Game {
                 slots: &[(7, stack)],
             }),
         );
-        if !silent {
-            self.entity_sound(sound, pos, 1., 1.);
-        }
         true
     }
 

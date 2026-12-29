@@ -72,6 +72,7 @@ pub(crate) use registry::{Launch, launch};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Target {
+    EquipChest,
     Equip,
     Shear,
     /// A mob with a shell to brush.
@@ -379,7 +380,6 @@ impl Pulse {
                 )
             };
             match action {
-                Action::Unavailable => continue,
                 Action::Insert => {
                     if self.insert(level, &one) {
                         return;
@@ -532,6 +532,7 @@ impl Pulse {
                     }
                 }
                 Action::Brush => return target(level, Target::Brush),
+                Action::EquipChest => return target(level, Target::EquipChest),
                 Action::Equip => return target(level, Target::Equip),
                 Action::Wither => {
                     use crate::block::{HORIZONTAL, wither};

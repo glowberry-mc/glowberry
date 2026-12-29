@@ -5,6 +5,7 @@ use crate::{
     block::dispenser::Target,
     entity::{
         STANDS, Slot, intersects,
+        mob::vanilla::mounts,
         riding::{Steering, put_on_saddle},
     },
     game::{Game, GameMode},
@@ -20,20 +21,58 @@ use glowberry_protocol::{
     },
 };
 
+pub(super) enum Outcome {
+    Miss,
+    Used,
+    Equipped(i32, u8),
+}
+
+impl Outcome {
+    // The item is already worn, but the smoke and click reach viewers first.
+    pub(super) fn notify(self, game: &Game, stack: &ItemStack) {
+        if let Self::Equipped(id, network) = self {
+            game.broadcast_entity(
+                id,
+                encode(&SetEquipment {
+                    entity_id: id,
+                    slots: &[(network, stack.with_count(1))],
+                }),
+            );
+        }
+    }
+}
+
 impl Game {
+    #[cfg(test)]
     pub(in crate::game) fn dispenser_target(
         &mut self,
         at: BlockPos,
         target: Target,
         stack: &ItemStack,
     ) -> bool {
+        let outcome = self.try_dispenser_target(at, target, stack);
+        let used = !matches!(outcome, Outcome::Miss);
+        outcome.notify(self, stack);
+        used
+    }
+
+    pub(super) fn try_dispenser_target(
+        &mut self,
+        at: BlockPos,
+        target: Target,
+        stack: &ItemStack,
+    ) -> Outcome {
         let min = [at.x, at.y, at.z].map(f64::from);
         let area = Aabb {
             min,
             max: min.map(|v| v + 1.),
         };
         if matches!(target, Target::Spawn) {
-            return self.dispense_egg([min[0] + 0.5, min[1], min[2] + 0.5], stack);
+            return if self.dispense_egg([min[0] + 0.5, min[1], min[2] + 0.5], stack) {
+                Outcome::Used
+            } else {
+                Outcome::Miss
+            };
         }
         let armour = armour_slot(stack);
         if matches!(target, Target::Equip)
@@ -53,7 +92,7 @@ impl Game {
             if let Some(index) = self.locate(conn) {
                 self.wardrobe_events(index, before);
             }
-            return true;
+            return Outcome::Used;
         }
         let mut candidates = smallvec::SmallVec::<[Slot; 4]>::new();
         self.entities.visit_sections(&area, |slot| {
@@ -73,7 +112,13 @@ impl Game {
             if slot.pool() == STANDS {
                 if let Some(to) = self.stand_takes(slot, stack) {
                     self.dress_stand(slot, to, stack.with_count(1));
-                    return true;
+                    return Outcome::Used;
+                }
+                continue;
+            }
+            if matches!(target, Target::EquipChest) {
+                if self.fit_pack_chest(slot, Sound::BLOCKS) {
+                    return Outcome::Used;
                 }
                 continue;
             }
@@ -92,7 +137,7 @@ impl Game {
                         1.,
                         6,
                     );
-                    return true;
+                    return Outcome::Used;
                 }
                 if mob
                     .ty
@@ -100,7 +145,7 @@ impl Game {
                     .dispensed
                     .is_some_and(|take| take(self, slot, target, stack))
                 {
-                    return true;
+                    return Outcome::Used;
                 }
                 let stage = Stage::when(|| Stage::default().with(stack));
                 let mob = self.entities.mob_mut(slot);
@@ -110,71 +155,68 @@ impl Game {
                     continue;
                 };
                 self.finish_mob_interaction(slot, result, Sound::BLOCKS);
-                return true;
+                return Outcome::Used;
             }
             if let Some(take) = mob.ty.hooks.dispensed {
                 if take(self, slot, target, stack) {
-                    return true;
+                    return Outcome::Used;
                 }
                 continue;
             }
             if !matches!(target, Target::Equip) {
                 continue;
             }
-            let (network, sound) =
-                if equipment_slot(stack) == Some(EquipmentSlot::Body) && mob.ty.riding.soars() {
-                    let Some(gear) = equipment::wearable(stack, mob.type_id) else {
-                        continue;
-                    };
-                    if mob.age < 0 || !mob.equipment("body").is_empty() {
-                        continue;
-                    }
-                    mob.equip_loot("body", &stack.with_count(1));
-                    (6, gear.sound)
-                } else if let Some(rules) = &mob.ty.riding.saddle {
-                    if matches!(rules.steering, Steering::Jump | Steering::Swim)
-                        && !crate::entity::mob::vanilla::mounts::tame(mob)
-                    {
-                        continue;
-                    }
-                    if put_on_saddle(mob, stack).is_none() {
-                        continue;
-                    }
-                    (7, SoundEventId::from_name(rules.sound))
-                } else if armour.is_some() || mob.ty.hooks.lifeless {
-                    let Some(gear) = equipment::wearable(stack, mob.type_id) else {
-                        continue;
-                    };
-                    let (name, network) = crate::game::mobs::pickup::worn_as(stack);
-                    let accepts = mob.picks_up_loot();
-                    let takes = mob.ty.hooks.lifeless || accepts && mob.ty.hostile.is_some();
-                    if !takes || !mob.equipment(name).is_empty() {
-                        continue;
-                    }
-                    if mob.ty.hooks.lifeless {
-                        mob.set_equipment(name, &stack.with_count(1), None);
-                        mob.wake();
-                    } else {
-                        mob.equip_loot(name, &stack.with_count(1));
-                    }
-                    (network, gear.sound)
-                } else {
+            let (network, sound) = if equipment_slot(stack) == Some(EquipmentSlot::Body)
+                && (mob.ty.hooks.mount.is_some() || mob.ty.riding.swims() || mob.ty.riding.soars())
+            {
+                let Some(gear) = equipment::wearable(stack, mob.type_id) else {
                     continue;
                 };
-            self.gear_event(slot, &ItemStack::EMPTY, stack);
-            self.broadcast_entity(
-                id,
-                encode(&SetEquipment {
-                    entity_id: id,
-                    slots: &[(network, stack.with_count(1))],
-                }),
-            );
+                let accepts = if mob.ty.riding.soars() {
+                    mob.age >= 0
+                } else {
+                    mounts::tame(mob) && (!mob.ty.riding.swims() || mob.age >= 0)
+                };
+                if !accepts || !mob.equipment("body").is_empty() {
+                    continue;
+                }
+                mob.equip_loot("body", &stack.with_count(1));
+                (6, gear.sound)
+            } else if let Some(rules) = &mob.ty.riding.saddle {
+                if matches!(rules.steering, Steering::Jump | Steering::Swim) && !mounts::tame(mob) {
+                    continue;
+                }
+                if put_on_saddle(mob, stack).is_none() {
+                    continue;
+                }
+                (7, SoundEventId::from_name(rules.sound))
+            } else if armour.is_some() || mob.ty.hooks.lifeless {
+                let Some(gear) = equipment::wearable(stack, mob.type_id) else {
+                    continue;
+                };
+                let (name, network) = crate::game::mobs::pickup::worn_as(stack);
+                let accepts = mob.picks_up_loot();
+                let takes = mob.ty.hooks.lifeless || accepts && mob.ty.hostile.is_some();
+                if !takes || !mob.equipment(name).is_empty() {
+                    continue;
+                }
+                if mob.ty.hooks.lifeless {
+                    mob.set_equipment(name, &stack.with_count(1), None);
+                    mob.wake();
+                } else {
+                    mob.equip_loot(name, &stack.with_count(1));
+                }
+                (network, gear.sound)
+            } else {
+                continue;
+            };
             if !silent {
                 self.dispenser_sound(pos, sound, 1., 1., 6);
             }
-            return true;
+            self.gear_event(slot, &ItemStack::EMPTY, stack);
+            return Outcome::Equipped(id, network);
         }
-        false
+        Outcome::Miss
     }
 
     pub(in crate::game) fn dispenser_sound(

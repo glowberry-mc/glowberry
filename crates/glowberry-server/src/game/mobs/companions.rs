@@ -109,14 +109,14 @@ impl Game {
             mob.sync.dirty = true;
         } else if kind == Wolf
             && crate::inventory::equipment_slot(stack) == Some(glowberry_data::EquipmentSlot::Body)
-            && crate::inventory::equipment::wearable(stack, mob.type_id)
-                .is_some_and(|gear| item.name() == "minecraft:wolf_armor" || gear.equip_on_interact)
+            && let Some(gear) = crate::inventory::equipment::wearable(stack, mob.type_id)
+                .filter(|gear| item.name() == "minecraft:wolf_armor" || gear.equip_on_interact)
             && mob.age >= 0
             && mob.equipment("body").is_empty()
         {
             let armour = stack.with_count(1);
-            self.gear_event(slot, &ItemStack::EMPTY, &armour);
-            self.set_wolf_armour(slot, armour);
+            self.entities.mob_mut(slot).equip_loot("body", &armour);
+            self.body_equipped(slot, armour, gear.sound);
         } else if kind == Wolf
             && mob.state[0] & SIT != 0
             && tags::item::REPAIRS_WOLF_ARMOR.contains(item.0)

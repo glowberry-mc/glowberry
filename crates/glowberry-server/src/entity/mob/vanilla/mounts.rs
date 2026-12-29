@@ -24,7 +24,18 @@ impl Kind {
         matches!(self, Llama | Trader)
     }
     pub fn pack(self) -> bool {
-        self.llama() || matches!(self, Donkey | Mule)
+        self.chest_sound().is_some()
+    }
+    pub fn pack_item(self, item: glowberry_data::ItemId) -> bool {
+        self.pack() && item.name() == "minecraft:chest"
+    }
+    pub fn chest_sound(self) -> Option<&'static str> {
+        match self {
+            Donkey => Some("minecraft:entity.donkey.chest"),
+            Mule => Some("minecraft:entity.mule.chest"),
+            Llama | Trader => Some("minecraft:entity.llama.chest"),
+            _ => None,
+        }
     }
     pub fn max_temper(self) -> u32 {
         if self.llama() { 30 } else { 100 }
@@ -322,11 +333,15 @@ pub(crate) fn inherit(child: &mut Mob, a: &Mob, b: &Mob, mut draw: impl FnMut() 
 }
 
 const fn riding(height: fn(&Mob) -> f64) -> Riding {
+    riding_with_sound(height, "minecraft:entity.horse.saddle")
+}
+
+const fn riding_with_sound(height: fn(&Mob) -> f64, sound: &'static str) -> Riding {
     Riding {
         height,
         saddle: Some(Saddle {
             distance_stat: glowberry_data::custom_stat::HORSE_ONE_CM,
-            sound: "minecraft:entity.horse.saddle",
+            sound,
             steering: Steering::Jump,
             exit: Exit::Side,
         }),
@@ -334,11 +349,13 @@ const fn riding(height: fn(&Mob) -> f64) -> Riding {
         ..Riding::ANIMAL
     }
 }
-pub(super) const CAMEL_RIDING: Riding = Riding {
-    back: |_| -0.5,
-    rear_seat: Some(1.2),
-    ..riding(|mob| if sitting(mob) { 0.57 } else { 2. })
-};
+pub(super) const fn camel_riding(sound: &'static str) -> Riding {
+    Riding {
+        back: |_| -0.5,
+        rear_seat: Some(1.2),
+        ..riding_with_sound(|mob| if sitting(mob) { 0.57 } else { 2. }, sound)
+    }
+}
 pub(super) const UNDEAD_FOAL: [f64; 3] = [0.97753906, 1.12, 1.064];
 
 const fn hooks(kind: Kind) -> MobHooks {
@@ -716,7 +733,7 @@ pub(super) fn register(registry: &mut MobRegistry) {
         height: 2.375,
         eye_height: 2.275_f32 as f64,
         speed: 0.09_f32 as f64,
-        riding: &CAMEL_RIDING,
+        riding: &camel_riding("minecraft:entity.camel.saddle"),
         natural_spawn: Some(NaturalSpawn::Animal {
             ground_tag: tags::block::CAMELS_SPAWNABLE_ON,
         }),

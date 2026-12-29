@@ -280,13 +280,9 @@ impl Game {
         let Some(gear) = crate::inventory::equipment::wearable(held, mob.type_id) else {
             return false;
         };
-        mob.equip_loot("body", &held.with_count(1));
-        let (pos, silent) = (mob.pos, mob.flags.silent());
-        self.gear_event(slot, &ItemStack::EMPTY, held);
-        self.sync_mount_equipment(slot);
-        if let Some(sound) = gear.sound.filter(|_| !silent) {
-            self.entity_sound(sound.name(), pos, 1., 1.);
-        }
+        let stack = held.with_count(1);
+        mob.equip_loot("body", &stack);
+        self.body_equipped(slot, stack, gear.sound);
         let player = &mut self.players[index];
         if player.game_mode != GameMode::Creative {
             player.inventory.consume(off, 1);

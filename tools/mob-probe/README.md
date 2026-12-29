@@ -1784,8 +1784,9 @@ adult. The player feeds wolves bones and both nautiluses pufferfish before
 setting age.
 
 The replay compares remaining count, loose items, saved equipment on both
-animals and drops on death. The rest of each row records sounds, game events,
-packets and the relevant save fields for inspection. A slot filled by the
+animals and drops on death. It also checks equip events and the sounds and packets
+for each pulse and successful fitting. The remaining evidence includes
+advancement progress and the relevant save fields for inspection. A slot filled by the
 fixture has no guaranteed drop chance. A dispenser can fit body gear to a
 tame foal or young llama even when the same item is refused by hand.
 
