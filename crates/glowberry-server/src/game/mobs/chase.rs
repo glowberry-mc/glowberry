@@ -1010,10 +1010,22 @@ fn raiders_keep_ticking_while_waiting_to_chase() {
     game.shutdown();
 }
 
+fn close_melee_check(game: &mut Game, kind: &str) -> Slot {
+    use crate::effects::{Effect, EffectId};
+    use crate::game::effects::Living;
+
+    let slot = pending_check(game, kind);
+    // Keep the attacker in reach even if it strolls during the wait. Setting
+    // base speed to zero would leave the angry enderman's speed bonus.
+    let slowness = EffectId::named("minecraft:slowness").unwrap();
+    game.add_effect(Living::Mob(slot), Effect::new(slowness, 20, 6, false));
+    slot
+}
+
 #[test]
 fn an_enderman_waits_to_chase_a_mite_then_hits_on_the_first_step() {
     let (_dir, mut game) = arena();
-    let slot = pending_check(&mut game, "minecraft:enderman");
+    let slot = close_melee_check(&mut game, "minecraft:enderman");
     game.players[0].game_mode = GameMode::Spectator;
     let mite = game
         .summon(
@@ -1043,7 +1055,7 @@ fn an_enderman_waits_to_chase_a_mite_then_hits_on_the_first_step() {
 fn close_frostbite_swaps_keep_the_melee_cooldown() {
     let (_dir, mut game) = arena();
     for (before, after) in [("ice_ball", "iron_sword"), ("iron_sword", "ice_ball")] {
-        let slot = pending_check(&mut game, "minecraft:frostbite");
+        let slot = close_melee_check(&mut game, "minecraft:frostbite");
         game.players[0].position = [5.5, 100., 8.5];
         let mob = game.entities.mob_mut(slot);
         mob.goal_target = game.players[0].entity_id;
