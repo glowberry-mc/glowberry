@@ -145,28 +145,11 @@ impl Game {
             self.open_mount(index, slot);
             return Some(true);
         }
-        let name = held.item().name();
         let creative = player.game_mode == GameMode::Creative;
         if mob.ty.is_food(held.item()) {
-            let breed = match kind {
-                Kind::Camel => true,
-                Kind::Llama | Kind::Trader => name == "minecraft:hay_block",
-                Kind::Horse | Kind::Donkey | Kind::Mule => {
-                    tags::item::HORSE_TEMPT_ITEMS.contains(held.item().0)
-                }
-                _ => false,
-            };
-            let love = tame && breed && mob.age == 0 && mob.goals.in_love() <= 0;
-            let (heal, growth, temper) = match name {
-                "minecraft:hay_block" if kind.llama() => (10., 180, 6),
-                "minecraft:hay_block" => (20., 180, 0),
-                "minecraft:sugar" => (1., 30, 3),
-                "minecraft:apple" => (3., 60, 3),
-                "minecraft:golden_carrot" => (4., 60, 5),
-                "minecraft:golden_apple" | "minecraft:enchanted_golden_apple" => (10., 240, 10),
-                "minecraft:cactus" | "minecraft:rabbit_foot" => (2., 10, 0),
-                _ => (2., 20, 3),
-            };
+            let love =
+                tame && kind.breeding_food(held.item()) && mob.age == 0 && mob.goals.in_love() <= 0;
+            let (heal, growth, temper) = kind.meal(held.item());
             let mob = self.entities.mob_mut(slot);
             if mob.health >= mob.max_health()
                 && !mob.can_grow()
@@ -179,9 +162,7 @@ impl Game {
             if mob.can_grow() {
                 mob.set_age((mob.age + growth * 20).min(0));
             }
-            if !tame {
-                mob.state[0] = (mob.state[0] + temper).min(kind.max_temper() as u8);
-            }
+            mob.state[0] = (mob.state[0] + temper).min(kind.max_temper() as u8);
             if !kind.llama() {
                 let pos = mob.pos;
                 self.mob_event(slot, glowberry_data::game_event::EAT, pos);

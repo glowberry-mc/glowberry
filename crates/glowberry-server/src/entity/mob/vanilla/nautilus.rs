@@ -7,6 +7,14 @@ use navigation::Step;
 
 pub const NAME: &str = "minecraft:nautilus";
 
+/// Bucketed fish have no food component. Use the nutrition of the fish inside.
+pub fn bucket_nutrition(item: glowberry_data::ItemId) -> i32 {
+    match item.name() {
+        "minecraft:cod_bucket" | "minecraft:salmon_bucket" => 2,
+        _ => 1,
+    }
+}
+
 /// `goal_target` is somebody it means to ram.
 pub const GRUDGE: u8 = 1;
 /// Under way at them.

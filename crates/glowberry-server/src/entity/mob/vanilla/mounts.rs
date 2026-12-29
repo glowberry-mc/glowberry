@@ -34,6 +34,30 @@ impl Kind {
             _ => None,
         }
     }
+    /// Healing, seconds of growth and temper for an accepted feed.
+    pub fn meal(self, item: glowberry_data::ItemId) -> (f32, i32, u8) {
+        match item.name() {
+            "minecraft:hay_block" if self.llama() => (10., 90, 6),
+            "minecraft:wheat" if self.llama() => (2., 10, 3),
+            "minecraft:hay_block" => (20., 180, 0),
+            "minecraft:sugar" => (1., 30, 3),
+            "minecraft:apple" | "minecraft:carrot" => (3., 60, 3),
+            "minecraft:golden_carrot" => (4., 60, 5),
+            "minecraft:golden_apple" | "minecraft:enchanted_golden_apple" => (10., 240, 10),
+            "minecraft:cactus" | "minecraft:rabbit_foot" => (2., 10, 0),
+            _ => (2., 20, 3),
+        }
+    }
+
+    pub fn breeding_food(self, item: glowberry_data::ItemId) -> bool {
+        match self {
+            Camel => true,
+            Llama | Trader => item.name() == "minecraft:hay_block",
+            Horse | Donkey | Mule => tags::item::HORSE_TEMPT_ITEMS.contains(item.0),
+            _ => false,
+        }
+    }
+
     pub fn max_temper(self) -> u32 {
         if self.llama() { 30 } else { 100 }
     }

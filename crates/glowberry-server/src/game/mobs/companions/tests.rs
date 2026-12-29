@@ -59,6 +59,58 @@ fn water_ends_a_wolfs_leap() {
 }
 
 #[test]
+fn feeding_injured_animals_by_hand() {
+    let (_dir, mut game) = plot();
+    let _packets = join_probe(&mut game, [8.5, 80., 8.5]);
+    game.players[0].game_mode = GameMode::Survival;
+    for (kind, food, age, health, after, temper, left) in [
+        ("horse", "carrot", -12345, 4., -11145, 3, "air"),
+        ("donkey", "carrot", 0, 4., 0, 3, "air"),
+        ("mule", "carrot", -12345, 4., -11145, 3, "air"),
+        ("llama", "wheat", -12345, 3., -12145, 3, "air"),
+        ("llama", "hay_block", -12345, 11., -10545, 6, "air"),
+        ("wolf", "rabbit_stew", 0, 8., 0, 0, "bowl"),
+        ("nautilus", "cod_bucket", 0, 5., 0, 0, "water_bucket"),
+        ("nautilus", "salmon_bucket", 0, 5., 0, 0, "water_bucket"),
+        ("nautilus", "cooked_salmon", -12345, 1., -11125, 0, "air"),
+    ] {
+        let data = Compound::new()
+            .with("Tame", true)
+            .with("NoAI", true)
+            .with(
+                "Owner",
+                crate::entity::saved::uuid_words(game.players[0].uuid.as_u128()),
+            )
+            .with("Age", age)
+            .with("Health", 1_f32);
+        let slot = game
+            .summon(&format!("minecraft:{kind}"), [9.5, 80., 8.5], data)
+            .unwrap();
+        let id = game.entities.mob(slot).id;
+        game.players[0].tracking.insert(id);
+        game.players[0]
+            .inventory
+            .set_slot(HOTBAR.start, loot::farm_stack(food, 1));
+        game.interact_mob(0, id, Hand::Main);
+        let mob = game.entities.mob(slot);
+        assert_eq!((mob.health, mob.age), (health, after), "{kind} {food}");
+        if mob.ty.hooks.mount.is_some() {
+            assert_eq!(mob.state[0], temper, "{kind} {food}");
+        }
+        let hand = game.players[0].inventory.main_hand();
+        assert_eq!(
+            hand.item().name(),
+            format!("minecraft:{left}"),
+            "{kind} {food}"
+        );
+        game.world.tick();
+        game.tick_entities();
+        game.entities.remove_where(|_, _| true);
+    }
+    game.world.shutdown();
+}
+
+#[test]
 fn companion_spawns_match_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_COMPANION_SPAWNS") else {
         return;
