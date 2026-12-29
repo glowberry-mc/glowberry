@@ -12,6 +12,7 @@ use std::{
 };
 
 use bytes::Bytes;
+use glowberry_protocol::frame::SharedBody;
 use md5::{Digest, Md5};
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -43,9 +44,41 @@ const OUTBOUND_MAX_PACKETS: usize = 4 * OUTBOUND_PACKETS;
 const INBOUND_BUDGET: usize = 4 * 1024 * 1024;
 const MIN_PACKET_CHARGE: usize = INBOUND_BUDGET / 256;
 
+pub(super) enum Packet {
+    Body(Bytes),
+    Chunk(Arc<SharedBody>),
+}
+
+const _: () = assert!(size_of::<Packet>() == size_of::<Bytes>());
+
+impl Packet {
+    fn len(&self) -> usize {
+        match self {
+            Self::Body(body) => body.len(),
+            Self::Chunk(chunk) => chunk.body().len(),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn encode(self, encoder: &mut super::FrameEncoder, out: &mut bytes::BytesMut) {
+        match self {
+            Self::Body(body) => encoder.encode(&body, out),
+            Self::Chunk(chunk) => chunk.encode(encoder, out),
+        }
+    }
+
+    #[cfg(any(test, feature = "embedded"))]
+    fn into_body(self) -> Bytes {
+        match self {
+            Self::Body(body) => body,
+            Self::Chunk(chunk) => chunk.body().clone(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Pending {
-    packets: VecDeque<Bytes>,
+    packets: VecDeque<Packet>,
     bytes: usize,
     sender_closed: bool,
     #[cfg(not(target_arch = "wasm32"))]
@@ -70,7 +103,7 @@ impl Pending {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn pop(&mut self) -> Result<Option<Bytes>, ConnError> {
+    fn pop(&mut self) -> Result<Option<Packet>, ConnError> {
         if self.failed() {
             return Err(ConnError::OutboundFull);
         }
@@ -146,7 +179,11 @@ impl OutboundReceiver {
 
 impl Outbound {
     pub(crate) fn send(&self, body: Bytes) {
-        self.enqueue([body]);
+        self.enqueue([Packet::Body(body)]);
+    }
+
+    pub(crate) fn send_chunk(&self, chunk: Arc<SharedBody>) {
+        self.enqueue([Packet::Chunk(chunk)]);
     }
 
     /// Both delimiters and the bodies are admitted under one lock. No writer
@@ -163,11 +200,12 @@ impl Outbound {
             std::iter::once(delimiter.clone())
                 .chain(bodies.clone().take(LIMIT).cloned())
                 .chain([delimiter])
-                .chain(bodies.skip(LIMIT).cloned()),
+                .chain(bodies.skip(LIMIT).cloned())
+                .map(Packet::Body),
         );
     }
 
-    fn enqueue(&self, packets: impl IntoIterator<Item = Bytes>) {
+    fn enqueue(&self, packets: impl IntoIterator<Item = Packet>) {
         {
             let mut out = self.queue.outbound.lock().unwrap();
             if out.receiver_closed || out.overflowed {
@@ -231,8 +269,13 @@ impl OutboundReceiver {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn pop(&self) -> Result<Option<Bytes>, ConnError> {
+    pub(super) fn pop_packet(&self) -> Result<Option<Packet>, ConnError> {
         self.0.outbound.lock().unwrap().pop()
+    }
+
+    #[cfg(test)]
+    fn pop(&self) -> Result<Option<Bytes>, ConnError> {
+        Ok(self.pop_packet()?.map(Packet::into_body))
     }
 
     #[cfg(test)]
@@ -241,7 +284,7 @@ impl OutboundReceiver {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) async fn recv(&self) -> Result<Option<Bytes>, ConnError> {
+    pub(super) async fn recv(&self) -> Result<Option<Packet>, ConnError> {
         loop {
             // Read closure and queue contents under the same lock so the
             // sender can still enqueue its last packet before it goes away.
@@ -297,7 +340,10 @@ impl OutboundReceiver {
         }
         out.bytes = 0;
         out.stalled_since = None;
-        Ok((std::mem::take(&mut out.packets).into(), out.sender_closed))
+        let packets = Vec::from(std::mem::take(&mut out.packets));
+        let closed = out.sender_closed;
+        drop(out);
+        Ok((packets.into_iter().map(Packet::into_body).collect(), closed))
     }
 }
 

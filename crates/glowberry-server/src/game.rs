@@ -18,6 +18,7 @@ use glowberry_data::WORLD_VERSION;
 use glowberry_data::{Aabb, BlockState, StaticRegistry, SyncedRegistry, property::Direction};
 use glowberry_protocol::{
     Clientbound, Text, encode,
+    frame::SharedBody,
     item::ItemStack,
     packets::{
         block::{
@@ -3908,7 +3909,7 @@ impl Game {
 
     /// Sends the next batch of chunks if the client is keeping up. Chunks
     /// still loading wait for a later tick; the nearest ready ones go first.
-    fn send_chunks(&mut self, index: usize, shared: &mut Vec<(ChunkPos, Bytes)>) {
+    fn send_chunks(&mut self, index: usize, shared: &mut Vec<(ChunkPos, Arc<SharedBody>)>) {
         let more_players = index + 1 < self.players.len();
         let player = &self.players[index];
         if player.chunks.pending.is_empty()
@@ -3936,14 +3937,17 @@ impl Game {
                     out.send(encode(&play::ChunkBatchStart));
                 }
                 if let Some((_, body)) = shared.iter().find(|(at, _)| *at == pos) {
-                    out.send(body.clone());
+                    out.send_chunk(body.clone());
                 } else {
                     let body = encode(&ChunkPacket { pos, chunk });
                     // Bound both the search and the bytes held for disjoint views.
                     if more_players && shared.len() < 32 && body.len() <= 128 * 1024 {
+                        let body = Arc::new(SharedBody::new(body));
                         shared.push((pos, body.clone()));
+                        out.send_chunk(body);
+                    } else {
+                        out.send(body);
                     }
-                    out.send(body);
                 }
                 chunks.sent_chunk(i);
                 if let Some(chart) = &mut self.tick_chart

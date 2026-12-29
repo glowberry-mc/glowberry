@@ -1293,11 +1293,13 @@ async fn write_play(
         .map_err(|_| ConnError::TimedOut)??;
     let mut release = false;
     while let Some(body) = next {
-        encoder.encode(&body, buf);
+        body.encode(encoder, buf);
         // Batch whatever else is already queued into the same write.
         while buf.len() < 64 * 1024 {
-            let Some(body) = queue.pop()? else { break };
-            encoder.encode(&body, buf);
+            let Some(body) = queue.pop_packet()? else {
+                break;
+            };
+            body.encode(encoder, buf);
         }
         // write_buf hides consumed capacity. Remember a large allocation
         // even when the next batch fits in its small remaining tail.
@@ -1312,7 +1314,7 @@ async fn write_play(
             queue.wrote()?;
         }
         if release {
-            next = queue.pop()?;
+            next = queue.pop_packet()?;
             if next.is_some() {
                 continue;
             }
@@ -2128,6 +2130,36 @@ mod tests {
             server.await.unwrap(),
             Err(ConnError::Kicked(PACKET_ERROR))
         ));
+    }
+
+    #[tokio::test]
+    async fn a_blocked_play_write_releases_the_shared_chunk_before_waiting() {
+        use glowberry_protocol::frame::SharedBody;
+
+        let (send, queue) = queue::play_channel();
+        let (other, pending) = queue::play_channel();
+        let body = Bytes::from(vec![7; 32 * 1024]);
+        let chunk = Arc::new(SharedBody::new(body.clone()));
+        let weak = Arc::downgrade(&chunk);
+        send.send_chunk(chunk.clone());
+        other.send_chunk(chunk);
+        drop(send);
+
+        let (mut writer, _reader) = tokio::io::duplex(1);
+        let mut encoder = FrameEncoder::default();
+        encoder.enable_compression(256);
+        let mut buf = BytesMut::new();
+        let write = write_play(&mut writer, &mut buf, &mut encoder, &queue, true);
+        tokio::pin!(write);
+        tokio::select! {
+            biased;
+            _ = &mut write => panic!("the frame cannot fit in one byte"),
+            () = std::future::ready(()) => {}
+        }
+        assert_eq!(weak.strong_count(), 1);
+        let (packets, _) = pending.drain().unwrap();
+        assert_eq!(packets, [body]);
+        assert!(weak.upgrade().is_none());
     }
 
     #[tokio::test]

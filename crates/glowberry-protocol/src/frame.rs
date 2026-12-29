@@ -6,7 +6,10 @@
 //! encryption sits outside framing: the reader decrypts bytes as they arrive,
 //! and the writer encrypts each frame after compressing it.
 
-use std::io::Write;
+use std::{
+    io::Write,
+    sync::{Arc, Mutex},
+};
 
 use aes::Aes128;
 use bytes::{Buf, BufMut, Bytes, BytesMut};
@@ -184,6 +187,48 @@ impl Frame {
     }
 }
 
+/// An immutable packet shared by several writers. Only the compressed frame
+/// is common to all thresholds that compress this body. Encryption stays local.
+pub struct SharedBody {
+    body: Bytes,
+    compressed: Mutex<Option<Box<[u8]>>>,
+}
+
+impl SharedBody {
+    pub fn new(body: Bytes) -> Self {
+        Self {
+            body,
+            compressed: Mutex::default(),
+        }
+    }
+
+    pub fn body(&self) -> &Bytes {
+        &self.body
+    }
+
+    pub fn encode(self: Arc<Self>, encoder: &mut FrameEncoder, out: &mut BytesMut) {
+        // A racing writer can always frame its own copy without waiting.
+        if encoder.compression.is_some_and(|n| self.body.len() >= n)
+            && let Ok(mut compressed) = self.compressed.try_lock()
+        {
+            let start = out.len();
+            if let Some(frame) = &*compressed {
+                out.put_slice(frame);
+            } else {
+                encoder.frame(&self.body, out);
+                let frame = &out[start..];
+                if Arc::strong_count(&self) > 1 && frame.len() < self.body.len() {
+                    *compressed = Some(Box::from(frame));
+                }
+            }
+            drop(compressed);
+            encoder.encrypt(&mut out[start..]);
+        } else {
+            encoder.encode(&self.body, out);
+        }
+    }
+}
+
 /// Frames packet bodies for sending.
 #[derive(Default)]
 pub struct FrameEncoder {
@@ -208,8 +253,12 @@ impl FrameEncoder {
     pub fn encode(&mut self, body: &[u8], out: &mut BytesMut) {
         let start = out.len();
         self.frame(body, out);
+        self.encrypt(&mut out[start..]);
+    }
+
+    fn encrypt(&mut self, frame: &mut [u8]) {
         if let Some(cipher) = &mut self.cipher {
-            cipher.encrypt(&mut out[start..]);
+            cipher.encrypt(frame);
         }
     }
 
@@ -314,6 +363,42 @@ mod tests {
                 &[b"hello", &big, b"second"],
             );
         }
+    }
+
+    #[test]
+    fn shared_frames_match_independent_writers() {
+        let body = Bytes::from(vec![7; 32 * 1024]);
+        let shared = Arc::new(SharedBody::new(body.clone()));
+        let compare = |threshold: Option<usize>, encrypted: bool, prefix: u8| {
+            let mut expected = BytesMut::new();
+            let mut actual = BytesMut::new();
+            for (wire, reuse) in [(&mut expected, false), (&mut actual, true)] {
+                let mut encoder = FrameEncoder::default();
+                if let Some(n) = threshold {
+                    encoder.enable_compression(n);
+                }
+                if encrypted {
+                    encoder.enable_encryption(&STREAM);
+                }
+                encoder.encode(&[prefix], wire);
+                if reuse {
+                    shared.clone().encode(&mut encoder, wire);
+                } else {
+                    encoder.encode(&body, wire);
+                }
+                encoder.encode(b"tail", wire);
+            }
+            assert_eq!(actual, expected);
+        };
+
+        compare(Some(body.len()), true, 1);
+        assert!(shared.compressed.lock().unwrap().is_some());
+        compare(Some(0), false, 2);
+        compare(Some(256), true, 3);
+        compare(Some(body.len() + 1), true, 4);
+        compare(None, false, 5);
+        let _busy = shared.compressed.lock().unwrap();
+        compare(Some(256), true, 6);
     }
 
     #[test]
