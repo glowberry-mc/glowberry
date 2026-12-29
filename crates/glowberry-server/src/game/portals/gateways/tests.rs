@@ -104,6 +104,50 @@ fn wait_to_go(game: &mut Game, id: i32) -> usize {
     panic!("it never left {before:?}");
 }
 
+#[test]
+fn delayed_gateway_arrivals_keep_their_full_cooldown() {
+    check_arrivals(
+        &[
+            ("pig", 300),
+            ("item", 300),
+            ("minecart", 10),
+            ("oak_boat", 10),
+        ],
+        2,
+    );
+}
+
+#[test]
+fn an_arrow_spends_one_cooldown_tick_on_gateway_entry() {
+    check_arrivals(&[("arrow", 1)], 1);
+}
+
+fn check_arrivals(cases: &[(&str, u16)], turns: usize) {
+    use crate::game::entity_chunks::tests::{join_probe, load, open_game};
+    let dir = test_world();
+    let mut game = open_game(&dir.0);
+    load(&mut game, ChunkPos::of_block(GATE));
+    load(&mut game, ChunkPos::of_block(BlockPos::new(40, 120, 0)));
+    join_probe(&mut game, [30.5, 120., 0.5]);
+    for &(kind, ticks) in cases {
+        put_gate(&mut game, GATE, Some(EXIT), true);
+        let id = drop(&mut game, kind, [30.5, 120.45, 5.5]);
+        for _ in 0..turns {
+            game.tick();
+        }
+        assert!(place(&game, id)[0] > 40., "{kind}");
+        for expected in [ticks, ticks - 1] {
+            let slot = game.entities.by_id(id).unwrap();
+            let actual = super::super::entities::update_cooldown(&mut game.entities, slot, |t| t);
+            assert_eq!(actual, expected, "{kind}");
+            game.tick();
+        }
+        let slot = game.entities.by_id(id).unwrap();
+        remove(&mut game, slot);
+    }
+    game.shutdown();
+}
+
 /// Exits that say where they are, over all kinds of ground.
 #[test]
 fn passages_match_vanilla() {

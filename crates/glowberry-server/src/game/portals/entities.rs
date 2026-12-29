@@ -91,7 +91,7 @@ impl Crossing {
     }
 }
 
-fn update_cooldown(
+pub(super) fn update_cooldown(
     entities: &mut entity::Entities,
     slot: Slot,
     update: impl FnOnce(u16) -> u16,
@@ -196,8 +196,11 @@ impl Game {
         self.entities.add_mob(mob, self.world.mob_registry());
     }
 
+    pub(in crate::game) fn tick_portal_cooldown(&mut self, slot: Slot) {
+        update_cooldown(&mut self.entities, slot, |t| t.saturating_sub(1));
+    }
+
     pub(in crate::game) fn entity_portal(&mut self, slot: Slot, entry: Option<BlockPos>) -> bool {
-        let timer = update_cooldown(&mut self.entities, slot, |t| t.saturating_sub(1));
         let Some(entry) = entry else { return false };
         let is_gateway = self.world.block(entry) == block::END_GATEWAY;
         if is_gateway
@@ -209,7 +212,7 @@ impl Game {
         {
             return false;
         }
-        if timer > 0 {
+        if update_cooldown(&mut self.entities, slot, |t| t) > 0 {
             let ticks = duration(&self.entities, slot);
             update_cooldown(&mut self.entities, slot, |_| ticks);
             return false;
@@ -426,7 +429,9 @@ impl Game {
         for (axis, speed) in velocity.into_iter().enumerate() {
             self.entities.set_velocity(root, axis, speed);
         }
-        let ticks = duration(&self.entities, root);
+        // An arrow finishes its flight after crossing a gateway, spending
+        // the first tick here. A dimension transfer ends the flight early.
+        let ticks = duration(&self.entities, root) - u16::from(root.pool() == entity::ARROWS);
         update_cooldown(&mut self.entities, root, |_| ticks);
         self.settle_entity(root, None);
         self.keep_exit(target);
@@ -1241,7 +1246,7 @@ mod tests {
         }
         assert!(game.entities.mob(pig).extra.is_none());
         for _ in 0..300 {
-            game.entity_portal(pig, None);
+            game.tick_portal_cooldown(pig);
         }
         assert!(game.entities.mob(pig).extra.is_none());
         game.shutdown();
@@ -1448,7 +1453,7 @@ mod tests {
                 };
                 assert!((actual[i] - known).abs() <= tolerance, "{line}: {actual:?}");
             }
-            game.entity_portal(arrived, None);
+            game.tick_portal_cooldown(arrived);
             assert_eq!(
                 update_cooldown(&mut game.entities, arrived, |t| t),
                 expected - 1

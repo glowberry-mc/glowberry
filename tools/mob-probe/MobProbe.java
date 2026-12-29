@@ -2253,6 +2253,7 @@ public final class MobProbe {
                 " 7.6 101 8.4 " + parts[1].replaceFirst("\\{", "{NoGravity:1b,Rotation:[12f,5f],Motion:[0.03d,0.01d,0.02d],"));
             recordTrip(world, nether, parts[0]);
         }
+        playerTrip(world, "nether", 101);
         server.getCommands().performPrefixedCommand(source, "summon pig 7.6 100 8.4 {NoAI:1b,PortalCooldown:3}");
         recordTrip(world, nether, "cooldown");
         server.getCommands().performPrefixedCommand(source, "gamerule allow_entering_nether_using_portals false");
@@ -2274,12 +2275,41 @@ public final class MobProbe {
         server.getCommands().performPrefixedCommand(source, "setblock 7 100 8 end_portal");
         server.getCommands().performPrefixedCommand(source, "summon pig 7.6 100 8.4 {NoAI:1b,Rotation:[12f,5f],Motion:[0.03d,0.01d,0.02d]}");
         recordTrip(world, end, "end");
+        for (String kind : List.of("cow {NoAI:1b}", "item {Item:{id:stone,count:1}}", "oak_boat {}", "minecart {}", "arrow {}")) {
+            String[] parts = kind.split(" ", 2);
+            server.getCommands().performPrefixedCommand(source, "summon " + parts[0] + " 7.6 100.45 8.4 " + parts[1]);
+            recordTrip(world, end, "end-" + parts[0]);
+        }
+        playerTrip(world, "end", 100.45);
+        for (String kind : List.of("pig {NoAI:1b}", "cow {NoAI:1b}", "item {Item:{id:stone,count:1}}", "oak_boat {}", "minecart {}", "arrow {}", "player")) {
+            server.getCommands().performPrefixedCommand(source, "setblock 7 100 8 air");
+            server.getCommands().performPrefixedCommand(source, "setblock 7 100 8 end_gateway{exit_portal:[I;12,120,5],ExactTeleport:1b}");
+            if (kind.equals("player")) {
+                playerTrip(world, "gateway", 100.45);
+            } else {
+                String[] parts = kind.split(" ", 2);
+                server.getCommands().performPrefixedCommand(source, "summon " + parts[0] + " 7.6 100.45 8.4 " + parts[1]);
+                recordTrip(world, nether, "gateway-" + parts[0]);
+            }
+        }
         server.getCommands().performPrefixedCommand(source, "execute in the_end run setblock 7 100 8 end_portal");
         server.getCommands().performPrefixedCommand(source, "execute in the_end run summon pig 7.6 100 8.4 {NoAI:1b,Rotation:[12f,5f],Motion:[0.03d,0.01d,0.02d]}");
         recordTrip(end, world, "return");
         server.getCommands().performPrefixedCommand(source, "worldborder set 16");
         server.getCommands().performPrefixedCommand(source, "execute in the_nether run summon pig 1.5 100 1.5 {NoAI:1b}");
         recordTrip(nether, world, "border");
+    }
+
+    static void playerTrip(ServerLevel world, String name, double y) throws Exception {
+        var player = new CombatClient().join(world, "Walker");
+        player.setGameMode(GameType.CREATIVE);
+        player.setPos(7.6, y, 8.4);
+        for (int tick = 0; tick < 5; tick++) {
+            world.tick(() -> true);
+            player.doTick();
+            dump.printf("player-%s %d %s %s %d%n", name, tick + 1, player.level().dimension(), player.position(), player.getPortalCooldown());
+        }
+        world.getServer().getPlayerList().remove(player);
     }
 
     static void recordTrip(ServerLevel from, ServerLevel to, String name) {
