@@ -163,11 +163,11 @@ impl ChangeLog {
     }
 }
 
-/// Vertical travel counts towards a stride on a ladder just underfoot,
-/// or once the feet are inside powder snow.
+/// Vertical travel counts when the supporting block is climbable or powder
+/// snow. Walking on planks under a layer of powder still uses a flat stride.
 pub fn has_footholds(world: &dyn Terrain, [x, y, z]: [f64; 3]) -> bool {
     let floor = [x, y - 0.2, z];
-    is_climbable(world, floor) || world.block(super::mob::block_at([x, y, z])) == block::POWDER_SNOW
+    is_climbable(world, floor) || world.block(super::mob::block_at(floor)) == block::POWDER_SNOW
 }
 
 /// Whether feet at `pos` are on something to climb.
