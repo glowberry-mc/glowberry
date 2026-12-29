@@ -59,7 +59,8 @@ jobs:
       - name: Check formatting
         run: |
           cargo fmt --all --check
-          cargo fmt --manifest-path tools/azbot/Cargo.toml --check
+          # `cargo fmt` would need Azalea's source, which this job doesn't fetch.
+          rustfmt --check --edition 2024 tools/azbot/src/main.rs tools/azbot/tests/*.rs
           cargo fmt --manifest-path tools/glowberry-plugc/Cargo.toml --check
 
       - name: Cache Cargo downloads
