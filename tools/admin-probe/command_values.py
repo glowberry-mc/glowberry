@@ -79,14 +79,20 @@ def record(work, binary):
     return rows
 
 
-if __name__ == "__main__":
-    if trace := os.getenv("GLOWBERRY_COMMAND_VALUES"):
+def compare(record, key, filename, fields):
+    """Replay every row exactly, reporting the command before large payloads."""
+    if trace := os.getenv(key):
         expected = json.loads(Path(trace).read_text())
-        with tempfile.TemporaryDirectory() as temp:
-            actual = record(Path(temp), str(Path(sys.argv[1]).resolve()))
+        with tempfile.TemporaryDirectory() as work:
+            actual = record(Path(work), str(Path(sys.argv[1]).resolve()))
         for want, got in zip(expected, actual, strict=True):
             if want != got:
-                print(want[:2], "vanilla", str(want[2])[:500], "glowberry", str(got[2])[:500])
+                print(want[:fields], "vanilla", str(want[fields:])[:500],
+                      "glowberry", str(got[fields:])[:500])
         sys.exit(expected != actual)
     folder = Path(sys.argv[1]).resolve()
-    (folder / "values.json").write_text(json.dumps(record(folder, None), indent=2) + "\n")
+    (folder / filename).write_text(json.dumps(record(folder, None), indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    compare(record, "GLOWBERRY_COMMAND_VALUES", "values.json", 2)

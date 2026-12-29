@@ -400,3 +400,13 @@ Run `tools/replays.sh record "$ref" command-values` then
 is not. The probe compares their completion packets, error components and
 both callbacks from each command. A value of -999 means the store never
 ran. A successful command can return zero or a negative number.
+
+Run the same pair of commands with `command-fill-limits` to check oversized
+fills along an axis and diagonally. It swaps the view and simulation
+distances to distinguish their effects on the error at the far corner.
+
+`command-arguments` uses one route per argument type in the generated
+command report. It compares the raw replies for empty, partial and
+namespaced input as an operator and as a player. It also sends `@z`
+alone and with a trailing word to check error order, context and stores.
+Some arguments accept arbitrary text, so those cases can succeed.
