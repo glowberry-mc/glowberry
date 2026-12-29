@@ -21,7 +21,7 @@ use crate::{
     entity::{
         ARROWS, BOATS, BOBBERS, CARTS, CRYSTALS, CUSHIONS, Entities, FIREBALLS, FRAMES, ITEMS,
         LARGE_FIREBALLS, ORBS, PAINTINGS, PEARLS, PROPS, ROCKETS, STANDS, Slot, TNT, edit::Edited,
-        fireball::Blast, riding::Vehicle,
+        riding::Vehicle,
     },
 };
 
@@ -60,14 +60,7 @@ impl Common {
                 ORBS => entities.orb(slot).saved.fire_visible,
                 BOATS => entities.boat(slot).cargo.saved.fire_visible,
                 ARROWS => entities.arrow(slot).fire_visible,
-                FIREBALLS | LARGE_FIREBALLS => {
-                    let ball = entities.fireball(slot);
-                    !ball.guided()
-                        && ball.thrown().is_none()
-                        && ball
-                            .blast()
-                            .is_none_or(|blast| matches!(blast, Blast::Fireball(_)))
-                }
+                FIREBALLS | LARGE_FIREBALLS => entities.tracking(slot).burning,
                 _ => false,
             };
         let unseen = slot.pool() == FRAMES && entities.frame(slot).invisible;
@@ -164,7 +157,11 @@ pub(super) fn introduce(entities: &Entities, slot: Slot, kinds: [i32; 2]) -> Sma
         let look = Common::of(entities, slot);
         let plain = Common {
             // Its own packets have these.
-            flags: look.flags & !GLOWING,
+            flags: if matches!(slot.pool(), FIREBALLS | LARGE_FIREBALLS) {
+                look.flags
+            } else {
+                look.flags & !GLOWING
+            },
             floats: look.floats,
             air: if look.air == 0 { 0 } else { 300 },
             ..Common::default()
@@ -194,7 +191,7 @@ impl Look {
                 own
             }
             FIREBALLS | LARGE_FIREBALLS => {
-                super::fireballs::metadata(entities.fireball(slot), true)
+                super::fireballs::metadata(entities.fireball(slot), None)
                     .into_iter()
                     .collect()
             }
@@ -345,7 +342,7 @@ impl Game {
         true
     }
 
-    fn show_edit(&self, slot: Slot, before: Look, kinds: [i32; 2]) {
+    fn show_edit(&mut self, slot: Slot, before: Look, kinds: [i32; 2]) {
         let id = self.entities.identity(slot).0;
         let after = Look::of(&self.entities, slot, kinds);
         // Reloading a fireball repeats its item even on a power-only edit.
@@ -394,12 +391,8 @@ impl Game {
         if let Some(velocity) = after.velocity
             && before.velocity != after.velocity
         {
-            // A moving fireball reports its accelerated velocity on its
-            // next tracking update. A stop still needs a final zero.
-            if velocity != [0.; 3]
-                && matches!(slot.pool(), FIREBALLS | LARGE_FIREBALLS)
-                && !self.entities.is_guided(slot)
-            {
+            if !matches!(slot.pool(), TNT | CRYSTALS) {
+                self.entities.tracking_mut(slot).urgent = true;
                 return;
             }
             self.broadcast_projectile_motion(slot, id, velocity);

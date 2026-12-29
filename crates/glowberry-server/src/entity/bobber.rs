@@ -152,6 +152,7 @@ impl Bobber {
         let Phase::Attached { id, settled } = self.phase else {
             return;
         };
+        self.snare = Default::default();
         self.velocity = [0.0; 3];
         let Some(point) = point else {
             self.phase = Phase::Flying;

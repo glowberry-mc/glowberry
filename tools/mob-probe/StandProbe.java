@@ -57,6 +57,7 @@ final class StandProbe {
     static int now;
     static int sequence;
     static boolean affected;
+    static boolean pairingBytes;
     static boolean groupColumns;
     /** The corners of the box whose blocks a plot follows, if it does. */
     static BlockPos[] watched;
@@ -409,6 +410,7 @@ final class StandProbe {
             }
             // affected: events also name the block they are about, for the rest of the run
             case "affected" -> affected = true;
+            case "pairing_bytes" -> pairingBytes = true;
             // chance: which events come of the rest of the plot is certain, but not when, where or how often
             case "chance" -> {}
             // matrix uses: tries every one of something and writes down the events
@@ -795,6 +797,7 @@ final class StandProbe {
                     lines.add("add " + name(p.getId()) + " " + BuiltInRegistries.ENTITY_TYPE.getKey(p.getType()).getPath() + " "
                         + MobProbe.vector(new Vec3(p.getX(), p.getY(), p.getZ())) + " " + p.getYRot() + " " + p.getXRot()
                         + " " + p.getYHeadRot() + " " + p.getData());
+                    if (pairingBytes) add("spawn " + name(p.getId()), ClientboundAddEntityPacket.STREAM_CODEC, p, p.getId(), 0, "");
                 }
                 case ClientboundRemoveEntitiesPacket p -> p.entityIds().forEach((int id) -> lines.add("remove " + name(id)));
                 case ClientboundSetEntityDataPacket p -> {

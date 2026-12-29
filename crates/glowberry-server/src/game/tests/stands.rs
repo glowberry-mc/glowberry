@@ -572,22 +572,6 @@ impl Replay {
             line.splitn(6, ' ').collect()
         };
         match words[..] {
-            ["setblock", x, y, z, state] if state.ends_with(" strict") => {
-                let [x, y, z] = [x, y, z].map(|n| n.parse().unwrap());
-                let state = probe_block(state.trim_end_matches(" strict"));
-                self.game.world.set_block(BlockPos::new(x, y, z), state);
-            }
-            ["fill", ..] if line.ends_with(" strict") => {
-                let n: Vec<i32> = line.split(' ').filter_map(|n| n.parse().ok()).collect();
-                let state = probe_block(line.split(' ').nth(7).unwrap());
-                for x in n[0]..=n[3] {
-                    for y in n[1]..=n[4] {
-                        for z in n[2]..=n[5] {
-                            self.game.world.set_block(BlockPos::new(x, y, z), state);
-                        }
-                    }
-                }
-            }
             ["item", "replace", "entity", who, slot, rest] => {
                 let stack = match rest.strip_prefix("with ").unwrap() {
                     // No such item, so vanilla refused the command.
@@ -734,6 +718,7 @@ impl Replay {
         stand.id = before.id;
         stand.vehicle = before.vehicle;
         stand.ticks = before.ticks;
+        stand.tracking_phase = before.tracking_phase;
         stand.hit_tick = before.hit_tick;
         stand.sent_pos = before.sent_pos;
         stand.sent_vel = before.sent_vel;

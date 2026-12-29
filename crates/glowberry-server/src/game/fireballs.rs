@@ -19,7 +19,6 @@ use super::{
     effects::Living,
     explosion::{Explosion, Interaction, Source},
     fixtures::Force,
-    items::position_sync,
     pearls::Ticket,
     projectiles::{HitSource, Shot},
     ray::Ray,
@@ -290,7 +289,6 @@ impl Game {
         let (sy, cy) = f64::from(player.yaw).to_radians().sin_cos();
         let (sp, cp) = f64::from(player.pitch).to_radians().sin_cos();
         fireball.velocity = [-sy * cp, -sp, cy * cp];
-        fireball.rotation = projectile::angles(fireball.velocity);
         fireball.set_power(fireball::DEFAULT_POWER);
         fireball.owner = player.uuid.as_u128();
         fireball.owner_id = player.entity_id;
@@ -298,10 +296,8 @@ impl Game {
         if fireball.thrown().is_some() {
             fireball.left_owner = false;
         }
-        let velocity = fireball.velocity;
-        let position = position_sync(id, fireball.pos, fireball.rotation, fireball.on_ground);
-        self.broadcast_projectile_motion(slot, id, velocity);
-        self.broadcast_entity(id, position);
+        // The next tracking pass includes the move since the last regular send.
+        self.entities.tracking_mut(slot).urgent = true;
         self.dull_thud(at);
         true
     }
@@ -560,8 +556,7 @@ impl Game {
                 arrived = true;
                 self.ball_arrives(slot, first, before);
             }
-            let fireball = self.entities.fireball(slot);
-            self.broadcast_projectile_motion(slot, fireball.id, fireball.velocity);
+            self.entities.tracking_mut(slot).urgent = true;
             self.deflect_sound(victim);
         } else if rocket {
             // Thrust survives the move even when the block shortens it.
@@ -594,7 +589,7 @@ impl Game {
                 fireball.fall = (-movement.delta[1]).max(0.);
             }
             let hit_rocket = hit.is_some() || (block.is_some() && fireball.stars() != 0);
-            self.entities.tracking_mut(slot).collided = hit.is_some() || block.is_some();
+            self.entities.tracking_mut(slot).urgent |= hit.is_some() || block.is_some();
             arrived = true;
             self.ball_arrives(slot, first, before);
             if hit.is_none()
@@ -1449,28 +1444,39 @@ impl Game {
         let launch_only = ball.projectile().launch_only;
         let burns = ball.holds_item();
         let wet = ball.soaked.wet();
+        let visual = ball
+            .extra
+            .as_ref()
+            .is_some_and(|data| data.bool("HasVisualFire") == Some(true));
         let age = ball.flight_ticks;
         let rocket = matches!(ball.thrown(), Some(Thrown::Rocket { .. }));
-        let impact = rocket && self.entities.tracking(slot).collided;
         let snow = rocket && ball.snare == crate::entity::physics::Snare::Powder;
         let track = self.entities.tracking_mut(slot);
-        let lit = track.next_burning;
-        track.next_burning = burns && !wet && (age > 1 || !track.powder);
+        let lit = if self.pace.is_still() || age == 0 {
+            track.burning
+        } else {
+            let lit = track.next_burning || visual;
+            track.next_burning = burns && !wet && (age > 1 || !track.powder);
+            lit
+        };
         if burns {
             track.powder = false;
         }
         let changed = track.burning != lit;
         track.burning = lit;
-        self.sync_flight(slot, viewers, interval, changed || impact || snow);
+        self.sync_flight(slot, viewers, interval, changed || snow);
         if launch_only {
-            self.entities.tracking_mut(slot).position_only = true;
+            self.entities.tracking_mut(slot).mode = crate::entity::FlightUpdates::PositionOnly;
         }
         if changed && viewers {
             self.broadcast_entity(
                 id,
                 encode(&play::SetEntityData {
                     entity_id: id,
-                    values: &[(play::ENTITY_SHARED_FLAGS, EntityData::Byte(u8::from(lit)))],
+                    values: &[(
+                        play::ENTITY_SHARED_FLAGS,
+                        EntityData::Byte(shared_flags(self.entities.fireball(slot), lit)),
+                    )],
                 }),
             );
         }
@@ -1493,16 +1499,28 @@ pub(super) fn pairing(
         velocity: track.velocity.map(f64::from),
     });
     let mut packets = smallvec::smallvec![add];
-    packets.extend(metadata(fireball, false));
+    packets.extend(metadata(fireball, Some(track.burning)));
     packets
 }
 
-pub(super) fn metadata(fireball: &Fireball, editing: bool) -> Option<Bytes> {
+fn shared_flags(fireball: &Fireball, burning: bool) -> u8 {
+    let glowing = fireball
+        .extra
+        .as_ref()
+        .is_some_and(|data| data.bool("Glowing") == Some(true));
+    u8::from(burning) | u8::from(glowing) << 6
+}
+
+pub(super) fn metadata(fireball: &Fireball, burning: Option<bool>) -> Option<Bytes> {
+    let editing = burning.is_none();
     let stack;
     let mut values = smallvec::SmallVec::<[_; 3]>::new();
     // The common edit path handles changes to flags and gravity.
-    if !editing && fireball.holds_item() && fireball.flight_ticks >= 2 {
-        values.push((play::ENTITY_SHARED_FLAGS, EntityData::Byte(1)));
+    if let Some(burning) = burning {
+        let flags = shared_flags(fireball, burning);
+        if flags != 0 {
+            values.push((play::ENTITY_SHARED_FLAGS, EntityData::Byte(flags)));
+        }
     }
     if !editing && fireball.no_gravity {
         values.push((play::ENTITY_NO_GRAVITY, EntityData::Bool(true)));
