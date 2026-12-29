@@ -130,6 +130,85 @@ fn maps_match_vanilla_pixels_and_packets() {
     }
 }
 
+fn recorded_frame(path: &Path) -> crate::entity::frame::Frame {
+    use crate::entity::{mob::MobRegistry, saved::StoredEntity};
+    let nbt = glowberry_nbt::read_disk_compound(
+        fs::File::open(path.join("frame.nbt")).unwrap(),
+        Limits::network(),
+    )
+    .unwrap();
+    let Ok(StoredEntity::Frame(frame)) =
+        StoredEntity::read_counting(nbt, &MobRegistry::vanilla(), &mut Default::default())
+    else {
+        panic!("missing frame");
+    };
+    frame
+}
+
+#[test]
+fn marker_rotations_and_silent_ticks_match_vanilla() {
+    let Some(dir) = std::env::var_os("GLOWBERRY_MAP_PROBE") else {
+        return;
+    };
+    let path = Path::new(&dir).join("flat");
+    let mut frame = recorded_frame(&path);
+    let scratch = tempfile::tempdir().unwrap();
+    let mut world = World::open(&Config {
+        world: scratch.path().to_owned(),
+        inline_io: true,
+        ..Config::default()
+    })
+    .unwrap();
+    let mut nether = world.open_dimension(Dimension::Nether);
+    for (id, name, in_nether) in [
+        (17, "nether", true),
+        (18, "overworld", false),
+        (19, "away", true),
+        (20, "return", false),
+    ] {
+        if in_nether {
+            world.hand_over(&mut nether);
+        }
+        let pos = BlockPos::new(2, if in_nether { 90 } else { -60 }, -3);
+        let level = if in_nether { &mut nether } else { &mut world };
+        let mut file = read(&path.join("world"), id).unwrap();
+        file.extra.remove("banners");
+        file.extra.remove("frames");
+        level.maps().last = id;
+        level.maps().loaded(id, Some(file));
+        frame.item = filled(id);
+        level.add_test_chunk(ChunkPos { x: 0, z: -1 }, 0);
+        level.set_block(
+            pos,
+            glowberry_data::BlockId::from_name("red_banner")
+                .unwrap()
+                .default_state(),
+        );
+        for t in 0..46 {
+            level.time = 10 + t;
+            if t == 0 {
+                assert!(level.mark_banner(id, pos));
+            }
+            if matches!(t, 0 | 10 | 40) {
+                level.maps().display(&frame, std::iter::once(1), 10 + t);
+            }
+            level.carry_map(
+                &frame.item,
+                1,
+                [if t < 30 { 100. } else { 400. }, 90., 0.],
+                90.,
+                false,
+            );
+            check_update(level, &path, id, &format!("markers-{name}-{t}"));
+        }
+        if in_nether {
+            nether.hand_over(&mut world);
+        }
+    }
+    nether.shutdown();
+    world.shutdown();
+}
+
 fn check_update(world: &mut World, path: &Path, id: i32, name: &str) {
     let mut body = None;
     world.maps().finish_tick(|_, packet| {
@@ -494,21 +573,11 @@ fn explorer_outline_matches_vanilla_before_surveying() {
 
 #[test]
 fn removing_a_frame_during_a_read_cannot_restore_its_marker() {
-    use crate::entity::{mob::MobRegistry, saved::StoredEntity};
     let Some(dir) = std::env::var_os("GLOWBERRY_MAP_PROBE") else {
         return;
     };
     let path = Path::new(&dir).join("flat");
-    let nbt = glowberry_nbt::read_disk_compound(
-        fs::File::open(path.join("frame.nbt")).unwrap(),
-        Limits::network(),
-    )
-    .unwrap();
-    let Ok(StoredEntity::Frame(frame)) =
-        StoredEntity::read_counting(nbt, &MobRegistry::vanilla(), &mut Default::default())
-    else {
-        panic!("missing frame");
-    };
+    let frame = recorded_frame(&path);
     let id = crate::crafting::maps::id(&frame.item).unwrap();
     let scratch = tempfile::tempdir().unwrap();
     fs::create_dir_all(scratch.path().join(DIRECTORY)).unwrap();
@@ -528,7 +597,7 @@ fn removing_a_frame_during_a_read_cannot_restore_its_marker() {
             .list("frames")
             .is_some_and(|list| !list.is_empty())
     );
-    world.maps().display(&frame, std::iter::empty());
+    world.maps().display(&frame, std::iter::empty(), 0);
     world.maps().remove_frame(&frame);
     for _ in 0..2 {
         world.flush_save().recv().unwrap();

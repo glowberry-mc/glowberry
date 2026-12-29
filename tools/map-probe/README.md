@@ -14,6 +14,13 @@ Each world's `maps.txt` also lists the cartography output counts and actions for
 
 The flat run also records 30 ticks on a fresh map with the player still for the first twelve ticks. Decorations arrive on ticks 0, 16, 21 and 26. The patch on tick 15 carries no decorations. A further 100 samples hold the player at yaw 90 in the Nether, advancing game time across three days and setting the daylight clock to three times game time. The normal run records the initial scale two exploration outline in `outline.pixels`, before any terrain survey.
 
+The four flat `markers` series cross the map and viewer dimensions. Each runs
+46 ticks from game time 10. Place the banner once, refresh the frame on
+samples 0, 10 and 40 and move the player from 100 to 400 blocks away on
+sample 30. The map dimension controls spin. A Nether banner keeps rotation
+3 while the frame takes 3, 13 and 2. The distant player keeps their yaw on
+the Overworld map. The replay checks packet bodies and silent ticks.
+
 ## Fitting the Nether patterns
 
 The recordings give colours and directions. They cannot distinguish coefficients which differ by a multiple of the modulus. The fits use the quadratic form of the existing ceiling sampler and keep only the bits that affect the output.

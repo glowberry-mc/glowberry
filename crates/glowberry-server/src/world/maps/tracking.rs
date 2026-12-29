@@ -17,6 +17,8 @@ pub(super) struct Active {
     viewers: Vec<Viewer>,
     targets: Vec<MapDecoration>,
     markers: Vec<MapDecoration>,
+    // Transient Nether rotations in file order (banners, then frames).
+    spins: Vec<Option<i8>>,
     changed: bool,
 }
 
@@ -32,25 +34,32 @@ struct Viewer {
 }
 
 impl Header {
+    fn spin(&self, time: i64) -> Option<i8> {
+        // The probe fits the low 19 bits of a quadratic in game time.
+        (self.dimension.as_ref() == crate::world::Dimension::Nether.id()).then(|| {
+            let step = (time / 10) as u32;
+            let spin = step.wrapping_mul(step.wrapping_mul(108_401).wrapping_add(121));
+            ((spin >> 15) & 15) as i8
+        })
+    }
+
     fn marker(&self, kind: &str, x: f64, z: f64, angle: f32) -> Option<MapDecoration> {
         let scale = f64::from(1 << self.scale);
         let dx = (x - f64::from(self.x)) / scale;
         let dz = (z - f64::from(self.z)) / scale;
         let distance = dx.abs().max(dz.abs());
-        let (kind, rotation) = if distance <= 63. {
-            (
-                kind,
-                ((angle + angle.signum() * 8.) / 22.5) as i32 as i8 & 15,
-            )
+        let kind = if distance <= 63. {
+            kind
         } else if kind != "minecraft:player" {
             return None;
         } else if distance < 320. {
-            ("minecraft:player_off_map", 0)
+            "minecraft:player_off_map"
         } else if self.unlimited.unwrap_or_default() != 0 {
-            ("minecraft:player_off_limits", 0)
+            "minecraft:player_off_limits"
         } else {
             return None;
         };
+        let rotation = ((angle + angle.signum() * 8.) / 22.5) as i32 as i8 & 15;
         let axis = |d: f64| {
             if d < -63. {
                 -128
@@ -91,6 +100,7 @@ impl Active {
             viewers: Vec::new(),
             targets: Vec::new(),
             markers: Vec::new(),
+            spins: Vec::new(),
             changed: true,
         }
     }
@@ -127,8 +137,10 @@ impl Active {
     fn rebuild(&mut self) {
         self.markers.clear();
         let header = &self.file.header;
+        let mut spins = self.spins.iter();
         for key in ["banners", "frames"] {
             for tag in self.file.extra.list(key).unwrap_or_default() {
+                let spin = spins.next();
                 let Some(data) = tag.as_compound() else {
                     continue;
                 };
@@ -148,6 +160,9 @@ impl Active {
                     header.marker(&name, pos(x) + 0.5, pos(z) + 0.5, 180.)
                 };
                 if let Some(mut marker) = marker {
+                    if let Some(&Some(rotation)) = spin {
+                        marker.rotation = rotation;
+                    }
                     marker.label = data.get("name").cloned();
                     self.markers.push(marker);
                 }
@@ -201,22 +216,44 @@ impl Active {
         }
     }
 
-    fn edit_marker(&mut self, key: &str, pos: BlockPos, marker: Option<Compound>, toggle: bool) {
+    fn edit_marker(
+        &mut self,
+        key: &str,
+        pos: BlockPos,
+        marker: Option<(Compound, i64)>,
+        toggle: bool,
+    ) {
         let coords = [pos.x, pos.y, pos.z];
         let list = self.file.extra.list(key).unwrap_or_default();
         let index = list
             .iter()
             .position(|t| t.as_compound().and_then(|t| t.int_array("pos")) == Some(&coords));
+        let (marker, time) = marker.unzip();
         let marker = marker.map(|m| Tag::compound(m.with("pos", Tag::int_array(coords))));
         let same = index.map(|i| &list[i]) == marker.as_ref();
         if same && !toggle || index.is_none() && list.len() >= 256 {
             return;
         }
+        let start = if key == "frames" {
+            self.file.extra.list("banners").unwrap_or_default().len()
+        } else {
+            0
+        };
         let mut entries = list.to_vec();
         if let Some(i) = index {
             entries.remove(i);
+            if start + i < self.spins.len() {
+                self.spins.remove(start + i);
+            }
         }
         if !same && let Some(marker) = marker {
+            if let Some(spin) = time.and_then(|time| self.file.header.spin(time)) {
+                let slot = start + entries.len();
+                if slot > self.spins.len() {
+                    self.spins.resize(slot, None);
+                }
+                self.spins.insert(slot, Some(spin));
+            }
             entries.push(marker);
         }
         if entries.is_empty() {
@@ -269,17 +306,14 @@ impl World {
         let header = &map.file.header;
         let here = header.dimension.as_ref() == self.dimension.id();
         let arrow = if here && header.tracking != Some(0) {
-            // Only the Nether level spins arrows, even when a pack reuses its type.
-            // They change every ten game ticks, independently of
-            // the daylight clock. The probe fits the low 19 bits of a quadratic.
-            let angle = if self.dimension == crate::world::Dimension::Nether {
-                let step = (time / 10) as u32;
-                let spin = step.wrapping_mul(step.wrapping_mul(108_401).wrapping_add(121));
-                ((spin >> 15) & 15) as f32 * 22.5
-            } else {
-                yaw
-            };
-            header.marker("minecraft:player", position[0], position[2], angle)
+            header
+                .marker("minecraft:player", position[0], position[2], yaw)
+                .map(|mut marker| {
+                    if let Some(rotation) = header.spin(time) {
+                        marker.rotation = rotation;
+                    }
+                    marker
+                })
         } else {
             None
         };
@@ -319,9 +353,8 @@ impl World {
         if let Some(label) = self.block_entity(pos).and_then(|be| be.custom_name()) {
             marker.insert("name", label.to_nbt());
         }
-        let dimension = self.dimension.id();
+        let time = self.game_time();
         if let Some(map) = self.maps().open(id)
-            && map.file.header.dimension.as_ref() == dimension
             && map
                 .file
                 .header
@@ -333,7 +366,7 @@ impl World {
                 )
                 .is_some()
         {
-            map.edit_marker("banners", pos, Some(marker), true);
+            map.edit_marker("banners", pos, Some((marker, time)), true);
         }
         true
     }
@@ -344,6 +377,7 @@ impl Maps {
         &mut self,
         frame: &crate::entity::frame::Frame,
         viewers: impl Iterator<Item = i32>,
+        time: i64,
     ) {
         let Some(id) = crate::crafting::maps::id(&frame.item) else {
             return;
@@ -351,27 +385,43 @@ impl Maps {
         let Some(map) = self.open(id) else { return };
         map.keep = true;
         map.add_targets(&frame.item);
-        if map.file.header.tracking != Some(0)
-            && !map
-                .file
-                .extra
-                .list("frames")
-                .unwrap_or_default()
-                .iter()
-                .any(|tag| {
-                    tag.as_compound().is_some_and(|c| {
-                        c.int("entity_id") == Some(frame.id)
-                            && c.int_array("pos")
-                                == Some(&[frame.anchor.x, frame.anchor.y, frame.anchor.z])
-                    })
+        let mut viewers = viewers.peekable();
+        if map.file.header.tracking != Some(0) {
+            let frames = map.file.extra.list("frames").unwrap_or_default();
+            if let Some(index) = frames.iter().position(|tag| {
+                tag.as_compound().is_some_and(|c| {
+                    c.int("entity_id") == Some(frame.id)
+                        && c.int_array("pos")
+                            == Some(&[frame.anchor.x, frame.anchor.y, frame.anchor.z])
                 })
-        {
-            let [yaw, pitch] = crate::entity::frame::Frame::aligned(frame.face);
-            let rotation = if pitch == 0. { yaw as i32 } else { 270 };
-            let marker = Compound::new()
-                .with("entity_id", frame.id)
-                .with("rotation", rotation);
-            map.edit_marker("frames", frame.anchor, Some(marker), false);
+            }) {
+                if let Some(spin) = map.file.header.spin(time)
+                    && viewers.peek().is_some()
+                    && map
+                        .file
+                        .header
+                        .marker(
+                            "minecraft:frame",
+                            f64::from(frame.anchor.x),
+                            f64::from(frame.anchor.z),
+                            0.,
+                        )
+                        .is_some()
+                {
+                    let slot = map.file.extra.list("banners").unwrap_or_default().len() + index;
+                    if slot >= map.spins.len() {
+                        map.spins.resize(slot + 1, None);
+                    }
+                    map.changed |= map.spins[slot].replace(spin) != Some(spin);
+                }
+            } else {
+                let [yaw, pitch] = crate::entity::frame::Frame::aligned(frame.face);
+                let rotation = if pitch == 0. { yaw as i32 } else { 270 };
+                let marker = Compound::new()
+                    .with("entity_id", frame.id)
+                    .with("rotation", rotation);
+                map.edit_marker("frames", frame.anchor, Some((marker, time)), false);
+            }
         }
         for entity in viewers {
             map.view(entity);
