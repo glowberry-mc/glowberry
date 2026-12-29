@@ -2327,6 +2327,9 @@ fn live_setup_matches_vanilla() {
             .world
             .mob_registry()
             .names()
+            // The probe records living mobs. Mannequins share our registry
+            // but have no natural spawn setup in vanilla.
+            .filter(|name| !crate::entity::mob::test_type(name).hooks().lifeless)
             .filter(|name| !recorded.contains(name))
             .collect();
         missing.sort_unstable();
