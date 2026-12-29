@@ -140,7 +140,10 @@ fn contacts_match_vanilla() {
                     item.ticks = phase.parse::<u32>().unwrap().wrapping_sub(item.id as u32) & 3;
                 }
             }
-            game.sync_entities();
+            // Pairing is part of the summon. Only a world tick advances tracking.
+            if let Some(slot) = target.and_then(|id| game.entities.by_id(id)) {
+                game.pair_visible(slot, game.entities.identity(slot).0, game.shared.config.entity_broadcast_range.get());
+            }
             for client in &mut replay.clients {
                 while client.packets.try_recv().is_ok() {}
             }
@@ -177,16 +180,32 @@ fn contacts_match_vanilla() {
                         .iter()
                         .filter_map(|line| line.strip_prefix(&prefix).map(vector))
                         .collect();
+                    let viewer = format!("{} {number} ", client.name);
+                    let expected_packets: Vec<_> = tick.iter().filter_map(|line| {
+                        let mut fields = line.strip_prefix(&viewer)?.split_whitespace();
+                        let kind = fields.next()?;
+                        if fields.next()? != label {return None;}
+                        match kind {
+                            "move" | "sync" | "motion" => Some(kind),
+                            _ => None,
+                        }
+                    }).collect();
+                    let mut packets = Vec::new();
                     let mut got = Vec::new();
                     let mut particles = 0;
                     while let Ok(packet) = client.packets.try_recv() {
                         let mut reader = Reader::new(&packet);
                         let packet_id = reader.varint().unwrap();
                         particles += usize::from(packet_id == clientbound::LEVEL_PARTICLES);
-                        if packet_id == clientbound::SET_ENTITY_MOTION
-                            && Some(reader.varint().unwrap()) == target
-                        {
-                            got.push(reader.packed_vector().unwrap());
+                        let kind = match packet_id {
+                            clientbound::SET_ENTITY_MOTION => "motion",
+                            clientbound::MOVE_ENTITY_POS | clientbound::MOVE_ENTITY_POS_ROT | clientbound::MOVE_ENTITY_ROT => "move",
+                            clientbound::ENTITY_POSITION_SYNC => "sync",
+                            _ => continue,
+                        };
+                        if Some(reader.varint().unwrap()) == target {
+                            packets.push(kind);
+                            if kind == "motion" {got.push(reader.packed_vector().unwrap());}
                         }
                     }
                     if matches!(
@@ -207,11 +226,11 @@ fn contacts_match_vanilla() {
                         );
                         compared += 1;
                     }
-                    if want.len() != got.len() {
+                    if expected_packets != packets {
                         packet_faults += 1;
                         if let Some(file) = &mut audit {
                             use std::io::Write;
-                            writeln!(file, "{plot} | {prefix}{want:?} got {got:?}").unwrap();
+                            writeln!(file, "{plot} | {viewer}{expected_packets:?} got {packets:?}").unwrap();
                         }
                     }
                 }
@@ -269,6 +288,7 @@ fn contacts_match_vanilla() {
     eprintln!(
         "{ticks} ticks, {messages} motions, {compared} matched, {packet_faults} viewer ticks with different packet timing"
     );
+    assert_eq!(packet_faults, 0, "movement packet timing");
     assert_eq!(faults, 0, "{ticks} ticks");
 }
 

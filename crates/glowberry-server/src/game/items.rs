@@ -357,7 +357,7 @@ impl Game {
         }
     }
 
-    fn pair_visible(&mut self, slot: Slot, id: i32, percentage: u16) -> bool {
+    pub(super) fn pair_visible(&mut self, slot: Slot, id: i32, percentage: u16) -> bool {
         let mut pairing_packets = None;
         let kinds = [self.item_entity_type, self.orb_entity_type];
         let entities = &self.entities;
