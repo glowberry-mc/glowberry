@@ -2529,6 +2529,7 @@ public final class MobProbe {
                     case "jockeys" -> jockeys(server.overworld());
                     case "projectiles" -> projectiles(server.overworld());
                     case "burning" -> burning(server.overworld());
+                    case "sweeps" -> sweeps(server.overworld());
                     case "combat" -> combat(server.overworld());
                     case "tools" -> tools(server.overworld());
                     case "weapons" -> weapons(server.overworld());
@@ -4147,6 +4148,76 @@ public final class MobProbe {
             }
         }
         world.getServer().getPlayerList().remove(p);
+    }
+
+    static void sweeps(ServerLevel world) throws Exception {
+        forceArea(world, 0);
+        var a = new CombatClient().join(world, "Alice");
+        var observer = new CombatClient();
+        var b = observer.join(world, "Bob");
+        var registry = world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+        var spikes = new ItemStack(Items.IRON_CHESTPLATE);
+        spikes.enchant(registry.getOrThrow(Enchantments.THORNS), 10);
+        for (var player : List.of(a, b)) {
+            player.setGameMode(GameType.SURVIVAL);
+            player.setNoGravity(true);
+            player.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100);
+        }
+        for (var test : List.of("sharp", "smite", "bane", "impaling", "edge", "all", "partial", "weak", "critical", "effects", "thorns", "player")) {
+            var sword = new ItemStack(Items.DIAMOND_SWORD);
+            boolean all = !List.of("sharp", "smite", "bane", "impaling", "edge", "effects", "thorns").contains(test);
+            if (all || test.equals("sharp")) sword.enchant(registry.getOrThrow(Enchantments.SHARPNESS), 5);
+            if (all || test.equals("smite")) sword.enchant(registry.getOrThrow(Enchantments.SMITE), 5);
+            if (all || test.equals("bane")) sword.enchant(registry.getOrThrow(Enchantments.BANE_OF_ARTHROPODS), 5);
+            if (all || test.equals("impaling")) sword.enchant(registry.getOrThrow(Enchantments.IMPALING), 5);
+            if (all || test.equals("edge")) sword.enchant(registry.getOrThrow(Enchantments.SWEEPING_EDGE), 3);
+            if (test.equals("effects")) {
+                sword.enchant(registry.getOrThrow(Enchantments.KNOCKBACK), 2);
+                sword.enchant(registry.getOrThrow(Enchantments.FIRE_ASPECT), 2);
+            }
+            a.setItemSlot(EquipmentSlot.MAINHAND, sword);
+            b.clearFire();
+            int ticks = test.equals("partial") ? 11 : test.equals("weak") ? 9 : 20;
+            for (int i = 0; i < 30; i++) {
+                a.setPos(8, 100, 4);
+                b.setPos(9, 100, 6);
+                a.setDeltaMovement(Vec3.ZERO);
+                b.setDeltaMovement(Vec3.ZERO);
+                a.tick(); a.doTick(); b.tick(); b.doTick();
+                if (i == 29 - ticks) a.resetAttackStrengthTicker();
+            }
+            var pig = placeMob(world, EntityTypes.PIG.create(world, EntitySpawnReason.COMMAND), 8, 100, 6);
+            var skeleton = placeMob(world, EntityTypes.SKELETON.create(world, EntitySpawnReason.COMMAND), 7, 100, 6);
+            var spider = placeMob(world, EntityTypes.SPIDER.create(world, EntitySpawnReason.COMMAND), 8, 100, 6.8);
+            var fish = placeMob(world, EntityTypes.COD.create(world, EntitySpawnReason.COMMAND), 8, 100, 5.2);
+            var targets = List.of(pig, skeleton, spider, fish, b);
+            for (var target : targets) {
+                target.getAttribute(Attributes.MAX_HEALTH).setBaseValue(100);
+                target.setHealth(100);
+                target.setDeltaMovement(Vec3.ZERO);
+                target.setOnGround(true);
+                target.clearFire();
+            }
+            if (test.equals("thorns")) skeleton.setItemSlot(EquipmentSlot.CHEST, spikes.copy());
+            a.setPos(8, 100, 4);
+            b.setPos(9, 100, 6);
+            a.setHealth(100);
+            a.setOnGround(!test.equals("critical"));
+            a.fallDistance = test.equals("critical") ? 1 : 0;
+            a.setKnownMovement(Vec3.ZERO);
+            a.setYRot(0);
+            a.setXRot(0);
+            observer.drain();
+            a.connection.handleAttack(new ServerboundAttackPacket((test.equals("player") ? b : pig).getId()));
+            dump.printf("%s %d %s %b", test, ticks, stackBytes(world, sword), a.getHealth() < 100);
+            for (var target : targets) dump.printf(" %s %s %s", target.getHealth(), target.getRemainingFireTicks(), vector(target.getDeltaMovement()));
+            // A direct hit can send a velocity then restore the server's old one.
+            var sent = observer.events.stream().filter(event -> event.startsWith("motion:")).toList();
+            dump.println(" " + (sent.isEmpty() ? "-" : String.join("/", sent)));
+            for (var mob : List.of(pig, skeleton, spider, fish)) mob.discard();
+        }
+        world.getServer().getPlayerList().remove(a);
+        world.getServer().getPlayerList().remove(b);
     }
 
     static void combat(ServerLevel world) throws Exception {

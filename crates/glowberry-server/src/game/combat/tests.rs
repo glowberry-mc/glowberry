@@ -2538,3 +2538,110 @@ fn check_hands_and_fire(game: &mut Game, trace: Option<&str>) {
         game.entities.remove_where(|_, _| true);
     }
 }
+
+#[test]
+fn sharpness_hits_the_pig_beside_the_target() {
+    let (_dir, mut game, _clients) = arena();
+    let pig = game
+        .summon("minecraft:pig", [9., 100., 6.], Compound::new())
+        .unwrap();
+    let sword = crate::game::bows::tests::enchanted("diamond_sword", "sharpness", 5);
+    game.players[0].inventory.set_slot(36, sword);
+    game.players[0].update_attack_item(0);
+    game.attack(0, game.players[1].entity_id);
+    assert_eq!(game.entities.mob(pig).health, 6.);
+    game.world.shutdown();
+}
+
+#[test]
+fn sweeps_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_SWEEP_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    assert_eq!(trace.lines().count(), 12);
+    for line in trace.lines() {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        let [name, ticks, weapon, thorns, rest @ ..] = fields.as_slice() else {
+            panic!("{line}")
+        };
+        let (_dir, mut game, _clients) = arena();
+        let a = &mut game.players[0];
+        a.inventory.set_slot(36, stack(weapon));
+        a.update_attack_item(game.ticks - ticks.parse::<u64>().unwrap());
+        a.on_ground = *name != "critical";
+        a.vitals.fall_distance = if a.on_ground { 0. } else { 1. };
+        game.players[1].position[0] = 9.;
+        game.players[1].projectile_fire = -20;
+        let mut attributes = Compound::new();
+        attributes::change(
+            &mut attributes,
+            "minecraft:max_health",
+            20.,
+            attributes::Change::Base(100.),
+        );
+        game.players[1].attributes = Some(Box::new(attributes));
+        game.players[1].vitals.health = 100.;
+        let targets = [
+            ("minecraft:pig", 8., 6.),
+            ("minecraft:skeleton", 7., 6.),
+            ("minecraft:spider", 8., 6.8),
+            ("minecraft:cod", 8., 5.2),
+        ]
+        .map(|(kind, x, z)| {
+            let slot = game
+                .summon(kind, [x, 100., z], Compound::new().with("NoAI", true))
+                .unwrap();
+            let mob = game.entities.mob_mut(slot);
+            mob.set_attribute("minecraft:max_health", 100.);
+            mob.health = 100.;
+            mob.on_ground = true;
+            game.players[0].tracking.insert(mob.id);
+            slot
+        });
+        if *name == "thorns" {
+            let spikes = crate::game::bows::tests::enchanted("iron_chestplate", "thorns", 10);
+            game.entities
+                .mob_mut(targets[1])
+                .set_equipment("chest", &spikes, None);
+        }
+        let id = if *name == "player" {
+            game.players[1].entity_id
+        } else {
+            game.entities.mob(targets[0]).id
+        };
+        game.attack(0, id);
+        assert_eq!(
+            game.players[0].vitals.health < 20.,
+            *thorns == "true",
+            "{line}"
+        );
+        let (sent, rest) = rest.split_last().unwrap();
+        assert_eq!(rest.len(), 15);
+        for (i, row) in rest.as_chunks::<3>().0.iter().enumerate() {
+            let (hp, fire, v) = if i == 4 {
+                let b = &game.players[1];
+                (b.vitals.health, b.projectile_fire, b.motion.velocity())
+            } else {
+                let mob = game.entities.mob(targets[i]);
+                (mob.health, mob.fire, mob.vel)
+            };
+            assert_eq!(hp, row[0].parse::<f32>().unwrap(), "{name} {i}");
+            assert_eq!(fire, row[1].parse::<i16>().unwrap(), "{name} {i}");
+            // Vanilla restores the primary player's motion after sending the
+            // impulse. Compare the velocity delivered to the client in that case.
+            let velocity = if i == 4 && *name == "player" {
+                sent.strip_prefix("motion:").unwrap()
+            } else {
+                row[2]
+            };
+            for (actual, expected) in v.into_iter().zip(vector(velocity)) {
+                assert!(
+                    (actual - expected).abs() < 1e-5,
+                    "{name} {i}: {actual} != {expected}"
+                );
+            }
+        }
+        game.world.shutdown();
+    }
+}

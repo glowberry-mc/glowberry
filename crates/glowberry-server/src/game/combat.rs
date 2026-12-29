@@ -592,7 +592,7 @@ impl Game {
                         0.0,
                     )
                 });
-            let collateral = charge * (1.0 + ratio as f32 * base);
+            let sweep_base = 1.0 + ratio as f32 * scaled_damage(base, charge, false);
             let area = inflate(bounds, [1.0, 0.25, 1.0]);
             for other in self.nearby(index, area) {
                 if other == target
@@ -601,8 +601,19 @@ impl Game {
                 {
                     continue;
                 }
+                let context = other.melee_context(self);
+                let collateral = charge
+                    * enchantments::modify(
+                        &weapon,
+                        MAIN,
+                        ValueKind::Damage,
+                        sweep_base,
+                        context,
+                        None,
+                    );
                 if self.melee_hit(index, other, 0, kind, collateral, Some(0.4), &weapon) {
                     self.melee_thorns(index, other);
+                    self.weapon_effects(other, &weapon, context, true);
                 }
             }
             self.attack_particles(
