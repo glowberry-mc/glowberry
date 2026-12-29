@@ -67,7 +67,6 @@ pub(super) fn register(commands: &mut Dispatcher) {
             .then(literal("on").executes(whitelist_on))
             .then(literal("off").executes(whitelist_off))
             .then(literal("list").executes(whitelist_list))
-            .then(literal("reload").executes(whitelist_reload))
             .then(
                 literal("add").then(
                     argument("targets", CommandArgument::GameProfile)
@@ -81,7 +80,8 @@ pub(super) fn register(commands: &mut Dispatcher) {
                         .suggests(suggest_whitelisted)
                         .executes(whitelist_remove),
                 ),
-            ),
+            )
+            .then(literal("reload").executes(whitelist_reload)),
     );
 
     commands.register(literal("stop").requires(4).executes(stop));
