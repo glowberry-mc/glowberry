@@ -266,12 +266,78 @@ pub(super) fn load(replay: &mut Replay, dimension: Dimension, corners: [i32; 4])
 enum Chance {
     /// Nothing: every block has to match.
     None,
+    Well,
+    Chest,
     /// The whole layout is in view. Loot and item drops vary.
     Blocks,
     /// Blocks, data and entities come from the level's own random.
     Draws,
     /// So does whether it works at all.
     Fails,
+}
+
+/// The feature plots start on bare grass. The second placement can replace
+/// the first, so compare what the client now sees, including unchanged cells.
+type Layout = BTreeMap<[i32; 3], u16>;
+
+fn updates(seen: &mut Seen) -> Layout {
+    seen.remove(&("Alice".into(), "blocks".into()))
+        .unwrap_or_default()
+        .iter()
+        .map(|row| {
+            let (at, state) = row.split_once('=').unwrap();
+            let mut coords = at.split(',');
+            let pos = std::array::from_fn(|_| coords.next().unwrap().parse().unwrap());
+            (pos, state.parse().unwrap())
+        })
+        .collect()
+}
+
+/// Each of the two layers under the water has one independently chosen
+/// brushable block. Restore its substrate for an exact comparison of the well.
+fn well(mut blocks: Layout, [cx, y, cz]: [i32; 3]) -> Layout {
+    use glowberry_data::block;
+    for (depth, base) in [(1, block::SAND), (2, block::SANDSTONE)] {
+        let mut found = 0;
+        for (&[x, h, z], state) in &mut blocks {
+            if h == y - depth && *state == block::SUSPICIOUS_SAND.0 {
+                assert!((x - cx).abs() + (z - cz).abs() <= 1, "sand at {x} {h} {z}");
+                *state = base.0;
+                found += 1;
+            }
+        }
+        assert_eq!(found, 1, "brushable blocks at depth {depth}");
+    }
+    assert!(!blocks.values().any(|&id| id == block::SUSPICIOUS_SAND.0));
+    blocks
+}
+
+/// Only the automatic spawn chest stays a block inside the chunk, as its
+/// neighbours may be unloaded. The command holds them and can use every column.
+fn chest(previous: &mut Layout, changes: Layout, [cx, _, cz]: [i32; 3]) {
+    use glowberry_data::block;
+    let centres: Vec<_> = changes
+        .iter()
+        .filter_map(|(&pos, &id)| (id == block::CHEST.0).then_some(pos))
+        .collect();
+    let &[[x, y, z]] = centres.as_slice() else {
+        panic!("expected one chest: {changes:?}")
+    };
+    assert_eq!([x >> 4, z >> 4], [cx >> 4, cz >> 4]);
+    let mut height = -60;
+    while previous.get(&[x, height, z]) == Some(&block::CHEST.0) {
+        height += 1;
+    }
+    assert_eq!(y, height);
+    let mut expected = previous.clone();
+    expected.insert([x, y, z], block::CHEST.0);
+    if y == -60 {
+        for (dx, dz) in [(0, 1), (0, -1), (1, 0), (-1, 0)] {
+            expected.insert([x + dx, y, z + dz], block::TORCH.0);
+        }
+    }
+    previous.extend(changes);
+    assert_eq!(*previous, expected);
 }
 
 fn replay(mode: &str, chance: impl Fn(&str) -> Chance) {
@@ -288,6 +354,8 @@ fn replay(mode: &str, chance: impl Fn(&str) -> Chance) {
     let mut settled = true;
     // The blocks vanilla told each client of since the world was last reset.
     let mut known: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut layouts = [Layout::new(), Layout::new()];
+    let mut last_well = None;
     while let Some(row) = rows.next() {
         match row[0] {
             "join" => {
@@ -306,6 +374,7 @@ fn replay(mode: &str, chance: impl Fn(&str) -> Chance) {
             "do" => {
                 replay.run(row[1]);
                 known.clear();
+                layouts.iter_mut().for_each(Layout::clear);
                 settled = false;
             }
             "loaded" => {
@@ -384,7 +453,30 @@ fn replay(mode: &str, chance: impl Fn(&str) -> Chance) {
                         .map(|tags| tags.iter().map(|t| json(t).to_string()).collect::<String>());
                     wrong.push(format!("{}: said {replies}, not {expected}", row[1]));
                 }
-                if chance(row[1]) == Chance::Blocks {
+                let feature = chance(row[1]);
+                if matches!(feature, Chance::Well | Chance::Chest) {
+                    let mut coords = row[1].split_whitespace().skip(3);
+                    let at = std::array::from_fn(|_| coords.next().unwrap().parse().unwrap());
+                    if feature == Chance::Well && last_well.replace(at) != Some(at) {
+                        layouts.iter_mut().for_each(Layout::clear);
+                    }
+                    for (layout, seen) in layouts.iter_mut().zip([&mut ours, &mut theirs]) {
+                        if feature == Chance::Well {
+                            layout.extend(updates(seen));
+                        } else {
+                            chest(layout, updates(seen), at);
+                        }
+                    }
+                    if feature == Chance::Well {
+                        assert_eq!(
+                            well(layouts[0].clone(), at),
+                            well(layouts[1].clone(), at),
+                            "{}",
+                            row[1]
+                        );
+                    }
+                }
+                if feature == Chance::Blocks {
                     for seen in [&mut ours, &mut theirs] {
                         seen.retain(|(_, kind), _| kind == "blocks");
                     }
@@ -393,7 +485,7 @@ fn replay(mode: &str, chance: impl Fn(&str) -> Chance) {
                     }
                     continue;
                 }
-                if chance(row[1]) == Chance::Draws {
+                if feature == Chance::Draws {
                     let blocks = |seen: &Seen| seen.keys().any(|(_, kind)| kind == "blocks");
                     if blocks(&ours) != blocks(&theirs) {
                         wrong.push(format!("{}: ours changed {}", row[1], blocks(&ours)));
@@ -495,6 +587,8 @@ fn unseeded(command: &str) -> Chance {
 fn grown(command: &str) -> Chance {
     let name = command.split(' ').nth(2).unwrap_or_default();
     match name {
+        "desert_well" => Chance::Well,
+        "bonus_chest" => Chance::Chest,
         "bamboo_no_podzol" | "oak" | "acacia" | "basalt_pillar" | "weeping_vines" | "fancy_oak"
         | "cherry" | "huge_red_mushroom" | "sulfur_spring" | "glowstone_extra" => Chance::Draws,
         // Vanilla only says something changed where the last one left room.

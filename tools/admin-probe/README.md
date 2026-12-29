@@ -225,6 +225,12 @@ Run `python3 tools/admin-probe/world_edit.py "$ref/<mode>" <mode>` in the reposi
 | `structures-0` to `structures-3` | `/place structure` for all of them |
 | `complete` | Tab completions |
 
+The well comparison checks every fixed block and one suspicious sand block
+under the water at each depth, including replacements on the second attempt.
+The bonus chest can land anywhere in the target chunk with torches on supported
+sides. Only the automatic spawn chest keeps a block clear of the edge because
+the neighbouring chunks may still be unloaded.
+
 In `features-0`, vanilla accepts both spellings of `void_start_platform` and
 a `simple_block` with `to_place:{id:"minecraft:gold_block"}`. Each returns 1
 with `commands.place.feature.success.inline`. A bare gold block id names a
