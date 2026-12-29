@@ -53,8 +53,10 @@ pub(super) fn leap_at(
             return true;
         }
         mob.state[0] &= !LEAPING;
-        state.melee_ticks = 0;
-        state.attack_cooldown = 0;
+        if state.melee_ticks != 0 {
+            state.melee_ticks = 0;
+            state.attack_cooldown = 0;
+        }
         return false;
     }
     if !update || !hop(mob, target, upward, rng) {

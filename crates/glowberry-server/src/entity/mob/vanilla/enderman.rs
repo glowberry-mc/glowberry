@@ -68,6 +68,7 @@ pub(super) static ENDERMAN: MobType = MobType {
         ..MobSounds::BLOCK
     },
     hooks: MobHooks {
+        melee_check_interval: 20,
         // The dimension's monster light rule suffices, even under open End sky.
         comfort: Some(Comfort::Anywhere),
         suffer: Some(crate::game::Game::hurt_enderman),
@@ -166,9 +167,14 @@ pub fn set_target(mob: &mut Mob, target: i32) {
         mind.settle = SETTLE_TICKS;
     }
     mind.store(mob);
-    let idle = mob.goals.hostile().idle_ticks;
+    let old = mob.goals.hostile();
     mob.goals.set_hostile(hostile::HostileState {
-        idle_ticks: idle,
+        idle_ticks: old.idle_ticks,
+        attack_cooldown: if old.melee_ticks == 0 {
+            old.attack_cooldown
+        } else {
+            0
+        },
         ..Default::default()
     });
 }

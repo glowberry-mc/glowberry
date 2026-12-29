@@ -92,7 +92,43 @@ pub struct HostileState {
     pub attack_cooldown: u8,
 }
 
+impl HostileState {
+    /// Between pursuits the unused attack clock counts down to the next check.
+    pub(crate) fn waiting(&mut self, interval: u8, update: bool, found: bool) -> bool {
+        if interval == 0 || self.melee_ticks != 0 {
+            return false;
+        }
+        self.attack_cooldown = self.attack_cooldown.saturating_sub(1);
+        if update && self.attack_cooldown == 0 && !found {
+            self.attack_cooldown = interval;
+        }
+        found && (!update || self.attack_cooldown != 0)
+    }
+}
+
 impl GoalMemory {
+    /// Mixed weapon users do not breed. Keep the melee delay in the first
+    /// love byte while their attack clock belongs to the ranged weapon.
+    pub(crate) fn switch_weapon(&mut self, state: &mut HostileState, interval: u8, ranged: bool) {
+        let remaining = &mut self.1[0];
+        if ranged {
+            if *remaining == 0 {
+                let wait = if state.melee_ticks == 0 {
+                    state.attack_cooldown
+                } else {
+                    interval.saturating_sub(state.melee_ticks)
+                };
+                *remaining = wait.saturating_add(1);
+                state.melee_ticks = 0;
+                state.attack_cooldown = 0;
+            }
+            *remaining = remaining.saturating_sub(1).max(1);
+        } else if *remaining != 0 {
+            state.attack_cooldown = *remaining;
+            *remaining = 0;
+        }
+    }
+
     pub fn hostile(self) -> HostileState {
         let [a, b, unseen, melee_ticks, attack_cooldown] = self.0;
         HostileState {

@@ -317,6 +317,7 @@ const RAVAGER: MobType = MobType {
     sounds: &sounds!("ravager"),
     hooks: MobHooks {
         land_stroll: LandStroll::Climb,
+        melee_check_interval: 20,
         attack: Some(AttackGoal::Raider(Role::Ravager)),
         elbows_in: true,
         knockback_resistance: 0.75,

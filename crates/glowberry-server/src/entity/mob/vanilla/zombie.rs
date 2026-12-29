@@ -292,6 +292,7 @@ pub(super) static DROWNED: MobType = MobType {
         suffer: Some(crate::game::Game::hurt_reinforcing_mob),
         raids_eggs: true,
         breaks_doors: true,
+        melee_check_interval: 20,
         aquatic_hunter: true,
         seeks_shore: true,
         goal: Some(crate::game::Game::seek_pool),

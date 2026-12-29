@@ -57,6 +57,7 @@ pub(super) static WITHER_SKELETON: MobType = MobType {
     initial_state: [0; 5],
     sounds: &sounds!("wither_skeleton"),
     hooks: MobHooks {
+        melee_check_interval: 20,
         land_stroll: LandStroll::Climb,
         goal: skeleton::SKELETON.hooks.goal,
         partial_visits: true,

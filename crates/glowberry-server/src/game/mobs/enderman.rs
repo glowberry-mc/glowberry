@@ -323,6 +323,14 @@ impl Game {
     /// otherwise chases and hits its target.
     fn enderman_moves(&mut self, slot: Slot, hostile: &Hostile, update: bool) -> Option<Target> {
         let mob = self.entities.mob(slot);
+        let mut state = mob.goals.hostile();
+        let waiting = state.waiting(
+            mob.ty.hooks.melee_check_interval,
+            update,
+            enderman::target(mob) != 0,
+        );
+        self.entities.mob_mut(slot).goals.set_hostile(state);
+        let mob = self.entities.mob(slot);
         let Some(index) = find(&self.players, enderman::target(mob))
             .filter(|&index| attackable(&self.players[index]))
         else {
@@ -340,15 +348,17 @@ impl Game {
                 // Freezing stops the melee goal, which starts afresh after.
                 mob.reset_navigation();
                 let mut state = mob.goals.hostile();
-                state.melee_ticks = 0;
-                state.attack_cooldown = 0;
+                if state.melee_ticks != 0 {
+                    state.melee_ticks = 0;
+                    state.attack_cooldown = 0;
+                }
                 mob.goals.set_hostile(state);
             }
             mind.frozen = frozen;
             mind.store(mob);
         }
         let player = &self.players[index];
-        if mind.frozen {
+        if mind.frozen || waiting {
             let target = Target {
                 feet: player.position,
                 eyes: Some(player.actor().eye_position()[1]),
