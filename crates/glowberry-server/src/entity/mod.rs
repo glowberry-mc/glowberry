@@ -1504,6 +1504,9 @@ impl Entities {
                         let part_id = id + i32::from(n);
                         parts_gone.push(part_id);
                         let part = self.by_id.remove(&part_id).unwrap();
+                        if self.keep_seated_part(part) {
+                            continue;
+                        }
                         if self.pass.is_some() {
                             self.discard(part);
                             self.gone.push(part);

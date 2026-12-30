@@ -2228,7 +2228,7 @@ impl Game {
             if let Some((_, tree)) = Self::save_vehicle(entities, player) {
                 data.data.insert("RootVehicle", tree);
             }
-            if let Some(mount) = entities.by_id(player.controls.vehicle) {
+            if let Some(mount) = entities.seat_slot(player.controls.vehicle) {
                 let at = entities.identity(mount).2;
                 crate::entity::riding::show_aboard(&mut data.data, at);
             }

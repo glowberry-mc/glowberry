@@ -358,7 +358,7 @@ impl Game {
                     slot = parent;
                 }
                 let (id, _, [x, _, z]) = self.entities.identity(slot);
-                if !roots.insert(id) {
+                if self.entities.rides_part(slot) || !roots.insert(id) {
                     continue;
                 }
                 if let Some(tree) = self.entities.snapshot_tree(slot) {
@@ -406,7 +406,20 @@ impl Game {
         let entities = || self.entity_worlds().map(|(_, entities)| entities);
         let mut live = Vec::with_capacity(entities().map(Entities::len).sum());
         for entities in entities() {
-            live.extend(entities.live_uuids());
+            // A rider on a part has no future disk copy. Keeping its old
+            // chunk entry would resurrect it on restart.
+            if entities.has_part_riders() {
+                live.extend(
+                    entities
+                        .all_slots()
+                        .filter(|&slot| {
+                            !entities.removed(slot) && !entities.rides_part(entities.root(slot))
+                        })
+                        .map(|slot| entities.identity(slot).1),
+                );
+            } else {
+                live.extend(entities.live_uuids());
+            }
         }
         self.world.homes().add_released(&mut live);
         live
@@ -516,8 +529,13 @@ impl Game {
                 .or_default()
                 .push((id, entry));
         };
+        let part_riders = self.entities.has_part_riders();
         let gone = self.entities.remove_where(|entities, slot| {
-            let (id, _, pos) = entities.identity(entities.root(slot));
+            let root = entities.root(slot);
+            if part_riders && entities.rides_part(root) {
+                return false;
+            }
+            let (id, _, pos) = entities.identity(root);
             if mounted.binary_search(&id).is_ok()
                 || !selected(entities, ChunkPos::containing(pos[0], pos[2]))
             {

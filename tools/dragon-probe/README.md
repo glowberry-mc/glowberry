@@ -27,6 +27,10 @@ the resulting `impacts.txt`. The `dragon-ceiling` replay checks the exit at the
 build limit against `GLOWBERRY_CEILING_TRACE` from `ceiling.txt`. The
 `dragon-mounted` replay reads `mounted.txt` through `GLOWBERRY_MOUNTED_TRACE`.
 
+The `dragon-riders` replay reads `riders.txt` through `GLOWBERRY_DRAGON_RIDERS_TRACE`.
+It checks the original part after the full death animation and after unloading
+and reloading the dragon's chunk. The pig stays attached to the old part.
+
 ## What has to match
 
 - **Flight.** Every waypoint, the way between each two and the nearest one to a

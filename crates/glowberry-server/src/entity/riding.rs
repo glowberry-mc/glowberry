@@ -530,9 +530,74 @@ impl Entities {
         self.set_parent(rider, id);
     }
 
+    // A part has no independent turn or save. Its passengers keep the old
+    // object even if the dragon returns with the same network ids. Use a
+    // private seat key until the last rider leaves, outside normal id lookup.
+    pub(super) fn keep_seated_part(&mut self, part: Slot) -> bool {
+        let old = self.prop(part).id;
+        let range = self.links.seats_of(old);
+        if range.is_empty() {
+            return false;
+        }
+        let key = !(part.index() as i32);
+        self.prop_mut(part).id = key;
+        let start = self
+            .links
+            .seats
+            .partition_point(|&(parent, _)| parent < key);
+        for i in range.clone() {
+            self.links.seats[i].0 = key;
+            if let Some(rider) = self.by_id(self.links.seats[i].1) {
+                self.set_parent(rider, key);
+            }
+        }
+        self.links.seats[start..range.end].rotate_right(range.len());
+        true
+    }
+
+    pub(crate) fn seat_slot(&self, id: i32) -> Option<Slot> {
+        if id >= 0 {
+            return self.by_id(id);
+        }
+        let index = (!id) as usize;
+        let prop = self.props.entries.get(index)?.as_ref()?;
+        (prop.id == id && prop.is_part()).then(|| Slot::new(super::PROPS, index))
+    }
+
+    pub(crate) fn has_part_riders(&self) -> bool {
+        // Detached seats sort first. Most levels have no multipart mobs.
+        self.links.seats.first().is_some_and(|&(id, _)| id < 0)
+            || !self.jointed.is_empty()
+                && self.links.seats.iter().any(|&(id, _)| {
+                    self.by_id(id)
+                        .is_some_and(|s| s.pool() == super::PROPS && self.prop(s).is_part())
+                })
+    }
+
+    pub(crate) fn rides_part(&self, root: Slot) -> bool {
+        self.parent(root)
+            .and_then(|id| self.seat_slot(id))
+            .is_some_and(|seat| seat.pool() == super::PROPS && self.prop(seat).is_part())
+    }
+
+    fn release_part(&mut self, id: i32) {
+        if id < 0
+            && self.links.riders(id).next().is_none()
+            && let Some(slot) = self.seat_slot(id)
+        {
+            if self.pass.is_some() {
+                self.discard(slot);
+                self.gone.push(slot);
+            } else {
+                self.props.remove(slot);
+            }
+        }
+    }
+
     pub fn unlink_rider(&mut self, rider: i32) -> Option<i32> {
         let index = self.links.seats.iter().position(|&(_, id)| id == rider)?;
         let parent = self.links.seats.remove(index).0;
+        self.release_part(parent);
         if matches!(
             self.by_id(parent).and_then(Vehicle::of),
             Some(Vehicle::Root(_))
@@ -635,7 +700,7 @@ impl Entities {
             .and_then(|id| self.by_id(id))
             .and_then(Vehicle::of)
         {
-            // A part has no saved tree. Save its riders independently.
+            // Stop below a part. Its rider tree stays in memory only.
             if !parent.alive(self) || matches!(parent, Vehicle::Prop(s) if self.prop(s).is_part()) {
                 break;
             }
@@ -704,14 +769,14 @@ impl Entities {
             _ => self.snapshot_tree_with(slot, true)?.into_nbt().ok()?,
         };
         nbt.remove("id");
-        if let Some(mount) = self.parent(slot).and_then(|id| self.by_id(id)) {
+        if let Some(mount) = self.parent(slot).and_then(|id| self.seat_slot(id)) {
             show_aboard(&mut nbt, self.identity(mount).2);
         }
         Some(nbt)
     }
 
     pub fn snapshot(&self, slot: Slot) -> Option<StoredEntity> {
-        if self.temporary(slot) || self.root(slot) != slot {
+        if self.temporary(slot) || self.root(slot) != slot || self.rides_part(slot) {
             return None;
         }
         if !self.links.may_have_riders(slot) {
@@ -748,7 +813,7 @@ impl Entities {
     pub(super) fn prune_links(&mut self, gone: &mut Vec<i32>) {
         for i in 0..self.links.seats.len() {
             let (parent, rider) = self.links.seats[i];
-            if self.by_id(parent).is_none()
+            if self.seat_slot(parent).is_none()
                 && let Some(slot) = self.by_id(rider)
             {
                 self.set_parent(slot, 0);
@@ -756,19 +821,26 @@ impl Entities {
         }
         let count_roots = self.links.has_root_riders();
         let mut root_seats = 0;
+        let mut vacated = SmallVec::<[i32; 2]>::new();
         self.links.seats.retain(|&(parent, rider)| {
-            let Some(&slot) = self.by_id.get(&parent) else {
-                return false;
-            };
             if gone.contains(&rider) {
+                if parent < 0 && vacated.last() != Some(&parent) {
+                    vacated.push(parent);
+                }
                 return false;
             }
+            let Some(&slot) = self.by_id.get(&parent) else {
+                return parent < 0;
+            };
             if count_roots && matches!(Vehicle::of(slot), Some(Vehicle::Root(_))) {
                 root_seats += 1;
             }
             true
         });
         self.links.root_seats = root_seats;
+        for id in vacated {
+            self.release_part(id);
+        }
         for i in 0..gone.len() {
             if let Some(index) = self.links.lead(gone[i]) {
                 let lead = self.links.leads.remove(index);
