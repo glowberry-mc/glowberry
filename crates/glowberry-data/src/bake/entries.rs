@@ -305,12 +305,55 @@ pub(super) fn for_client(entry: &mut Value) {
     }
 }
 
+/// Keep the client and the enchantment baker on the same count bounds.
+/// Vanilla truncates fractions and takes the low 32 bits before comparing.
+pub(super) fn tool_count(fields: &mut Map<String, Value>) {
+    if !matches!(
+        fields.get("type").and_then(Value::as_str),
+        Some("match_tool" | "minecraft:match_tool")
+    ) {
+        return;
+    }
+    let Some(predicate) = fields.get_mut("predicate").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let Some(count) = predicate.get_mut("count") else {
+        return;
+    };
+    let narrow = |value: &mut Value| {
+        if let Some(n) = value.as_i64() {
+            *value = (n as i32).into();
+        } else if let Some(n) = value.as_u64() {
+            *value = (n as i32).into();
+        } else if let Some(n) = value.as_f64() {
+            *value = ((n.trunc() % 4294967296.) as i64 as i32).into();
+        }
+    };
+    if let Some(bounds) = count.as_object_mut() {
+        bounds.retain(|key, value| matches!(key.as_str(), "min" | "max") && !value.is_null());
+        bounds.values_mut().for_each(narrow);
+        if bounds.is_empty() {
+            predicate.remove("count");
+        } else if let Some(min) = bounds.get("min")
+            && bounds.get("max") == Some(min)
+            && min.is_number()
+        {
+            *count = min.clone();
+        }
+    } else if count.is_null() {
+        predicate.remove("count");
+    } else {
+        narrow(count);
+    }
+}
+
 // Whole numbers in float fields and lists still go out as floats. Block offsets
 // stay integer arrays and impulse vectors use doubles in the NBT writer.
 fn effect_numbers(value: &mut Value) {
     match value {
         Value::Array(list) => list.iter_mut().for_each(effect_numbers),
         Value::Object(map) => {
+            tool_count(map);
             let float_bounds = matches!(
                 map.get("type")
                     .and_then(Value::as_str)
@@ -625,6 +668,20 @@ mod tests {
     fn only_one_namespace_separator_is_allowed() {
         assert_eq!(full_id(&json!(":foo")).unwrap(), "minecraft:foo");
         assert!(full_id(&json!("::foo")).is_err());
+    }
+
+    #[test]
+    fn tool_count_bounds_match_the_vanilla_codec() {
+        for (input, expected) in [
+            (json!({"min": 1.5, "max": 1.9}), json!(1)),
+            (json!({"max": 1.8}), json!({"max": 1})),
+            (json!(4294967297_u64), json!(1)),
+            (json!({"minimum": 2}), Value::Null),
+        ] {
+            let mut entry = json!({"effects":{"test":{"type":"minecraft:match_tool","predicate":{"count":input}}}});
+            for_client(&mut entry);
+            assert_eq!(entry["effects"]["test"]["predicate"]["count"], expected);
+        }
     }
 
     #[test]

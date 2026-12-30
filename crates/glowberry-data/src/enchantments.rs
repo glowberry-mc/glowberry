@@ -101,6 +101,10 @@ pub enum Condition {
     Damage(&'static [(Set, bool)]),
     Tool(Set),
     ToolDamage(i32),
+    ToolCount {
+        min: i32,
+        max: i32,
+    },
     All(&'static [Self]),
     Not(&'static Self),
     Chance(Amount),

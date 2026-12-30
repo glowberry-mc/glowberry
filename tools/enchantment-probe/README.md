@@ -83,3 +83,9 @@ decisions in Glowberry's stream and checks the next draw as well as wear.
 Use `enchantment-actions` for [the bow fixture](actions.json). Each row
 records the bow's damage, fire ticks after three nested ignition actions
 and wear after checking the bow's damage component.
+
+Use `enchantment-tools` for [tool predicates](tools.json). The first 36 rows
+record ammunition used by a damaged bow for two arrow types, six stack sizes
+and three damage states. The last six record pickaxe wear and block experience.
+A damage value of `-1` means the component is absent. The replay also fires
+the bow at both ends of the count range and just outside it.

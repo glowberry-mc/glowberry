@@ -147,17 +147,7 @@ fn take_ammo(
     };
     let stack = player.inventory.slot(slot);
     let ammo = stack.with_count(1);
-    let used = enchanting::modify(
-        weapon,
-        enchanting::MAIN,
-        ValueKind::AmmoUse,
-        1.0,
-        EnchantContext {
-            item: Some(ammo.item()),
-            ..context
-        },
-        None,
-    ) as i32;
+    let used = enchanting::ammo_use(weapon, stack, context);
     if !creative && used > 0 {
         player
             .inventory

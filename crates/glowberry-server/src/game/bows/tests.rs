@@ -1027,3 +1027,108 @@ fn hand_rockets_save_their_stars_and_only_boost_the_attached_player() {
     assert_eq!(game.players[0].vitals.health, 13.);
     game.shutdown();
 }
+
+#[test]
+fn pack_enchantment_tools() {
+    use crate::packs::tests::{Server, alone};
+    if !alone() {
+        return;
+    }
+    let server = Server::new("enchantment-tools");
+    server.pack(
+        "world/datapacks/tools",
+        &[(
+            "data/test/enchantment/tools.json",
+            include_str!("../../../../../tools/enchantment-probe/tools.json"),
+        )],
+    );
+    let mut game = open_game(&server.config().world);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let _client = join_probe(&mut game, START);
+    game.players[0].game_mode = GameMode::Survival;
+    game.players[0].awaiting_teleport = None;
+    let gear = |name: &str, count, damage: i32| {
+        let mut patch = Compound::new().with(
+            "minecraft:enchantments",
+            Compound::new().with("test:tools", 1),
+        );
+        if damage < 0 {
+            patch.insert("!minecraft:damage", Compound::new());
+        } else {
+            patch.insert("minecraft:damage", damage);
+        }
+        ItemStack::from_nbt(
+            &Compound::new()
+                .with("id", name)
+                .with("count", count)
+                .with("components", patch),
+        )
+        .unwrap()
+    };
+    let bow = gear("minecraft:bow", 1, 1);
+    let mut trace = String::new();
+    let damage_key = ComponentType::from_name("minecraft:damage").unwrap();
+    for name in ["arrow", "spectral_arrow"] {
+        for count in 1..=6 {
+            for damage in [-1, 0, 1] {
+                let mut ammo = item(name).with_count(count);
+                if damage >= 0 {
+                    ammo = ammo.with_component(damage_key, Some(Component::Integer(damage)));
+                }
+                let player = &mut game.players[0];
+                player.inventory.set_slot(OFF_HAND, ammo);
+                let (shot, free) = take_ammo(player, &bow, EnchantContext::default()).unwrap();
+                let used = count - player.inventory.off_hand().count();
+                let expected = match (name, count, damage) {
+                    ("arrow", 3..=5, _) => 0,
+                    (_, 2, 1) => 2,
+                    _ => 1,
+                };
+                assert_eq!(used, expected, "{name} {count} {damage}");
+                assert_eq!(shot.count(), 1);
+                assert_eq!(free, used == 0);
+                trace.push_str(&format!("ammo minecraft:{name} {count} {damage} {used}\n"));
+            }
+        }
+    }
+    for count in 1..=2 {
+        for damage in [-1, 0, 1] {
+            let pick = gear("minecraft:iron_pickaxe", count, damage);
+            let wear = enchanting::durability(&pick, 1, &mut game.rng);
+            let xp = enchanting::modify(
+                &pick,
+                enchanting::MAIN,
+                ValueKind::BlockExperience,
+                2.,
+                EnchantContext::default(),
+                Some(&mut game.rng),
+            );
+            assert_eq!(wear, if count == 1 { 4 } else { 1 });
+            assert_eq!(xp, if damage == 0 { 7. } else { 2. });
+            trace.push_str(&format!("pick {count} {damage} {wear} {xp}\n"));
+        }
+    }
+    if let Some(file) = std::env::var_os("GLOWBERRY_ENCHANTMENT_TOOLS") {
+        assert_eq!(trace, fs::read_to_string(file).unwrap());
+    }
+    for count in [2, 3, 5, 6] {
+        let shot = launch(&mut game, bow.clone(), item("arrow").with_count(count));
+        let free = (3..=5).contains(&count);
+        assert_eq!(game.entities.arrow(shot).pickup == Pickup::Creative, free);
+        assert_eq!(
+            game.players[0].inventory.off_hand().count(),
+            count - i32::from(!free)
+        );
+    }
+    for (count, left) in [(2, 1), (4, 4)] {
+        let inventory = &mut game.players[0].inventory;
+        inventory.set_slot(36, gear("minecraft:crossbow", 1, 0));
+        inventory.set_slot(OFF_HAND, item("arrow").with_count(count));
+        use_item(&mut game, Hand::Main, 0.);
+        release(&mut game, 25);
+        let inventory = &game.players[0].inventory;
+        assert_eq!(inventory.off_hand().count(), left);
+        assert_eq!(charged(inventory.main_hand()).len(), 1);
+    }
+    game.shutdown();
+}

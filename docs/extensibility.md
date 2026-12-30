@@ -500,11 +500,13 @@ Each registry holds up to 4,096 entries, or 256 for variants. Each registry allo
 
 Value effects can nest `all_of` up to 32 levels to apply arithmetic in order. Requirements run once per group, even if it is empty. A `random_chance` can use an explicit constant wherever the effect provides a random stream. An empty `weather_check` always passes.
 
+For `item_damage`, `block_experience` and `ammo_use`, `match_tool` can combine item ids or tags, an exact count or inclusive count range, and an exact `minecraft:damage` component. Ammunition checks see the whole stack before the shot. A missing damage component differs from zero.
+
 The enchantment baker still refuses these cases.
 
 * `exponential` multiplies by the base raised to the exponent. To avoid undefined powers, it needs a positive constant, linear, squared or clamped base at all levels, or a constant non-negative integer exponent.
 * `projectile_spawned` can nest unconditional ignition actions up to 32 levels. Other nested sequences need ordered dispatch across targets and a shared condition. The existing handlers run by action type. Arbitrary summons need entity creation and ownership rules, disks need bounded block predicates and placement, and explosions need their own damage and block interaction settings. Only the specialised forms used by Channeling, Frost Walker and Wind Burst are supported.
-* Requirements can only use inputs supplied by their effect. For example, the weather input tracks thunder but lacks rain, and only `item_damage` can check the tool’s exact `minecraft:damage` component. Other tool checks see the item id. Other loot conditions, providers and entity fields need a richer event context before they can be evaluated reliably.
+* Requirements can only use inputs supplied by their effect. For example, the weather input tracks thunder but lacks rain. Tool component checks beyond damage are unsupported. Other loot conditions, providers and entity fields need a richer event context before they can be evaluated reliably.
 
 **Worldgen packs** are deferred. Terrain and features already parse vanilla's JSON when a generator is built, so an override is a merge before parsing, but the parsers trust their input, types vanilla doesn't use aren't written, biome placement is baked from the generator's report, and structures are static tables with hand-written pieces.
 

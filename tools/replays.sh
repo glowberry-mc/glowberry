@@ -95,6 +95,7 @@ add menu-clicks 'tools/run-java.sh tools/workstation-probe/WorkstationProbe.java
 add workstations 'tools/run-java.sh tools/workstation-probe/WorkstationProbe.java $D' \
     'GLOWBERRY_WORKSTATION_PROBE=$D/vanilla.tsv GLOWBERRY_CRAFTING_PROBE=$D/crafting.tsv' 'workstation_outcomes_match_vanilla special_crafting_matches_vanilla'
 add enchantments 'tools/run-java.sh tools/enchantment-probe/EnchantmentProbe.java $D' 'GLOWBERRY_ENCHANTMENT_PROBE=$D/vanilla.tsv' enchantment_outcomes_match_vanilla
+add enchantment-tools 'tools/run-java.sh tools/enchantment-probe/EnchantmentProbe.java $D tools "$repo/tools/enchantment-probe/tools.json"' 'GLOWBERRY_ENCHANTMENT_TOOLS=$D/vanilla.tsv' pack_enchantment_tools
 add enchantment-actions 'tools/run-java.sh tools/enchantment-probe/EnchantmentProbe.java $D actions "$repo/tools/enchantment-probe/actions.json"' 'GLOWBERRY_ENCHANTMENT_ACTIONS=$D/vanilla.tsv' pack_enchantment_actions
 add enchantment-values 'tools/run-java.sh tools/enchantment-probe/EnchantmentProbe.java $D values "$repo/tools/enchantment-probe/values.json"' 'GLOWBERRY_ENCHANTMENT_VALUES=$D/vanilla.tsv' pack_enchantment_values
 add enchantment-effects 'tools/run-java.sh tools/enchantment-probe/EnchantmentProbe.java $D effects' 'GLOWBERRY_ENCHANTMENT_EFFECTS=$D/vanilla.tsv' registered_enchantment_effects_match_vanilla
