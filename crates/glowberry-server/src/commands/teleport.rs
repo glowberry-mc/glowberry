@@ -313,6 +313,7 @@ fn send(
             game.entities.ground(slot);
         }
         if let Some(at) = facing.and_then(|facing| facing.position(game)) {
+            let id = game.entities.identity(slot).0;
             game.face_entity(slot, look(eyes_or_feet(game, id, source), at));
         }
         return aboard;

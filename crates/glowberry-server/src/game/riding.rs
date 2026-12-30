@@ -43,20 +43,20 @@ impl Entities {
         &self,
         seat: i32,
         passengers: &'a [i32],
-    ) -> play::SetPassengers<'a> {
+    ) -> Option<play::SetPassengers<'a>> {
         let vehicle = if seat < 0 {
-            let part = self.seat_slot(seat).expect("occupied part");
+            let part = self.seat_slot(seat)?;
             let crate::entity::prop::Kind::Part { network_id, .. } = self.prop(part).kind else {
-                unreachable!("only parts have private seat keys")
+                return None;
             };
             network_id
         } else {
             seat
         };
-        play::SetPassengers {
+        Some(play::SetPassengers {
             vehicle,
             passengers,
-        }
+        })
     }
 }
 
@@ -1072,8 +1072,11 @@ impl Game {
     /// list to all viewers (including that player) if it changed this tick.
     fn show_seats(&self, vehicle: i32, viewers: &[Player]) {
         let passengers: SmallVec<[_; 2]> = self.entities.links.riders(vehicle).collect();
-        let seats =
-            |passengers: &[i32]| encode(&self.entities.passenger_packet(vehicle, passengers));
+        let seats = |passengers: &[i32]| {
+            self.entities
+                .passenger_packet(vehicle, passengers)
+                .map(|packet| encode(&packet))
+        };
         let mut full = None;
         let owner = self.entities.tracking_id(vehicle);
         for viewer in viewers.iter().filter(|p| p.tracking.contains(&owner)) {
@@ -1092,7 +1095,9 @@ impl Game {
                 let seen: SmallVec<[_; 2]> = passengers.iter().copied().filter(known).collect();
                 seats(&seen)
             };
-            viewer.send_bytes(packet);
+            if let Some(packet) = packet {
+                viewer.send_bytes(packet);
+            }
         }
     }
 
@@ -1123,7 +1128,10 @@ impl Game {
         if vehicle != 0 {
             self.entities.links.remember_seats(vehicle);
             self.detach_rider(self.players[index].entity_id);
-            self.show_seats(vehicle, &self.players[index..=index]);
+            // Detached parts have no tracker and the last rider frees the seat.
+            if vehicle > 0 {
+                self.show_seats(vehicle, &self.players[index..=index]);
+            }
         }
     }
 
@@ -1159,7 +1167,9 @@ impl Game {
                     .riders(vehicle)
                     .filter(|&id| super::leads::knows(&self.entities, player, id))
                     .collect();
-                player.send(&self.entities.passenger_packet(vehicle, &passengers));
+                if let Some(packet) = self.entities.passenger_packet(vehicle, &passengers) {
+                    player.send(&packet);
+                }
             }
             player.position[1] = player.position[1].max(pos[1]);
             player.send_teleport(player.position, [0.; 2], KEEP_ALL);

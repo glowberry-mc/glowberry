@@ -1288,28 +1288,89 @@ fn part_riders_stay_with_the_original_part_on_transfer() {
     let (mut replay, part) = part_fixture();
     replay.frozen = true;
     replay.run("ride Alice mount @n[tag=part,distance=..100]");
+    replay.run("ride @n[type=pig] mount @n[tag=part,distance=..100]");
+    let alice = replay.game.players[0].entity_id;
+    let pig = replay
+        .game
+        .entities
+        .links
+        .riders(part)
+        .find(|&id| id != alice)
+        .unwrap();
     let original = replay.game.entities.by_id(part).unwrap();
-    replay.run("execute in the_nether run tp @e[tag=root] 9.5 100 9.5");
+    replay.run("execute in the_nether run tp @e[tag=root] 9.5 100 9.5 facing 0 0 0");
     assert!(replay.game.entities.by_id(part).is_none());
     let seat = replay.game.players[0].controls.vehicle;
     assert_eq!(replay.game.entities.seat_slot(seat), Some(original));
     replay.game.enter(Dimension::Nether);
-    assert!(replay.game.entities.by_id(part).is_some());
-    replay
-        .game
-        .move_entity(part - 1, Dimension::Overworld, [0., 10., 0.])
+    let pool = &replay.game.entities;
+    let dragon = pool
+        .all_slots()
+        .find(|s| s.is_mob() && pool.mob(*s).ty.hooks.parts.is_some())
         .unwrap();
-    assert!(
-        replay
-            .game
-            .entities
-            .by_id(part)
-            .is_some_and(|slot| slot != original)
-    );
+    let away = pool.identity(dragon).0;
+    let returned = replay
+        .game
+        .move_entity(away, Dimension::Overworld, [0., 10., 0.])
+        .unwrap();
+    let back = replay.game.entities.identity(returned).0;
+    assert!(away > part + 7 && back > away + 8);
     assert_eq!(replay.game.entities.seat_slot(seat), Some(original));
+    replay.frozen = false;
+    replay.seen = Some(Vec::new());
+    replay.join("Bob");
+    replay.arrive();
+    replay.run("tp Bob 1 -58 0");
+    replay.arrive();
+    let (spawns, links) = bob_pairing(&mut replay);
+    assert!(spawns.contains(&back) && spawns.contains(&alice) && spawns.contains(&pig));
+    // Compare by role since the two servers allocate different starting ids.
+    assert_eq!(links, [(part, vec![alice, pig]), (part, vec![alice, pig])]);
+    if let Some(path) = std::env::var_os("GLOWBERRY_DRAGON_TRIP_TRACE") {
+        let recording = std::fs::read_to_string(path).unwrap();
+        let mut lines = recording.lines();
+        let [first, second, third] = std::array::from_fn(|_| {
+            let row = lines.next().unwrap();
+            let id = row
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse::<i32>()
+                .unwrap();
+            let parts: Vec<_> = (id + 1..=id + 8).collect();
+            assert_eq!(row, format!("ids {id} {parts:?}"));
+            id
+        });
+        assert!(second > first + 8 && third > second + 8);
+        assert_eq!(lines.next(), Some("old true true"));
+        for _ in 0..4 {
+            assert_eq!(lines.next(), Some("period 0 true"));
+        }
+        let seats = format!("pair seats {} [player, pig]", first + 1);
+        assert!(lines.eq([
+            "pair dragon",
+            "pair player",
+            &seats,
+            "pair pig",
+            &seats,
+            "pair mounted true true",
+            "player mounted false true",
+            "pig mounted false false",
+        ]));
+    }
+    for _ in 0..4 {
+        assert!(replay.test("as @e[type=pig] if predicate {type:entity_properties,entity:this,predicate:{vehicle:{periodic_tick:2}}}"));
+        replay.tick();
+    }
+    replay.seen = Some(Vec::new());
     replay.ride(None);
+    replay.tick();
     assert_eq!(replay.game.players[0].controls.vehicle, 0);
+    assert_eq!(replay.game.entities.links.vehicle(pig), Some(seat));
+    replay.run("ride @n[type=pig] dismount");
     assert!(replay.game.entities.seat_slot(seat).is_none());
+    assert!(replay.game.entities.passenger_packet(seat, &[]).is_none());
+    assert!(bob_pairing(&mut replay).1.is_empty());
 }
 
 #[test]
@@ -1443,10 +1504,20 @@ fn part_riders_pair_after_removal() {
     replay.arrive();
     replay.run("tp Bob 1 -58 0");
     replay.arrive();
+    let (spawns, links) = bob_pairing(&mut replay);
+    assert!(spawns.contains(&alice) && spawns.contains(&pig));
+    assert!(!spawns.contains(&part));
+    assert_eq!(links, [(part, vec![alice, pig]), (part, vec![alice, pig])]);
+}
+
+type PassengerList = (i32, Vec<i32>);
+
+fn bob_pairing(replay: &mut Replay) -> (Vec<i32>, Vec<PassengerList>) {
     let mut spawns = Vec::new();
     let mut links = Vec::new();
     for (_, packet) in replay
         .seen
+        .take()
         .unwrap()
         .into_iter()
         .filter(|(viewer, _)| viewer == "Bob")
@@ -1464,9 +1535,7 @@ fn part_riders_pair_after_removal() {
             _ => {}
         }
     }
-    assert!(spawns.contains(&alice) && spawns.contains(&pig));
-    assert!(!spawns.contains(&part));
-    assert_eq!(links, [(part, vec![alice, pig]), (part, vec![alice, pig])]);
+    (spawns, links)
 }
 
 #[test]

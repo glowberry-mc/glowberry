@@ -248,6 +248,12 @@ impl<'a> Who<'a> {
     fn age(self, scene: &Scene<'_>) -> i64 {
         match self {
             Self::Player(player) => player.age.into(),
+            // Parts never take a turn, even while carrying a passenger.
+            Self::Slot(pool, slot)
+                if slot.pool() == crate::entity::PROPS && pool.prop(slot).is_part() =>
+            {
+                0
+            }
             _ => match self.mob() {
                 Some(mob) => mob.ticks as i64,
                 // The rest don't all count their own ticks.

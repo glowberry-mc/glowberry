@@ -457,14 +457,12 @@ impl Game {
         to: Dimension,
         target: [f64; 3],
         portal: Option<f32>,
-    ) {
+    ) -> Option<Slot> {
         let turn = portal.unwrap_or(0.);
         // The End portal leaves everything facing west.
         let to_platform = portal.is_some() && to == Dimension::End;
         self.enter(from);
-        let Some(root) = self.entities.by_id(root_id) else {
-            return;
-        };
+        let root = self.entities.by_id(root_id)?;
         // Riders arrive before what carries them, which sets their turn in
         // the tick.
         let mut ids = SmallVec::<[(i32, Option<i32>); 4]>::new();
@@ -485,13 +483,13 @@ impl Game {
                 let uuid = self.entities.identity(slot).1;
                 self.enter(to);
                 if !self.uuid_available(uuid) {
-                    return;
+                    return None;
                 }
                 self.enter(from);
                 if self.entities.removed(slot)
                     || (slot.is_mob() && self.entities.mob(slot).health <= 0.)
                 {
-                    return;
+                    return None;
                 }
                 let mut value = if slot.pool() == entity::PEARLS {
                     let mut pearl = self.entities.fireball(slot).clone();
@@ -499,13 +497,10 @@ impl Game {
                     pearl.pearl_renewal = 0;
                     StoredEntity::Fireball(pearl)
                 } else {
-                    let Some(value) = self.entities.snapshot_single(slot) else {
-                        return;
-                    };
-                    value
+                    self.entities.snapshot_single(slot)?
                 };
                 if !relocate(&mut value, target, turn, to_platform) {
-                    return;
+                    return None;
                 }
                 // Its command can still be running. It hears no more of it.
                 if let StoredEntity::Cart(cart) = &mut value
@@ -520,7 +515,7 @@ impl Game {
             {
                 players.push((id, parent));
             } else {
-                return;
+                return None;
             }
         }
         // Removing the source tree prunes the old links and any unused knots.
@@ -538,6 +533,33 @@ impl Game {
         // running under the same entity id when the bolt returns.
         self.bolts.retain(|bolt| !gone.contains(&bolt.id));
         self.untrack_entities(&gone);
+        // Old parts can still be carrying riders. A client builds the new
+        // parts from the body id, so give the whole set a fresh range.
+        let mut changed = SmallVec::<[(i32, i32); 1]>::new();
+        for (value, id, _) in &mut moving {
+            if let StoredEntity::Mob(mob) = value
+                && let Some(parts) = mob.ty.hooks.parts
+            {
+                let old = *id;
+                let count = i32::from(parts.count());
+                *id = self.next_entity_id;
+                self.next_entity_id += count + 1;
+                changed.push((old, *id));
+                for player in &mut self.players {
+                    if let Some(camera) = &mut player.camera
+                        && (old..=old + count).contains(camera)
+                    {
+                        *camera = *id + (*camera - old);
+                    }
+                }
+            }
+        }
+        let destination = |id| {
+            changed
+                .iter()
+                .find_map(|&(old, new)| (old == id).then_some(new))
+                .unwrap_or(id)
+        };
         self.enter(to);
         if portal.is_some() {
             self.keep_exit(target);
@@ -546,7 +568,7 @@ impl Game {
         for (value, id, parent) in moving {
             let slot = self.install_entity(value, id);
             if let Some(parent) = parent {
-                seats.push((parent, slot));
+                seats.push((destination(parent), slot));
             } else if portal.is_some() {
                 update_cooldown(&mut self.entities, slot, |_| timer);
             }
@@ -566,8 +588,9 @@ impl Game {
             p.controls = Default::default();
             let angles = [p.yaw + turn, p.pitch];
             let index = self.change_dimension(index, to, target, angles, false);
-            self.board_player(index, parent);
+            self.board_player(index, destination(parent));
         }
+        self.entities.by_id(destination(root_id))
     }
 }
 

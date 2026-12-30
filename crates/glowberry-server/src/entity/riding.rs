@@ -531,7 +531,7 @@ impl Entities {
     }
 
     // A part has no independent turn or save. Its passengers keep the old
-    // object even if the dragon returns with the same network ids. Use a
+    // object after the body leaves the dimension. Use a
     // private seat key until the last rider leaves, outside normal id lookup.
     pub(super) fn keep_seated_part(&mut self, part: Slot) -> bool {
         let old = self.prop(part).id;

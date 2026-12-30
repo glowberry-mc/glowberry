@@ -33,6 +33,10 @@ and reloading the dragon's chunk. The pig stays attached to the old part. A late
 part id once per rider. The probe also records fire, movement, despawning,
 lethal damage and what remains after both players leave.
 
+The `dragon-rider-trip` replay checks the ids on both dimension crossings,
+the old head's age and the packets a late viewer receives through both
+dismounts. It reads `rider-trip.txt` through `GLOWBERRY_DRAGON_TRIP_TRACE`.
+
 ## What has to match
 
 - **Flight.** Every waypoint, the way between each two and the nearest one to a

@@ -26,19 +26,21 @@ impl Game {
         }
         let pearl = slot.pool() == PEARLS;
         self.views_changed |= pearl;
-        if from != to {
+        let slot = if from != to {
             if slot.is_mob() {
                 self.wake_villager(slot, self.world.game_time());
             }
-            self.transfer_tree(id, from, to, target, None);
+            let moved = self.transfer_tree(id, from, to, target, None);
             self.enter(to);
             self.views_changed |= pearl;
-            if self.entities.by_id(id).is_none() {
+            let Some(moved) = moved else {
                 self.enter(from);
                 return None;
-            }
-        }
-        let slot = self.entities.by_id(id)?;
+            };
+            moved
+        } else {
+            slot
+        };
         self.entities.put(slot, target);
         Some(slot)
     }
