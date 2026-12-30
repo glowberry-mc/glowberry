@@ -229,6 +229,16 @@ pub struct Joining {
 
 const TICK: Duration = Duration::from_millis(50);
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
+/// Vanilla refreshes tab-list latency about every 30 seconds, counted in
+/// ticks, rather than on each keepalive reply.
+const LATENCY_UPDATE_TICKS: u64 = 601;
+
+/// Vanilla's tab-list ping smoothing: a new keepalive reading counts for a
+/// quarter and the previous value for three quarters, rounded down.
+fn smoothed_latency(previous_ms: i32, sample_ms: i32) -> i32 {
+    ((i64::from(sample_ms) + i64::from(previous_ms) * 3) / 4) as i32
+}
+
 const MAX_EVENTS_BEFORE_TICK: usize = 4096;
 const SPAM_COST: u16 = 20;
 
@@ -591,8 +601,8 @@ pub(crate) struct Player {
     /// When the player last did something, for `player-idle-timeout`.
     last_active: Instant,
     keep_alive_pending: Option<i64>,
-    /// Last keepalive round trip, shown as tab-list ping. Vanilla
-    /// measures the same way; 0 until the first reply.
+    /// Smoothed keepalive round trip, shown as tab-list ping; 0 until
+    /// the first reply.
     latency_ms: i32,
     command_spam: i32,
     chat_spam: i32,
@@ -2331,6 +2341,18 @@ impl Game {
         self.all_players().for_each(|p| p.send_bytes(body.clone()));
     }
 
+    /// One tab-list latency update carrying every online player's stored
+    /// ping, as vanilla sends on its timer.
+    fn broadcast_latencies(&self) {
+        let entries: Vec<_> = self
+            .all_players()
+            .map(|player| (player.uuid, player.latency_ms))
+            .collect();
+        if !entries.is_empty() {
+            self.broadcast(&play::PlayerInfoLatency(&entries));
+        }
+    }
+
     fn time_packet(&self) -> smallvec::SmallVec<[(i32, i64, f32, f32); 4]> {
         let advance = self.world.game_rules().advance_time();
         self.world
@@ -2566,10 +2588,10 @@ impl Game {
             play::Serverbound::KeepAlive(id) => {
                 if player.keep_alive_pending == Some(id) {
                     player.keep_alive_pending = None;
-                    player.latency_ms =
-                        (Instant::now() - player.keep_alive_sent).as_millis() as i32;
-                    let entry = (player.uuid, player.latency_ms);
-                    self.broadcast(&play::PlayerInfoLatency(&[entry]));
+                    // The reply only updates the stored value. Vanilla
+                    // publishes latencies on a timer, not per reply.
+                    let sample_ms = (Instant::now() - player.keep_alive_sent).as_millis() as i32;
+                    player.latency_ms = smoothed_latency(player.latency_ms, sample_ms);
                 } else {
                     let conn = player.conn;
                     self.leave(conn, Some(Text::plain("Invalid keepalive reply")));
@@ -3534,6 +3556,9 @@ impl Game {
                 clocks: &[],
             });
         }
+        if self.ticks.is_multiple_of(LATENCY_UPDATE_TICKS) {
+            self.broadcast_latencies();
+        }
         self.retire_old_view();
         if still {
             self.world.stand_still();
@@ -4400,6 +4425,70 @@ pub(crate) mod tests {
             Ok(None),
         );
         (dir, game, packets)
+    }
+
+    fn drain(reader: &mut OutboundReceiver) -> Vec<Bytes> {
+        std::iter::from_fn(|| reader.try_recv().ok()).collect()
+    }
+
+    #[test]
+    fn latency_smoothing_matches_vanilla() {
+        // Starting from 0, replies of 400, 400 and 801 ms show as
+        // 100, 175 and 331.
+        let mut latency_ms = 0;
+        for (sample_ms, expected_ms) in [(400, 100), (400, 175), (801, 331)] {
+            latency_ms = smoothed_latency(latency_ms, sample_ms);
+            assert_eq!(latency_ms, expected_ms);
+        }
+    }
+
+    #[test]
+    fn latency_updates_go_out_on_the_timer_to_everyone() {
+        let (_dir, mut game, mut alice) = joined_game();
+        let mut bob = join_reader(&mut game, 2, "bob");
+        game.players[0].latency_ms = 100;
+        game.players[1].latency_ms = 42;
+        drain(&mut alice);
+        drain(&mut bob);
+
+        // A keepalive reply updates the stored value but sends nothing.
+        game.players[0].keep_alive_pending = Some(7);
+        game.players[0].keep_alive_sent = Instant::now() - Duration::from_millis(400);
+        game.handle_packet(0, play::Serverbound::KeepAlive(7));
+        assert_eq!(game.players[0].latency_ms, 175);
+        assert!(drain(&mut alice).is_empty());
+        assert!(drain(&mut bob).is_empty());
+
+        // The timer sends one update with every player's ping to everyone
+        // already online.
+        game.ticks = LATENCY_UPDATE_TICKS - 1;
+        game.tick();
+        let expected = encode(&play::PlayerInfoLatency(&[
+            (game.players[0].uuid, 175),
+            (game.players[1].uuid, 42),
+        ]));
+        assert!(drain(&mut alice).contains(&expected));
+        assert!(drain(&mut bob).contains(&expected));
+    }
+
+    #[test]
+    fn late_joiner_sees_stored_latency() {
+        let (_dir, mut game, _alice) = joined_game();
+        game.players[0].latency_ms = 331;
+        let mut bob = join_reader(&mut game, 2, "bob");
+
+        // The newcomer is first sent the players already online, with
+        // their stored ping, before their own arrival entry.
+        let entries = [PlayerListEntry {
+            uuid: game.players[0].uuid,
+            name: "alice",
+            properties: &[],
+            game_mode: game.players[0].game_mode,
+            latency_ms: 331,
+            session: None,
+        }];
+        let expected = encode(&play::PlayerInfoAdd(&entries));
+        assert!(drain(&mut bob).contains(&expected));
     }
 
     fn queued_join(conn: ConnId, uuid: Uuid, name: &str) -> (Event, OutboundReceiver) {
