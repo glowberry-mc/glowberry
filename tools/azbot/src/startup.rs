@@ -1,4 +1,5 @@
-//! Lightweight startup protocol client for `cargo xtask startup`.
+//! Lightweight startup protocol client for `cargo xtask startup` and shared
+//! protocol helpers reused by `explore`.
 
 use std::{
     io::{BufRead, ErrorKind, Write},
@@ -18,6 +19,12 @@ use super::client_config::{Play, join};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 
+pub(crate) enum Event {
+    Pos,
+    Chunk,
+    Other,
+}
+
 pub async fn run(name: &str, address: &str) -> AppExit {
     emit("ARMED");
     let armed = tokio::task::spawn_blocking(|| {
@@ -33,29 +40,118 @@ pub async fn run(name: &str, address: &str) -> AppExit {
     }
 
     let started = Instant::now();
-    let mut play = loop {
-        if started.elapsed() >= TIMEOUT {
-            return fail("startup timed out");
+    let mut play = match join_with_retry(
+        name,
+        address,
+        TIMEOUT,
+        Duration::from_millis(2),
+        "startup timed out",
+    )
+    .await
+    {
+        Ok(play) => {
+            emit("PLAY");
+            play
         }
-        match join(name, address, ClientIntention::Login, Action::Declined, &[]).await {
-            Ok(Ok(play)) => {
-                emit("PLAY");
-                break play;
-            }
-            Ok(Err(reason)) => return fail(&format!("server refused login: {reason}")),
-            Err(error) if is_connection_refused(&error) => {
-                tokio::time::sleep(Duration::from_millis(2)).await;
-            }
-            Err(error) => return fail(&format!("join failed: {error}")),
-        }
+        Err(error) => return fail(&error.to_string()),
     };
 
-    match wait_for_world(&mut play, started).await {
+    match wait_for_world(&mut play, started + TIMEOUT).await {
         Ok(()) => {
             emit("OK");
             AppExit::Success
         }
         Err(error) => fail(&error.to_string()),
+    }
+}
+
+pub(crate) async fn join_with_retry(
+    name: &str,
+    address: &str,
+    timeout: Duration,
+    retry_delay: Duration,
+    timeout_msg: &str,
+) -> Result<Play> {
+    let started = Instant::now();
+    loop {
+        if started.elapsed() >= timeout {
+            bail!("{timeout_msg}");
+        }
+        match join(name, address, ClientIntention::Login, Action::Declined, &[]).await {
+            Ok(Ok(play)) => return Ok(play),
+            Ok(Err(reason)) => bail!("server refused login: {reason}"),
+            Err(error) if is_connection_refused(&error) => {
+                tokio::time::sleep(retry_delay).await;
+            }
+            Err(error) => bail!("join failed: {error}"),
+        }
+    }
+}
+
+pub(crate) async fn send_client_info(play: &mut Play, view_distance: u8) -> Result<()> {
+    let client_information = ClientInformation {
+        view_distance,
+        ..Default::default()
+    };
+    play.conn
+        .write(
+            Default::default(),
+            ServerboundClientInformation { client_information },
+        )
+        .await?;
+    Ok(())
+}
+
+pub(crate) async fn next_event(
+    play: &mut Play,
+    deadline: Instant,
+    timeout_msg: &str,
+) -> Result<Event> {
+    let rem = deadline
+        .checked_duration_since(Instant::now())
+        .ok_or_else(|| eyre!("{timeout_msg}"))?;
+    let pkt = tokio::time::timeout(rem, play.next())
+        .await
+        .map_err(|_| eyre!("{timeout_msg}"))??;
+    handle_packet(play, pkt).await
+}
+
+pub(crate) async fn handle_packet(play: &mut Play, pkt: ClientboundGamePacket) -> Result<Event> {
+    match pkt {
+        ClientboundGamePacket::KeepAlive(p) => {
+            play.conn
+                .write(Default::default(), ServerboundKeepAlive { id: p.id })
+                .await?;
+            Ok(Event::Other)
+        }
+        ClientboundGamePacket::PlayerPosition(p) => {
+            play.conn
+                .write(
+                    Default::default(),
+                    ServerboundAcceptTeleportation {
+                        id: p.id,
+                        position: p.change.pos,
+                        direction: p.change.look_direction,
+                    },
+                )
+                .await?;
+            Ok(Event::Pos)
+        }
+        ClientboundGamePacket::ChunkBatchFinished(_) => {
+            play.conn
+                .write(
+                    Default::default(),
+                    ServerboundChunkBatchReceived {
+                        desired_chunks_per_tick: 64.0,
+                    },
+                )
+                .await?;
+            Ok(Event::Other)
+        }
+        ClientboundGamePacket::LevelChunkWithLight(_) => Ok(Event::Chunk),
+        ClientboundGamePacket::Disconnect(p) => bail!("disconnected: {}", p.reason),
+        ClientboundGamePacket::PlayerCombatKill(_) => bail!("died"),
+        _ => Ok(Event::Other),
     }
 }
 
@@ -67,69 +163,39 @@ fn is_connection_refused(error: &eyre::Report) -> bool {
     })
 }
 
-async fn wait_for_world(play: &mut Play, started: Instant) -> Result<()> {
-    let client_information = ClientInformation {
-        view_distance: 10,
-        ..Default::default()
-    };
-    play.conn
-        .write(
-            Default::default(),
-            ServerboundClientInformation { client_information },
-        )
-        .await?;
-
+async fn wait_for_world(play: &mut Play, deadline: Instant) -> Result<()> {
+    send_client_info(play, 10).await?;
     let (mut got_pos, mut got_chunk) = (false, false);
     while !(got_pos && got_chunk) {
-        let rem = TIMEOUT
-            .checked_sub(started.elapsed())
-            .ok_or_else(|| eyre!("timed out waiting for position and first chunk"))?;
-        let pkt = tokio::time::timeout(rem, play.next())
-            .await
-            .map_err(|_| eyre!("timed out waiting for position and first chunk"))??;
-        match pkt {
-            ClientboundGamePacket::KeepAlive(p) => {
-                let pkt = ServerboundKeepAlive { id: p.id };
-                play.conn.write(Default::default(), pkt).await?;
+        match next_event(
+            play,
+            deadline,
+            "timed out waiting for position and first chunk",
+        )
+        .await?
+        {
+            Event::Pos if !got_pos => {
+                got_pos = true;
+                play.conn
+                    .write(Default::default(), ServerboundPlayerLoaded)
+                    .await?;
             }
-            ClientboundGamePacket::PlayerPosition(p) => {
-                let accept = ServerboundAcceptTeleportation {
-                    id: p.id,
-                    position: p.change.pos,
-                    direction: p.change.look_direction,
-                };
-                play.conn.write(Default::default(), accept).await?;
-                if !got_pos {
-                    got_pos = true;
-                    play.conn
-                        .write(Default::default(), ServerboundPlayerLoaded)
-                        .await?;
-                }
-            }
-            ClientboundGamePacket::ChunkBatchFinished(_) => {
-                let ack = ServerboundChunkBatchReceived {
-                    desired_chunks_per_tick: 64.0,
-                };
-                play.conn.write(Default::default(), ack).await?;
-            }
-            ClientboundGamePacket::LevelChunkWithLight(_) if !got_chunk => {
+            Event::Chunk if !got_chunk => {
                 got_chunk = true;
                 emit("FIRST_CHUNK");
             }
-            ClientboundGamePacket::Disconnect(p) => bail!("disconnected: {}", p.reason),
-            ClientboundGamePacket::PlayerCombatKill(_) => bail!("died"),
             _ => {}
         }
     }
     Ok(())
 }
 
-fn emit(line: &str) {
+pub(crate) fn emit(line: &str) {
     println!("{line}");
     let _ = std::io::stdout().flush();
 }
 
-fn fail(msg: &str) -> AppExit {
+pub(crate) fn fail(msg: &str) -> AppExit {
     emit(&format!("ERR {}", msg.replace(['\n', '\r'], " ")));
     AppExit::error()
 }
