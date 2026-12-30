@@ -9,7 +9,7 @@ use glowberry_protocol::{
     item::ItemStack,
     packets::{
         block::BlockPos,
-        play::{Explode, GameMode},
+        play::{AddEntityMotion, Explode, GameMode},
     },
 };
 
@@ -361,43 +361,44 @@ impl Game {
                         self.crystal_lost(slot, cause);
                     }
                 }
-                crate::entity::BOATS | crate::entity::CARTS
-                    if matches!(blast.interaction, Interaction::Wind | Interaction::Gust) =>
-                {
-                    // A player steers their boat locally. Carts still take the impulse.
-                    if slot.pool() == crate::entity::BOATS
-                        && self.entities.links.riders(id).next().is_some_and(|driver| {
-                            self.players.iter().any(|p| p.entity_id == driver)
-                        })
+                crate::entity::BOATS | crate::entity::CARTS if !self.entities.removed(slot) => {
+                    if !self
+                        .world
+                        .game_rules()
+                        .get_bool("minecraft:mob_griefing", true)
+                        && cause
+                            .and_then(|id| self.entities.by_id(id))
+                            .is_some_and(|s| s.is_mob())
                     {
                         continue;
                     }
-                    if let Some(bounds) = self.entities.bounds(slot) {
-                        let impact = blast.impact(
-                            &self.world,
-                            pos,
-                            self.entities.eye_height(slot),
-                            bounds,
-                            0.,
+                    let boat = slot.pool() == crate::entity::BOATS;
+                    let bounds = self.entities.bounds(slot).expect("vehicle bounds");
+                    let impact =
+                        blast.impact(&self.world, pos, self.entities.eye_height(slot), bounds, 0.);
+                    if !wind {
+                        let hit = super::boats::VehicleHit::Normal;
+                        if boat {
+                            self.hurt_boat(slot, impact.damage, hit);
+                        } else {
+                            self.hurt_cart(slot, impact.damage, hit, true);
+                        }
+                    }
+                    // Only the driver simulates a player-steered boat.
+                    if boat
+                        && let Some(driver) = self.entities.links.riders(id).next()
+                        && let Some(player) = self.players.iter().find(|p| p.entity_id == driver)
+                    {
+                        player.send(&AddEntityMotion {
+                            entity_id: id,
+                            impulse: impact.impulse,
+                        });
+                    } else {
+                        push(
+                            self.entities.velocity_mut(slot).expect("vehicle motion"),
+                            impact.impulse,
                         );
-                        push(self.entities.velocity_mut(slot).unwrap(), impact.impulse);
                     }
-                }
-                crate::entity::BOATS if !self.entities.removed(slot) => {
-                    let bounds = self.entities.boat(slot).bounds();
-                    let impact = blast.impact(&self.world, pos, 0.28125, bounds, 0.);
-                    if !wind {
-                        self.hurt_boat(slot, impact.damage, super::boats::VehicleHit::Normal);
-                    }
-                    push(&mut self.entities.boat_mut(slot).velocity, impact.impulse);
-                }
-                crate::entity::CARTS if !self.entities.removed(slot) => {
-                    let bounds = self.entities.cart(slot).bounds();
-                    let impact = blast.impact(&self.world, pos, 0.35, bounds, 0.);
-                    if !wind {
-                        self.hurt_cart(slot, impact.damage, super::boats::VehicleHit::Normal, true);
-                    }
-                    push(&mut self.entities.cart_mut(slot).velocity, impact.impulse);
                 }
                 crate::entity::STANDS if !self.entities.removed(slot) => {
                     let stand = self.entities.stand(slot);

@@ -46,9 +46,8 @@ enum Struck {
 #[derive(Clone, Copy)]
 pub(super) enum Impact {
     Direct(Living),
-    /// A frame, a painting or a cushion.
-    Fixture,
-    Vehicle,
+    /// A vehicle, frame, painting or cushion.
+    Object,
     Block(
         glowberry_protocol::packets::block::BlockPos,
         glowberry_data::property::Direction,
@@ -429,7 +428,7 @@ impl Game {
         let is_thrown = thrown.is_some();
         let hits_objects = matches!(fireball.payload, fireball::Payload::Ball { .. });
         let owner_id = fireball.owner_id;
-        let hits_vehicles = is_thrown && !rocket && thrown != Some(Thrown::Ice);
+        let hits_vehicles = is_thrown && !rocket;
         let mount =
             if (hits_objects || hits_vehicles) && !left_owner && self.entities.links.any_riders() {
                 self.projectile_mount(owner_id)
@@ -612,7 +611,7 @@ impl Game {
             };
             self.ball_arrives(slot, first, before);
             self.strike_with(slot, target, before);
-            if spit && matches!(target.pool(), BOATS | CARTS) {
+            if spit {
                 self.entities.fireball_mut(slot).pos = end;
             }
         } else if let Some((Struck::Living(victim, part), time, _)) = hit {
@@ -795,22 +794,22 @@ impl Game {
             match kind {
                 Thrown::Bottle | Thrown::Splash | Thrown::Lingering => {}
                 Thrown::Spit => {
-                    if owner.is_some() {
-                        self.vehicle_shot(target, slot, 1., DamageKind::Spit, owner);
-                    }
+                    self.vehicle_shot(target, slot, 1., DamageKind::Spit, owner);
                     self.ball_lands(self.entities.fireball(slot).pos);
                     return;
                 }
                 _ => {
                     let (damage, source) = if kind.is_wind() {
                         (1., DamageKind::WindCharge)
+                    } else if kind == Thrown::Ice {
+                        (ball.ice_damage(), DamageKind::Thrown)
                     } else {
                         (0., DamageKind::Thrown)
                     };
                     self.vehicle_shot(target, slot, damage, source, owner);
                 }
             }
-            return self.break_throwable(slot, kind, Impact::Vehicle, before);
+            return self.break_throwable(slot, kind, Impact::Object, before);
         }
         if !harmless && target.is_object() {
             let skull = matches!(blast, Some(Blast::Skull { .. }));
@@ -844,7 +843,7 @@ impl Game {
             self.knock(target, blow);
         }
         if let Some(kind) = kind.filter(|&kind| kind != Thrown::Spit) {
-            return self.break_throwable(slot, kind, Impact::Fixture, before);
+            return self.break_throwable(slot, kind, Impact::Object, before);
         }
         let ball = self.entities.fireball_mut(slot);
         ball.removed = kind.is_none();
@@ -1092,7 +1091,7 @@ impl Game {
                                 false,
                             );
                         }
-                        if let Impact::Block(..) | Impact::Vehicle = impact {
+                        if !matches!(impact, Impact::Air) {
                             // Centre the hatchling on the impact, outside the
                             // face it struck. A nearby floor limits the drop.
                             chick.set_age(chick.ty.hooks.baby_age);

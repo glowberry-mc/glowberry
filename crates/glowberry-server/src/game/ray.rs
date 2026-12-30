@@ -193,7 +193,7 @@ impl Ray {
         let mut first = self.reach;
         for axis in 0..3 {
             let step = self.direction[axis];
-            if step == 0.0 {
+            if step.abs() <= EDGE {
                 continue;
             }
             let face = if step > 0.0 {

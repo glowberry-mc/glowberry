@@ -33,7 +33,7 @@ import net.minecraft.world.phys.AABB;
 
 // Keep the incoming speed and distance fixed to separate impact from launch spread.
 class VehicleShots {
-    static final List<String> THROWS = List.of("snowball", "egg", "ender_pearl", "wind_charge",
+    static final List<String> THROWS = List.of("ice_ball", "snowball", "egg", "ender_pearl", "wind_charge",
         "breeze_wind_charge", "splash_potion", "lingering_potion", "experience_bottle", "llama_spit");
 
     record Ear(PrintWriter out) implements GameEventListener {
@@ -131,7 +131,7 @@ class VehicleShots {
                     "edge:0:8.5:100.70000008:1e-10", "edge:0:8.5:100.70000009:0", "edge:8:9.290000111457672:100.2:0", "edge:8:9.290000131457672:100.2:0")) {
                 shot(world, player, area, out, test.startsWith("edge:") ? "minecart" : "oak_boat", projectile, test, test.matches("[brc]{3}") ? 3 : 1);
             }
-            if (!projectile.equals("breeze_wind_charge") && !projectile.equals("llama_spit"))
+            if (!projectile.equals("ice_ball") && !projectile.equals("breeze_wind_charge") && !projectile.equals("llama_spit"))
                 shot(world, player, area, out, "minecart", projectile, "dispenser", 1);
         }
         for (String projectile : List.of("wind_charge", "breeze_wind_charge")) {
@@ -141,9 +141,103 @@ class VehicleShots {
                 if (kind.equals("minecart")) shot(world, player, area, out, kind, projectile, "returning", 1);
             }
         }
+        for (String kind : List.of("oak_boat", "minecart")) {
+            for (double speed : new double[]{0.5, 1.5, 2, 3})
+                shot(world, player, area, out, kind, "ice_ball", "speed", speed);
+            for (String type : List.of("tnt", "creeper", "charged", "mace")) {
+                for (boolean ride : List.of(false, true)) {
+                    blast(world, player, area, out, kind, type, ride);
+                }
+            }
+            var server = world.getServer();
+            for (String projectile : List.of("wind_charge", "breeze_wind_charge")) {
+                server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "gamerule mob_griefing false");
+                for (String test : List.of("mob", "player", "unowned"))
+                    shot(world, player, area, out, kind, projectile, test, 1);
+                server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "gamerule mob_griefing true");
+            }
+        }
+        for (String target : List.of("pig", "item_frame", "painting")) {
+            fixture(world, player, area, out, target, "llama_spit");
+            for (int i = 0; i < 64; i++) fixture(world, player, area, out, target, "egg");
+        }
+        for (String type : List.of("arrow", "snowball")) {
+            for (double vy : new double[]{-5e-8, -1.1e-7})
+                shot(world, player, area, out, "minecart", type, "graze:0:8.5:" + (100 + (double)0.7f - vy * 0.5) + ":" + vy, 1);
+        }
         for (int i = 0; i < 64; i++) shot(world, player, area, out, "minecart", "egg", "hatch", 1);
+        // Changing dimension clears the viewer's tracked chunks.
+        for (String kind : List.of("oak_boat", "minecart")) {
+            for (String test : List.of("away", "creativeAway"))
+                shot(world, player, area, out, kind, "llama_spit", test, 1);
+        }
         for (String test : List.of("away", "dead", "offline")) shot(world, player, area, out, "minecart", "ender_pearl", test, 1);
 
+    }
+
+    static void blast(ServerLevel world, ServerPlayer player, AABB area, PrintWriter out,
+            String kind, String type, boolean ride) {
+        var server = world.getServer();
+        java.util.function.Consumer<String> run = line ->
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), line);
+        player.setHealth(20);
+        player.setGameMode(GameType.CREATIVE);
+        player.setPos(8.5, 100, 4.5);
+        run.accept("summon " + kind + " 8.5 100 8.5");
+        var body = (VehicleEntity)world.getEntities(player, area).getFirst();
+        if (ride) {
+            player.startRiding(body, true, false);
+            body.positionRider(player);
+        }
+        out.println("blast " + type + " " + kind + " " + ride);
+        if (type.equals("charged") || type.equals("mace")) {
+            run.accept("summon pig 8.5 100 6.5");
+            var mob = (net.minecraft.world.entity.LivingEntity)world.getEntities(player, area).getLast();
+            if (type.equals("mace")) {
+                var mace = new ItemStack(Items.MACE);
+                mace.enchant(world.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(Enchantments.WIND_BURST), 1);
+                player.setItemInHand(InteractionHand.MAIN_HAND, mace);
+                player.fallDistance = 5;
+                player.setOnGround(false);
+                player.attack(mob);
+                player.fallDistance = 0;
+                player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            } else {
+                mob.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.WIND_CHARGED, 100));
+                mob.setNoGravity(true);
+                mob.kill(world);
+                for (int i = 0; i < 21 && !mob.isRemoved(); i++) world.tickNonPassenger(mob);
+            }
+        } else {
+            if (type.equals("tnt")) {
+                run.accept("summon tnt 8.5 100 0.8 {fuse:1,NoGravity:1b,Motion:[0d,0d,0d]}");
+            } else {
+                run.accept("summon creeper 8.5 100 2.8 {Fuse:1s,ignited:1b,NoAI:1b,NoGravity:1b}");
+            }
+            var explosive = world.getEntities(player, area).getLast();
+            world.tickNonPassenger(explosive);
+        }
+        out.println("vehicle " + body.getDamage() + " " + body.getDeltaMovement());
+        player.stopRiding();
+        world.getEntities(player, area).forEach(Entity::discard);
+    }
+
+    static void fixture(ServerLevel world, ServerPlayer player, AABB area, PrintWriter out,
+            String target, String type) {
+        var server = world.getServer();
+        java.util.function.Consumer<String> run = line ->
+            server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), line);
+        run.accept("summon " + target + " 8.5 100 8.5 {facing:3b}");
+        var centre = world.getEntities(player, area).getFirst().getBoundingBox().getCenter();
+        run.accept("summon " + type + " 8.5 100.5 7");
+        var shot = (Projectile)world.getEntities(player, area).getLast();
+        shot.setOwner(player);
+        shot.setPos(centre.x, centre.y, centre.z - 1);
+        shot.setDeltaMovement(0, 0, 2);
+        world.tickNonPassenger(shot);
+        out.println("fixture " + target + " " + type + " " + shot.position() + " " +
+            world.getEntities(player, area).stream().filter(x -> ThrowProbe.name(x).equals("chicken")).map(Entity::position).toList());
+        world.getEntities(player, area).forEach(Entity::discard);
     }
 
     static void shot(ServerLevel world, ServerPlayer player, AABB area, PrintWriter out,
@@ -151,6 +245,7 @@ class VehicleShots {
         var server = world.getServer();
         java.util.function.Consumer<String> run = line ->
             server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), line);
+        out.println("shot " + kind + " " + arrow + " " + test);
         player.setHealth(20);
         player.setDeltaMovement(Vec3.ZERO);
         player.setGameMode(test.startsWith("creative") || test.equals("both") ? GameType.CREATIVE : GameType.SURVIVAL);
@@ -161,7 +256,8 @@ class VehicleShots {
         String data = switch (test) {
             case "litOff" -> "{fuse:20}";
             case "litImmuneOff" -> "{fuse:20,Invulnerable:1b}";
-            case "creativeAway", "immune", "both", "immuneFlame" -> "{Invulnerable:1b}";
+            case "creativeAway" -> arrow.equals("llama_spit") ? "{}" : "{Invulnerable:1b}";
+            case "immune", "both", "immuneFlame" -> "{Invulnerable:1b}";
             case "cargo" -> "{Items:[{Slot:0b,id:'minecraft:apple',count:3}]}";
             default -> "{}";
         };
@@ -236,18 +332,18 @@ class VehicleShots {
             }
             var e = (Projectile)world.getEntities(player, area).stream()
                 .filter(x -> ThrowProbe.name(x).equals(arrow)).findFirst().orElseThrow();
-            if (!test.equals("normal") && !test.equals("other") && !test.equals("dispenser")) e.setOwner(owner);
+            if (!test.equals("normal") && !test.equals("unowned") && !test.equals("other") && !test.equals("dispenser")) e.setOwner(owner);
             // Remove the random critical bonus for the Piercing comparison.
             if (test.equals("pierce")) ((net.minecraft.world.entity.projectile.arrow.AbstractArrow)e).setCritArrow(false);
             if (test.startsWith("bow")) speed = e.getDeltaMovement().length();
             double vy = test.equals("vertical") || overlap ? 0.1 : 0;
-            if (test.startsWith("edge:")) {
+            if (test.startsWith("edge:") || test.startsWith("graze:")) {
                 String[] edge = test.split(":");
                 e.setNoGravity(true);
                 e.setPos(2, 110, 1);
                 e.setDeltaMovement(0, 0, 1);
                 for (int t = 0; t < Integer.parseInt(edge[1]); t++) world.tickNonPassenger(e);
-                e.setPos(Double.parseDouble(edge[2]), Double.parseDouble(edge[3]), 7.8 - speed * 0.5);
+                e.setPos(Double.parseDouble(edge[2]), Double.parseDouble(edge[3]), test.startsWith("graze:") ? 8.2 : 7.8 - speed * 0.5);
                 vy = Double.parseDouble(edge[4]);
             } else {
                 e.setPos(8.5, test.equals("rider") ? 100.7 : 100.2, 7.8 - speed * 0.5);
