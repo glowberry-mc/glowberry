@@ -18,6 +18,7 @@ enum Name<'a> {
     Empty,
     Custom(&'a Tag),
     Translated(Cow<'static, str>),
+    Head(String),
     Falling(String),
 }
 
@@ -47,26 +48,46 @@ fn name(entities: &Entities, slot: Slot) -> (&'static str, Name<'_>) {
     (kind, name)
 }
 
-/// Dropped items ignore anvil renames. Potion contents, when present on
-/// bottles or tipped arrows, supply a more specific translation.
+/// Dropped items use this name directly, ignoring anvil renames and book titles.
 fn item_name(stack: &ItemStack) -> Name<'_> {
     let component = |id| stack.patch()?.get(ComponentType::from_name(id)?);
     let key = stack.item().translation_key();
-    if matches!(
-        key,
-        "item.minecraft.potion"
-            | "item.minecraft.splash_potion"
-            | "item.minecraft.lingering_potion"
-            | "item.minecraft.tipped_arrow"
-    ) {
-        let suffix = match component("minecraft:potion_contents") {
-            Some(None) => None,
-            Some(Some(Component::Other(V::Record(fields)))) => Some(potion_name(fields)),
-            _ => Some("empty"),
-        };
-        if let Some(suffix) = suffix {
-            return Name::Translated(format!("{key}.effect.{suffix}").into());
+    match key {
+        "block.minecraft.player_head" => {
+            if let Some(ty) = ComponentType::from_name("minecraft:profile")
+                && let Some(Some(profile)) = stack.patch().and_then(|patch| patch.get(ty))
+                && let Some(tag) = ty.encode_nbt(profile)
+                && let Some(owner) = tag.as_compound().and_then(|data| data.str("name"))
+            {
+                return Name::Head(owner.to_owned());
+            }
         }
+        "item.minecraft.shield" => {
+            if let Some(Some(Component::Other(V::VarInt(id)))) = component("minecraft:base_color")
+                && let Some(colour) = glowberry_protocol::item::dye_name(*id as u8)
+            {
+                return Name::Translated(format!("{key}.{colour}").into());
+            }
+        }
+        "item.minecraft.compass"
+            if matches!(component("minecraft:lodestone_tracker"), Some(Some(_))) =>
+        {
+            return Name::Translated("item.minecraft.lodestone_compass".into());
+        }
+        "item.minecraft.potion"
+        | "item.minecraft.splash_potion"
+        | "item.minecraft.lingering_potion"
+        | "item.minecraft.tipped_arrow" => {
+            let suffix = match component("minecraft:potion_contents") {
+                Some(None) => None,
+                Some(Some(Component::Other(V::Record(fields)))) => Some(potion_name(fields)),
+                _ => Some("empty"),
+            };
+            if let Some(suffix) = suffix {
+                return Name::Translated(format!("{key}.effect.{suffix}").into());
+            }
+        }
+        _ => {}
     }
     match component("minecraft:item_name") {
         Some(Some(Component::Text(name))) => Name::Custom(name),
@@ -75,63 +96,83 @@ fn item_name(stack: &ItemStack) -> Name<'_> {
     }
 }
 
+/// Stack feedback prefers a rename, then a non-empty book title on any item.
+fn stack_name(stack: &ItemStack) -> Text {
+    // A lone string, even an empty one, stays a string inside the extra list.
+    let literal = |tag: Tag| {
+        Text::from_nbt(Tag::compound(
+            Compound::new().with("text", "").with("extra", vec![tag]),
+        ))
+    };
+    if let Some(Some(Component::Text(tag))) =
+        crate::enchantments::component(stack, "minecraft:custom_name")
+    {
+        return literal(tag.clone()).italic();
+    }
+    if let Some(Some(Component::Other(V::Record(book)))) =
+        crate::enchantments::component(stack, "minecraft:written_book_content")
+        && let Some(V::Record(title)) = book.first()
+        && let Some(V::String(raw)) = title.first()
+        && !raw.is_empty()
+    {
+        return literal(Tag::string(raw.as_ref()));
+    }
+    match item_name(stack) {
+        Name::Custom(tag) => literal(tag.clone()),
+        Name::Empty => literal(Tag::string("")),
+        name => Text::default().append(shown(name)),
+    }
+}
+
 /// Vanilla's `[Item Name]`, which shows the item when pointed at.
 pub(crate) fn item_display_name(stack: &ItemStack) -> Text {
     let stack = stack.public();
     let saved = stack.to_nbt(|_| {});
-    let components = saved.as_ref().and_then(|item| item.compound("components"));
-    let name = if let Some(tag) = components.and_then(|patch| patch.get("minecraft:custom_name")) {
-        literal_label(tag).italic()
-    } else if stack.item().translation_key() == "block.minecraft.player_head"
-        && let Some(owner) = components
-            .and_then(|patch| patch.compound("minecraft:profile"))
-            .and_then(|profile| profile.str("name"))
-    {
-        Text::default().append(Text::translate(
-            "block.minecraft.player_head.named",
-            [owner.to_owned().into()],
-        ))
-    } else {
-        match item_name(&stack) {
-            Name::Custom(tag) => literal_label(tag),
-            name => Text::default().append(shown(name)),
-        }
-    };
+    let name = stack_name(&stack);
     let text = Text::translate("chat.square_brackets", [name.into()]);
     match saved {
-        Some(mut saved) => text
-            .color(item_colour(&stack, &mut saved))
-            .hover_item(saved),
+        Some(mut saved) => {
+            trim_defaults(&stack, &mut saved);
+            text.color(item_colour(&stack, &saved)).hover_item(saved)
+        }
         None => text,
     }
 }
 
-// A single plain name stays a string in the extra list.
-fn literal_label(tag: &Tag) -> Text {
-    Text::from_nbt(Tag::compound(
-        Compound::new()
-            .with("text", "")
-            .with("extra", vec![tag.clone()]),
-    ))
+// The hover event contains only changes from this item's default components.
+fn trim_defaults(stack: &ItemStack, saved: &mut Compound) {
+    let Some(patch) = saved.compound_mut("components") else {
+        return;
+    };
+    for (key, value) in std::mem::take(patch) {
+        let redundant = if let Some(id) = key.strip_prefix('!') {
+            stack.item().default_component(id).is_none()
+        } else {
+            stack.item().default_component(&key).is_some_and(|default| {
+                let tag = super::json_to_nbt(&default);
+                tag == value
+                    || ComponentType::from_name(&key)
+                        .and_then(|ty| ty.canonical_nbt(&tag))
+                        .as_ref()
+                        == Some(&value)
+            })
+        };
+        if !redundant {
+            patch.insert(key, value);
+        }
+    }
+    if patch.is_empty() {
+        saved.remove("components");
+    }
 }
 
-fn item_colour(stack: &ItemStack, saved: &mut Compound) -> &'static str {
+fn item_colour(stack: &ItemStack, saved: &Compound) -> &'static str {
     const RARITY: &str = "minecraft:rarity";
     let default = stack.item().default_component(RARITY);
     let base = default
         .as_ref()
         .and_then(|v| v.as_str())
         .unwrap_or("common");
-    // Vanilla omits explicit defaults from the hover patch. An explicit
-    // removal still appears and makes even a rare item common.
-    if let Some(patch) = saved.compound_mut("components")
-        && patch.str(RARITY) == Some(base)
-    {
-        patch.remove(RARITY);
-        if patch.is_empty() {
-            saved.remove("components");
-        }
-    }
     let rarity = match saved.compound("components") {
         Some(patch) if patch.get("!minecraft:rarity").is_some() => "common",
         Some(patch) => patch.str(RARITY).unwrap_or(base),
@@ -148,7 +189,7 @@ fn item_colour(stack: &ItemStack, saved: &mut Compound) -> &'static str {
 
 /// An item's name in English, for the messages that send it as such.
 pub(super) fn item_plain_name(stack: &ItemStack) -> Text {
-    Text::plain(plain(&shown(item_name(stack))))
+    Text::plain(plain(&stack_name(stack)))
 }
 
 fn shown(name: Name<'_>) -> Text {
@@ -159,6 +200,7 @@ fn shown(name: Name<'_>) -> Text {
         Name::Custom(tag) => Text::from_nbt(tag.clone()),
         Name::Translated(Cow::Borrowed(key)) => Text::translate(key, []),
         Name::Translated(Cow::Owned(key)) => translated(key),
+        Name::Head(owner) => Text::translate("block.minecraft.player_head.named", [owner.into()]),
         Name::Falling(key) => Text::translate(FALLING, [translated(key).into()]),
     }
 }
@@ -208,6 +250,7 @@ pub(super) fn entity_name_matches(entities: &Entities, slot: Slot, filter: &str)
             text == filter
         }
         Name::Translated(key) => name_translation(&key).unwrap_or(&key) == filter,
+        head @ Name::Head(_) => plain(&shown(head)) == filter,
         Name::Falling(key) => {
             let block = name_translation(&key).unwrap_or(&key);
             name_translation(FALLING)
@@ -294,4 +337,26 @@ fn enchanted_item_colour_does_not_rewrite_hover_rarity() {
     assert_eq!(label.str("color"), Some("light_purple"));
     let hover = label.compound("hover_event").unwrap();
     assert_eq!(hover.compound("components"), Some(&components));
+}
+
+#[test]
+fn hover_omits_unchanged_components_but_keeps_a_rename() {
+    let components = Compound::new()
+        .with("minecraft:max_stack_size", 64)
+        .with("minecraft:enchantments", Compound::new())
+        .with("!minecraft:profile", Compound::new())
+        .with("minecraft:custom_name", "Rock");
+    let stack = ItemStack::from_nbt(
+        &Compound::new()
+            .with("id", "minecraft:stone")
+            .with("components", components),
+    )
+    .unwrap();
+    assert_eq!(item_plain_name(&stack).to_nbt(), Tag::string("Rock"));
+    let label = item_display_name(&stack).to_nbt().into_compound().unwrap();
+    let hover = label.compound("hover_event").unwrap();
+    assert_eq!(
+        hover.compound("components"),
+        Some(&Compound::new().with("minecraft:custom_name", "Rock"))
+    );
 }

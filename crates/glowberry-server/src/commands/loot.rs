@@ -567,6 +567,9 @@ impl Search {
             }
         }
         game.enter(dimension);
+        if !needs_feedback(game, source) {
+            return Ok(accepted.len() as i32);
+        }
         let named = !matches!(self.input, Input::Table(..));
         let id = std::mem::take(&mut self.id);
         let response = if let [stack] = accepted.as_slice() {
