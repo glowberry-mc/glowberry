@@ -782,10 +782,10 @@ impl Game {
             };
             match target.pool() {
                 crate::entity::BOATS => {
-                    self.hurt_boat(target, damage, false);
+                    self.hurt_boat(target, damage, super::boats::VehicleHit::Normal);
                 }
                 crate::entity::CARTS => {
-                    self.hurt_cart(target, damage, false, !skull);
+                    self.hurt_cart(target, damage, super::boats::VehicleHit::Normal, !skull);
                 }
                 // Fire damage leaves the crystal to the blast. A skull
                 // sets it off before the skull itself explodes.

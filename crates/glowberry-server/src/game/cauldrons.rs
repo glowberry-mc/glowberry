@@ -483,12 +483,12 @@ impl Game {
     }
 
     /// A damaged drop sends a vibration even on its last hit. Orbs stay quiet.
-    pub(crate) fn hurt_item(&mut self, slot: Slot, kind: &str, amount: f32) -> bool {
+    pub(crate) fn hurt_item(&mut self, slot: Slot, kind: &str, amount: f32, bypass: bool) -> bool {
         let item = self.entities.item_mut(slot);
         if item.removed || item_resists(&item.stack, kind) {
             return false;
         }
-        let Some(dead) = item.saved.hurt(amount) else {
+        let Some(dead) = item.saved.hurt(amount, bypass) else {
             return false;
         };
         item.removed = dead;
@@ -536,7 +536,7 @@ impl Game {
             if old % 20 == 0
                 && (contact.lava_hits == 0 || physics::fluid_over(&self.world, pos) != Some(false))
             {
-                self.hurt_drop(slot, DamageKind::OnFire, 1.);
+                self.hurt_drop(slot, DamageKind::OnFire, 1., false);
             }
             fire -= 1;
         }
@@ -550,12 +550,12 @@ impl Game {
                 DamageKind::Cactus => {}
                 _ => continue,
             }
-            self.hurt_drop(slot, kind, amount);
+            self.hurt_drop(slot, kind, amount, false);
         }
         if contact.lava_hits > 0 && !immune {
             fire = fire.max(LAVA_FIRE_TICKS);
             for _ in 0..contact.lava_hits {
-                if self.hurt_drop(slot, DamageKind::Lava, 4.)
+                if self.hurt_drop(slot, DamageKind::Lava, 4., false)
                     && (!item
                         || self.entities.item(slot).removed
                         || self.entities.item(slot).age % 10 == 0)
@@ -580,15 +580,21 @@ impl Game {
         }
     }
 
-    fn hurt_drop(&mut self, slot: Slot, kind: DamageKind, amount: f32) -> bool {
+    pub(super) fn hurt_drop(
+        &mut self,
+        slot: Slot,
+        kind: DamageKind,
+        amount: f32,
+        bypass: bool,
+    ) -> bool {
         if slot.pool() == ITEMS {
-            return self.hurt_item(slot, kind.registry_name(), amount);
+            return self.hurt_item(slot, kind.registry_name(), amount, bypass);
         }
         let orb = self.entities.orb_mut(slot);
         if orb.count <= 0 {
             return false;
         }
-        let Some(dead) = orb.saved.hurt(amount) else {
+        let Some(dead) = orb.saved.hurt(amount, bypass) else {
             return false;
         };
         if dead {
@@ -651,12 +657,12 @@ impl Game {
             None,
         );
         if slot.pool() == BOATS {
-            self.hurt_boat(slot, amount, false)
+            self.hurt_boat(slot, amount, super::boats::VehicleHit::Normal)
         } else {
             self.hurt_cart(
                 slot,
                 amount,
-                false,
+                super::boats::VehicleHit::Normal,
                 matches!(kind, DamageKind::InFire | DamageKind::Lava),
             )
         }

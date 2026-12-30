@@ -2,6 +2,7 @@
 //! below it gets its normal turn later in the block entity phase.
 use super::{
     Game,
+    boats::VehicleHit,
     commands::{self, voice},
     explosion::{Explosion, Interaction, Source},
 };
@@ -167,15 +168,14 @@ impl Game {
         &mut self,
         slot: Slot,
         damage: f32,
-        creative: bool,
+        hit: VehicleHit,
         lights: bool,
     ) -> bool {
         let cart = self.entities.cart_mut(slot);
-        if cart.removed
-            || !creative && cart.data().and_then(|n| n.bool("Invulnerable")) == Some(true)
-        {
+        if cart.removed || hit == VehicleHit::Normal && cart.cargo.saved.invulnerable() {
             return false;
         }
+        let creative = hit == VehicleHit::Creative;
         cart.hurt += damage * 10.;
         cart.hurt_ticks = 10;
         cart.hurt_reversed ^= true;

@@ -24,8 +24,8 @@ pub struct Crystal {
 
 impl Crystal {
     /// An explosion removes nearby crystals without setting off another blast.
-    pub fn destroy(&mut self, creative: bool) -> bool {
-        if self.removed || (!creative && self.saved.invulnerable()) {
+    pub fn destroy(&mut self, bypass: bool) -> bool {
+        if self.removed || (!bypass && self.saved.invulnerable()) {
             return false;
         }
         self.removed = true;

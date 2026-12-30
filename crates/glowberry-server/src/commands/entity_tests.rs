@@ -1305,3 +1305,46 @@ fn a_dead_mount_clears_the_riders_seat_before_correcting_position() {
         [SET_PASSENGERS, PLAYER_POSITION, REMOVE_ENTITIES]
     );
 }
+
+#[test]
+fn damage_bypasses_invulnerability_without_creative_destruction() {
+    let mut replay = open(&[]);
+    replay.frozen = true;
+    replay.run("gamemode creative Alice");
+    let target = "@e[tag=guarded,limit=1]";
+    for kind in [
+        "item",
+        "experience_orb",
+        "oak_boat",
+        "minecart",
+        "end_crystal",
+    ] {
+        let contents = if kind == "item" {
+            r#"Item:{id:"minecraft:stone",count:1},"#
+        } else {
+            ""
+        };
+        let summon = format!("summon {kind} ~ ~20 ~ {{{contents}Invulnerable:1b,Tags:[guarded]}}");
+        for source in ["out_of_world", "generic_kill", "generic by Alice"] {
+            assert!(succeeds(&mut replay, &summon));
+            let hit = |amount, damage| format!("damage {target} {amount} {damage}");
+            assert_eq!(result(&mut replay, &hit(1, "generic")), 0);
+            assert_eq!(result(&mut replay, &hit(1, source)), 1, "{kind} {source}");
+            let gone = kind == "end_crystal"
+                || (source == "generic by Alice" && matches!(kind, "oak_boat" | "minecart"));
+            let exists = format!("execute if entity {target}");
+            if !gone {
+                assert!(succeeds(&mut replay, &exists));
+                assert_eq!(result(&mut replay, &hit(1, "generic")), 0);
+                if matches!(kind, "item" | "experience_orb") {
+                    assert_eq!(
+                        result(&mut replay, &format!("data get entity {target} Health")),
+                        4
+                    );
+                }
+                assert_eq!(result(&mut replay, &hit(4, source)), 1);
+            }
+            assert!(!succeeds(&mut replay, &exists), "{kind} {source}");
+        }
+    }
+}

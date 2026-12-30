@@ -41,14 +41,9 @@ impl Game {
         self.crystal_contact(slot);
     }
 
-    pub(super) fn hit_crystal(
-        &mut self,
-        slot: Slot,
-        attacker: Option<i32>,
-        creative: bool,
-    ) -> bool {
+    pub(super) fn hit_crystal(&mut self, slot: Slot, attacker: Option<i32>, bypass: bool) -> bool {
         let crystal = self.entities.crystal_mut(slot);
-        if !crystal.destroy(creative) {
+        if !crystal.destroy(bypass) {
             return false;
         }
         let blast = Explosion {

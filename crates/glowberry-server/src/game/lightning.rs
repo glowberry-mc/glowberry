@@ -313,12 +313,12 @@ impl Game {
                 ITEMS => {
                     let saved = &mut self.entities.item_mut(slot).saved;
                     saved.fire = saved.fire.saturating_add(1);
-                    self.hurt_item(slot, NAME, 5.0);
+                    self.hurt_item(slot, NAME, 5.0, false);
                 }
                 ORBS => {
                     let orb = self.entities.orb_mut(slot);
                     orb.saved.fire = orb.saved.fire.saturating_add(1);
-                    if orb.saved.hurt(5.0) == Some(true) {
+                    if orb.saved.hurt(5.0, false) == Some(true) {
                         orb.count = 0;
                     }
                 }
