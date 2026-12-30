@@ -15,6 +15,11 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundEntityEventPacket;
+import net.minecraft.network.protocol.game.ClientboundExplodePacket;
+import net.minecraft.network.protocol.game.ClientboundLevelEventPacket;
+import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.level.ClientInformation;
@@ -84,12 +89,24 @@ public class ThrowProbe {
         var player = new ServerPlayer(world.getServer(), world, profile, ClientInformation.createDefault()) {
             @Override public Vec3 getKnownMovement() { return getDeltaMovement(); }
         };
-        player.connection = new ServerGamePacketListenerImpl(world.getServer(), new Connection(PacketFlow.SERVERBOUND),
+        player.connection = new ServerGamePacketListenerImpl(world.getServer(), new Connection(PacketFlow.SERVERBOUND) {
+            @Override public boolean isConnected() { return scenario.equals("vehicles"); }
+            @Override public void flushChannel() {}
+            @Override public void send(Packet<?> packet, io.netty.channel.ChannelFutureListener listener, boolean flush) {}
+        },
                 player, CommonListenerCookie.createInitial(profile, false)) {
             @Override public void send(Packet<?> packet) {
-                if (scenario.equals("vehicles")
-                        && packet instanceof net.minecraft.network.protocol.game.ClientboundSoundPacket sound)
-                    out.println("sound " + sound.getSound().value().location());
+                if (!scenario.equals("vehicles")) return;
+                switch (packet) {
+                    case ClientboundSoundPacket p -> out.println("sound " + p.getSound().value().location());
+                    case ClientboundExplodePacket p -> out.println("burst " + p.radius() + " " +
+                        BuiltInRegistries.PARTICLE_TYPE.getKey(p.explosionParticle().orElseThrow().getType()) + " " +
+                        p.explosionSound().orElseThrow().value().location());
+                    case ClientboundEntityEventPacket p -> out.println("event " + p.getEventId());
+                    case ClientboundLevelParticlesPacket p -> out.println("particles " + p.count() + " " + BuiltInRegistries.PARTICLE_TYPE.getKey(p.particle().getType()));
+                    case ClientboundLevelEventPacket p -> out.println("level " + p.getType());
+                    default -> {}
+                }
             }
         };
         player.setPos(8.5, 100, 4.5);

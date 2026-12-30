@@ -26,7 +26,7 @@ use super::{
 use crate::{
     block::flags,
     entity::{
-        FIREBALLS, LARGE_FIREBALLS, Slot, WIND_CHARGES,
+        BOATS, CARTS, FIREBALLS, LARGE_FIREBALLS, Slot, WIND_CHARGES,
         current::Immersion,
         fireball::{self, Blast, Fireball},
         intersects,
@@ -48,6 +48,7 @@ pub(super) enum Impact {
     Direct(Living),
     /// A frame, a painting or a cushion.
     Fixture,
+    Vehicle,
     Block(
         glowberry_protocol::packets::block::BlockPos,
         glowberry_data::property::Direction,
@@ -428,11 +429,13 @@ impl Game {
         let is_thrown = thrown.is_some();
         let hits_objects = matches!(fireball.payload, fireball::Payload::Ball { .. });
         let owner_id = fireball.owner_id;
-        let mount = if hits_objects && !left_owner && self.entities.links.any_riders() {
-            self.projectile_mount(owner_id)
-        } else {
-            None
-        };
+        let hits_vehicles = is_thrown && !rocket && thrown != Some(Thrown::Ice);
+        let mount =
+            if (hits_objects || hits_vehicles) && !left_owner && self.entities.links.any_riders() {
+                self.projectile_mount(owner_id)
+            } else {
+                None
+            };
         let margin = fireball.hit_margin();
         let turned_back = |victim| thrown.is_none_or(Thrown::bounces) && self.deflects(victim);
         let mut hit: Option<(Struck, f64, f64)> = None;
@@ -465,8 +468,13 @@ impl Game {
                 })
                 && !matches!(victim, Struck::Living(it, _) if self.deflects(it)))
             .then_some(0.0)
-            .or_else(|| path.entry(&inflated))
-            {
+            .or_else(|| {
+                if hits_vehicles {
+                    path.projectile_entry(&inflated)
+                } else {
+                    path.entry(&inflated)
+                }
+            }) {
                 let order = if large || is_thrown { time } else { distance };
                 if hit.is_none_or(|(_, _, best)| order < best) {
                     hit = Some((victim, time, order));
@@ -496,6 +504,7 @@ impl Game {
                 consider(victim, stand.uuid, stand.pos, stand.bounds());
             } else if (self.entities.is_hanging_target(other)
                 || hits_objects && other.is_object()
+                || hits_vehicles && matches!(other.pool(), BOATS | CARTS)
                 || thrown.is_some_and(|kind| !kind.is_wind()) && self.entities.is_guided(other))
                 && let Some(bounds) = self.entities.bounds(other)
             {
@@ -518,7 +527,14 @@ impl Game {
         if !self.entities.fireball(slot).has_been_shot {
             // Spit, bullets and rockets are heard before they move.
             let early = spit || guided || rocket;
-            self.shot_event(owner, if early { before } else { stop });
+            let at = if early {
+                before
+            } else if hits_vehicles {
+                hit.map_or(stop, |(_, time, _)| path.point(time))
+            } else {
+                stop
+            };
+            self.shot_event(owner, at);
         }
         let fireball = self.entities.fireball_mut(slot);
         fireball.has_been_shot = true;
@@ -596,6 +612,9 @@ impl Game {
             };
             self.ball_arrives(slot, first, before);
             self.strike_with(slot, target, before);
+            if spit && matches!(target.pool(), BOATS | CARTS) {
+                self.entities.fireball_mut(slot).pos = end;
+            }
         } else if let Some((Struck::Living(victim, part), time, _)) = hit {
             fireball.pos = if guided { end } else { path.point(time) };
             self.ball_arrives(slot, first, before);
@@ -603,7 +622,12 @@ impl Game {
                 if !matches!(kind, Thrown::Bottle | Thrown::Splash | Thrown::Lingering) {
                     self.thrown_hit(slot, victim, part, kind);
                 }
-                self.break_throwable(slot, kind, Impact::Direct(victim), before);
+                if spit {
+                    self.ball_lands(path.point(time));
+                    self.entities.fireball_mut(slot).pos = end;
+                } else {
+                    self.break_throwable(slot, kind, Impact::Direct(victim), before);
+                }
             } else {
                 self.fireball_hits(slot, victim, part);
             }
@@ -765,6 +789,29 @@ impl Game {
             Some(Thrown::Spit) => owner.is_none(),
             _ => ball.spares_objects(),
         };
+        if let Some(kind) = kind
+            && matches!(target.pool(), BOATS | CARTS)
+        {
+            match kind {
+                Thrown::Bottle | Thrown::Splash | Thrown::Lingering => {}
+                Thrown::Spit => {
+                    if owner.is_some() {
+                        self.vehicle_shot(target, slot, 1., DamageKind::Spit, owner);
+                    }
+                    self.ball_lands(self.entities.fireball(slot).pos);
+                    return;
+                }
+                _ => {
+                    let (damage, source) = if kind.is_wind() {
+                        (1., DamageKind::WindCharge)
+                    } else {
+                        (0., DamageKind::Thrown)
+                    };
+                    self.vehicle_shot(target, slot, damage, source, owner);
+                }
+            }
+            return self.break_throwable(slot, kind, Impact::Vehicle, before);
+        }
         if !harmless && target.is_object() {
             let skull = matches!(blast, Some(Blast::Skull { .. }));
             let damage = match blast {
@@ -1045,12 +1092,16 @@ impl Game {
                                 false,
                             );
                         }
-                        if let Impact::Block(_, face) = impact {
+                        if let Impact::Block(..) | Impact::Vehicle = impact {
                             // Centre the hatchling on the impact, outside the
                             // face it struck. A nearby floor limits the drop.
                             chick.set_age(chick.ty.hooks.baby_age);
                             let [width, height, _] = chick.dimensions();
-                            let [x, y, z] = face.step();
+                            let [x, y, z] = if let Impact::Block(_, face) = impact {
+                                face.step()
+                            } else {
+                                [0; 3]
+                            };
                             chick.pos[0] += f64::from(x) * width / 2.;
                             chick.pos[2] += f64::from(z) * width / 2.;
                             let down = (f64::from(y) - 1.) * height / 2.;

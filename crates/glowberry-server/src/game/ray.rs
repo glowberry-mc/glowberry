@@ -186,9 +186,9 @@ impl Ray {
         (time > 0.0).then_some(time)
     }
 
-    /// Arrow and trident hits allow a small overhang across each face.
+    /// Projectile hits allow a small overhang across each face.
     /// Expanding the whole box would also move the impact along the ray.
-    pub(super) fn arrow_entry(&self, bounds: &Aabb) -> Option<f64> {
+    pub(super) fn projectile_entry(&self, bounds: &Aabb) -> Option<f64> {
         const EDGE: f64 = 1e-7;
         let mut first = self.reach;
         for axis in 0..3 {

@@ -520,3 +520,208 @@ fn arrow_damage_tag_bypasses_vehicle_invulnerability() {
     }
     game.shutdown();
 }
+
+fn thrown(game: &mut Game, name: &str, speed: f64, owner: u128) -> Slot {
+    let pos = [8.5, 100.2, 7.8 - speed * 0.5];
+    let slot = game
+        .summon(&format!("minecraft:{name}"), pos, Compound::new())
+        .unwrap();
+    let ball = game.entities.fireball_mut(slot);
+    ball.velocity = [0., 0., speed];
+    ball.owner = owner;
+    slot
+}
+
+#[test]
+fn thrown_vehicle_shots_match_vanilla() {
+    let Some(path) = std::env::var_os("GLOWBERRY_VEHICLE_SHOTS") else {
+        return;
+    };
+    let (_dir, mut game) = fixture();
+    let mut count = 0;
+    let mut chicks = 0;
+    let mut hatches = 0;
+    for row in fs::read_to_string(path).unwrap().lines() {
+        let f: Vec<_> = row.split_whitespace().collect();
+        if f.len() < 15
+            || !matches!(
+                f[1],
+                "snowball"
+                    | "egg"
+                    | "ender_pearl"
+                    | "wind_charge"
+                    | "breeze_wind_charge"
+                    | "experience_bottle"
+                    | "splash_potion"
+                    | "lingering_potion"
+                    | "llama_spit"
+            )
+        {
+            continue;
+        }
+        let case = f[2];
+        if matches!(case, "dead" | "offline") {
+            continue;
+        }
+        count += 1;
+        game.entities.remove_where(|_, _| true);
+        game.players[0].position = START;
+        game.players[0].game_mode = if case == "creative" {
+            GameMode::Creative
+        } else {
+            GameMode::Survival
+        };
+        let overlap = ORDERS.contains(&case);
+        let target = if overlap {
+            overlap_targets(&mut game, case)[0]
+        } else {
+            game.summon(
+                &format!("minecraft:{}", f[0]),
+                BODY,
+                Compound::new().with("Invulnerable", case == "immune"),
+            )
+            .unwrap()
+        };
+        let id = game.entities.identity(target).0;
+        let mounted = matches!(
+            case,
+            "mounted" | "shared" | "sharedBack" | "returning" | "other"
+        );
+        if mounted {
+            assert!(game.ride(game.players[0].entity_id, id));
+        }
+        if matches!(case, "shared" | "sharedBack" | "passenger") {
+            let pig = game
+                .summon("minecraft:pig", [8.5, 100.1875, 8.1], Compound::new())
+                .unwrap();
+            assert!(game.ride(game.entities.mob(pig).id, id));
+            game.entities.position_rider(
+                crate::entity::riding::Vehicle::of(target).unwrap(),
+                pig,
+                true,
+            );
+        }
+        let owner = match (case, f[1]) {
+            ("normal" | "dispenser" | "other", _) => 0,
+            ("owner", "llama_spit" | "breeze_wind_charge") => {
+                let mob = game
+                    .summon(
+                        if f[1] == "llama_spit" {
+                            "minecraft:llama"
+                        } else {
+                            "minecraft:breeze"
+                        },
+                        START,
+                        Compound::new(),
+                    )
+                    .unwrap();
+                game.entities.mob(mob).uuid.as_u128()
+            }
+            _ => game.players[0].uuid.as_u128(),
+        };
+        let slot = thrown(&mut game, f[1], f[3].parse().unwrap(), owner);
+        let ball = game.entities.fireball_mut(slot);
+        ball.left_owner = matches!(case, "returning" | "sharedBack");
+        if overlap {
+            ball.velocity[1] = 0.1;
+        }
+        if let ["edge", age, x, y, vy] = case.split(':').collect::<Vec<_>>().as_slice() {
+            ball.no_gravity = true;
+            ball.flight_ticks = age.parse().unwrap();
+            ball.pos[0] = x.parse().unwrap();
+            ball.pos[1] = y.parse().unwrap();
+            ball.velocity[1] = vy.parse().unwrap();
+        }
+        if case == "hatch" {
+            if hatches == 0 {
+                game.rng = crate::rng::Rng::seeded(42);
+            }
+            hatches += 1;
+            assert!(matches!(
+                ball.thrown(),
+                Some(crate::entity::projectile::Thrown::Egg(_))
+            ));
+        }
+        if case == "away" {
+            game.change_dimension(0, crate::world::Dimension::Nether, START, None, false);
+            game.enter(crate::world::Dimension::Overworld);
+        }
+        game.tick_fireball(slot);
+        if case == "hatch" {
+            for chick in game.entities.all_slots().filter(|s| s.is_mob()) {
+                let mob = game.entities.mob(chick);
+                assert_eq!(mob.type_id.name(), "minecraft:chicken");
+                close(mob.pos[1], "99.9787");
+                close(mob.pos[2], f[7]);
+                chicks += 1;
+            }
+        }
+        let ball = game.entities.fireball(slot);
+        assert_eq!(ball.removed, f[6] == "true", "{row}");
+        assert!(
+            (ball.pos[2] - f[7].parse::<f64>().unwrap()).abs() < 1e-6,
+            "{row} got {:?}",
+            ball.pos
+        );
+        assert_eq!(damage(&game, target), f[4].parse::<f32>().unwrap(), "{row}");
+        assert_eq!(game.entities.removed(target), f[5] == "true", "{row}");
+        if f[0] == "tnt_minecart" {
+            assert_eq!(game.entities.cart(target).fuse, -1);
+        }
+        for (actual, expected) in game.entities.velocity(target).into_iter().zip(&f[11..14]) {
+            let expected = expected
+                .trim_matches(['(', ')', ','])
+                .parse::<f64>()
+                .unwrap();
+            assert!((actual - expected).abs() < 1e-6, "{row} got {actual}");
+        }
+        if f[1] == "ender_pearl" && matches!(case, "owner" | "returning" | "sharedBack" | "away") {
+            assert_eq!(game.players[0].position, [8.5, 100.2, 7.3]);
+            assert!(
+                game.entities
+                    .links
+                    .vehicle(game.players[0].entity_id)
+                    .is_none()
+            );
+        }
+        if mounted {
+            game.dismount(0);
+        }
+    }
+    assert_eq!(hatches, 64);
+    assert!(chicks > 0);
+    assert_eq!(count, 29 * 9 + 13 * 9 + 6 + 10 + 64 + 1);
+    game.shutdown();
+}
+
+#[test]
+fn thrown_hits_wobble_vehicles_and_wind_does_not_light_tnt() {
+    let (_dir, mut game) = fixture();
+    for name in [
+        "snowball",
+        "egg",
+        "ender_pearl",
+        "wind_charge",
+        "breeze_wind_charge",
+    ] {
+        game.entities.remove_where(|_, _| true);
+        let cart = game
+            .summon("minecraft:tnt_minecart", BODY, Compound::new())
+            .unwrap();
+        let slot = thrown(&mut game, name, 1., 0);
+        game.tick_fireball(slot);
+        assert!(game.entities.removed(slot), "{name}");
+        let cart = game.entities.cart(cart);
+        assert_eq!(cart.hurt_ticks, 10, "{name}");
+        assert_eq!(cart.fuse, -1);
+        assert_eq!(
+            cart.hurt,
+            if name.ends_with("wind_charge") {
+                10.
+            } else {
+                0.
+            }
+        );
+    }
+    game.shutdown();
+}
