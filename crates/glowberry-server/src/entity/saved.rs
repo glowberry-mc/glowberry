@@ -110,8 +110,8 @@ impl SavedFields {
 
     /// Items and orbs truncate their remaining health to an integer after a hit.
     /// Returns whether the hit killed it, or nothing if it did not take damage.
-    pub fn hurt(&mut self, amount: f32) -> Option<bool> {
-        if self.invulnerable() {
+    pub fn hurt(&mut self, amount: f32, bypass: bool) -> Option<bool> {
+        if !bypass && self.invulnerable() {
             return None;
         }
         self.health = (f32::from(self.health) - amount) as i16;

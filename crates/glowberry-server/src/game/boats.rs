@@ -18,6 +18,14 @@ use glowberry_protocol::{encode, item::Component, packets::play::EntityData};
 use smallvec::SmallVec;
 use uuid::Uuid;
 
+/// Only creative attacks destroy a vehicle outright and suppress its drops.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum VehicleHit {
+    Normal,
+    Bypass,
+    Creative,
+}
+
 impl Game {
     pub(super) fn place_boat(&mut self, index: usize, hand: Hand, kind: Kind, at: [f64; 3]) {
         let player = &self.players[index];
@@ -167,13 +175,12 @@ impl Game {
         }
     }
 
-    pub(super) fn hurt_boat(&mut self, slot: Slot, damage: f32, creative: bool) -> bool {
+    pub(super) fn hurt_boat(&mut self, slot: Slot, damage: f32, hit: VehicleHit) -> bool {
         let boat = self.entities.boat_mut(slot);
-        if boat.removed
-            || !creative && boat.cargo.data().and_then(|n| n.bool("Invulnerable")) == Some(true)
-        {
+        if boat.removed || hit == VehicleHit::Normal && boat.cargo.saved.invulnerable() {
             return false;
         }
+        let creative = hit == VehicleHit::Creative;
         boat.hurt += damage * 10.;
         boat.hurt_ticks = 10;
         boat.hurt_reversed ^= true;

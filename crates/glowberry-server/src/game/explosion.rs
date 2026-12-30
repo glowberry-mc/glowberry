@@ -324,7 +324,7 @@ impl Game {
                     let impact =
                         blast.impact(&self.world, pos, ITEM_HEIGHT * 0.85, item.bbox(), 0.0);
                     if !wind {
-                        self.hurt_item(slot, kind.registry_name(), impact.damage);
+                        self.hurt_item(slot, kind.registry_name(), impact.damage, false);
                     }
                     let item = self.entities.item_mut(slot);
                     push(&mut item.vel, impact.impulse);
@@ -343,7 +343,7 @@ impl Game {
                     };
                     let impact = blast.impact(&self.world, pos, 0.5 * 0.85_f32 as f64, bounds, 0.0);
                     let orb = self.entities.orb_mut(slot);
-                    if !wind && orb.saved.hurt(impact.damage) == Some(true) {
+                    if !wind && orb.saved.hurt(impact.damage, false) == Some(true) {
                         orb.count = 0;
                     }
                     push(&mut orb.velocity, impact.impulse);
@@ -365,7 +365,7 @@ impl Game {
                     let bounds = self.entities.boat(slot).bounds();
                     let impact = blast.impact(&self.world, pos, 0.28125, bounds, 0.);
                     if !wind {
-                        self.hurt_boat(slot, impact.damage, false);
+                        self.hurt_boat(slot, impact.damage, super::boats::VehicleHit::Normal);
                     }
                     push(&mut self.entities.boat_mut(slot).velocity, impact.impulse);
                 }
@@ -373,7 +373,7 @@ impl Game {
                     let bounds = self.entities.cart(slot).bounds();
                     let impact = blast.impact(&self.world, pos, 0.35, bounds, 0.);
                     if !wind {
-                        self.hurt_cart(slot, impact.damage, false, true);
+                        self.hurt_cart(slot, impact.damage, super::boats::VehicleHit::Normal, true);
                     }
                     push(&mut self.entities.cart_mut(slot).velocity, impact.impulse);
                 }

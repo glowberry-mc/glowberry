@@ -470,9 +470,9 @@ fn place_and_break(game: &mut Game, name: &str, sequence: i32) -> [f64; 3] {
     assert_eq!(game.entities.boat(boat).kind.name(), item.name());
     assert!(game.entities.cargo(boat).items.is_none());
     let pos = game.entities.boat(boat).pos;
-    game.hurt_boat(boat, 4., false);
+    game.hurt_boat(boat, 4., VehicleHit::Normal);
     assert!(!game.entities.removed(boat));
-    game.hurt_boat(boat, 1., false);
+    game.hurt_boat(boat, 1., VehicleHit::Normal);
     game.sweep_entities();
     assert_eq!(game.entities.len(), 1);
     let stack = &game.entities.item(game.entities.at(0)).stack;

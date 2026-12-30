@@ -6,7 +6,7 @@ use super::{
     *,
 };
 use crate::entity::{BOATS, CARTS, CRYSTALS, ITEMS, ORBS, PROPS, Slot};
-use crate::game::{effects::Living, fixtures::Force, projectiles::HitSource};
+use crate::game::{boats::VehicleHit, effects::Living, fixtures::Force, projectiles::HitSource};
 use crate::loot::enchantment_level;
 use crate::vitals::DamageKind;
 use glowberry_data::{
@@ -144,26 +144,26 @@ impl Game {
             .cause
             .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id));
         let creative = striker.is_some_and(|p| p.game_mode == play::GameMode::Creative);
+        let bypass = kind.has(harm::BYPASSES_INVULNERABILITY);
+        let vehicle_hit = if creative {
+            VehicleHit::Creative
+        } else if bypass {
+            VehicleHit::Bypass
+        } else {
+            VehicleHit::Normal
+        };
         let blast = kind.has(harm::IS_EXPLOSION);
         let fire = kind.has(harm::IS_FIRE);
         match slot.pool() {
-            ITEMS => self.hurt_item(slot, kind.registry_name(), amount),
-            ORBS => {
-                let orb = self.entities.orb_mut(slot);
-                let gone = orb.saved.hurt(amount);
-                if gone == Some(true) {
-                    orb.count = 0;
-                }
-                gone.is_some()
-            }
+            ITEMS | ORBS => self.hurt_drop(slot, kind, amount, creative || bypass),
             _ if self.entities.is_guided(slot) => {
                 self.break_guided(slot, true);
                 true
             }
-            BOATS => self.hurt_boat(slot, amount, creative),
-            CARTS => self.hurt_cart(slot, amount, creative, blast || fire),
+            BOATS => self.hurt_boat(slot, amount, vehicle_hit),
+            CARTS => self.hurt_cart(slot, amount, vehicle_hit, blast || fire),
             _ if slot.is_fixture() => {
-                let force = if kind.has(harm::BYPASSES_INVULNERABILITY) {
+                let force = if bypass {
                     Force::Fatal
                 } else if blast {
                     Force::Blast
@@ -178,13 +178,13 @@ impl Game {
             }
             CRYSTALS if fire => false,
             CRYSTALS if blast => {
-                let gone = self.entities.crystal_mut(slot).destroy(creative);
+                let gone = self.entities.crystal_mut(slot).destroy(creative || bypass);
                 if gone {
                     self.crystal_lost(slot, hit.cause.map(|(id, _)| id));
                 }
                 gone
             }
-            CRYSTALS => self.hit_crystal(slot, hit.cause.map(|(id, _)| id), creative),
+            CRYSTALS => self.hit_crystal(slot, hit.cause.map(|(id, _)| id), creative || bypass),
             _ => false,
         }
     }

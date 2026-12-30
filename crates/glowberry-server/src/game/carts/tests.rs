@@ -167,10 +167,10 @@ fn breaking_a_reloaded_hopper_cart_drops_its_inventory_once() {
     let cart = game.entities.cart(slot);
     assert!(!cart.enabled);
     assert_eq!(cart.cargo.items.as_deref().unwrap()[3].count(), 64);
-    game.hurt_cart(slot, 4., false, false);
+    game.hurt_cart(slot, 4., VehicleHit::Normal, false);
     assert!(!game.entities.removed(slot));
-    game.hurt_cart(slot, 1., false, false);
-    game.hurt_cart(slot, 5., false, false);
+    game.hurt_cart(slot, 1., VehicleHit::Normal, false);
+    game.hurt_cart(slot, 5., VehicleHit::Normal, false);
     game.sweep_entities();
     let mut emeralds = 0;
     let mut carts = 0;

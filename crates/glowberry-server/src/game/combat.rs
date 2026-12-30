@@ -27,6 +27,7 @@ use smallvec::SmallVec;
 
 use super::{
     Game, Player,
+    boats::VehicleHit,
     effects::Living,
     explosion::{Explosion, Interaction},
     fixtures::Force,
@@ -479,10 +480,15 @@ impl Game {
             player.last_attack = Some(self.ticks);
             let damage =
                 attack_damage(player, player.inventory.main_hand()) * (0.2 + 0.8 * charge * charge);
-            if slot.pool() == crate::entity::BOATS {
-                self.hurt_boat(slot, damage, creative);
+            let hit = if creative {
+                VehicleHit::Creative
             } else {
-                self.hurt_cart(slot, damage, creative, false);
+                VehicleHit::Normal
+            };
+            if slot.pool() == crate::entity::BOATS {
+                self.hurt_boat(slot, damage, hit);
+            } else {
+                self.hurt_cart(slot, damage, hit, false);
             }
             return;
         }
