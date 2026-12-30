@@ -678,6 +678,14 @@ impl Store {
             _charge: held.charge(size_of::<Self>() + names),
         })
     }
+    pub(super) fn writes_read_only_score(&self, game: &Game) -> bool {
+        let board = game.world.board();
+        std::iter::successors(Some(self), |s| s.previous.as_deref()).any(|s| {
+            matches!(&s.target, Destination::Score(_, key)
+                if board.objective(key).is_some_and(|id| scoreboard::scores::read_only(board, id)))
+        })
+    }
+
     pub(super) fn write(&self, game: &mut Game, result: Option<i32>) -> ResultOf<()> {
         if let Some(previous) = &self.previous {
             previous.write(game, result)?;

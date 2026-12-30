@@ -235,6 +235,10 @@ fn objectives(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
         0
     })
 }
+pub(in crate::game::commands) fn read_only(board: &Board, id: usize) -> bool {
+    automatic(criterion(&board.objectives[id]))
+}
+
 pub(in crate::game::commands) fn write(
     game: &mut Game,
     name: &str,
@@ -243,7 +247,7 @@ pub(in crate::game::commands) fn write(
 ) -> ResultOf<()> {
     let board = game.world.board();
     let objective = &board.objectives[id];
-    if automatic(criterion(objective)) {
+    if read_only(board, id) {
         game.world.board_mut().score_mut(name, id);
         return Err(CommandError::exception("Cannot modify read-only score"));
     }

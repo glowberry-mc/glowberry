@@ -491,6 +491,11 @@ The probe changes team colours before repeating equal writes. Compare the
 decoded display compound as well as the number. A stored value of -999
 means the callback never ran, as happens on a read-only swap.
 
+Use `command-failures` for read-only writes inside functions and forks.
+The log records the lines that ran before and after the write. Compare
+the caller's replies and the command block's last output too. The next
+tick and the next block in a chain start separate runs.
+
 ## Multipart command targets
 
 Run `tools/replays.sh record "$ref" command-parts` and
