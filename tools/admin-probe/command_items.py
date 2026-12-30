@@ -75,6 +75,15 @@ def record(work, binary):
                   '"minecraft:custom_name":"Rock","minecraft:item_name":"Pebble"}}}')
         for name in ("Story", "Rock", "Pebble"):
             check(f"execute if entity @e[type=item,name={name}]")
+        # Send control characters as SNBT escapes so they survive chat validation.
+        spaces = (*range(9, 14), *range(28, 33), 0x85, 0xa0, 0x1680, *range(0x2000, 0x200c),
+                  0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff)
+        for code in spaces:
+            check(f'item replace entity Bob weapon.mainhand with stone['
+                  f'written_book_content={{title:{{raw:"\\u{code:04x}"}},author:"Alice"}}]')
+            check("enchant Bob sharpness")
+        for title in ("   ", r"\t\n ", " Story "):
+            check(f'give Bob written_book[written_book_content={{title:{{raw:"{title}"}},author:"Alice"}}]')
         for rarity in ("common", "uncommon", "rare", "epic"):
             for enchant in ("", ",enchantments={sharpness:1}"):
                 check(f"give Bob diamond_sword[rarity={rarity}{enchant}]")
