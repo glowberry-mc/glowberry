@@ -310,7 +310,7 @@ pub(super) fn for_client(entry: &mut Value) {
 pub(super) fn normalise_tool(fields: &mut Map<String, Value>) {
     if !matches!(
         fields.get("type").and_then(Value::as_str),
-        Some("match_tool" | "minecraft:match_tool")
+        Some("match_tool" | ":match_tool" | "minecraft:match_tool")
     ) {
         return;
     }
@@ -325,10 +325,12 @@ pub(super) fn normalise_tool(fields: &mut Map<String, Value>) {
         .retain(|key, value| !matches!(key.as_str(), "items" | "components") || !value.is_null());
     if let Some(items) = predicate.get_mut("items") {
         let qualify = |item: &mut Value| {
-            if let Value::String(id) = item
-                && !id.contains(':')
-            {
-                id.insert_str(usize::from(id.starts_with('#')), "minecraft:");
+            let id = match item.as_str().and_then(|id| id.strip_prefix('#')) {
+                Some(tag) => full_id(&tag.into()).map(|id| format!("#{id}")),
+                None => full_id(item),
+            };
+            if let Ok(id) = id {
+                *item = id.into();
             }
         };
         if let Value::Array(list) = items {
@@ -354,7 +356,9 @@ pub(super) fn normalise_tool(fields: &mut Map<String, Value>) {
         .and_then(Value::as_object_mut)
     {
         if !components.contains_key("minecraft:damage")
-            && let Some(damage) = components.remove("damage")
+            && let Some(damage) = components
+                .remove("damage")
+                .or_else(|| components.remove(":damage"))
         {
             components.insert("minecraft:damage".into(), damage);
         }
@@ -717,6 +721,21 @@ mod tests {
         let mut bytes = Vec::new();
         crate::bake::nbt::write_floats(&entry["effects"]["test"], &mut bytes).unwrap();
         assert_eq!(bytes, b"\x0a\x0a\x00\x09predicate\x08\x00\x05items\x00\x0fminecraft:arrow\x00\x08\x00\x04type\x00\x14minecraft:match_tool\x00");
+    }
+
+    #[test]
+    fn empty_tool_namespaces_default_to_minecraft() {
+        for (item, expected) in [
+            (":arrow", "minecraft:arrow"),
+            ("#:arrows", "#minecraft:arrows"),
+        ] {
+            let mut entry = json!({"effects":{"test":{"type":":match_tool","predicate":{"items":item,"components":{":damage":0}}}}});
+            for_client(&mut entry);
+            assert_eq!(
+                entry["effects"]["test"],
+                json!({"type":"minecraft:match_tool","predicate":{"items":expected,"components":{"minecraft:damage":0}}})
+            );
+        }
     }
 
     #[test]

@@ -166,14 +166,14 @@ fn take_ammo(
     // Multishot still makes its extra copies when the first shot fails.
     let shots = shots - usize::from(!primary);
     let ammo = stack.with_count(if primary { used.max(1) } else { 1 });
-    // Negative costs grow the stack in vanilla. Never create an oversized stack.
+    // Negative costs can exceed the normal stack limit. Saves only accept up to 99.
     if used != 0
         && let Some(left) = stack.count().checked_sub(used)
-        && (0..=i32::from(stack.max_stack_size())).contains(&left)
+        && (0..=99).contains(&left)
     {
         player.inventory.set_slot(slot, stack.with_count(left));
     }
-    (shots != 0).then_some(Ammunition {
+    Some(Ammunition {
         stack: ammo,
         shots,
         free: !primary || used == 0,
@@ -252,7 +252,12 @@ impl Player {
             } else {
                 Pickup::Allowed
             },
-            ammunition,
+            // A rocket carries the whole charge, but only one arrow can be recovered.
+            ammunition: if rocket || ammunition.count() == 1 {
+                ammunition
+            } else {
+                ammunition.with_count(1)
+            },
             weapon,
         }
     }
@@ -639,13 +644,16 @@ impl Game {
                     return;
                 };
                 player.statistics.used(draw.stack.item());
-                let mut shot = player.shot(ammo.stack, draw.stack, power * 3.0, power == 1.0, 0.0);
-                if ammo.free {
-                    shot.pickup = Pickup::Creative;
-                }
                 let pos = player.position;
-                self.launch_projectile(&projectile::ARROW, shot);
-                self.damage_held_item(index, draw.hand == Hand::Off, 1);
+                if ammo.shots != 0 {
+                    let mut shot =
+                        player.shot(ammo.stack, draw.stack, power * 3.0, power == 1.0, 0.0);
+                    if ammo.free {
+                        shot.pickup = Pickup::Creative;
+                    }
+                    self.launch_projectile(&projectile::ARROW, shot);
+                    self.damage_held_item(index, draw.hand == Hand::Off, 1);
+                }
                 let pitch = 1.0 / (self.rng.next_f32() * 0.4 + 1.2) + power * 0.5;
                 self.entity_sound_from("minecraft:entity.arrow.shoot", pos, 1.0, pitch, 7);
             }
@@ -668,6 +676,9 @@ impl Game {
         let Some(ammo) = take_ammo(player, &stack, context, count) else {
             return;
         };
+        if ammo.shots == 0 {
+            return;
+        }
         let loaded = load_shots(&stack, ammo.stack, ammo.shots, ammo.free);
         if let Some(active) = &mut player.draw {
             active.stack = loaded.clone();
