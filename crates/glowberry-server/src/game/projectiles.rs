@@ -583,32 +583,22 @@ impl Game {
                     return;
                 }
             }
-            // A horizontal trident at y + 0.7 still clips the cart's rounded
-            // top edge. Allow the edge tolerance without moving the entry face.
-            let pad = |i: usize| {
-                margin
-                    + if trident && origin[i] == stop[i] {
-                        1e-7
-                    } else {
-                        0.
-                    }
-            };
             let inflated = Aabb {
-                min: std::array::from_fn(|i| bounds.min[i] - pad(i)),
-                max: std::array::from_fn(|i| bounds.max[i] + pad(i)),
+                min: bounds.min.map(|v| v - margin),
+                max: bounds.max.map(|v| v + margin),
             };
             // An arrow has to touch the body or have a clear way to it.
             // A trident counts as soon as it is close enough.
             let first = if trident { &inflated } else { &bounds };
-            let time = path.entry(first).or_else(|| {
+            let time = path.arrow_entry(first).or_else(|| {
                 if margin == 0.0 || trident {
                     return None;
                 }
-                let contact = path.entry(&inflated)?;
+                let contact = path.arrow_entry(&inflated)?;
                 let centre =
                     std::array::from_fn(|axis| (bounds.min[axis] + bounds.max[axis]) * 0.5);
                 let toward = Ray::between(path.point(contact), centre);
-                let surface = toward.entry(&bounds)?;
+                let surface = toward.arrow_entry(&bounds)?;
                 if toward
                     .collision(&self.world)
                     .is_some_and(|(_, block)| block <= surface)
