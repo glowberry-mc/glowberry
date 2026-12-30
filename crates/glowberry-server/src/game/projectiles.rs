@@ -562,19 +562,40 @@ impl Game {
             {
                 return;
             }
-            // A trident meets the hull before a rider behind it. Arrows
-            // compare entity positions even when the hull is closer.
-            let hull = trident
-                && (matches!(target, Target::Vehicle(_))
-                    || matches!(hit, Some((Target::Vehicle(_), _, _))));
-            let distance =
-                length_squared(std::array::from_fn(|axis| position[axis] - origin[axis]));
-            if !hull && hit.is_some_and(|(_, _, best)| distance >= best) {
+            // Arrows compare entity positions. Tridents hit the first box they enter.
+            let distance = if trident {
+                0.
+            } else {
+                length_squared(std::array::from_fn(|axis| position[axis] - origin[axis]))
+            };
+            if !trident && hit.is_some_and(|(_, _, best)| distance >= best) {
                 return;
             }
+            if let Some(root) = mount {
+                let seat = match target {
+                    Target::Player(i) => self.entities.by_id(self.players[i].controls.vehicle),
+                    Target::Mob(slot, _) | Target::Stand(slot) | Target::Vehicle(slot) => {
+                        Some(slot)
+                    }
+                    _ => None,
+                };
+                if seat.is_some_and(|slot| self.entities.root(slot) == root) {
+                    return;
+                }
+            }
+            // A horizontal trident at y + 0.7 still clips the cart's rounded
+            // top edge. Allow the edge tolerance without moving the entry face.
+            let pad = |i: usize| {
+                margin
+                    + if trident && origin[i] == stop[i] {
+                        1e-7
+                    } else {
+                        0.
+                    }
+            };
             let inflated = Aabb {
-                min: bounds.min.map(|v| v - margin),
-                max: bounds.max.map(|v| v + margin),
+                min: std::array::from_fn(|i| bounds.min[i] - pad(i)),
+                max: std::array::from_fn(|i| bounds.max[i] + pad(i)),
             };
             // An arrow has to touch the body or have a clear way to it.
             // A trident counts as soon as it is close enough.
@@ -597,7 +618,7 @@ impl Game {
                 Some(contact)
             });
             if let Some(time) = time
-                && (!hull || hit.is_none_or(|(_, previous, _)| time < previous))
+                && (!trident || hit.is_none_or(|(_, previous, _)| time < previous))
             {
                 hit = Some((target, time, distance));
             }
@@ -631,10 +652,7 @@ impl Game {
                     consider(Target::Mob(slot, 0), mob.id, mob.pos, mob.bbox());
                 }
             } else if matches!(slot.pool(), BOATS | CARTS) {
-                if let Some(bounds) = self.entities.bounds(slot)
-                    && intersects(&area, &bounds)
-                    && mount.is_none_or(|root| self.entities.root(slot) != root)
-                {
+                if let Some(bounds) = self.entities.bounds(slot) {
                     let (id, _, pos) = self.entities.identity(slot);
                     consider(Target::Vehicle(slot), id, pos, bounds);
                 }
@@ -879,15 +897,17 @@ impl Game {
                 landed
             }
             Target::Vehicle(victim) => {
-                let creative = source
-                    .player(self)
-                    .is_some_and(|player| player.game_mode == GameMode::Creative);
-                let hit = if creative {
-                    VehicleHit::Creative
-                } else {
-                    VehicleHit::Normal
+                let player = (arrow.owner != 0)
+                    .then_some(arrow.owner)
+                    .and_then(|uuid| self.all_players().find(|p| p.uuid.as_u128() == uuid));
+                let cause = player
+                    .map(|p| p.entity_id)
+                    .or_else(|| owner.map(|(id, ..)| id));
+                let hit = VehicleHit::Attributed {
+                    creative: player.is_some_and(|p| p.game_mode == GameMode::Creative),
+                    bypass: kind.has(glowberry_data::tags::damage_type::BYPASSES_INVULNERABILITY),
                 };
-                self.vehicle_shot(victim, slot, damage, hit)
+                self.vehicle_shot(victim, slot, damage, hit, cause)
             }
             Target::Crystal(victim) => self.hit_crystal(victim, owner.map(|(id, ..)| id), false),
             Target::Stand(victim) => {
@@ -958,12 +978,7 @@ impl Game {
             }
             arrow.changed = true;
             let [x, y, z] = arrow.velocity;
-            let bounce = if matches!(target, Target::Mob(_, 1..)) {
-                0.1
-            } else {
-                0.03
-            };
-            arrow.velocity = [-x * 0.01, -y * bounce, -z * 0.01];
+            arrow.velocity = [-x * 0.01, -y * 0.1, -z * 0.01];
             let pos = arrow.pos;
             if landed {
                 match target {
@@ -1031,7 +1046,14 @@ impl Game {
         false
     }
 
-    fn vehicle_shot(&mut self, victim: Slot, shot: Slot, damage: f32, hit: VehicleHit) -> bool {
+    fn vehicle_shot(
+        &mut self,
+        victim: Slot,
+        shot: Slot,
+        damage: f32,
+        hit: VehicleHit,
+        cause: Option<i32>,
+    ) -> bool {
         let arrow = self.entities.arrow(shot);
         let burning = arrow.fire > 0;
         let trident = matches!(arrow.kind, Kind::Trident { .. });
@@ -1039,12 +1061,13 @@ impl Game {
         let tnt = burning
             && victim.pool() == CARTS
             && self.entities.cart(victim).kind == crate::entity::cart::Kind::Tnt;
-        let explodes = tnt
-            && self
-                .world
-                .game_rules()
-                .get_bool("minecraft:tnt_explodes", true);
-        if !explodes
+        let detonates = tnt
+            && (self.entities.cart(victim).fuse >= 0
+                || self
+                    .world
+                    .game_rules()
+                    .get_bool("minecraft:tnt_explodes", true));
+        if !detonates
             && !hit.bypasses_invulnerability()
             && self.entities.cargo(victim).saved.invulnerable()
         {
@@ -1054,9 +1077,9 @@ impl Game {
             let saved = &mut self.entities.cargo_mut(victim).saved;
             saved.fire = saved.fire.max(100);
         }
-        if explodes {
+        if detonates {
             let speed = length_squared(self.entities.arrow(shot).velocity).sqrt();
-            self.explode_cart(victim, speed, Some(shot));
+            self.explode_cart(victim, speed, Some((shot, cause)));
             return true;
         }
         self.world.game_event(

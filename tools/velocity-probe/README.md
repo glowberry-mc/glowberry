@@ -346,6 +346,6 @@ Run `tools/replays.sh record "$ref" vehicle-shots` and then
 on each boat, raft and cart, including drops and projectile motion. The
 probe fixes the approach and removes the random critical bonus from the
 Piercing shot. The draw samples keep their launch speed and critical bonus.
-Read the sound, seat, storm, return, late viewer and reload rows beside
+Read the sound, seat, storm, victim, return, late viewer and reload rows beside
 the impact they describe. The TNT explosion changes the shot's velocity
 by a random amount. Compare removal and damage there instead.

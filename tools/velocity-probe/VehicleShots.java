@@ -68,6 +68,20 @@ class VehicleShots {
         for (String test : List.of("flame", "off", "immuneFlame")) {
             shot(world, player, area, out, "tnt_minecart", "arrow", test, 1);
         }
+        for (String test : List.of("litOff", "litImmuneOff", "credit")) {
+            shot(world, player, area, out, "tnt_minecart", "arrow", test, 1);
+        }
+        for (String h : List.of("100.70000008", "100.70000009", "100.700001")) {
+            shot(world, player, area, out, "minecart", "trident", h, 1);
+        }
+        for (String order : List.of("brc", "bcr", "rcb", "rbc", "crb", "cbr")) {
+            shot(world, player, area, out, "oak_boat", "trident", order, 3);
+        }
+        for (String arrow : List.of("arrow", "trident")) {
+            shot(world, player, area, out, "oak_boat", arrow, "shared", 1);
+            shot(world, player, area, out, "oak_boat", arrow, "creativeAway", 1);
+        }
+        shot(world, player, area, out, "oak_boat", "trident", "vertical", 1);
         world.getServer().getPlayerList().getPlayers().remove(player);
     }
 
@@ -78,26 +92,37 @@ class VehicleShots {
             server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), line);
         player.setGameMode(test.startsWith("creative") || test.equals("both") ? GameType.CREATIVE : GameType.SURVIVAL);
         player.setPos(8.5, 100, 4.5);
-        run.accept("gamerule tnt_explodes " + !(test.equals("off") || test.equals("creativeOff")));
+        run.accept("gamerule tnt_explodes " + !(test.equals("off") || test.endsWith("Off")));
         world.setRainLevel(test.equals("channeling") ? 1 : 0);
         world.setThunderLevel(test.equals("channeling") ? 1 : 0);
         String data = switch (test) {
-            case "immune", "both", "immuneFlame" -> "{Invulnerable:1b}";
+            case "litOff" -> "{fuse:20}";
+            case "litImmuneOff" -> "{fuse:20,Invulnerable:1b}";
+            case "creativeAway", "immune", "both", "immuneFlame" -> "{Invulnerable:1b}";
             case "cargo" -> "{Items:[{Slot:0b,id:'minecraft:apple',count:3}]}";
             default -> "{}";
         };
-        run.accept("summon " + kind + " 8.5 100 8.5 " + data);
-        var body = (VehicleEntity)world.getEntities(player, area).getFirst();
+        boolean overlap = test.matches("[brc]{3}");
+        for (char part : (overlap ? test : "b").toCharArray()) {
+            switch (part) {
+                case 'b' -> run.accept("summon " + kind + " 8.5 100 8.5 " + data);
+                case 'r' -> run.accept("summon ravager 8.5 100 8.5");
+                case 'c' -> run.accept("summon chicken 8.5 100 8.3");
+            }
+        }
+        var body = (VehicleEntity)world.getEntities(player, area).stream()
+            .filter(VehicleEntity.class::isInstance).findFirst().orElseThrow();
+        if (test.equals("credit")) run.accept("summon pig 9.5 100 8.5");
         Entity owner = player;
         if (test.equals("mob")) {
             run.accept("summon skeleton 8 100 3");
             owner = world.getEntities(player, area).getLast();
         }
-        if (test.equals("mounted") || test.equals("returning")) {
+        if (test.equals("shared") || test.equals("mounted") || test.equals("returning")) {
             player.startRiding(body, true, false);
             body.positionRider(player);
         }
-        if (test.equals("passenger") || test.equals("rider")) {
+        if (test.equals("shared") || test.equals("passenger") || test.equals("rider")) {
             run.accept("summon pig 8.5 101 8.5");
             var pig = world.getEntities(player, area).getLast();
             pig.startRiding(body, true, false);
@@ -107,7 +132,7 @@ class VehicleShots {
         String item = arrow.equals("trident") ? "trident" : "bow";
         String field = arrow.equals("trident") ? "item" : "weapon";
         String props = switch (test) {
-            case "flame", "off", "creativeOff", "immuneFlame" -> "Fire:100s";
+            case "litOff", "litImmuneOff", "credit", "flame", "off", "creativeOff", "immuneFlame" -> "Fire:100s";
             case "returning" -> "LeftOwner:1b";
             case "power", "punch", "impaling", "loyalty", "channeling" ->
                 field + ":{id:'minecraft:" + item + "',count:1,components:{'minecraft:enchantments':{'" + test + "':1}}}";
@@ -143,9 +168,25 @@ class VehicleShots {
             // Remove the random critical bonus for the Piercing comparison.
             if (test.equals("pierce")) ((net.minecraft.world.entity.projectile.arrow.AbstractArrow)e).setCritArrow(false);
             if (test.startsWith("bow")) speed = e.getDeltaMovement().length();
-            e.setPos(8.5, test.equals("rider") ? 100.7 : 100.2, 7.8 - speed * 0.5);
-            e.setDeltaMovement(0, 0, speed);
+            e.setPos(8.5, test.startsWith("100.") ? Double.parseDouble(test) : test.equals("rider") ? 100.7 : 100.2, 7.8 - speed * 0.5);
+            if (test.equals("creativeAway")) {
+                player.teleportTo(server.getLevel(net.minecraft.world.level.Level.NETHER), 8, 80, 8, java.util.Set.of(), 0, 0, true);
+            }
+            e.setDeltaMovement(0, test.equals("vertical") || overlap ? 0.1 : 0, speed);
             world.tickNonPassenger(e);
+            if (test.equals("creativeAway")) player.teleportTo(world, 8, 100, 4, java.util.Set.of(), 0, 0, true);
+            if (kind.equals("tnt_minecart")) {
+                var tag = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
+                body.saveWithoutId(tag);
+                out.println("fuse " + test + " " + tag.buildResult().getIntOr("fuse", -1));
+            }
+            if (overlap || test.equals("credit") || test.equals("shared") || test.equals("vertical")) {
+                out.println("impact " + test + " " + e.getDeltaMovement().y);
+                for (var target : world.getEntities(player, area)) {
+                    if (target instanceof net.minecraft.world.entity.LivingEntity mob)
+                        out.println("victim " + ThrowProbe.name(mob) + " " + mob.getHealth() + " " + (mob.getLastHurtByMob() == player));
+                }
+            }
             out.printf("%s %s %s %s %s %s %s %.5f %.5f %d %d %s %s%n", kind, arrow, test, speed,
                 body.getDamage(), body.isRemoved(), e.isRemoved(), e.getZ(), e.getDeltaMovement().z,
                 body.getRemainingFireTicks(), body.getPassengers().size(), body.getDeltaMovement(),

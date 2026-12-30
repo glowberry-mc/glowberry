@@ -23,16 +23,19 @@ use uuid::Uuid;
 pub(super) enum VehicleHit {
     Normal,
     Creative,
-    Command { creative: bool, bypass: bool },
+    Attributed { creative: bool, bypass: bool },
 }
 
 impl VehicleHit {
     pub(super) fn creative(self) -> bool {
-        matches!(self, Self::Creative | Self::Command { creative: true, .. })
+        matches!(
+            self,
+            Self::Creative | Self::Attributed { creative: true, .. }
+        )
     }
 
     pub(super) fn bypasses_invulnerability(self) -> bool {
-        self.creative() || matches!(self, Self::Command { bypass: true, .. })
+        self.creative() || matches!(self, Self::Attributed { bypass: true, .. })
     }
 }
 
