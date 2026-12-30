@@ -125,6 +125,7 @@ mod enchant_effects;
 mod end;
 mod enderman;
 mod execute;
+mod explore;
 mod far_mobs;
 mod farm;
 mod farm_animals;
@@ -283,6 +284,8 @@ async fn main() -> AppExit {
             "--transform" => state.farm = Some(farm::Mode::Transform),
             "--interact" => state.farm = Some(farm::Mode::Interact),
             "--startup" => return startup::run(&name, &addr).await,
+            "--explore" => return explore::run(&name, &addr, false).await,
+            "--explore-stress" => return explore::run(&name, &addr, true).await,
             "--client-config" => return client_config::run(&name, &addr).await,
             "--settings" => return settings::run(&name, &addr).await,
             "--consume" => state.consume = true,
