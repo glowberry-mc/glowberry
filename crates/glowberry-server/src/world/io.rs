@@ -781,6 +781,9 @@ struct Worker {
     copies: Copies,
     /// Chunks written since the heap was last trimmed.
     written: usize,
+    /// Whether idle partial eviction freed chunks that should be trimmed once quiet.
+    #[cfg(not(target_arch = "wasm32"))]
+    needs_trim: bool,
     /// At most one failed border snapshot per dimension, retried on the next save.
     #[cfg(not(target_arch = "wasm32"))]
     retry_borders: Vec<LevelFile>,
@@ -844,6 +847,8 @@ impl Worker {
             copies,
             written: 0,
             #[cfg(not(target_arch = "wasm32"))]
+            needs_trim: false,
+            #[cfg(not(target_arch = "wasm32"))]
             retry_borders: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             unreadable: Vec::new(),
@@ -889,16 +894,37 @@ impl Worker {
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
-            } else if self.written >= TRIM_AFTER_WRITES {
-                // Building a chunk's NBT churns through small allocations,
-                // and a run of saves leaves the allocator holding the pages.
-                // Hand them back once the run is over.
+            } else if self.has_idle_partials() {
+                // Wake until idle cached partial chunks age out and are evicted.
+                match requests.recv_timeout(IDLE_PARTIAL_WAKE) {
+                    Ok(request) => request,
+                    Err(RecvTimeoutError::Timeout) => {
+                        let had_partials = self.has_idle_partials();
+                        self.advance();
+                        if had_partials && !self.has_idle_partials() {
+                            self.needs_trim = true;
+                        }
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            } else if self.written > 0 || self.needs_trim {
+                // Building a chunk's NBT or evicting idle partials churns
+                // through allocations, and a run of saves leaves the allocator
+                // holding pages. Hand them back once the IO thread is quiet.
                 match requests.recv_timeout(SAVE_SETTLE) {
                     Ok(request) => request,
                     Err(RecvTimeoutError::Timeout) => {
                         self.written = 0;
+                        self.needs_trim = false;
                         self.compressor = None;
                         self.encode_buf = Vec::new();
+                        if self.pending.is_empty() && self.pending.capacity() > 64 {
+                            self.pending = HashMap::new();
+                        }
+                        if self.order.is_empty() && self.order.capacity() > 64 {
+                            self.order = VecDeque::new();
+                        }
                         crate::memory::trim();
                         continue;
                     }
@@ -1119,6 +1145,12 @@ impl Worker {
             return true;
         }
         matches!(&self.generation, Generation::Staged(pipeline) if pipeline.is_busy())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn has_idle_partials(&self) -> bool {
+        self.in_flight_prelights == 0
+            && matches!(&self.generation, Generation::Staged(pipeline) if pipeline.has_idle_partials())
     }
 
     /// Whether the copies are over their limit with one next in line to be
@@ -2250,11 +2282,11 @@ impl<'a> SavedRoomChunks<'a> {
 /// How often the IO thread wakes while generating with nothing to do.
 #[cfg(not(target_arch = "wasm32"))]
 const SWEEP_WAKE: Duration = Duration::from_millis(500);
-
-/// A run of at least this many chunk writes ends with a heap trim, once
-/// nothing has been asked of the IO thread for `SAVE_SETTLE`.
 #[cfg(not(target_arch = "wasm32"))]
-const TRIM_AFTER_WRITES: usize = 64;
+const IDLE_PARTIAL_WAKE: Duration = Duration::from_secs(1);
+
+/// Hand freed heap back to the OS once writes or partial evictions settle and
+/// nothing has been asked of the IO thread for `SAVE_SETTLE`.
 #[cfg(not(target_arch = "wasm32"))]
 const SAVE_SETTLE: Duration = Duration::from_secs(2);
 

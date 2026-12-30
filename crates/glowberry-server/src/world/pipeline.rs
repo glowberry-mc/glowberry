@@ -82,6 +82,8 @@ impl Slot {
 const SWEEP: Duration = Duration::from_secs(1);
 /// Global limit on partials retained solely for future requests.
 const PARTIAL_CACHE: usize = 64;
+/// How long an idle pipeline keeps cached partial chunks before saving or dropping them.
+const PARTIAL_IDLE: Duration = Duration::from_secs(5);
 
 /// Row priority and deterministic decoration are exclusive to offline benchmarks.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -119,6 +121,7 @@ pub struct Pipeline {
     check_finished: Vec<ChunkPos>,
     jobs: usize,
     last_sweep: Instant,
+    idle_since: Option<Instant>,
     sweep_now: bool,
     was_busy: bool,
     pub(super) order: Order,
@@ -181,6 +184,7 @@ impl Pipeline {
             check_finished: Vec::new(),
             jobs: 0,
             last_sweep: Instant::now(),
+            idle_since: None,
             sweep_now: false,
             was_busy: false,
             order: Order::Live,
@@ -236,6 +240,12 @@ impl Pipeline {
     /// Whether the pipeline has work under way.
     pub fn is_busy(&self) -> bool {
         !self.wanted.is_empty() || self.jobs > 0 || !self.prelighting.is_empty()
+    }
+
+    /// Whether the pipeline is idle but still holds cached partial chunks.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn has_idle_partials(&self) -> bool {
+        !self.is_busy() && !self.slots.is_empty()
     }
 
     #[cfg(any(test, feature = "embedded"))]
@@ -514,8 +524,18 @@ impl Pipeline {
             super::timing::partials(self.slots.len());
         }
         let busy = self.is_busy();
+        let evict_idle = if busy {
+            self.idle_since = None;
+            false
+        } else {
+            let since = *self.idle_since.get_or_insert_with(Instant::now);
+            !self.slots.is_empty() && since.elapsed() >= PARTIAL_IDLE
+        };
         let became_idle = std::mem::replace(&mut self.was_busy, busy) && !busy;
-        if !std::mem::take(&mut self.sweep_now) && !became_idle && self.last_sweep.elapsed() < SWEEP
+        if !std::mem::take(&mut self.sweep_now)
+            && !became_idle
+            && !evict_idle
+            && self.last_sweep.elapsed() < SWEEP
         {
             return Vec::new();
         }
@@ -526,11 +546,12 @@ impl Pipeline {
             if slot.chunk.is_none() || self.needed(pos, 2) {
                 continue;
             }
-            if let Some(distance) = self
-                .views
-                .iter()
-                .filter_map(|view| view.distance(pos, 2))
-                .min()
+            if !evict_idle
+                && let Some(distance) = self
+                    .views
+                    .iter()
+                    .filter_map(|view| view.distance(pos, 2))
+                    .min()
             {
                 keep.push((distance, !slot.written, pos.x, pos.z));
             } else {
@@ -556,6 +577,21 @@ impl Pipeline {
             if slot.written {
                 out.push((pos, slot.chunk.expect("listed above"), slot.stage));
             }
+        }
+        if self.slots.is_empty() && self.slots.capacity() > 0 {
+            self.slots = HashMap::new();
+        }
+        if self.finished.is_empty() && self.finished.capacity() > 64 {
+            self.finished = HashSet::new();
+        }
+        if self.queued.is_empty() && self.queued.capacity() > 64 {
+            self.queued = HashSet::new();
+        }
+        if self.check_centres.is_empty() && self.check_centres.capacity() > 64 {
+            self.check_centres = Vec::new();
+        }
+        if self.check_finished.is_empty() && self.check_finished.capacity() > 64 {
+            self.check_finished = Vec::new();
         }
         // Drop cached isolated pre-light on idle partials kept only in the
         // partial cache so settled memory matches main.
