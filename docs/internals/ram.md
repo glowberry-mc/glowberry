@@ -46,3 +46,19 @@ Give the fabric option the installer directory containing
 in `mods/`, then the directory of shared mod jars. This case takes a settled
 reading on Java too, tracks the peak until then and reports means and ranges
 on standard error for confirmed trials.
+
+## Startup benchmark
+
+Use `cargo xtask startup [--runs N]` on Unix to compare Glowberry and
+vanilla 26.4 startup latency on a normal overworld (seed 42, structures on,
+view distance 10). It needs Java 25 (`JAVA_HOME` or `PATH`), the generated
+data (`cargo xtask datagen` or `GLOWBERRY_DATA_DIR`, required even when
+`GLOWBERRY_SERVER_JAR` overrides the jar path), and
+`tools/azbot/azalea/fetch.sh`. Running it accepts Mojang's EULA for its
+temporary worlds.
+
+It bakes Glowberry content and unpacks vanilla libraries beforehand, then
+runs three alternating pairs by default: a fresh world (`new`) stopped cleanly
+and restarted (`existing`). The clock starts right before server `exec` and
+measures time to Play Login and the first chunk. Failed runs are listed and
+excluded from medians.

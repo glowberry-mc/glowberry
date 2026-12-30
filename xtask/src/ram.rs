@@ -1,9 +1,7 @@
 //! Linux process memory under a fixed offline workload, on flat or normal terrain.
 
 use std::{
-    env,
     fs::{self, File},
-    io::ErrorKind,
     net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -14,9 +12,8 @@ use std::{
 
 use md5::{Digest, Md5};
 use serde_json::json;
-use uuid::Uuid;
 
-use crate::{MC_VERSION, Result, generated_data_dir, workspace_root};
+use crate::{Result, TrialDir, generated_data_dir, target_dirs, vanilla_jar, workspace_root};
 
 const GLOWBERRY_ADDRESS: &str = "127.0.0.1:25731";
 const VANILLA_ADDRESS: &str = "127.0.0.1:25732";
@@ -99,27 +96,11 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let jar = if glowberry_only {
         None
     } else {
-        let path = env::var_os("GLOWBERRY_SERVER_JAR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.join(format!("data/server-{MC_VERSION}.jar")));
-        Some(path.canonicalize().map_err(|error| {
-            format!(
-                "{}: {error}. Run cargo xtask datagen or set GLOWBERRY_SERVER_JAR",
-                path.display()
-            )
-        })?)
+        Some(vanilla_jar(&root)?)
     };
 
-    let target = env::var_os("CARGO_TARGET_DIR")
-        .map(std::path::absolute)
-        .transpose()?
-        .unwrap_or_else(|| root.join("target"));
+    let (target, bot_target) = target_dirs(&root)?;
     build(&root, &target, &["-p", "glowberry-server"])?;
-    let bot_target = if env::var_os("CARGO_TARGET_DIR").is_some() {
-        target.join("azbot")
-    } else {
-        root.join("tools/azbot/target")
-    };
     if scenarios.iter().any(|&count| count != 0) {
         build(&root.join("tools/azbot"), &bot_target, &[])?;
     }
@@ -478,7 +459,7 @@ impl Benchmark {
         eprintln!("{} with {count} bots", server.label());
         // Avoid connecting bots to an unrelated process already on this port.
         TcpListener::bind(server.address())?;
-        let trial = TrialDir::new()?;
+        let trial = TrialDir::new("glowberry-ram")?;
         let dir = &trial.0;
         let mut operators = Vec::new();
         let mut bots = Vec::new();
@@ -875,26 +856,5 @@ impl Drop for Process {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
-    }
-}
-
-struct TrialDir(PathBuf);
-
-impl TrialDir {
-    fn new() -> Result<Self> {
-        let path = Path::new("/tmp").join(format!("glowberry-ram-{}", Uuid::new_v4()));
-        match fs::create_dir(&path) {
-            Ok(()) => Ok(Self(path)),
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => Self::new(),
-            Err(error) => Err(error.into()),
-        }
-    }
-}
-
-impl Drop for TrialDir {
-    fn drop(&mut self) {
-        if let Err(error) = fs::remove_dir_all(&self.0) {
-            eprintln!("could not remove {}: {error}", self.0.display());
-        }
     }
 }

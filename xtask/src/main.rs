@@ -13,15 +13,19 @@
 
 use std::{
     env, fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     process::ExitCode,
 };
 
 use serde_json::Value;
+use uuid::Uuid;
 
 mod client;
 mod ram;
 mod redstone_bench;
+#[cfg(unix)]
+mod startup;
 mod worlddiff;
 mod worldgen_bench;
 
@@ -44,13 +48,17 @@ fn main() -> ExitCode {
         Some("datagen") => datagen(),
         Some("client") => client::run(env::args().skip(2).collect()),
         Some("ram") => ram::run(env::args().skip(2)),
+        #[cfg(unix)]
+        Some("startup") => startup::run(env::args().skip(2)),
+        #[cfg(not(unix))]
+        Some("startup") => Err("startup benchmark requires Unix".into()),
         Some("worlddiff") => worlddiff::run(env::args().skip(2)),
         Some("worldgen-bench") => worldgen_bench::run(env::args().skip(2)),
         Some("pregen-bench") => worldgen_bench::run_pregen(env::args().skip(2)),
         Some("redstone-bench") => redstone_bench::run(env::args().skip(2)),
         _ => {
             eprintln!(
-                "usage: cargo xtask datagen | client <address> [username] | ram [options] | worlddiff [options] | worldgen-bench [options] | pregen-bench [options] | redstone-bench [options]"
+                "usage: cargo xtask datagen | client <address> [username] | ram [options] | startup [--runs N] | worlddiff [options] | worldgen-bench [options] | pregen-bench [options] | redstone-bench [options]"
             );
             return ExitCode::FAILURE;
         }
@@ -80,6 +88,62 @@ fn generated_data_dir() -> Result<PathBuf> {
             path.display()
         )
     })?)
+}
+
+fn target_dirs(root: &Path) -> Result<(PathBuf, PathBuf)> {
+    let target = env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::absolute)
+        .transpose()?
+        .unwrap_or_else(|| root.join("target"));
+    let bot_target = if env::var_os("CARGO_TARGET_DIR").is_some() {
+        target.join("azbot")
+    } else {
+        root.join("tools/azbot/target")
+    };
+    Ok((target, bot_target))
+}
+
+fn vanilla_jar(root: &Path) -> Result<PathBuf> {
+    let path = env::var_os("GLOWBERRY_SERVER_JAR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join(format!("data/server-{MC_VERSION}.jar")));
+    Ok(path.canonicalize().map_err(|error| {
+        format!(
+            "{}: {error}. Run cargo xtask datagen or set GLOWBERRY_SERVER_JAR",
+            path.display()
+        )
+    })?)
+}
+
+struct TrialDir(PathBuf);
+
+impl TrialDir {
+    fn new(prefix: &str) -> Result<Self> {
+        // Fixed, so TMPDIR cannot move worlds to a different kind of disk.
+        Self::new_in(Path::new("/tmp"), prefix)
+    }
+
+    fn new_in(base: &Path, prefix: &str) -> Result<Self> {
+        fs::create_dir_all(base)?;
+        loop {
+            let path = base.join(format!("{prefix}-{}", Uuid::new_v4()));
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+}
+
+impl Drop for TrialDir {
+    fn drop(&mut self) {
+        if !self.0.as_os_str().is_empty()
+            && let Err(error) = fs::remove_dir_all(&self.0)
+        {
+            eprintln!("could not remove {}: {error}", self.0.display());
+        }
+    }
 }
 
 fn datagen() -> Result<()> {
