@@ -20,60 +20,102 @@ fn damage(game: &Game, slot: Slot) -> f32 {
     }
 }
 
+const ORDERS: [&str; 6] = ["brc", "bcr", "rcb", "rbc", "crb", "cbr"];
+
+fn overlap_targets(game: &mut Game, order: &str) -> [Slot; 3] {
+    let mut targets = [None; 3];
+    for part in order.chars() {
+        let (index, kind, pos) = match part {
+            'b' => (0, "minecraft:oak_boat", BODY),
+            'r' => (1, "minecraft:ravager", BODY),
+            'c' => (2, "minecraft:chicken", [8.5, 100., 8.3]),
+            _ => panic!("unknown target {part}"),
+        };
+        targets[index] = game.summon(kind, pos, Compound::new()).ok();
+    }
+    targets.map(Option::unwrap)
+}
+
 #[test]
 fn vehicle_shots_match_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_VEHICLE_SHOTS") else {
         return;
     };
-    let (_dir, mut game) = fixture();
-    let mut baseline = 0;
+    let (mut _dir, mut game) = fixture();
+    let mut count = 0;
+    let mut fuse = None;
+    let mut repeated: Option<Slot> = None;
     for row in fs::read_to_string(path).unwrap().lines() {
         let f: Vec<_> = row.split_whitespace().collect();
-        if f.len() < 12
-            || !matches!(f[1], "arrow" | "spectral_arrow" | "trident")
-            || !matches!(
-                f[2],
-                "normal"
-                    | "speed"
-                    | "creative"
-                    | "both"
-                    | "immune"
-                    | "flame"
-                    | "flameBow"
-                    | "immuneFlame"
-                    | "power"
-                    | "punch"
-                    | "pierce"
-                    | "cargo"
-                    | "dispenser"
-                    | "impaling"
-                    | "mob"
-                    | "loyalty"
-                    | "save"
-            )
-        {
+        if let ["fuse", _, value] = f.as_slice() {
+            fuse = Some(value.parse::<i32>().unwrap());
+        }
+        if f.len() < 12 || !matches!(f[1], "arrow" | "spectral_arrow" | "trident") {
             continue;
         }
-        if f[0] == "tnt_minecart" && f[2] != "normal" {
-            continue;
+        count += 1;
+        let case = f[2];
+        let tnt = f[0] == "tnt_minecart" && case != "normal";
+        let blast = tnt && matches!(case, "credit" | "flame" | "immuneFlame");
+        if tnt {
+            game.shutdown();
+            (_dir, game) = fixture();
+            crate::game::commands::console(&mut game, &format!("gamerule tnt_explodes {blast}"));
         }
-        if f[2] == "normal" {
-            baseline += 1;
+        let overlap = ORDERS.contains(&case);
+        let vehicle = if overlap {
+            game.entities.remove_where(|_, _| true);
+            overlap_targets(&mut game, case)[0]
+        } else if let Some(previous) = repeated.take() {
+            if previous.pool() == BOATS {
+                game.tick_boat(previous);
+            } else {
+                game.tick_cart(previous);
+            }
+            previous
+        } else {
+            game.entities.remove_where(|_, _| true);
+            let tag = Compound::new().with(
+                "Invulnerable",
+                matches!(
+                    case,
+                    "both" | "immune" | "immuneFlame" | "litImmuneOff" | "creativeAway"
+                ),
+            );
+            let tag = if case.starts_with("lit") {
+                tag.with("fuse", 20)
+            } else {
+                tag
+            };
+            game.summon(&format!("minecraft:{}", f[0]), BODY, tag)
+                .unwrap()
+        };
+        if case == "repeat" && f[5] == "false" {
+            repeated = Some(vehicle);
         }
-        game.entities.remove_where(|_, _| true);
-        let tag = Compound::new().with(
-            "Invulnerable",
-            matches!(f[2], "both" | "immune" | "immuneFlame"),
-        );
-        let vehicle = game
-            .summon(&format!("minecraft:{}", f[0]), BODY, tag)
-            .unwrap();
+        let id = game.entities.identity(vehicle).0;
+        if matches!(case, "mounted" | "returning" | "shared") {
+            assert!(game.ride(game.players[0].entity_id, id));
+        }
+        if matches!(case, "passenger" | "rider" | "shared") {
+            let pig = game.summon("minecraft:pig", BODY, Compound::new()).unwrap();
+            assert!(game.ride(game.entities.mob(pig).id, id));
+            game.entities.position_rider(
+                crate::entity::riding::Vehicle::of(vehicle).unwrap(),
+                pig,
+                true,
+            );
+        }
+        if case == "credit" {
+            game.summon("minecraft:pig", [9.5, 100., 8.5], Compound::new())
+                .unwrap();
+        }
         if f[2] == "cargo" {
             game.entities.cargo_mut(vehicle).slots_mut()[0] =
                 ItemStack::new(ItemId::from_name("minecraft:apple").unwrap(), 3, None);
         }
         let slot = shot(&mut game, f[1], f[3].parse().unwrap());
-        game.players[0].game_mode = if matches!(f[2], "creative" | "both") {
+        game.players[0].game_mode = if case.starts_with("creative") || case == "both" {
             GameMode::Creative
         } else {
             GameMode::Survival
@@ -91,8 +133,13 @@ fn vehicle_shots_match_vanilla() {
         let arrow = game.entities.arrow_mut(slot);
         arrow.owner = owner;
         match f[2] {
+            height if height.starts_with("100.") => arrow.pos[1] = height.parse().unwrap(),
+            "rider" => arrow.pos[1] = 100.7,
+            "returning" => arrow.left_owner = true,
+            _ if overlap || case == "vertical" => arrow.velocity[1] = 0.1,
+            "bow20" => arrow.critical = true,
             "pierce" => arrow.pierce = 1,
-            "flame" | "flameBow" | "immuneFlame" => arrow.fire = 100,
+            _ if tnt || matches!(case, "flame" | "flameBow" | "immuneFlame") => arrow.fire = 100,
             "power" | "punch" => arrow.weapon = enchanted("bow", f[2], 1),
             "impaling" | "loyalty" if f[1] == "trident" => {
                 arrow.stack = enchanted("trident", f[2], 1);
@@ -100,22 +147,59 @@ fn vehicle_shots_match_vanilla() {
             }
             _ => {}
         }
+        if case == "creativeAway" {
+            game.change_dimension(0, crate::world::Dimension::Nether, START, None, false);
+            game.enter(crate::world::Dimension::Overworld);
+        }
         game.tick_arrow(slot);
-        assert_eq!(
-            damage(&game, vehicle),
-            f[4].parse::<f32>().unwrap(),
-            "{row}"
-        );
+        if case == "creativeAway" {
+            game.enter(crate::world::Dimension::Nether);
+            game.change_dimension(0, crate::world::Dimension::Overworld, START, None, false);
+        }
+        if matches!(case, "mounted" | "returning" | "shared") {
+            game.dismount(0);
+            game.players[0].position = START;
+        }
+        if f[0] == "tnt_minecart" {
+            let expected = fuse.take().unwrap();
+            let got = game.entities.cart(vehicle).fuse;
+            if matches!(case, "off" | "creativeOff") {
+                assert!((0..=38).contains(&got) && (0..=38).contains(&expected));
+            } else {
+                assert_eq!(got, expected, "{row}");
+            }
+        }
+        if f[2] == "bow20" {
+            // Both draws roll an independent critical bonus.
+            let base = (f[3].parse::<f32>().unwrap() * 2.).ceil();
+            for value in [damage(&game, vehicle), f[4].parse().unwrap()] {
+                assert!((base..=base + (base / 2.).floor() + 1.).contains(&(value / 10.)));
+            }
+        } else {
+            assert_eq!(
+                damage(&game, vehicle),
+                f[4].parse::<f32>().unwrap(),
+                "{row}"
+            );
+        }
+        if f[2] == "vertical" {
+            close(game.entities.arrow(slot).velocity[1], "-0.0599");
+        }
         assert_eq!(game.entities.removed(vehicle), f[5] == "true", "{row}");
         let arrow = game.entities.arrow(slot);
         assert_eq!(arrow.removed, f[6] == "true", "{row}");
         close(arrow.pos[2], f[7]);
-        close(arrow.velocity[2], f[8]);
+        if !blast {
+            close(arrow.velocity[2], f[8]);
+        }
         assert_eq!(
             game.entities.cargo(vehicle).saved.fire.max(0),
             f[9].parse::<i16>().unwrap(),
             "{row}"
         );
+        if blast {
+            continue;
+        }
         let mut drops = game
             .entities
             .all_slots()
@@ -141,7 +225,7 @@ fn vehicle_shots_match_vanilla() {
             assert!(game.entities.arrow(slot).kind.returning());
         }
     }
-    assert_eq!(baseline, 87);
+    assert_eq!(count, 201);
     game.shutdown();
 }
 
@@ -195,23 +279,33 @@ fn repeated_arrows_break_vehicles_but_damage_is_not_saved() {
 
 #[test]
 fn burning_arrow_and_tnt_cart() {
-    for (enabled, immune) in [(true, false), (true, true), (false, false)] {
+    for (enabled, immune, lit) in [
+        (true, false, false),
+        (true, true, false),
+        (false, false, false),
+        (false, false, true),
+        (false, true, true),
+    ] {
         let (_dir, mut game) = fixture();
         crate::game::commands::console(&mut game, &format!("gamerule tnt_explodes {enabled}"));
         let cart = game
             .summon(
                 "minecraft:tnt_minecart",
                 BODY,
-                Compound::new().with("Invulnerable", immune),
+                Compound::new()
+                    .with("Invulnerable", immune)
+                    .with("fuse", if lit { 20 } else { -1 }),
             )
             .unwrap();
         let arrow = shot(&mut game, "arrow", 3.);
         game.entities.arrow_mut(arrow).fire = 100;
         game.tick_arrow(arrow);
         let cart = game.entities.cart(cart);
-        assert_eq!(cart.removed, enabled);
-        assert_eq!(cart.hurt, if enabled { 0. } else { 60. });
-        assert_eq!(cart.fuse, -1);
+        assert_eq!(cart.removed, enabled || lit);
+        assert_eq!(cart.hurt, if enabled || lit { 0. } else { 60. });
+        if !enabled && !lit {
+            assert!((0..=38).contains(&cart.fuse));
+        }
         assert!(game.entities.arrow(arrow).removed);
         game.shutdown();
     }
@@ -298,5 +392,118 @@ fn burning_trident_rebounds_after_the_cart_blast() {
     assert!(!arrow.removed);
     // The blast pushes against the incoming shot before the bounce.
     assert!((-0.003..-0.001).contains(&arrow.velocity[2]));
+    game.shutdown();
+}
+
+#[test]
+fn trident_hits_first_surface_in_every_spawn_order() {
+    let (_dir, mut game) = fixture();
+    for order in ORDERS {
+        game.entities.remove_where(|_, _| true);
+        let targets = overlap_targets(&mut game, order);
+        let slot = shot(&mut game, "trident", 3.);
+        game.entities.arrow_mut(slot).velocity[1] = 0.1;
+        game.tick_arrow(slot);
+        close(game.entities.arrow(slot).velocity[1], "-0.0599");
+        assert_eq!(damage(&game, targets[0]), 0., "{order}");
+        assert_eq!(game.entities.mob(targets[1]).health, 92., "{order}");
+        assert_eq!(game.entities.mob(targets[2]).health, 4., "{order}");
+    }
+    game.shutdown();
+}
+
+#[test]
+fn shots_spare_the_other_passenger() {
+    let (_dir, mut game) = fixture();
+    let boat = game
+        .summon("minecraft:oak_boat", BODY, Compound::new())
+        .unwrap();
+    let id = game.entities.identity(boat).0;
+    assert!(game.ride(game.players[0].entity_id, id));
+    let pig = game
+        .summon("minecraft:pig", [8.5, 100.1875, 8.1], Compound::new())
+        .unwrap();
+    assert!(game.ride(game.entities.mob(pig).id, id));
+    for kind in ["arrow", "trident"] {
+        let slot = shot(&mut game, kind, 1.);
+        game.entities.arrow_mut(slot).owner = game.players[0].uuid.as_u128();
+        game.tick_arrow(slot);
+        assert_eq!(game.entities.mob(pig).health, 10.);
+        assert_eq!(damage(&game, boat), 0.);
+        close(game.entities.arrow(slot).pos[2], "8.3");
+    }
+    game.shutdown();
+}
+
+#[test]
+fn creative_shooter_changed_dimension() {
+    use crate::world::Dimension;
+    let (_dir, mut game) = fixture();
+    game.players[0].game_mode = GameMode::Creative;
+    let uuid = game.players[0].uuid.as_u128();
+    game.change_dimension(0, Dimension::Nether, START, None, false);
+    game.enter(Dimension::Overworld);
+    for kind in ["arrow", "trident"] {
+        let boat = game
+            .summon(
+                "minecraft:oak_boat",
+                BODY,
+                Compound::new().with("Invulnerable", true),
+            )
+            .unwrap();
+        let slot = shot(&mut game, kind, 1.);
+        game.entities.arrow_mut(slot).owner = uuid;
+        game.tick_arrow(slot);
+        assert!(game.entities.removed(boat));
+        assert!(!game.entities.all_slots().any(|s| s.pool() == ITEMS));
+        game.sweep_entities();
+    }
+    game.shutdown();
+}
+
+#[test]
+fn shooter_gets_credit_for_cart_blast() {
+    let (_dir, mut game) = fixture();
+    game.summon("minecraft:tnt_minecart", BODY, Compound::new())
+        .unwrap();
+    let pig = game
+        .summon("minecraft:pig", [9.5, 100., 8.5], Compound::new())
+        .unwrap();
+    let slot = shot(&mut game, "arrow", 1.);
+    let arrow = game.entities.arrow_mut(slot);
+    arrow.fire = 100;
+    arrow.owner = game.players[0].uuid.as_u128();
+    game.tick_arrow(slot);
+    assert_eq!(game.entities.mob(pig).health, 0.);
+    assert!(game.entities.mob(pig).player_damage_ticks > 0);
+    game.shutdown();
+}
+
+#[test]
+fn arrow_damage_tag_bypasses_vehicle_invulnerability() {
+    use crate::packs::tests::{Server, alone};
+    if !alone() {
+        return;
+    }
+    let server = Server::new("vehicle-arrow");
+    server.pack(
+        "world/datapacks/arrow",
+        &[(
+            "data/minecraft/tags/damage_type/bypasses_invulnerability.json",
+            r#"{"values":["minecraft:arrow"]}"#,
+        )],
+    );
+    let mut game = open_game(&server.config().world);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    for kind in ["minecraft:oak_boat", "minecraft:minecart"] {
+        game.entities.remove_where(|_, _| true);
+        let target = game
+            .summon(kind, BODY, Compound::new().with("Invulnerable", true))
+            .unwrap();
+        let slot = shot(&mut game, "arrow", 1.);
+        game.tick_arrow(slot);
+        assert_eq!(damage(&game, target), 20.);
+        assert!(game.entities.removed(slot));
+    }
     game.shutdown();
 }

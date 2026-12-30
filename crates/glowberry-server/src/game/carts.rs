@@ -187,7 +187,7 @@ impl Game {
         if tnt && (lights || !creative && cart.velocity[0].hypot(cart.velocity[2]) >= 0.1) {
             if cart.fuse < 0 {
                 let fuse = (self.rng.below(20) + self.rng.below(20)) as i32;
-                self.prime_cart(slot, fuse, matches!(hit, VehicleHit::Command { .. }));
+                self.prime_cart(slot, fuse, matches!(hit, VehicleHit::Attributed { .. }));
             }
             return true;
         }
@@ -195,14 +195,14 @@ impl Game {
         true
     }
 
-    fn prime_cart(&mut self, slot: Slot, fuse: i32, ordered: bool) {
+    fn prime_cart(&mut self, slot: Slot, fuse: i32, set_fuse: bool) {
         if !self
             .world
             .game_rules()
             .get_bool("minecraft:tnt_explodes", true)
         {
-            // /damage still sets the fuse without the priming event or sound.
-            if ordered {
+            // Commands and burning shots still set the fuse silently.
+            if set_fuse {
                 self.entities.cart_mut(slot).fuse = fuse;
             }
             return;
@@ -230,7 +230,12 @@ impl Game {
         }]);
     }
 
-    pub(super) fn explode_cart(&mut self, slot: Slot, speed: f64, shot: Option<Slot>) {
+    pub(super) fn explode_cart(
+        &mut self,
+        slot: Slot,
+        speed: f64,
+        shot: Option<(Slot, Option<i32>)>,
+    ) {
         let cart = self.entities.cart_mut(slot);
         cart.removed = true;
         if !self
@@ -261,11 +266,11 @@ impl Game {
             },
             source: Some(Source {
                 entity_id: cart.id,
-                cause_id: None,
+                cause_id: shot.and_then(|(_, cause)| cause),
                 silent: false,
             }),
         };
-        if let Some(shot) = shot {
+        if let Some((shot, _)) = shot {
             blast.push_projectile(&self.world, self.entities.arrow_mut(shot));
         }
         self.explode(blast);

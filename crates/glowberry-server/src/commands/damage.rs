@@ -145,7 +145,7 @@ impl Game {
         let striker = hit.player(self);
         let creative = striker.is_some_and(|p| p.game_mode == play::GameMode::Creative);
         let bypass = kind.has(harm::BYPASSES_INVULNERABILITY);
-        let vehicle_hit = VehicleHit::Command { creative, bypass };
+        let vehicle_hit = VehicleHit::Attributed { creative, bypass };
         let blast = kind.has(harm::IS_EXPLOSION);
         let fire = kind.has(harm::IS_FIRE);
         match slot.pool() {
