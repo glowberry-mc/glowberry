@@ -483,6 +483,11 @@ selections. The first Speed refresh runs in the original function. The
 next runs after players have ticked. The final two rows record which
 messages reached the operator before the following list reply.
 
+Use `command-scores` to compare all nine scoreboard operations. Each row
+keeps the visible score packets and chat in wire order, then the stored
+success and result. The two sources are ordered by distance so the second
+divisor is zero. Check the preceding score update even on failure.
+
 ## Multipart command targets
 
 Run `tools/replays.sh record "$ref" command-parts` and

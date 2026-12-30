@@ -616,3 +616,33 @@ fn scoreboard_components_match_vanilla() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn scoreboard_operation_keeps_changes_before_division_by_zero() {
+    let (_dir, mut game, mut alice) = joined_game();
+    op(&mut game);
+    let mut bob = join_reader(&mut game, 2, "bob");
+    run(
+        &mut game,
+        &[
+            "scoreboard objectives add x dummy",
+            "scoreboard objectives setdisplay sidebar x",
+            "scoreboard players set alice x 4",
+            "scoreboard players set bob x 0",
+            "scoreboard players set output x 17",
+        ],
+    );
+    for rx in [&mut alice, &mut bob] {
+        while rx.try_recv().is_ok() {}
+    }
+    game.players[0].position = [0., 64., 0.];
+    game.players[1].position = [3., 64., 0.];
+    run(
+        &mut game,
+        &["scoreboard players operation output x /= @a[sort=nearest] x"],
+    );
+    assert_eq!(game.world.board().score("output", 0).unwrap().value, 4);
+    for rx in [&mut alice, &mut bob] {
+        assert_eq!(packet(rx, out::SET_SCORE), "066f75747075740178040000");
+    }
+}

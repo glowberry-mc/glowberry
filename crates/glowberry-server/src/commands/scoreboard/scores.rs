@@ -512,19 +512,25 @@ fn players(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
             let sources = ctx.holders(game, i, "source")?;
             let other = objective(b, ctx.word("sourceObjective"))?;
             for name in names {
+                let mut fresh = game.world.board().score(&name, id).is_none();
+                let mut value = game.world.board_mut().score_mut(&name, id).value;
                 for source in &sources {
-                    let b = game.world.board_mut();
-                    let a = b.score_mut(&name, id).value;
-                    let v = b.score_mut(source, other).value;
-                    let result = operation(op, a, v)?;
-                    b.score_mut(&name, id).value = result;
-                    if op == "><" {
-                        b.score_mut(source, other).value = a;
-                        value_changed(game, source, other)
+                    let new_source =
+                        op == "><" && game.world.board().score(source, other).is_none();
+                    let input = game.world.board_mut().score_mut(source, other).value;
+                    let result = operation(op, value, input)?;
+                    // Earlier writes remain visible even if a later divisor is zero.
+                    if fresh || result != value {
+                        game.world.board_mut().score_mut(&name, id).value = result;
+                        value_changed(game, &name, id);
+                        fresh = false;
                     }
+                    if op == "><" && (new_source || input != value) {
+                        game.world.board_mut().score_mut(source, other).value = value;
+                        value_changed(game, source, other);
+                    }
+                    value = result;
                 }
-                value_changed(game, &name, id);
-                let value = game.world.board().score(&name, id).unwrap().value;
                 total = total.wrapping_add(value);
                 if single {
                     values.push(value.into())
