@@ -390,7 +390,8 @@ fn sneak_is_sampled_once_even_when_the_mount_cannot_tick() {
         step(&mut replay, "Alice input sneak");
         if mode == "waiting" {
             replay.game.world.forced.set(ChunkPos { x: 1, z: 0 }, true);
-            replay.game.world.forced.refresh(&[]);
+            let area = replay.game.player_area();
+            replay.game.world.forced.refresh_players(area, &[], 0);
             assert!(
                 replay
                     .game

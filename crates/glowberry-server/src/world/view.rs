@@ -1,6 +1,6 @@
 use super::chunk::ChunkPos;
 
-/// The chunks a player can see: vanilla's rounded square around a centre.
+/// A rounded area around a centre. Only chunk delivery adds a border.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct View {
     pub center: ChunkPos,
@@ -28,7 +28,21 @@ impl View {
     }
 
     pub fn chunks(self) -> impl Iterator<Item = ChunkPos> {
-        let r = self.radius + 1;
+        self.with_margin(0)
+    }
+
+    /// The client gets one neighbour in every direction, including diagonals.
+    /// Increasing the radius would round the corners differently.
+    pub(crate) fn sends(self, pos: ChunkPos) -> bool {
+        self.distance(pos, 1).is_some()
+    }
+
+    pub(crate) fn sent_chunks(self) -> impl Iterator<Item = ChunkPos> {
+        self.with_margin(1)
+    }
+
+    fn with_margin(self, margin: u32) -> impl Iterator<Item = ChunkPos> {
+        let r = self.radius + margin as i32;
         (-r..=r)
             .flat_map(move |dx| {
                 (-r..=r).map(move |dz| ChunkPos {
@@ -36,6 +50,6 @@ impl View {
                     z: self.center.z + dz,
                 })
             })
-            .filter(move |&pos| self.contains(pos))
+            .filter(move |&pos| self.distance(pos, margin).is_some())
     }
 }

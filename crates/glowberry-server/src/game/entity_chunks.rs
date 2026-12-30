@@ -59,7 +59,7 @@ impl Holds {
     fn contain(&self, players: &[Player], entities: &Entities, pos: ChunkPos) -> bool {
         players
             .iter()
-            .any(|p| p.loads_chunks(self.spectators) && self.area.contains(p.view, pos))
+            .any(|p| p.loads_chunks(self.spectators) && self.area.holds(p.view, pos))
             || self.forced.holds(pos)
             || self.commands.iter().any(|view| view.contains(pos))
             || entities.guide_view.is_some_and(|view| view.contains(pos))
