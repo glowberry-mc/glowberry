@@ -1008,9 +1008,9 @@ impl<T: Entry> Container<T> {
                 (0..ENTRIES).for_each(|i| f(packed.get(i), 1));
             }
             Self::Packed(packed) => {
-                let mut counts = vec![0u16; packed.palette.len()];
+                let mut counts = [0u16; 1 << MAX_LOCAL_BITS];
                 packed.indices().for_each(|i| counts[i] += 1);
-                for (entry, count) in packed.palette.iter().zip(counts) {
+                for (entry, &count) in packed.palette.iter().zip(&counts) {
                     if count > 0 {
                         f(*entry, count);
                     }
@@ -1091,6 +1091,56 @@ impl<T: Entry> Container<T> {
             return Ok(Self::Uniform(palette[0]));
         }
         let words = check_data(data, bits, ENTRIES, T::NAME)?;
+        check_indices(&words, bits, palette.len(), ENTRIES, T::NAME)?;
+        if bits <= MAX_LOCAL_BITS {
+            return Ok(Self::Packed(Box::new(Packed {
+                bits,
+                compacted: false,
+                tick_groups: TickGroups::MAX,
+                palette,
+                words,
+            })));
+        }
+        let ids = (0..ENTRIES).map(|i| palette[unpack(&words, bits, i)].id());
+        let bits = T::global_bits();
+        Ok(Self::Packed(Box::new(Packed {
+            bits,
+            compacted: false,
+            tick_groups: TickGroups::MAX,
+            palette: Vec::new(),
+            words: pack(ids, bits),
+        })))
+    }
+
+    /// Builds the in-memory form directly from a palette and big-endian long
+    /// bytes borrowed from uncompressed NBT, avoiding an intermediate `Box<[i64]>`.
+    pub fn from_be_disk(palette: Vec<T>, data_be: Option<&[u8]>) -> Result<Self, DiskError> {
+        let bits = disk_bits(palette.len(), T::MIN_BITS);
+        if bits == 0 {
+            return Ok(Self::Uniform(palette[0]));
+        }
+        let expected = ENTRIES.div_ceil(64 / bits as usize);
+        let Some(raw) = data_be else {
+            return Err(DiskError::Length {
+                kind: T::NAME,
+                got: 0,
+                expected,
+            });
+        };
+        let got = raw.len() / 8;
+        if raw.len() != expected * 8 {
+            return Err(DiskError::Length {
+                kind: T::NAME,
+                got,
+                expected,
+            });
+        }
+        let words: Box<[u64]> = raw
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|&chunk| u64::from_be_bytes(chunk))
+            .collect();
         check_indices(&words, bits, palette.len(), ENTRIES, T::NAME)?;
         if bits <= MAX_LOCAL_BITS {
             return Ok(Self::Packed(Box::new(Packed {

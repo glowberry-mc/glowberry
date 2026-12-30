@@ -110,6 +110,40 @@ impl ChunkLight {
         light
     }
 
+    /// Light as Anvil stores it, borrowing each 2,048 byte slice directly from
+    /// decompressed chunk bytes so uniform and sparse layers never allocate a
+    /// temporary 2 KiB array.
+    pub fn from_saved_slices(
+        height: Height,
+        lit: bool,
+        sky: &[Option<&[u8; 2048]>],
+        block: &[Option<&[u8; 2048]>],
+    ) -> Self {
+        let mut light = Self::new(height);
+        if !lit {
+            return light;
+        }
+        light.lit = LitState::Lit;
+        for (channel, arrays) in [(Channel::Sky, sky), (Channel::Block, block)] {
+            for (index, array) in arrays.iter().copied().enumerate() {
+                let layer = &mut light.layers[channel as usize][index];
+                match array {
+                    Some(array) => {
+                        *layer = SectionLight::from_nibbles_slice(array);
+                        light.stored |= 1 << index;
+                        light.written[channel as usize] |= 1 << index;
+                    }
+                    // Unsaved sky in open air settles to what the layers above imply.
+                    None if channel == Channel::Sky && height.sky => {
+                        *layer = SectionLight::Implied;
+                    }
+                    None => {}
+                }
+            }
+        }
+        light
+    }
+
     /// Transfer a worker's interior lighting before any neighbour has
     /// settled. Anvil intentionally omits these provisional layers.
     pub fn write_prelit(&self, out: &mut Vec<u8>) {
@@ -171,9 +205,9 @@ impl ChunkLight {
                         SectionLight::Implied
                     }
                     17 => {
-                        let mut bytes = Box::new([0; 2048]);
-                        input.try_copy_to_slice(&mut *bytes).ok()?;
-                        SectionLight::from_nibbles(bytes)
+                        let (bytes, rest) = input.split_first_chunk::<2048>()?;
+                        *input = rest;
+                        SectionLight::from_nibbles_slice(bytes)
                     }
                     _ => return None,
                 };

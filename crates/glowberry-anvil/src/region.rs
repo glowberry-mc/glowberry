@@ -25,7 +25,7 @@ use std::{
 
 use tracing::warn;
 
-use crate::{Compression, Error, Result};
+use crate::{Compression, Error, ReadScratch, Result};
 
 pub const SECTOR: usize = 4096;
 const CHUNKS: usize = 1024;
@@ -147,6 +147,25 @@ impl RegionFile {
         };
         data.truncate(read);
         decode(x, z, &data, || fs::read(self.external_path(x, z)))
+    }
+
+    /// Reads the chunk's decompressed NBT into `scratch`, returning `false` if
+    /// the region has no chunk there.
+    pub fn read_into(&self, x: i32, z: i32, scratch: &mut ReadScratch) -> Result<bool> {
+        let location = self.locations[index(x, z)];
+        if location == 0 {
+            return Ok(false);
+        }
+        let (start, count) = split(location);
+        scratch.sectors.resize(count * SECTOR, 0);
+        let read = {
+            #[cfg(not(unix))]
+            let _cursor = self.cursor.lock().unwrap();
+            read_at_most(&self.file, &mut scratch.sectors, sector_offset(start))?
+        };
+        scratch.sectors.truncate(read);
+        decode_into(x, z, scratch, || fs::read(self.external_path(x, z)))?;
+        Ok(true)
     }
 
     /// Stores already compressed chunk data.
@@ -383,6 +402,37 @@ fn decode(
     compression.decompress(stream).map(Some)
 }
 
+fn decode_into(
+    x: i32,
+    z: i32,
+    scratch: &mut ReadScratch,
+    external: impl FnOnce() -> std::io::Result<Vec<u8>>,
+) -> Result<()> {
+    let Some((&[a, b, c, d, id], rest)) = scratch.sectors.split_first_chunk::<5>() else {
+        return Err(Error::corrupt(format!(
+            "chunk {x} {z}: header is truncated"
+        )));
+    };
+    let length = u32::from_be_bytes([a, b, c, d]) as usize;
+    if length == 0 {
+        return Err(Error::corrupt(format!("chunk {x} {z}: stream is missing")));
+    }
+    let compression = Compression::from_id(id & !EXTERNAL_FLAG)
+        .ok_or(Error::UnknownCompression(id & !EXTERNAL_FLAG))?;
+    if id & EXTERNAL_FLAG != 0 {
+        let external = external().map_err(|e| {
+            Error::corrupt(format!("chunk {x} {z}: external file can't be read: {e}"))
+        })?;
+        return scratch.decompress_into(compression, &external);
+    }
+    if rest.len() < length - 1 {
+        return Err(Error::corrupt(format!(
+            "chunk {x} {z}: stream is truncated"
+        )));
+    }
+    scratch.decompress_sectors(compression, 5..5 + (length - 1))
+}
+
 fn split(location: u32) -> (usize, usize) {
     ((location >> 8) as usize, (location & 0xFF) as usize)
 }
@@ -496,6 +546,15 @@ impl RegionStorage {
         match self.region(x, z, false)? {
             Some(region) => region.read(x, z),
             None => Ok(None),
+        }
+    }
+
+    /// Reads the chunk's uncompressed NBT into `scratch`, returning `false` if
+    /// it was never saved.
+    pub fn read_into(&mut self, x: i32, z: i32, scratch: &mut ReadScratch) -> Result<bool> {
+        match self.region(x, z, false)? {
+            Some(region) => region.read_into(x, z, scratch),
+            None => Ok(false),
         }
     }
 

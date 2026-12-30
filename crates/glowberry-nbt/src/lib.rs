@@ -39,8 +39,8 @@ pub use io::{
     read_disk_with_accounter, read_gzip_file, read_network, read_network_optional,
     read_network_optional_slice, read_network_optional_slice_with_accounter,
     read_network_optional_with_accounter, read_network_slice, read_network_slice_with_accounter,
-    read_network_with_accounter, to_disk_bytes, to_network_bytes, write_disk, write_disk_buf,
-    write_disk_gzip, write_gzip_file, write_network_buf,
+    read_network_with_accounter, read_payload_slice, to_disk_bytes, to_network_bytes, write_disk,
+    write_disk_buf, write_disk_gzip, write_gzip_file, write_network_buf,
 };
 pub use limits::{Accounter, Limits};
 pub use tag::{Compound, Tag, TagKind};

@@ -236,6 +236,33 @@ impl Heightmap {
         Some(map)
     }
 
+    /// Unpacks a heightmap directly from big-endian long bytes in raw disk NBT.
+    pub(super) fn unpack_be(sections: usize, raw_be: &[u8]) -> Option<Self> {
+        let (chunks, rem) = raw_be.as_chunks::<8>();
+        if !rem.is_empty() {
+            return None;
+        }
+        if sections >= 16 {
+            return (chunks.len() == HEIGHTMAP_WORDS)
+                .then(|| Self(std::array::from_fn(|i| u64::from_be_bytes(chunks[i]))));
+        }
+        let bits = (sections * 16).ilog2() as usize + 1;
+        let per = 64 / bits;
+        if chunks.len() != 256_usize.div_ceil(per) {
+            return None;
+        }
+        let mut map = Self([0; HEIGHTMAP_WORDS]);
+        for i in 0..256 {
+            let word = u64::from_be_bytes(chunks[i / per]);
+            let value = (word >> (bits * (i % per))) & ((1 << bits) - 1);
+            if value > (sections * 16) as u64 {
+                return None;
+            }
+            map.set(i % 16, i / 16, value as u16);
+        }
+        Some(map)
+    }
+
     #[inline]
     fn set(&mut self, x: usize, z: usize, height: u16) {
         let i = z * 16 + x;

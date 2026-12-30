@@ -1,7 +1,7 @@
 use std::io::{Read, Write};
 
 use flate2::{
-    Compress, FlushCompress, Status,
+    Compress, Decompress, FlushCompress, FlushDecompress, Status,
     read::{GzDecoder, ZlibDecoder},
     write::{GzEncoder, ZlibEncoder},
 };
@@ -126,6 +126,105 @@ impl Compressor {
     }
 }
 
+/// Reusable scratch buffers and zlib inflate state for chunk reads, so
+/// reloading chunks does not interleave temporary sector and NBT buffers with
+/// permanent chunk allocations.
+#[derive(Default)]
+pub struct ReadScratch {
+    pub(crate) sectors: Vec<u8>,
+    pub(crate) out: Vec<u8>,
+    zlib: Option<Decompress>,
+}
+
+impl ReadScratch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Drops retained scratch buffers and inflate state when the reader goes idle.
+    pub fn clear(&mut self) {
+        self.sectors = Vec::new();
+        self.out = Vec::new();
+        self.zlib = None;
+    }
+
+    /// The decompressed NBT bytes from the last successful read.
+    pub fn bytes(&self) -> &[u8] {
+        &self.out
+    }
+
+    /// Copies already decompressed bytes into the output buffer (for in-memory stores).
+    pub fn set_bytes(&mut self, data: &[u8]) {
+        self.out.clear();
+        self.out.extend_from_slice(data);
+    }
+
+    /// Decompresses `data` into `self.out`, reusing existing capacity and zlib
+    /// inflate state.
+    pub fn decompress_into(&mut self, scheme: Compression, data: &[u8]) -> Result<()> {
+        decompress_into_buf(scheme, data, &mut self.out, &mut self.zlib)
+    }
+
+    pub(crate) fn decompress_sectors(
+        &mut self,
+        scheme: Compression,
+        range: std::ops::Range<usize>,
+    ) -> Result<()> {
+        decompress_into_buf(scheme, &self.sectors[range], &mut self.out, &mut self.zlib)
+    }
+}
+
+fn decompress_into_buf(
+    scheme: Compression,
+    data: &[u8],
+    out: &mut Vec<u8>,
+    zlib_slot: &mut Option<Decompress>,
+) -> Result<()> {
+    out.clear();
+    match scheme {
+        Compression::Uncompressed => {
+            out.extend_from_slice(data);
+            Ok(())
+        }
+        Compression::Lz4 => lz4::decompress_into(data, out),
+        Compression::Gzip => GzDecoder::new(data)
+            .read_to_end(out)
+            .map(|_| ())
+            .map_err(|e| Error::corrupt(format!("{scheme:?} stream: {e}"))),
+        Compression::Deflate => {
+            let zlib = zlib_slot.get_or_insert_with(|| Decompress::new(true));
+            zlib.reset(true);
+            let mut consumed = 0usize;
+            if out.capacity() < (data.len().saturating_mul(2)).max(4096) {
+                out.reserve((data.len().saturating_mul(2)).max(4096));
+            }
+            loop {
+                if out.len() == out.capacity() {
+                    out.reserve(out.capacity().max(4096));
+                }
+                let before_in = zlib.total_in();
+                let before_out = zlib.total_out();
+                let status = zlib
+                    .decompress_vec(&data[consumed..], out, FlushDecompress::None)
+                    .map_err(|e| Error::corrupt(format!("{scheme:?} stream: {e}")))?;
+                let advanced_in = (zlib.total_in() - before_in) as usize;
+                let advanced_out = (zlib.total_out() - before_out) as usize;
+                consumed += advanced_in;
+                match status {
+                    Status::StreamEnd => return Ok(()),
+                    Status::Ok | Status::BufError => {
+                        if advanced_in == 0 && advanced_out == 0 && consumed >= data.len() {
+                            return Err(Error::corrupt(format!(
+                                "{scheme:?} stream: unexpected EOF"
+                            )));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +269,38 @@ mod tests {
         assert_eq!(Compression::Gzip.compress(b"x")[..2], [0x1f, 0x8b]);
         assert_eq!(Compression::Deflate.compress(b"x")[..2], [0x78, 0x9c]);
         assert!(Compression::Deflate.decompress(b"not zlib").is_err());
+    }
+
+    #[test]
+    fn read_scratch_reuses_buffers_across_all_schemes() {
+        let small = b"hello world".repeat(16);
+        let large: Vec<u8> = (0..100_000u32).map(|i| (i * 7 % 13) as u8).collect();
+        let mut scratch = ReadScratch::new();
+        for scheme in [
+            Compression::Gzip,
+            Compression::Deflate,
+            Compression::Uncompressed,
+            Compression::Lz4,
+        ] {
+            for input in [&b""[..], &small[..], &large[..]] {
+                let packed = scheme.compress(input);
+                scratch.decompress_into(scheme, &packed).unwrap();
+                assert_eq!(scratch.bytes(), input, "{scheme:?}");
+            }
+        }
+        // Reject corrupt and truncated deflate streams.
+        assert!(
+            scratch
+                .decompress_into(Compression::Deflate, b"not zlib")
+                .is_err()
+        );
+        let packed = Compression::Deflate.compress(&large);
+        assert!(
+            scratch
+                .decompress_into(Compression::Deflate, &packed[..packed.len() / 2])
+                .is_err()
+        );
+        scratch.clear();
+        assert!(scratch.bytes().is_empty());
     }
 }

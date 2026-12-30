@@ -104,6 +104,27 @@ impl SectionLight {
         layer
     }
 
+    /// A stored 2,048 byte slice, in the smallest form that holds it, without
+    /// allocating a temporary 2 KiB buffer when the layer is uniform or sparse.
+    pub fn from_nibbles_slice(nibbles: &[u8; BYTES]) -> Self {
+        let first = nibbles[0];
+        if first >> 4 == first & 0xF {
+            let word = u64::from_ne_bytes([first; 8]);
+            if nibbles
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .all(|chunk| u64::from_ne_bytes(*chunk) == word)
+            {
+                return SectionLight::Uniform(first & 0xF);
+            }
+        }
+        if let Some(packed) = sparse(nibbles) {
+            return SectionLight::Sparse(packed);
+        }
+        SectionLight::Nibbles(Box::new(*nibbles))
+    }
+
     /// The 2,048 bytes vanilla stores and sends.
     pub fn to_nibbles(&self) -> Box<[u8; BYTES]> {
         let mut nibbles = Box::new([0; BYTES]);
@@ -327,8 +348,21 @@ mod tests {
             *byte = (at % 7) as u8;
         }
         assert!(matches!(
-            SectionLight::from_nibbles(noisy),
+            SectionLight::from_nibbles(noisy.clone()),
             SectionLight::Nibbles(_)
         ));
+        assert_eq!(
+            SectionLight::from_nibbles_slice(&noisy),
+            SectionLight::from_nibbles(noisy)
+        );
+        assert_eq!(
+            SectionLight::from_nibbles_slice(&[0xFF; 2048]),
+            SectionLight::Uniform(15)
+        );
+        let g = glow();
+        assert_eq!(
+            SectionLight::from_nibbles_slice(&g),
+            SectionLight::from_nibbles(g)
+        );
     }
 }
