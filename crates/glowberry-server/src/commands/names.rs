@@ -249,11 +249,7 @@ pub(super) fn entity_name(entities: &Entities, slot: Slot) -> (&'static str, Tex
 pub(super) fn entity_name_matches(entities: &Entities, slot: Slot, filter: &str) -> bool {
     match name(entities, slot).1 {
         Name::Empty => filter.is_empty(),
-        Name::Custom(tag) => {
-            let mut text = String::new();
-            append_text(tag, &mut text);
-            text == filter
-        }
+        Name::Custom(tag) => matches_text(tag, filter),
         Name::Translated(key) => name_translation(&key).unwrap_or(&key) == filter,
         head @ Name::Head(_) => plain(&shown(head)) == filter,
         Name::Falling(key) => {
@@ -266,63 +262,127 @@ pub(super) fn entity_name_matches(entities: &Entities, slot: Slot, filter: &str)
     }
 }
 
+// Deliberately lower than vanilla, which stops at 1,048,576 characters or
+// 65,536 pieces of text. Length and work have separate limits.
+const PLAIN_BYTES: usize = 128 * 1024;
+const PLAIN_WORK: usize = 256 * 1024;
+// A selector may compare every loaded entity, whereas a reply renders once.
+const MATCH_WORK: usize = 5120;
+// What searching the language table costs next to one piece of text.
+const LOOKUP: usize = 128;
+
+struct Plain<F> {
+    emit: F,
+    work: usize,
+}
+
 pub(super) fn plain(message: &Text) -> String {
     let mut text = String::new();
-    append_text(&message.to_nbt(), &mut text);
+    let mut out = Plain::new(PLAIN_WORK, |value: &str| {
+        let end = value.floor_char_boundary(PLAIN_BYTES - text.len());
+        text.push_str(&value[..end]);
+        (end == value.len()).then_some(())
+    });
+    let _ = out.append(&message.to_nbt(), 0);
     text
 }
 
-fn append_text(tag: &Tag, text: &mut String) {
-    match tag {
-        Tag::Int(n) => text.push_str(&n.to_string()),
-        Tag::Long(n) => text.push_str(&n.to_string()),
-        Tag::Float(n) => text.push_str(&format!("{n:?}")),
-        Tag::String(value) => text.push_str(value),
-        Tag::List(parts) => {
-            for part in parts {
-                append_text(part, text);
-            }
+fn matches_text(tag: &Tag, mut filter: &str) -> bool {
+    if filter.len() > PLAIN_BYTES {
+        return false;
+    }
+    let mut out = Plain::new(MATCH_WORK, |value: &str| {
+        filter = filter.strip_prefix(value)?;
+        Some(())
+    });
+    out.append(tag, 0).is_some() && filter.is_empty()
+}
+
+fn numbered(rest: &str, digits: usize) -> Option<(usize, &str)> {
+    let (number, tail) = rest.split_at(digits);
+    Some((
+        number.parse::<usize>().ok()?.checked_sub(1)?,
+        tail.strip_prefix("$s")?,
+    ))
+}
+
+impl<F: FnMut(&str) -> Option<()>> Plain<F> {
+    fn new(work: usize, emit: F) -> Self {
+        Self { emit, work }
+    }
+
+    fn number(&mut self, format: impl FnOnce() -> String) -> Option<()> {
+        self.work = self.work.checked_sub(32)?;
+        (self.emit)(&format())
+    }
+
+    fn append(&mut self, tag: &Tag, depth: u8) -> Option<()> {
+        if depth >= 64 {
+            return None;
         }
-        Tag::Compound(component) => {
-            if let Some(value) = component.str("text") {
-                text.push_str(value);
-            } else if let Some(key) = component.str("translate") {
-                let mut template = name_translation(key)
-                    .or_else(|| component.str("fallback"))
-                    .unwrap_or(key);
-                let args = component.list("with").unwrap_or_default();
-                let mut next = 0;
-                while let Some((before, rest)) = template.split_once('%') {
-                    text.push_str(before);
-                    template = rest;
-                    if let Some(tail) = rest.strip_prefix('%') {
-                        text.push('%');
-                        template = tail;
-                        continue;
-                    }
-                    let (index, tail) = if let Some(tail) = rest.strip_prefix('s') {
-                        next += 1;
-                        (next - 1, tail)
-                    } else if let Some((n, tail)) = rest.split_once("$s")
-                        && let Some(index) = n.parse::<usize>().ok().and_then(|n| n.checked_sub(1))
-                    {
-                        (index, tail)
-                    } else {
-                        text.push('%');
-                        continue;
-                    };
-                    if let Some(value) = args.get(index) {
-                        append_text(value, text);
-                    }
-                    template = tail;
+        self.work = self.work.checked_sub(2)?;
+        match tag {
+            Tag::Int(n) => self.number(|| n.to_string())?,
+            Tag::Long(n) => self.number(|| n.to_string())?,
+            Tag::Float(n) => self.number(|| format!("{n:?}"))?,
+            Tag::String(value) => (self.emit)(value)?,
+            Tag::List(parts) => {
+                for part in parts {
+                    self.append(part, depth + 1)?;
                 }
-                text.push_str(template);
             }
-            if let Some(extra) = component.get("extra") {
-                append_text(extra, text);
+            Tag::Compound(component) => {
+                self.work = self.work.checked_sub(component.len())?;
+                if let Some(value) = component.str("text") {
+                    (self.emit)(value)?;
+                } else if let Some(key) = component.str("translate") {
+                    self.work = self.work.checked_sub(LOOKUP + key.len().div_ceil(64))?;
+                    let mut template = name_translation(key)
+                        .or_else(|| component.str("fallback"))
+                        .unwrap_or(key);
+                    self.work = self.work.checked_sub(template.len().div_ceil(64))?;
+                    let args = component.list("with").unwrap_or_default();
+                    let mut next = 0;
+                    while let Some((before, rest)) = template.split_once('%') {
+                        self.work = self.work.checked_sub(4)?;
+                        (self.emit)(before)?;
+                        template = rest;
+                        if let Some(tail) = rest.strip_prefix('%') {
+                            (self.emit)("%")?;
+                            template = tail;
+                            continue;
+                        }
+                        let (index, tail) = if let Some(tail) = rest.strip_prefix('s') {
+                            next += 1;
+                            (next - 1, tail)
+                        } else {
+                            // Charge the digits before parsing, including leading zeroes.
+                            let digits = rest
+                                .bytes()
+                                .take(self.work + 1)
+                                .take_while(u8::is_ascii_digit)
+                                .count();
+                            self.work = self.work.checked_sub(digits)?;
+                            let Some(pair) = numbered(rest, digits) else {
+                                (self.emit)("%")?;
+                                continue;
+                            };
+                            pair
+                        };
+                        if let Some(value) = args.get(index) {
+                            self.append(value, depth + 1)?;
+                        }
+                        template = tail;
+                    }
+                    (self.emit)(template)?;
+                }
+                if let Some(extra) = component.get("extra") {
+                    self.append(extra, depth + 1)?;
+                }
             }
+            _ => {}
         }
-        _ => {}
+        Some(())
     }
 }
 
@@ -383,4 +443,93 @@ fn blank_book_titles_fall_back_without_trimming_other_titles() {
         .unwrap();
         assert_eq!(item_plain_name(&stack).to_nbt(), Tag::string(expected));
     }
+}
+
+#[test]
+fn plain_text_limits() {
+    let part = Tag::string("🌱".repeat(10_000));
+    let tag = Tag::list(vec![
+        Tag::string("x"),
+        part.clone(),
+        part.clone(),
+        part.clone(),
+        part,
+    ]);
+    let rendered = plain(&Text::from_nbt(tag.clone()));
+    assert_eq!(rendered.len(), PLAIN_BYTES - 3);
+    assert!(!matches_text(&tag, &rendered));
+    assert!(matches_text(&Tag::string(rendered.clone()), &rendered));
+
+    let letters = |n| Tag::list(vec![Tag::string("a"); n]);
+    assert!(matches_text(&letters(1000), &"a".repeat(1000)));
+    assert!(!matches_text(&letters(MATCH_WORK), &"a".repeat(MATCH_WORK)));
+}
+
+#[test]
+fn plain_text_depth_and_arguments() {
+    let mut tag = Tag::string("abc");
+    for _ in 0..63 {
+        tag = Tag::list(vec![tag]);
+    }
+    assert!(matches_text(&tag, "abc"));
+    assert!(!matches_text(&Tag::list(vec![tag]), ""));
+
+    let mut tag = Tag::string("ab");
+    for _ in 0..4 {
+        tag = Tag::compound(
+            Compound::new()
+                .with("translate", "test.repeat")
+                .with("fallback", "%1$s%1$s")
+                .with("with", vec![tag]),
+        );
+    }
+    let expected = "ab".repeat(16);
+    assert!(matches_text(&tag, &expected));
+    assert!(!matches_text(&tag, "ab"));
+    assert!(!matches_text(&tag, &format!("{expected}c")));
+}
+
+#[test]
+fn bad_placeholders_leave_later_arguments_intact() {
+    let tag = Tag::compound(
+        Compound::new()
+            .with("translate", "test.invalid")
+            .with("fallback", "%x %0$s %$s %% %1$s %s %")
+            .with("with", vec![Tag::string("ok")]),
+    );
+    assert!(matches_text(&tag, "%x %0$s %$s % ok ok %"));
+}
+
+#[test]
+fn full_player_list_reply() {
+    let entries = (0..400).map(|i| {
+        Text::translate(
+            "commands.list.nameAndId",
+            [
+                Text::plain(format!("Player{i}")).into(),
+                Uuid::from_u128(i).to_string().into(),
+            ],
+        )
+    });
+    let expected = (0..400)
+        .map(|i| format!("Player{i} ({})", Uuid::from_u128(i)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    assert_eq!(plain(&super::list_text(entries)), expected);
+}
+
+#[test]
+fn individually_coloured_letters_match() {
+    let name = Tag::list(
+        (0..1200)
+            .map(|i| {
+                Tag::compound(
+                    Compound::new()
+                        .with("text", "X")
+                        .with("color", if i % 2 == 0 { "red" } else { "blue" }),
+                )
+            })
+            .collect::<Vec<_>>(),
+    );
+    assert!(matches_text(&name, &"X".repeat(1200)));
 }

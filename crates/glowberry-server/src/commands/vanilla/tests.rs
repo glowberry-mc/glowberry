@@ -262,6 +262,27 @@ fn kill_matches_item_names_in_the_same_order_as_feedback() {
 }
 
 #[test]
+fn inverted_name_filter_excludes_only_the_full_name() {
+    let (_dir, mut game) = operator();
+    for name in ["Rose", "Rosebud"] {
+        game.summon(
+            "minecraft:pig",
+            [0.5, -58.0, 0.5],
+            glowberry_nbt::Compound::new().with("CustomName", name),
+        )
+        .unwrap();
+    }
+    let uuid = game.entities.mob(game.entities.at(1)).uuid;
+    run(
+        &mut game,
+        "kill @e[type=pig,name=!Rose]",
+        killed("minecraft:pig", uuid, Text::plain("Rosebud")),
+    );
+    assert!(game.entities.mob(game.entities.at(0)).health > 0.0);
+    game.world.shutdown();
+}
+
+#[test]
 fn kill_uses_english_entity_and_falling_block_names() {
     let (_dir, mut game) = operator();
     execute(&mut game, 0, "summon tnt");

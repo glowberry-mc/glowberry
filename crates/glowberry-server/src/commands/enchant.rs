@@ -98,7 +98,7 @@ fn enchant(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<i32
             holder.write(game, &mut vec![(hand, stack)]);
             done += 1;
             last = Some(who);
-        } else {
+        } else if targets.len() == 1 {
             let plain = |text: &Text| Text::plain(names::plain(text));
             (problem, subject) = if !living {
                 ("commands.enchant.failed.entity", Some(plain(&who)))
@@ -113,7 +113,7 @@ fn enchant(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<i32
     }
     if done == 0 {
         // Only a single target gets told what is wrong with it.
-        return Err(match subject.filter(|_| targets.len() == 1) {
+        return Err(match subject {
             Some(subject) => CommandError::with_args(problem, [subject.into()], None),
             None => CommandError::new("commands.enchant.failed"),
         });

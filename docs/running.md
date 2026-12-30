@@ -94,6 +94,8 @@ Setting `allow-flight=true` disables the floating kick. Only creative and specta
 
 Glowberry corrects a single player move of more than 128 blocks along any axis, even with `player_movement_check` or `elytra_movement_check` off. This is deliberately stricter than vanilla. It bounds the collision scan without letting a long move skip a wall. Spectators and teleports are exempt.
 
+Text in the server log, console replies and command errors stops at 128 KiB. In name selectors such as `@e[name=...]`, a name built from more than about 1,200 separately styled pieces doesn't count as a match. Vanilla allows more in both cases.
+
 Online mode checks players with Mojang's session server. Set `online-mode=false` for offline UUIDs and no account checks. With the whitelist enabled, add allowed players to `whitelist.json` or set `white-list=false` to allow players without an entry. Operators can join either way. Changes from `/whitelist on` or `off` are saved to the file. If a write fails, the server logs a warning and uses the settings for the current session. Environment overrides apply on each start and are kept out of the file.
 
 The seed can be a number or text, which is hashed. An existing world keeps the seed and generator it was made with, whatever the file says. Players normally keep their saved game mode. Use `/gamemode` to change an individual player or `/defaultgamemode` to change the default until the next start. With `force-gamemode=true`, the default also applies to returning players and changing it updates everyone online.
