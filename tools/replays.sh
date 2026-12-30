@@ -98,6 +98,7 @@ add enchantments 'tools/run-java.sh tools/enchantment-probe/EnchantmentProbe.jav
 add enchantment-actions 'tools/run-java.sh tools/enchantment-probe/EnchantmentProbe.java $D actions "$repo/tools/enchantment-probe/actions.json"' 'GLOWBERRY_ENCHANTMENT_ACTIONS=$D/vanilla.tsv' pack_enchantment_actions
 add enchantment-values 'tools/run-java.sh tools/enchantment-probe/EnchantmentProbe.java $D values "$repo/tools/enchantment-probe/values.json"' 'GLOWBERRY_ENCHANTMENT_VALUES=$D/vanilla.tsv' pack_enchantment_values
 add enchantment-effects 'tools/run-java.sh tools/enchantment-probe/EnchantmentProbe.java $D effects' 'GLOWBERRY_ENCHANTMENT_EFFECTS=$D/vanilla.tsv' registered_enchantment_effects_match_vanilla
+add command-items 'python3 tools/admin-probe/command_items.py $D' 'GLOWBERRY_COMMAND_ITEMS=$D/items.json' 'drive tools/admin-probe/command_items.py'
 add loot 'tools/run-java.sh tools/loot-probe/LootProbe.java $D' 'GLOWBERRY_LOOT_TRACE=$D' replay_vanilla_loot
 add maps 'tools/map-probe/run.sh $D' 'GLOWBERRY_MAP_PROBE=$D' maps::
 add writing 'tools/run-java.sh tools/writing-probe/WritingProbe.java $D' 'GLOWBERRY_WRITING_PROBE=$D/vanilla.tsv' writing_matches_vanilla
