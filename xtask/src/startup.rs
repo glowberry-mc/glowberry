@@ -76,7 +76,11 @@ impl Server {
             .env("GLOWBERRY_EULA", "true");
         let status = run_interruptible(&mut bake)?;
         if !status.success() {
-            return Err(format!("baking content exited with {status}").into());
+            return Err(format!(
+                "baking content for {} exited with {status}",
+                binary.display()
+            )
+            .into());
         }
         Ok(Self::Glowberry {
             name,
@@ -204,24 +208,22 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
     let (target, bot_target) = target_dirs(&root)?;
     let data = generated_data_dir()?;
 
-    let (servers, comparing) = match opts.compare {
-        Some((base_bin, cand_bin)) => (
-            [
-                Server::glowberry(
-                    "Base",
-                    base_bin,
-                    target.join("glowberry-content-base"),
-                    data.clone(),
-                )?,
-                Server::glowberry(
-                    "Candidate",
-                    cand_bin,
-                    target.join("glowberry-content-candidate"),
-                    data,
-                )?,
-            ],
-            true,
-        ),
+    let comparing = opts.compare.is_some();
+    let servers = match opts.compare {
+        Some((base_bin, cand_bin)) => [
+            Server::glowberry(
+                "Base",
+                base_bin,
+                target.join("glowberry-content-base"),
+                data.clone(),
+            )?,
+            Server::glowberry(
+                "Candidate",
+                cand_bin,
+                target.join("glowberry-content-candidate"),
+                data,
+            )?,
+        ],
         None => {
             build_cargo(&root, &target, &["-p", "glowberry-server"])?;
             let glowberry = Server::glowberry(
@@ -237,17 +239,14 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
                 .unwrap_or_else(|| PathBuf::from("java"));
             let unpacked = target.join(format!("vanilla-unpacked-{}", &file_sha1(&jar)?[..12]));
             pre_extract_vanilla(&java, &jar, &unpacked)?;
-            (
-                [
-                    glowberry,
-                    Server::Vanilla {
-                        jar,
-                        java,
-                        unpacked,
-                    },
-                ],
-                false,
-            )
+            [
+                glowberry,
+                Server::Vanilla {
+                    jar,
+                    java,
+                    unpacked,
+                },
+            ]
         }
     };
 
@@ -381,106 +380,78 @@ fn run_one(bot_bin: &Path, server: &Server, dir: &Path, save: bool) -> Result<(O
     Ok((outcome, saved))
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Summary {
-    median: f64,
-    min: f64,
-    max: f64,
-    valid: usize,
-}
-
-impl Summary {
-    fn from_runs(runs: &[Outcome], pick: fn(Sample) -> f64) -> Option<Self> {
-        let mut vals: Vec<f64> = runs
-            .iter()
-            .filter_map(|r| r.as_ref().ok().map(|&s| pick(s)))
-            .collect();
-        if vals.is_empty() {
-            return None;
-        }
-        vals.sort_by(f64::total_cmp);
-        let mid = vals.len() / 2;
-        let median = if vals.len().is_multiple_of(2) {
-            (vals[mid - 1] + vals[mid]) * 0.5
-        } else {
-            vals[mid]
-        };
-        Some(Self {
-            median,
-            min: vals[0],
-            max: vals[vals.len() - 1],
-            valid: vals.len(),
-        })
-    }
-
-    fn spread(self) -> f64 {
-        self.max - self.min
-    }
-}
-
-fn format_cell(summary: Option<Summary>, total: usize) -> String {
-    match summary {
-        Some(s) => format!(
-            "{:.1} [{:.1}..{:.1}] ({}/{total})",
-            s.median, s.min, s.max, s.valid
-        ),
-        None => format!("FAILED (0/{total})"),
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Verdict {
-    Faster,
-    Slower,
-    WithinNoise,
-    TooFewRuns,
-    Failed,
-}
-
-impl Verdict {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Faster => "faster",
-            Self::Slower => "slower",
-            Self::WithinNoise => "within noise",
-            Self::TooFewRuns => "too few runs",
-            Self::Failed => "failed",
-        }
-    }
-}
-
-/// Compares two summaries and treats a change as real only when both sides have
-/// enough valid runs, their ranges do not overlap, and the median shift clears
-/// both the run-to-run spread and the minimum percentage floor.
-fn compare_summaries(
-    base: Option<Summary>,
-    cand: Option<Summary>,
-) -> (Verdict, Option<(f64, f64, f64)>) {
-    let (Some(base), Some(cand)) = (base, cand) else {
-        return (Verdict::Failed, None);
-    };
-    let diff_ms = cand.median - base.median;
-    let pct = |ms: f64| {
-        if base.median > 0.0 {
-            ms / base.median * 100.0
-        } else {
-            0.0
-        }
-    };
-    let diff_pct = pct(diff_ms);
-    let spread_ms = base.spread().max(cand.spread());
-    let spread_pct = pct(spread_ms);
-    let overlap = base.min <= cand.max && cand.min <= base.max;
-    let verdict = if base.valid < MIN_COMPARE_RUNS || cand.valid < MIN_COMPARE_RUNS {
-        Verdict::TooFewRuns
-    } else if overlap || diff_ms.abs() <= spread_ms || diff_pct.abs() < MIN_DIFF_PCT {
-        Verdict::WithinNoise
-    } else if diff_ms > 0.0 {
-        Verdict::Slower
+fn median(vals: &mut [f64]) -> f64 {
+    vals.sort_by(f64::total_cmp);
+    let mid = vals.len() / 2;
+    if vals.len().is_multiple_of(2) {
+        (vals[mid - 1] + vals[mid]) * 0.5
     } else {
-        Verdict::Faster
+        vals[mid]
+    }
+}
+
+fn format_cell(runs: &[Outcome], pick: fn(Sample) -> f64) -> String {
+    let mut vals: Vec<f64> = runs
+        .iter()
+        .filter_map(|r| r.as_ref().ok().map(|&s| pick(s)))
+        .collect();
+    if vals.is_empty() {
+        return format!("FAILED (0/{})", runs.len());
+    }
+    let med = median(&mut vals);
+    format!(
+        "{med:.1} [{:.1}..{:.1}] ({}/{})",
+        vals[0],
+        vals[vals.len() - 1],
+        vals.len(),
+        runs.len()
+    )
+}
+
+/// Compares alternating pairs by their percentage difference and median absolute
+/// deviation (MAD). Any lost run blocks a faster/slower verdict; a change counts
+/// only with >= 3 pairs, directional agreement (>= 5/6 scaled), and a median
+/// shift clearing both 2% and twice the MAD.
+fn compare_pairs(
+    base: &[Outcome],
+    cand: &[Outcome],
+    pick: fn(Sample) -> f64,
+) -> (&'static str, Option<(f64, f64)>) {
+    let mut diffs = Vec::new();
+    let mut incomplete = base.len() != cand.len();
+    for (a, b) in base.iter().zip(cand) {
+        match (a, b) {
+            (Ok(a), Ok(b)) if pick(*a) > 0.0 => {
+                diffs.push((pick(*b) - pick(*a)) / pick(*a) * 100.0);
+            }
+            _ => incomplete = true,
+        }
+    }
+    if diffs.is_empty() {
+        return ("incomplete", None);
+    }
+    let med = median(&mut diffs);
+    let mut abs_devs: Vec<f64> = diffs.iter().map(|d| (d - med).abs()).collect();
+    let mad = median(&mut abs_devs);
+    if incomplete {
+        return ("incomplete", Some((med, mad)));
+    }
+    let n = diffs.len();
+    let needed = (n * 5).div_ceil(6);
+    let agree = diffs
+        .iter()
+        .filter(|&&d| (med > 0.0 && d > 0.0) || (med < 0.0 && d < 0.0))
+        .count();
+    let verdict = if n < MIN_COMPARE_RUNS {
+        "inconclusive"
+    } else if agree >= needed && med.abs() >= MIN_DIFF_PCT && med.abs() > 2.0 * mad {
+        if med > 0.0 { "slower" } else { "faster" }
+    } else if med.abs() + 2.0 * mad < MIN_DIFF_PCT {
+        "no real difference"
+    } else {
+        "inconclusive"
     };
-    (verdict, Some((diff_pct, spread_ms, spread_pct)))
+    (verdict, Some((med, mad)))
 }
 
 fn format_pct(pct: f64) -> String {
@@ -498,7 +469,7 @@ fn print_table(
     comparing: bool,
 ) -> usize {
     let extra_hdr = if comparing {
-        " Diff | Spread | Verdict |"
+        " Pair diff | Pair MAD | Verdict |"
     } else {
         ""
     };
@@ -514,26 +485,21 @@ fn print_table(
     );
     println!("| --- | --- | ---: | ---: |{extra_sep}");
     let mut failures = Vec::new();
-    let mut verdicts = Vec::new();
     for (world, runs) in [("new", new_runs), ("existing", existing_runs)] {
         for (metric, pick) in [
             ("play (ms)", (|s: Sample| s.play_ms) as fn(Sample) -> f64),
             ("first chunk (ms)", |s: Sample| s.chunk_ms),
         ] {
-            let a = Summary::from_runs(&runs[0], pick);
-            let b = Summary::from_runs(&runs[1], pick);
-            let cell_a = format_cell(a, runs[0].len());
-            let cell_b = format_cell(b, runs[1].len());
+            let cell_a = format_cell(&runs[0], pick);
+            let cell_b = format_cell(&runs[1], pick);
             if comparing {
-                let (verdict, stats) = compare_summaries(a, b);
-                verdicts.push(verdict);
-                let (diff, spread) = stats.map_or_else(
+                let (verdict, stats) = compare_pairs(&runs[0], &runs[1], pick);
+                let (diff, mad) = stats.map_or_else(
                     || ("n/a".into(), "n/a".into()),
-                    |(dp, sms, sp)| (format_pct(dp), format!("{sms:.1} ms ({sp:.1}%)")),
+                    |(m, d)| (format_pct(m), format!("±{d:.1}%")),
                 );
                 println!(
-                    "| {world} | {metric} | {cell_a} | {cell_b} | {diff} | {spread} | {} |",
-                    verdict.label()
+                    "| {world} | {metric} | {cell_a} | {cell_b} | {diff} | {mad} | {verdict} |"
                 );
             } else {
                 println!("| {world} | {metric} | {cell_a} | {cell_b} |");
@@ -549,19 +515,6 @@ fn print_table(
                     ));
                 }
             }
-        }
-    }
-    if comparing && failures.is_empty() {
-        if verdicts.iter().all(|&v| v == Verdict::WithinNoise) {
-            println!("\nNo real difference: every metric is within run-to-run noise.");
-        } else if verdicts.contains(&Verdict::TooFewRuns)
-            && !verdicts
-                .iter()
-                .any(|&v| matches!(v, Verdict::Faster | Verdict::Slower))
-        {
-            println!(
-                "\nToo few runs to tell apart from noise (use at least {MIN_COMPARE_RUNS} runs)."
-            );
         }
     }
     if !failures.is_empty() {
@@ -777,69 +730,80 @@ mod tests {
             }),
         ];
         assert_eq!(
-            format_cell(Summary::from_runs(&runs, |s| s.play_ms), runs.len()),
+            format_cell(&runs, |s| s.play_ms),
             "190.0 [180.0..200.0] (2/3)"
         );
         assert_eq!(
-            format_cell(Summary::from_runs(&[Err("boom".into())], |s| s.play_ms), 1),
+            format_cell(&[Err("boom".into())], |s| s.play_ms),
             "FAILED (0/1)"
         );
     }
 
     #[test]
-    fn compares_builds_against_run_to_run_noise() {
-        let sum = |vals: &[f64]| {
-            let runs: Vec<Outcome> = vals
-                .iter()
+    fn compares_paired_runs_with_mad_and_lost_run_guard() {
+        let ok = |vals: &[f64]| -> Vec<Outcome> {
+            vals.iter()
                 .map(|&play_ms| {
                     Ok(Sample {
                         play_ms,
                         chunk_ms: play_ms + 50.0,
                     })
                 })
-                .collect();
-            Summary::from_runs(&runs, |s| s.play_ms)
+                .collect()
         };
+        let pick = |s: Sample| s.play_ms;
+        let judge = |a: &[f64], b: &[f64]| compare_pairs(&ok(a), &ok(b), pick).0;
 
-        // Overlapping runs: no real difference.
+        // One outlier must not hide a large slowdown.
+        let (verdict, stats) = compare_pairs(
+            &ok(&[180.0, 181.0, 182.0, 183.0, 184.0, 250.0]),
+            &ok(&[230.0, 231.0, 232.0, 233.0, 234.0, 235.0]),
+            pick,
+        );
+        assert_eq!(verdict, "slower");
+        assert!(stats.unwrap().0 > 25.0);
+
+        // Lost runs on one side must never be called faster or slower.
+        let mut half_lost = ok(&[150.0; 3]);
+        half_lost.extend(std::iter::repeat_with(|| Err("timed out".into())).take(3));
         assert_eq!(
-            compare_summaries(sum(&[187.0, 188.0, 190.0]), sum(&[187.5, 188.5, 190.5])).0,
-            Verdict::WithinNoise
+            compare_pairs(&ok(&[200.0; 6]), &half_lost, pick).0,
+            "incomplete"
+        );
+        assert_eq!(
+            compare_pairs(&ok(&[200.0; 3]), &vec![Err("boom".into()); 3], pick),
+            ("incomplete", None)
         );
 
-        // Disjoint by a tiny margin below the 2% floor: still noise.
+        // Clear speedup and clear ~5% slowdown.
+        assert_eq!(judge(&[200.0; 6], &[180.0; 6]), "faster");
         assert_eq!(
-            compare_summaries(sum(&[187.0, 187.5, 187.8]), sum(&[188.0, 188.4, 188.8])).0,
-            Verdict::WithinNoise
+            judge(
+                &[187.0, 188.0, 187.5, 186.5, 187.2, 188.2],
+                &[197.0, 198.0, 197.2, 196.5, 197.4, 198.1],
+            ),
+            "slower"
         );
 
-        // Clear slowdown past both spread and 2% floor.
-        let (verdict, stats) =
-            compare_summaries(sum(&[187.0, 188.0, 190.0]), sum(&[212.0, 214.0, 216.0]));
-        assert_eq!(verdict, Verdict::Slower);
-        assert!(stats.unwrap().0 > 10.0);
-
-        // Clear speedup.
+        // Tight runs around zero: no real difference.
         assert_eq!(
-            compare_summaries(sum(&[212.0, 214.0, 216.0]), sum(&[187.0, 188.0, 190.0])).0,
-            Verdict::Faster
+            judge(
+                &[187.0, 186.0, 188.0, 187.5, 187.2, 187.8],
+                &[187.5, 185.8, 188.4, 187.2, 187.8, 187.6],
+            ),
+            "no real difference"
         );
 
-        // Too few valid runs cannot claim a difference.
+        // Noisy swings, split directions, or too few runs: inconclusive.
         assert_eq!(
-            compare_summaries(sum(&[180.0, 181.0]), sum(&[240.0, 241.0])).0,
-            Verdict::TooFewRuns
+            judge(&[200.0; 6], &[180.0, 225.0, 185.0, 220.0, 188.0, 215.0]),
+            "inconclusive"
         );
-
-        // Missing valid runs on one side marks failed.
         assert_eq!(
-            compare_summaries(
-                sum(&[180.0, 181.0, 182.0]),
-                Summary::from_runs(&[Err("boom".into())], |s| s.play_ms),
-            )
-            .0,
-            Verdict::Failed
+            judge(&[200.0; 6], &[210.0, 210.0, 210.0, 210.0, 195.0, 195.0]),
+            "inconclusive"
         );
+        assert_eq!(judge(&[200.0, 200.0], &[250.0, 250.0]), "inconclusive");
     }
 
     #[test]
