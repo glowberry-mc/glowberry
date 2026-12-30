@@ -66,5 +66,9 @@ excluded from medians.
 To compare two Glowberry builds against each other, pass two compiled
 binaries: `cargo xtask startup --compare BASE CANDIDATE [--runs N]`. This
 skips Java and vanilla, bakes each binary into its own cache, runs six
-alternating pairs by default, and reports each median, median paired change,
-paired MAD and verdict.
+alternating pairs by default, and reports each median, the median change
+between pairs, and how far pairs typically sit from it (median absolute
+deviation, or MAD). It only says faster or slower when at least five sixths of
+the pairs agree and the median change is at least 2% and more than twice the
+MAD. Use a quiet machine and keep the default of six runs or more: on a noisy
+one, chance alone can look like a change.
