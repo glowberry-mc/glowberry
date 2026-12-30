@@ -16,7 +16,7 @@ jobs:
       github.repository == 'glowberry-mc/glowberry' &&
       github.event.workflow_run.run_attempt > 1 &&
       github.event.workflow_run.path == '.github/workflows/ci.yml'
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       # Use only job metadata. Never check out the PR or read its artefacts.
       - name: Link failures that passed on this attempt in issue 658

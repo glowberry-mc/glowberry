@@ -24,7 +24,7 @@ jobs:
   # change that only touches those skips the Rust and bot jobs. Anything
   # else, or a file list that can't be read, runs everything.
   changes:
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: read
@@ -52,11 +52,12 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
   # The repository's CI_RUNNER variable picks the runner for every job.
-  # Set it to ubuntu-latest for GitHub-hosted runners; unset, jobs use Blacksmith.
+  # Unset, and always on pull requests from forks, which can't read it, jobs use
+  # GitHub's free runners.
   check:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -73,7 +74,7 @@ jobs:
       - name: Cache Cargo downloads
         uses: actions/cache@v5
         with: &cargo-cache
-          # Blacksmith backs this action with its own cache. Build outputs can contain vanilla data.
+          # Downloads only: build outputs can contain vanilla data.
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
@@ -109,7 +110,7 @@ jobs:
   compare:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -138,7 +139,7 @@ jobs:
   simulator:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -186,7 +187,7 @@ jobs:
   embedded:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -248,7 +249,7 @@ jobs:
       world-version: ${{ steps.version.outputs.world }}
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -298,7 +299,7 @@ jobs:
     if: >-
       needs.changes.outputs.code == 'true'
       && !contains(github.event.pull_request.labels.*.name, 'experiment')
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -326,7 +327,7 @@ jobs:
   e2e:
     name: e2e shard ${{ strategy.job-index }}
     needs: [build, bot]
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -371,7 +372,7 @@ jobs:
   timber:
     needs: [changes, bot]
     if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     env:
       CARGO_PROFILE_RELEASE_DEBUG: '0'
@@ -431,7 +432,7 @@ jobs:
     name: CI passed
     needs: [changes, check, compare, simulator, embedded, build, bot, e2e, timber, docs]
     if: ${{ !cancelled() }}
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       actions: write
     steps:
@@ -488,7 +489,7 @@ jobs:
   docs:
     name: Build documentation
     if: github.event_name == 'pull_request'
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: site
