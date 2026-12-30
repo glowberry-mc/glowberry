@@ -172,22 +172,22 @@ impl Game {
         lights: bool,
     ) -> bool {
         let cart = self.entities.cart_mut(slot);
-        if cart.removed || hit == VehicleHit::Normal && cart.cargo.saved.invulnerable() {
+        if cart.removed || !hit.bypasses_invulnerability() && cart.cargo.saved.invulnerable() {
             return false;
         }
-        let creative = hit == VehicleHit::Creative;
+        let creative = hit.creative();
         cart.hurt += damage * 10.;
         cart.hurt_ticks = 10;
         cart.hurt_reversed ^= true;
         cart.sync.dirty = true;
-        let tnt = !creative && cart.kind == Kind::Tnt;
+        let tnt = cart.kind == Kind::Tnt;
         if !creative && cart.hurt <= 40. && !(tnt && lights) {
             return true;
         }
-        if tnt && (lights || cart.velocity[0].hypot(cart.velocity[2]) >= 0.1) {
+        if tnt && (lights || !creative && cart.velocity[0].hypot(cart.velocity[2]) >= 0.1) {
             if cart.fuse < 0 {
                 let fuse = (self.rng.below(20) + self.rng.below(20)) as i32;
-                self.prime_cart(slot, fuse);
+                self.prime_cart(slot, fuse, matches!(hit, VehicleHit::Command { .. }));
             }
             return true;
         }
@@ -195,12 +195,16 @@ impl Game {
         true
     }
 
-    fn prime_cart(&mut self, slot: Slot, fuse: i32) {
+    fn prime_cart(&mut self, slot: Slot, fuse: i32, ordered: bool) {
         if !self
             .world
             .game_rules()
             .get_bool("minecraft:tnt_explodes", true)
         {
+            // /damage still sets the fuse without the priming event or sound.
+            if ordered {
+                self.entities.cart_mut(slot).fuse = fuse;
+            }
             return;
         }
         let cart = self.entities.cart_mut(slot);
@@ -404,7 +408,7 @@ impl Game {
             }
             Kind::Tnt => {
                 if powered && self.entities.cart(slot).fuse < 0 {
-                    self.prime_cart(slot, 80);
+                    self.prime_cart(slot, 80, false);
                 }
                 let cart = self.entities.cart_mut(slot);
                 if path.landed >= 3. {

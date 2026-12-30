@@ -64,6 +64,16 @@ pub(crate) struct HitSource<'a> {
 }
 
 impl HitSource<'_> {
+    /// A command can name a player outside the victim's dimension.
+    pub(super) fn player<'a>(&self, game: &'a Game) -> Option<&'a Player> {
+        let (id, _) = self.cause?;
+        if self.ordered {
+            game.all_players().find(|p| p.entity_id == id)
+        } else {
+            game.players.iter().find(|p| p.entity_id == id)
+        }
+    }
+
     /// What a victim is knocked away from, and a shield has to face.
     pub fn origin(&self) -> Option<[f64; 3]> {
         self.position.or(self.cause.map(|(_, at)| at))

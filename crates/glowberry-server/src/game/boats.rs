@@ -22,8 +22,18 @@ use uuid::Uuid;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum VehicleHit {
     Normal,
-    Bypass,
     Creative,
+    Command { creative: bool, bypass: bool },
+}
+
+impl VehicleHit {
+    pub(super) fn creative(self) -> bool {
+        matches!(self, Self::Creative | Self::Command { creative: true, .. })
+    }
+
+    pub(super) fn bypasses_invulnerability(self) -> bool {
+        self.creative() || matches!(self, Self::Command { bypass: true, .. })
+    }
 }
 
 impl Game {
@@ -177,10 +187,10 @@ impl Game {
 
     pub(super) fn hurt_boat(&mut self, slot: Slot, damage: f32, hit: VehicleHit) -> bool {
         let boat = self.entities.boat_mut(slot);
-        if boat.removed || hit == VehicleHit::Normal && boat.cargo.saved.invulnerable() {
+        if boat.removed || !hit.bypasses_invulnerability() && boat.cargo.saved.invulnerable() {
             return false;
         }
-        let creative = hit == VehicleHit::Creative;
+        let creative = hit.creative();
         boat.hurt += damage * 10.;
         boat.hurt_ticks = 10;
         boat.hurt_reversed ^= true;

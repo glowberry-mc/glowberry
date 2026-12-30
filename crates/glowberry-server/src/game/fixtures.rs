@@ -44,6 +44,14 @@ pub(crate) struct Blow {
 }
 
 impl Blow {
+    pub(super) fn by_player(player: &super::Player, force: Force) -> Self {
+        Self {
+            creative: player.inventory.creative(),
+            cause: player.cause(),
+            ..Self::of(force)
+        }
+    }
+
     /// One that nobody answers for.
     pub fn of(force: Force) -> Self {
         Self {
@@ -88,11 +96,7 @@ impl Game {
             return Blow::of(force);
         };
         if let Some(player) = self.players.iter().find(|p| p.entity_id == id) {
-            return Blow {
-                creative: player.inventory.creative(),
-                cause: player.cause(),
-                ..Blow::of(force)
-            };
+            return Blow::by_player(player, force);
         }
         self.entities
             .by_id(id)

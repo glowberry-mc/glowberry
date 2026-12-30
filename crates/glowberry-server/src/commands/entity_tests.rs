@@ -1348,3 +1348,132 @@ fn damage_bypasses_invulnerability_without_creative_destruction() {
         }
     }
 }
+
+#[test]
+fn damage_credits_a_creative_player_in_another_dimension() {
+    let mut replay = open(&[]);
+    replay.run("gamemode creative Bob");
+    replay.run("execute in minecraft:the_nether run tp Bob 0.5 200 0.5");
+    assert_eq!(
+        replay.game.locate(2).map(|_| replay.game.dimension()),
+        Some(Dimension::Nether)
+    );
+    replay.game.enter(Dimension::Overworld);
+    replay.frozen = true;
+    for kind in [
+        "experience_orb",
+        "oak_boat",
+        "pig",
+        "armor_stand",
+        "item_frame",
+        "end_crystal",
+    ] {
+        assert!(succeeds(
+            &mut replay,
+            &format!("summon {kind} ~ ~20 ~ {{Invulnerable:1b,Tags:[guarded]}}")
+        ));
+        assert!(
+            succeeds(
+                &mut replay,
+                "damage @e[tag=guarded,limit=1] 5 player_attack by Bob"
+            ),
+            "{kind}"
+        );
+        replay.run("kill @e[tag=guarded]");
+    }
+}
+
+#[test]
+fn a_bypass_drops_the_chest_cart_but_creative_only_drops_its_contents() {
+    let mut replay = open(&[]);
+    replay.frozen = true;
+    replay.run("gamemode creative Alice");
+    for (source, cart) in [("out_of_world", 1), ("generic by Alice", 0)] {
+        replay.run(r#"summon chest_minecart ~ ~2 ~ {Invulnerable:1b,Items:[{Slot:0b,id:"minecraft:diamond",count:3}]}"#);
+        assert!(succeeds(
+            &mut replay,
+            &format!("damage @e[type=chest_minecart,limit=1] 5 {source}")
+        ));
+        let drops = |name: &str| {
+            replay
+                .game
+                .entities
+                .slots()
+                .filter(|slot| slot.pool() == crate::entity::ITEMS)
+                .map(|slot| &replay.game.entities.item(slot).stack)
+                .filter(|stack| stack.item().name() == name)
+                .map(|stack| stack.count())
+                .sum::<i32>()
+        };
+        assert_eq!(drops("minecraft:diamond"), 3);
+        assert_eq!(drops("minecraft:chest_minecart"), cart);
+        replay.run("kill @e[type=item]");
+    }
+}
+
+#[test]
+fn creative_fire_and_blast_hits_prime_tnt_carts() {
+    let mut replay = open(&[]);
+    replay.frozen = true;
+    replay.run("gamemode creative Alice");
+    let target = "@e[type=tnt_minecart,limit=1]";
+    for (rule, source) in [
+        (true, "in_fire"),
+        (true, "explosion"),
+        (false, "in_fire"),
+        (false, "generic"),
+    ] {
+        replay.run(&format!("gamerule tnt_explodes {rule}"));
+        replay.run("summon tnt_minecart ~ ~2 ~ {Invulnerable:1b,Motion:[1d,0d,0d]}");
+        assert!(succeeds(
+            &mut replay,
+            &format!("damage {target} 1 {source} by Alice")
+        ));
+        if source == "generic" {
+            assert!(!replay.test("if entity @e[type=tnt_minecart]"));
+        } else {
+            assert!(replay.test("if entity @e[type=tnt_minecart]"));
+            let fuse = result(&mut replay, &format!("data get entity {target} fuse"));
+            assert!((0..=38).contains(&fuse), "{source}: {fuse}");
+        }
+        replay.run("kill @e[type=tnt_minecart]");
+    }
+}
+
+#[test]
+fn damage_looting_uses_the_player_behind_a_cross_dimension_hit() {
+    use crate::packs::tests::{Server, alone};
+    if !alone() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    Server::write(
+        &dir.path().join("datapacks/test"),
+        &[(
+            "data/minecraft/loot_table/entities/cow.json",
+            r#"{"type":"minecraft:entity","pools":[{"rolls":1,"entries":[{
+            "type":"minecraft:item","name":"minecraft:diamond",
+            "modifier":[{"type":"minecraft:enchanted_count_increase","count":1,"enchantment":"minecraft:looting"}]
+        }]}]}"#,
+        )],
+    );
+    let mut replay = Replay::open(dir, FLAT);
+    replay.join("Alice");
+    replay.join("Bob");
+    replay.arrive();
+    replay.run(r#"item replace entity Bob weapon.mainhand with diamond_sword[enchantments={"minecraft:looting":3}]"#);
+    replay.run("execute in minecraft:the_nether run tp Bob 0.5 200 0.5");
+    replay.frozen = true;
+    replay.run("summon cow ~ ~2 ~ {Tags:[victim]}");
+    assert!(succeeds(
+        &mut replay,
+        "damage @e[tag=victim,limit=1] 99 generic by Alice from Bob"
+    ));
+    assert_eq!(
+        result(
+            &mut replay,
+            "data get entity @e[type=item,limit=1] Item.count"
+        ),
+        4
+    );
+}
