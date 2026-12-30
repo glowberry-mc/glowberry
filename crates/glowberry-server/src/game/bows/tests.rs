@@ -1170,7 +1170,10 @@ fn pack_ammunition_costs() {
         ("two", 1, 1, 0),
         ("two", 5, 3, 2),
         ("grow", 5, 7, 0),
-        ("grow", 64, 64, 0),
+        ("grow", 64, 66, 0),
+        ("grow", 97, 99, 0),
+        ("grow", 98, 98, 0),
+        ("two", 99, 97, 2),
         ("large", 5, 5, 0),
         ("overflow", 5, 5, 0),
     ] {
@@ -1188,9 +1191,17 @@ fn pack_ammunition_costs() {
                     ),
             )
             .unwrap();
+            let (out, mut packets) = crate::net::play_channel();
+            game.players[0].out = out;
+            let used = |game: &Game| {
+                game.players[0]
+                    .statistics
+                    .get(glowberry_data::stat_type::USED, item("bow").item().0)
+            };
+            let uses = used(&game);
             let before = game.entities.len();
             let inventory = &mut game.players[0].inventory;
-            inventory.set_slot(36, stack);
+            inventory.set_slot(36, stack.clone());
             inventory.set_slot(OFF_HAND, item("arrow").with_count(arrows));
             use_item(&mut game, Hand::Main, 0.);
             release(&mut game, 25);
@@ -1200,6 +1211,18 @@ fn pack_ammunition_costs() {
             if weapon == "bow" {
                 assert_eq!(game.entities.len() - before, usize::from(primary > 0));
                 assert_eq!(wear(held), i32::from(primary > 0));
+                assert_eq!(used(&game), uses + 1);
+                let mut sounds = 0;
+                while let Ok(body) = packets.try_recv() {
+                    let mut reader = Reader::new(&body);
+                    if reader.varint().unwrap() == ids::SOUND
+                        && SoundEventId((reader.varint().unwrap() - 1) as u16).name()
+                            == "minecraft:entity.arrow.shoot"
+                    {
+                        sounds += 1;
+                    }
+                }
+                assert_eq!(sounds, 1);
             } else {
                 let shots = charged(held);
                 assert_eq!(
@@ -1213,6 +1236,18 @@ fn pack_ammunition_costs() {
                     let copy = primary == 0 || index != 0;
                     assert_eq!(ammo.count(), if copy { 1 } else { primary });
                     assert_eq!(ammo.has_unit_component(INTANGIBLE), copy);
+                }
+                if primary > 0 {
+                    use_item(&mut game, Hand::Main, 0.);
+                }
+            }
+            if primary > 0 {
+                let arrow = game.entities.arrow(game.entities.at(before));
+                assert_eq!(arrow.stack.count(), 1);
+                if weapon == "crossbow" && !multi {
+                    let slot = launch(&mut game, stack, item("firework_rocket").with_count(5));
+                    let rocket = game.entities.fireball(slot);
+                    assert_eq!(rocket.stack(rocket.thrown().unwrap()).count(), 2);
                 }
             }
         }

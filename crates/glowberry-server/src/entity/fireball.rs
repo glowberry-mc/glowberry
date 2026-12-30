@@ -225,7 +225,7 @@ impl Fireball {
     }
 
     pub fn carry(&mut self, stack: &ItemStack) {
-        if stack.patch().is_some()
+        if (stack.patch().is_some() || stack.count() != 1)
             && let Some(stack) = stack.to_nbt(|component| {
                 tracing::warn!(
                     component = component.name(),
