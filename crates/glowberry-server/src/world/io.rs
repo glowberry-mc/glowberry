@@ -768,11 +768,14 @@ struct Worker {
     /// Requests received while waiting for in-flight saves during a flush.
     #[cfg(not(target_arch = "wasm32"))]
     deferred: VecDeque<Request>,
-    /// Reusable buffer and compressor for inline chunk writes.
+    /// Reusable buffer and compressor for inline chunk writes, allocated lazily
+    /// and released when the IO thread goes idle.
     #[cfg(not(target_arch = "wasm32"))]
     encode_buf: Vec<u8>,
     #[cfg(not(target_arch = "wasm32"))]
-    compressor: Compressor,
+    compression: Compression,
+    #[cfg(not(target_arch = "wasm32"))]
+    compressor: Option<Compressor>,
     /// The copies of loaded chunks the game thread is waiting to see
     /// written, here and in the request channel.
     copies: Copies,
@@ -835,7 +838,9 @@ impl Worker {
             #[cfg(not(target_arch = "wasm32"))]
             encode_buf: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
-            compressor: Compressor::new(compression),
+            compression,
+            #[cfg(not(target_arch = "wasm32"))]
+            compressor: None,
             copies,
             written: 0,
             #[cfg(not(target_arch = "wasm32"))]
@@ -892,12 +897,16 @@ impl Worker {
                     Ok(request) => request,
                     Err(RecvTimeoutError::Timeout) => {
                         self.written = 0;
+                        self.compressor = None;
+                        self.encode_buf = Vec::new();
                         crate::memory::trim();
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
             } else {
+                self.compressor = None;
+                self.encode_buf = Vec::new();
                 match requests.recv() {
                     Ok(request) => request,
                     Err(_) => break,
@@ -2017,7 +2026,10 @@ impl Worker {
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     {
-                        write_region_with(&mut self.storage, &mut self.compressor, pos, &bytes)
+                        let compressor = self
+                            .compressor
+                            .get_or_insert_with(|| Compressor::new(self.compression));
+                        write_region_with(&mut self.storage, compressor, pos, &bytes)
                     }
                 })
                 .map_err(|e| e.to_string())
@@ -2045,12 +2057,10 @@ impl Worker {
                         )
                     })
                     .and_then(|()| {
-                        write_region_with(
-                            &mut self.storage,
-                            &mut self.compressor,
-                            pos,
-                            &self.encode_buf,
-                        )
+                        let compressor = self
+                            .compressor
+                            .get_or_insert_with(|| Compressor::new(self.compression));
+                        write_region_with(&mut self.storage, compressor, pos, &self.encode_buf)
                     })
                     .map_err(|e| e.to_string())
             }

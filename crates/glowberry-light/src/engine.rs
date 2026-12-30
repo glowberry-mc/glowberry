@@ -883,6 +883,37 @@ impl Relighter {
         self.loads.clear();
         self.edits = edits;
         self.edits.clear();
+        self.shrink_scratch();
+    }
+
+    /// Releases oversized scratch capacity left behind by chunk-lighting bursts.
+    fn shrink_scratch(&mut self) {
+        const RETAIN: usize = 256;
+        fn drop_if_large<T>(vec: &mut Vec<T>) {
+            if vec.is_empty() && vec.capacity() > RETAIN {
+                *vec = Vec::new();
+            }
+        }
+        drop_if_large(&mut self.loads);
+        drop_if_large(&mut self.edits);
+        for v in &mut self.removals {
+            drop_if_large(v);
+        }
+        for channel in &mut self.spreads {
+            for v in channel {
+                drop_if_large(v);
+            }
+        }
+        drop_if_large(&mut self.area);
+        drop_if_large(&mut self.fresh);
+        drop_if_large(&mut self.edited_prelit);
+        drop_if_large(&mut self.across_spread);
+        drop_if_large(&mut self.emitters);
+        drop_if_large(&mut self.trims);
+        drop_if_large(&mut self.reports);
+        drop_if_large(&mut self.prelight_undo);
+        drop_if_large(&mut self.settled);
+        drop_if_large(&mut self.changed);
     }
 
     /// Adds a chunk and its loaded neighbours to the work area.
