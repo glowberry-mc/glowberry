@@ -134,8 +134,7 @@ fn ticket_strength_matches_all_nearby_views() {
                         (Activity::Entity, edge, 0),
                         (Activity::LoadedCondition, u32::from(view), 0),
                     ] {
-                        let waits = (player.is_some() || ticket.is_some())
-                            && player.is_none_or(|d| d > radius)
+                        let waits = player.is_none_or(|d| d > radius)
                             && ticket.is_none_or(|d| d > reach)
                             && !exits.iter().any(|v| v.contains(at));
                         if waits != forced.waits(at, activity) {

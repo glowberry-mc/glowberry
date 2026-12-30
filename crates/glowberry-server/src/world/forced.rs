@@ -108,7 +108,9 @@ pub(crate) struct Forced {
     /// Whether `held` is behind `chunks`.
     stale: bool,
     pub(crate) retry_areas: bool,
-    /// Only needed where some resident player chunks have to wait.
+    /// Before the first ticket update a standalone world runs its loaded chunks.
+    managed: bool,
+    /// Active player and traveller views, including the sent border.
     limits: Option<Box<Limits>>,
 }
 
@@ -254,7 +256,8 @@ impl Forced {
 
     pub(crate) fn refresh_players(&mut self, area: PlayerArea, views: &[View], count: usize) {
         let (players, other) = views.split_at(count);
-        if !players.is_empty() {
+        self.managed = true;
+        if !views.is_empty() {
             let limits = self.limits.get_or_insert_with(|| {
                 Box::new(Limits {
                     area,
@@ -290,7 +293,7 @@ impl Forced {
             Standing::Still => true,
         };
         let Some(limits) = &self.limits else {
-            return forced.is_some_and(waits);
+            return forced.map_or(self.managed, waits);
         };
         if forced.is_some_and(|standing| !waits(standing)) {
             return false;
@@ -301,7 +304,6 @@ impl Forced {
             Activity::Block => edge + 1,
             Activity::LoadedCondition => limits.area.view,
         };
-        let mut held = forced.is_some();
         let loaded = matches!(activity, Activity::LoadedCondition);
         let players = if loaded && !limits.previous.is_empty() {
             &limits.previous
@@ -314,15 +316,13 @@ impl Forced {
                 .x
                 .abs_diff(pos.x)
                 .max(view.center.z.abs_diff(pos.z));
-            if distance <= u32::from(radius) {
-                if limits.area.holds(view, pos) {
-                    return false;
-                }
-            } else if !held {
-                held = limits.area.holds(view, pos);
+            if distance <= u32::from(radius) && limits.area.holds(view, pos) {
+                return false;
             }
         }
-        (held || limits.supports(pos)) && !limits.other.iter().any(|&view| ticket_covers(view, pos))
+        // Losing the last ticket stops work immediately. The chunk may
+        // still be in memory until the next unload pass.
+        !limits.other.iter().any(|&view| ticket_covers(view, pos))
     }
 
     /// Whether this chunk is only loaded to support its neighbours.

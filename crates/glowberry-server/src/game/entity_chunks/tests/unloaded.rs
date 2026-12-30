@@ -2308,6 +2308,118 @@ fn client_chunk_ring_keeps_terrain_and_entities_until_the_last_view_leaves() {
 }
 
 #[test]
+fn departing_chunks_wait_until_unload_or_a_new_ticket() {
+    use crate::game::ClientInformation;
+    use glowberry_protocol::packets::play::Serverbound;
+    for case in [
+        "step",
+        "old edge",
+        "leave",
+        "logout",
+        "dimension",
+        "client",
+        "server",
+        "teleport",
+    ] {
+        let dir = world("departing");
+        let mut game = open_game(&dir.0);
+        game.ticks = 1;
+        game.shared.config.view_distance.set(10);
+        game.shared.config.simulation_distance.set(10);
+        let _alice = join_probe(&mut game, [8., -60., 8.]);
+        let view = View {
+            center: ORIGIN,
+            radius: 10,
+        };
+        game.set_view(0, view);
+        let _bob = (case == "leave").then(|| {
+            let bob = crate::game::tests::join_reader(&mut game, 2, "Bob");
+            game.set_view(
+                1,
+                View {
+                    center: FAR,
+                    radius: 10,
+                },
+            );
+            bob
+        });
+        let x = match case {
+            "old edge" => 10,
+            "teleport" => 12,
+            _ => 11,
+        };
+        let pos = ChunkPos { x, z: 0 };
+        load(&mut game, pos);
+        if case == "teleport" {
+            load(&mut game, ChunkPos { x: 11, z: 0 });
+            console(&mut game, "setblock 176 100 12 water");
+        }
+        game.finish_dimension_tick();
+        if case == "teleport" {
+            assert!(game.world.forced.holds(pos));
+        }
+        let at = [f64::from(16 * x) + 0.5, 100., 8.5];
+        game.summon(
+            "minecraft:pig",
+            at,
+            crate::game::commands::saved_compound("{UUID:[I;0,0,0,27],NoAI:1b}").unwrap(),
+        )
+        .unwrap();
+        match case {
+            "leave" | "logout" => game.leave(1, None),
+            "dimension" => {
+                game.change_dimension(0, Dimension::Nether, [8., 80., 8.], None, false);
+                game.enter(Dimension::Overworld);
+            }
+            "client" => game.handle_packet(
+                0,
+                Serverbound::ClientInformation(ClientInformation {
+                    view_distance: 2,
+                    ..Default::default()
+                }),
+            ),
+            "server" => {
+                game.shared.config.view_distance.set(2);
+                game.view_distance_changed();
+            }
+            "teleport" => {
+                game.teleport_player(0, [1608., 80., 8.], [0.; 2], [false; 5]);
+                game.retire_old_view();
+            }
+            _ => {
+                game.players[0].position[0] = if case == "step" { -8. } else { -24. };
+                game.update_view_centre(0);
+            }
+        }
+        game.finish_dimension_tick();
+        game.world.forced.advance_loaded_condition();
+        assert!(game.world.loaded(pos).is_some(), "{case}");
+        assert!(!game.world.forced.holds(pos), "{case}");
+        for _ in 0..6 {
+            game.tick_entities();
+        }
+        let pig = game.entities.find_mob_by_uuid(27).unwrap();
+        assert_eq!(game.entities.mob(pig).pos, at, "{case}");
+        assert!(game.world.forced.still(pos), "{case}");
+        assert!(game.world.ticking_chunk(pos).is_none(), "{case}");
+        if case == "step" {
+            game.set_view(
+                0,
+                View {
+                    center: EAST,
+                    ..view
+                },
+            );
+            game.finish_dimension_tick();
+            game.world.forced.advance_loaded_condition();
+            assert!(!game.world.forced.entities_wait(pos));
+            assert!(game.world.ticking_chunk(pos).is_some());
+        }
+        game.shutdown();
+    }
+}
+
+#[test]
 fn late_cancellation_after_return_retries_the_unseen_ring() {
     let dir = world("cancelled");
     let mut game = open_game(&dir.0);
