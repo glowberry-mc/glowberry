@@ -6,6 +6,7 @@ use std::{
 
 fn main() {
     character_names();
+    symbol_ordering();
     println!(
         "cargo:rustc-env=GLOWBERRY_BUILD_TARGET={}",
         env::var("TARGET").unwrap()
@@ -23,6 +24,24 @@ fn main() {
         revision.is_some(),
         "release builds need a source URL and revision"
     );
+}
+
+/// Passes `crates/glowberry-server/symbol-order.txt` to LLD on Linux GNU
+/// release builds so executed functions pack into the front of `.text` and
+/// never-executed code stays unfaulted at the tail. A missing or stale order
+/// file still builds cleanly and only costs resident code pages.
+fn symbol_ordering() {
+    let target = env::var("TARGET").unwrap_or_default();
+    let profile = env::var("PROFILE").unwrap_or_default();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("symbol-order.txt");
+    println!("cargo:rerun-if-changed={}", path.display());
+    if target == "x86_64-unknown-linux-gnu" && profile == "release" && path.is_file() {
+        println!(
+            "cargo:rustc-link-arg-bin=glowberry=-Wl,--symbol-ordering-file={}",
+            path.display()
+        );
+        println!("cargo:rustc-link-arg-bin=glowberry=-Wl,--no-warn-symbol-ordering");
+    }
 }
 
 fn character_names() {
