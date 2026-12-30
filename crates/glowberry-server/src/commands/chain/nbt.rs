@@ -1,31 +1,7 @@
 use super::*;
-use crate::{
-    block::redstone,
-    entity::{
-        CARTS, Entities, Slot,
-        cart::{Cart, Kind},
-    },
-    game::spawners,
-};
+use crate::block::redstone;
 use glowberry_nbt::{Compound, Tag};
 use path::Draft;
-
-impl Entities {
-    fn spawner_cart(&self, slot: Slot) -> Option<&Cart> {
-        (slot.pool() == CARTS)
-            .then(|| self.cart(slot))
-            .filter(|cart| cart.kind == Kind::Spawner)
-    }
-
-    /// The same view for selectors, text components and command edits.
-    pub(in crate::game::commands) fn command_data(&self, slot: Slot) -> Option<Compound> {
-        let mut data = self.snapshot_data(slot)?;
-        if self.spawner_cart(slot).is_some() {
-            spawners::cart_data(&mut data, None);
-        }
-        Some(data)
-    }
-}
 
 /// Something commands read NBT from and write it to.
 #[derive(PartialEq)]
@@ -83,7 +59,7 @@ impl Address {
             Self::Entity(dim, id) => {
                 game.enter(*dim);
                 let slot = game.entities.by_id(*id)?;
-                game.entities.command_data(slot)?
+                game.entities.snapshot_data(slot)?
             }
             Self::Player(conn) => game.snapshot_player(*conn)?,
         };
@@ -159,9 +135,6 @@ impl Address {
             }
             Self::Entity(_, id) => {
                 let slot = game.entities.by_id(*id).ok_or_else(gone)?;
-                if let Some(cart) = game.entities.spawner_cart(slot) {
-                    spawners::cart_data(&mut data, cart.data());
-                }
                 if !game.edit_entity(slot, *data) {
                     return Err(CommandError::new("command.failed"));
                 }

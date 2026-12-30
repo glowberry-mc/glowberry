@@ -145,10 +145,10 @@ impl Tokens<'_> {
 }
 
 /// Vanilla writes a compound's fields in the order a Java hash map holds them.
-pub(in crate::game::commands) fn hash_order(entries: &mut [(&str, &Tag)]) {
+pub(in crate::game) fn hash_order(entries: &mut [(impl AsRef<str>, impl Sized)]) {
     let room = (entries.len() * 4).div_ceil(3).max(16).next_power_of_two();
     entries.sort_by_cached_key(|(name, _)| {
-        let hash = name.encode_utf16().fold(0_u32, |hash, unit| {
+        let hash = name.as_ref().encode_utf16().fold(0_u32, |hash, unit| {
             hash.wrapping_mul(31).wrapping_add(u32::from(unit))
         });
         (hash ^ (hash >> 16)) as usize & (room - 1)

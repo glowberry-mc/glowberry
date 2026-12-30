@@ -132,7 +132,7 @@ impl Budget {
             &Source::Player(conn) => game.snapshot_player(conn).unwrap_or_default(),
             &Source::Entity(dim, slot) => (game.entity_sets())
                 .find(|&(dimension, ..)| dimension == dim)
-                .and_then(|(_, _, entities)| entities.command_data(slot))
+                .and_then(|(_, _, entities)| entities.snapshot_data(slot))
                 .unwrap_or_default(),
         };
         let root = Tag::compound(data);

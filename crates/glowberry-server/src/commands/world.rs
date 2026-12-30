@@ -221,6 +221,9 @@ pub(super) fn store_data(
     }
     data.insert("id", kind.name());
     crate::block_entity::tidy(&mut data, before);
+    if kind.name() == "minecraft:mob_spawner" {
+        crate::game::edit_spawner(&mut data, before);
+    }
     data.insert("x", pos.x);
     data.insert("y", pos.y);
     data.insert("z", pos.z);
