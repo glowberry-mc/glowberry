@@ -637,19 +637,7 @@ fn replay_vanilla_loot_destinations() {
         );
         let args = expected.list("with").unwrap_or_default();
         let got = actual.list("with").unwrap_or_default();
-        assert_eq!(got.len(), args.len(), "{row}");
-        for (i, arg) in args.iter().enumerate() {
-            // The shared item display helper omits hover data and rarity.
-            if i == 1
-                && expected
-                    .str("translate")
-                    .unwrap()
-                    .starts_with("commands.drop.success.single")
-            {
-                continue;
-            }
-            assert_eq!(&got[i], arg, "{row}");
-        }
+        assert_eq!(got, args, "{row}");
     }
     assert_eq!(trace.lines().count(), 51);
     game.world.shutdown();

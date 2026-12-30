@@ -77,21 +77,72 @@ fn item_name(stack: &ItemStack) -> Name<'_> {
 
 /// Vanilla's `[Item Name]`, which shows the item when pointed at.
 pub(crate) fn item_display_name(stack: &ItemStack) -> Text {
-    let renamed = ComponentType::from_name("minecraft:custom_name")
-        .and_then(|ty| stack.patch()?.get(ty)?)
-        .and_then(|name| match name {
-            Component::Text(name) => Some(
-                Text::default()
-                    .append(Text::from_nbt(name.clone()))
-                    .italic(),
-            ),
-            _ => None,
-        });
-    let name = renamed.unwrap_or_else(|| Text::default().append(shown(item_name(stack))));
+    let stack = stack.public();
+    let saved = stack.to_nbt(|_| {});
+    let components = saved.as_ref().and_then(|item| item.compound("components"));
+    let name = if let Some(tag) = components.and_then(|patch| patch.get("minecraft:custom_name")) {
+        literal_label(tag).italic()
+    } else if stack.item().translation_key() == "block.minecraft.player_head"
+        && let Some(owner) = components
+            .and_then(|patch| patch.compound("minecraft:profile"))
+            .and_then(|profile| profile.str("name"))
+    {
+        Text::default().append(Text::translate(
+            "block.minecraft.player_head.named",
+            [owner.to_owned().into()],
+        ))
+    } else {
+        match item_name(&stack) {
+            Name::Custom(tag) => literal_label(tag),
+            name => Text::default().append(shown(name)),
+        }
+    };
     let text = Text::translate("chat.square_brackets", [name.into()]);
-    match stack.public().to_nbt(|_| {}) {
-        Some(saved) => text.hover_item(saved),
+    match saved {
+        Some(mut saved) => text
+            .color(item_colour(&stack, &mut saved))
+            .hover_item(saved),
         None => text,
+    }
+}
+
+// A single plain name stays a string in the extra list.
+fn literal_label(tag: &Tag) -> Text {
+    Text::from_nbt(Tag::compound(
+        Compound::new()
+            .with("text", "")
+            .with("extra", vec![tag.clone()]),
+    ))
+}
+
+fn item_colour(stack: &ItemStack, saved: &mut Compound) -> &'static str {
+    const RARITY: &str = "minecraft:rarity";
+    let default = stack.item().default_component(RARITY);
+    let base = default
+        .as_ref()
+        .and_then(|v| v.as_str())
+        .unwrap_or("common");
+    // Vanilla omits explicit defaults from the hover patch. An explicit
+    // removal still appears and makes even a rare item common.
+    if let Some(patch) = saved.compound_mut("components")
+        && patch.str(RARITY) == Some(base)
+    {
+        patch.remove(RARITY);
+        if patch.is_empty() {
+            saved.remove("components");
+        }
+    }
+    let rarity = match saved.compound("components") {
+        Some(patch) if patch.get("!minecraft:rarity").is_some() => "common",
+        Some(patch) => patch.str(RARITY).unwrap_or(base),
+        None => base,
+    };
+    let enchanted = !crate::enchantments::list(stack, false).is_empty();
+    match (rarity, enchanted) {
+        ("epic", _) | ("rare", true) => "light_purple",
+        ("rare", _) | (_, true) => "aqua",
+        ("uncommon", _) => "yellow",
+        _ => "white",
     }
 }
 
@@ -225,4 +276,22 @@ fn append_text(tag: &Tag, text: &mut String) {
         }
         _ => {}
     }
+}
+
+#[test]
+fn enchanted_item_colour_does_not_rewrite_hover_rarity() {
+    let components = Compound::new().with("minecraft:rarity", "rare").with(
+        "minecraft:enchantments",
+        Compound::new().with("minecraft:sharpness", 1),
+    );
+    let stack = ItemStack::from_nbt(
+        &Compound::new()
+            .with("id", "minecraft:diamond_sword")
+            .with("components", components.clone()),
+    )
+    .unwrap();
+    let label = item_display_name(&stack).to_nbt().into_compound().unwrap();
+    assert_eq!(label.str("color"), Some("light_purple"));
+    let hover = label.compound("hover_event").unwrap();
+    assert_eq!(hover.compound("components"), Some(&components));
 }
