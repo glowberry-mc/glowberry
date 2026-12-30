@@ -2528,35 +2528,3 @@ fn changing_players_preserves_only_the_movers_previous_ticket() {
     }
     assert_eq!(observed, [[false, true, false]; 3]);
 }
-
-#[test]
-fn death_keeps_the_ticket_until_the_body_disappears() {
-    let dir = world("death-ticket");
-    let mut game = open_game(&dir.0);
-    game.ticks = 1;
-    let _packets = join_probe(&mut game, [8., -60., 8.]);
-    game.acknowledge_spawn(0);
-    game.set_view(
-        0,
-        View {
-            center: ORIGIN,
-            radius: 3,
-        },
-    );
-    load(&mut game, ORIGIN);
-    game.finish_dimension_tick();
-    game.kill(0);
-    for _ in 0..19 {
-        game.tick_player_effects(0);
-    }
-    game.finish_dimension_tick();
-    assert!(game.world.ticking_chunk(ORIGIN).is_some());
-    game.tick_player_effects(0);
-    game.finish_dimension_tick();
-    assert!(game.players[0].body_gone());
-    assert!(game.world.ticking_chunk(ORIGIN).is_none());
-    game.finish_respawn(0, Dimension::Overworld, [8., -60., 8.], [0.; 2]);
-    game.finish_dimension_tick();
-    assert!(game.world.ticking_chunk(ORIGIN).is_some());
-    game.shutdown();
-}

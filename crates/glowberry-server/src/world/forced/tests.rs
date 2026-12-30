@@ -147,3 +147,66 @@ fn ticket_strength_matches_all_nearby_views() {
         },
     )
 }
+
+#[test]
+fn loaded_condition_follows_each_connection_across_a_view_change() {
+    let area = PlayerArea {
+        view: 3,
+        simulation: 2,
+    };
+    let at = |x| View {
+        center: pos(x, 0),
+        radius: 3,
+    };
+    let alice = (1, at(0));
+    let moved = (1, at(20));
+    let arrival = (3, at(20));
+    for bob in [None, Some((2, at(40)))] {
+        // Old and new sites during the next tick function, then after it.
+        for (case, before, after, during, later) in [
+            (
+                "stay",
+                Some(alice),
+                Some(alice),
+                [true, false],
+                [true, false],
+            ),
+            (
+                "move",
+                Some(alice),
+                Some(moved),
+                [true, false],
+                [false, true],
+            ),
+            ("leave", Some(alice), None, [false, false], [false, false]),
+            ("arrive", None, Some(arrival), [false, true], [false, true]),
+            (
+                "replace",
+                Some(alice),
+                Some(arrival),
+                [false, true],
+                [false, true],
+            ),
+        ] {
+            let mut forced = Forced::default();
+            forced.refresh_players(area, before.into_iter().chain(bob), &[]);
+            forced.advance_loaded_condition();
+            forced.refresh_players(area, bob.into_iter().chain(after), &[]);
+            let loaded =
+                |f: &Forced| [0, 20].map(|x| !f.waits(pos(x, 0), Activity::LoadedCondition));
+            assert_eq!(
+                loaded(&forced),
+                during,
+                "{case}, second player {}",
+                bob.is_some()
+            );
+            forced.advance_loaded_condition();
+            assert_eq!(
+                loaded(&forced),
+                later,
+                "{case}, second player {}",
+                bob.is_some()
+            );
+        }
+    }
+}
