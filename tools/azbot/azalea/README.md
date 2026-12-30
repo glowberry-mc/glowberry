@@ -37,6 +37,9 @@ again.
   old world's height before a respawn switches the client to the new world.
 - `0014-wait-for-terrain.patch` pauses travel after a teleport until the
   destination chunk supplies collision shapes.
+- `0015-send-initial-config-packets-on-login.patch` sends the client brand,
+  mod list and client information immediately on leaving login so a fast
+  configuration exchange cannot finish before `Update` sends them.
 - `0090-report-vehicle-ground.patch` sends the on-ground flag after the
   vehicle position and rotation so the ride bot can report a landing.
 - `0100-map-destinations.patch` decodes the destination icons on exploration
