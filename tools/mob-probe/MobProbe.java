@@ -2517,7 +2517,7 @@ public final class MobProbe {
             boolean fixture = live || netherMobs || List.of("rules", "ghast", "strider", "falls", "falls-pack").contains(args[0]);
             boolean real = fixture || args[0].equals("normal") || args[0].equals("survey");
             repeatMaps = args[0].equals("trade-repeat");
-            boolean normalMaps = repeatMaps || args[0].equals("trade-normal");
+            boolean normalMaps = (args[0].equals("siege") && args.length > 1 && args[1].equals("natural")) || repeatMaps || args[0].equals("trade-normal");
             mapsEnabled = args[0].equals("trade-maps") || normalMaps;
             rebalance = args[0].equals("trade-rebalance");
             // The third desert village lies beyond the first 1,024 grid cells.
@@ -2654,7 +2654,7 @@ public final class MobProbe {
                     case "variant-groups" -> variantGroups(server.overworld());
                     case "vindicator" -> vindicator(server.overworld());
                     case "illagers" -> illagers(server.overworld());
-                    case "siege" -> SiegeProbe.run(server.overworld());
+                    case "siege" -> SiegeProbe.run(server.overworld(), args);
                     case "patrols" -> patrols(server.overworld());
                     case "stray-conversion" -> strayConversion(server.overworld());
                     case "zombie-doors" -> zombieDoors(server.overworld());
@@ -5149,10 +5149,14 @@ public final class MobProbe {
     }
 
     static void forceArea(ServerLevel world, int radius) throws Exception {
+        forceArea(world, radius, 0, 0);
+    }
+
+    static void forceArea(ServerLevel world, int radius, int cx, int cz) throws Exception {
         var chunks = new ArrayList<ChunkPos>();
         for (int x = -radius; x <= radius; x++) for (int z = -radius; z <= radius; z++) {
-            world.setChunkForced(x, z, true);
-            chunks.add(new ChunkPos(x, z));
+            world.setChunkForced(cx + x, cz + z, true);
+            chunks.add(new ChunkPos(cx + x, cz + z));
         }
         var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         tasks.setAccessible(true);

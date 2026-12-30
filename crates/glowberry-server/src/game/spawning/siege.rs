@@ -35,9 +35,10 @@ impl Game {
             };
         }
         // Spend the turn even if the village or its chunks have gone.
-        let centre = match self.spawning.siege {
+        let turn = self.spawning.siege;
+        match turn {
             Siege::Idle => return,
-            Siege::Seeking => None,
+            Siege::Seeking => (),
             Siege::Attacking { centre, ticks } => {
                 self.spawning.siege = if ticks == 1 {
                     Siege::Idle
@@ -50,7 +51,6 @@ impl Game {
                 if ticks % 3 != 0 {
                     return;
                 }
-                Some(centre)
             }
         };
         let lookup =
@@ -65,14 +65,19 @@ impl Game {
             ty,
         };
         let mut random = self.spawning.random.clone();
-        let chosen = centre.or_else(|| plot.start(&mut random));
-        let at = chosen.and_then(|c| plot.place(c, &mut random));
+        let mut next = self.spawning.siege;
+        let attempt = if turn == Siege::Seeking {
+            next = plot.start(&mut random);
+            next
+        } else {
+            turn
+        };
+        let at = match attempt {
+            Siege::Attacking { centre, .. } => plot.place(centre, &mut random),
+            _ => None,
+        };
         self.spawning.random = random;
-        if centre.is_none()
-            && let Some(centre) = chosen
-        {
-            self.spawning.siege = Siege::Attacking { centre, ticks: 59 };
-        }
+        self.spawning.siege = next;
         if let Some(at) = at {
             self.spawn_single(ty, at, 0., Origin::Siege);
         }
@@ -96,7 +101,7 @@ impl Plot<'_> {
             .any(|site| raids::covers(site, section))
     }
 
-    fn start(&self, random: &mut CarverRandom) -> Option<[i32; 2]> {
+    fn start(&self, random: &mut CarverRandom) -> Siege {
         for player in &self.game.players {
             let p = block_at(player.position);
             if player.game_mode == GameMode::Spectator
@@ -108,18 +113,23 @@ impl Plot<'_> {
                 continue;
             }
             for _ in 0..10 {
-                let (sin, cos) = (random.next_f32() * std::f32::consts::TAU).sin_cos();
+                // Round to the nearest of 65,536 directions before flooring the offsets.
+                let angle = (f64::from(random.next_f32()) * 65536.).round()
+                    * (std::f64::consts::TAU / 65536.);
+                let (sin, cos) = angle.sin_cos();
                 let centre = [
-                    p.x + (32. * cos).floor() as i32,
-                    p.z + (32. * sin).floor() as i32,
+                    p.x + (32. * cos as f32).floor() as i32,
+                    p.z + (32. * sin as f32).floor() as i32,
                 ];
                 // The initial successful search only chooses the neighbourhood.
                 if self.place(centre, random).is_some() {
-                    return Some(centre);
+                    return Siege::Attacking { centre, ticks: 59 };
                 }
             }
+            // A failed search spends the night, even if another player qualifies.
+            return Siege::Idle;
         }
-        None
+        Siege::Seeking
     }
 
     fn place(&self, [cx, cz]: [i32; 2], random: &mut CarverRandom) -> Option<[f64; 3]> {
@@ -144,7 +154,8 @@ impl Plot<'_> {
             let Some(chunk) = self.game.world.loaded(column) else {
                 continue;
             };
-            let y = chunk.height(2, (x & 15) as usize, (z & 15) as usize);
+            // Even grass and flowers count towards the surface.
+            let y = chunk.height(0, (x & 15) as usize, (z & 15) as usize);
             let at = BlockPos::new(x, y, z);
             if self.village(at)
                 && monster_light(
@@ -373,6 +384,143 @@ mod tests {
         homes(&mut game, 2);
         for t in 18010..18070 {
             assert!(step(&mut game, t, 0).is_none());
+        }
+    }
+
+    fn check_edge(row: String, expected: &str) {
+        assert_eq!(row, expected);
+        if let Some(path) = std::env::var_os("GLOWBERRY_SIEGE_EDGES") {
+            let trace = std::fs::read_to_string(path).unwrap();
+            assert!(trace.lines().any(|line| line == row), "missing {row}");
+        }
+    }
+
+    fn check_spawn(game: &mut Game, seed: i64, expected: &str) {
+        let [x, y, z] = step(game, 18000, seed).unwrap();
+        let slot = game.entities.by_id(game.next_entity_id - 1).unwrap();
+        let yaw = game.entities.mob(slot).yaw;
+        check_edge(format!("spawn 0 {x} {y:.1} {z} {yaw}"), expected);
+    }
+
+    fn immediate(game: &mut Game) -> usize {
+        (0..200)
+            .filter(|&seed| step(game, 18000, seed).is_some())
+            .count()
+    }
+
+    #[test]
+    fn siege_edges_first_village() {
+        let (mut game, _dir) = plot();
+        homes(&mut game, 2);
+        let id = game.next_entity_id;
+        game.summon("minecraft:villager", [8., -60., 8.], Default::default())
+            .unwrap();
+        let slot = game.entities.by_id(id).unwrap();
+        game.entities
+            .mob_mut(slot)
+            .villager_mut()
+            .unwrap()
+            .memories
+            .home = Some(Place {
+            dimension: 0,
+            pos: BlockPos::new(104, 80, 8),
+        });
+        join_probe(&mut game, [8.5, -60., 8.5]);
+        game.players[0].position = [104.5, 80., 8.5];
+        check_edge(
+            format!("rate blocked 200 {}", immediate(&mut game)),
+            "rate blocked 200 0",
+        );
+        assert!(step(&mut game, 18000, 0).is_none());
+        game.players[0].position[1] = 160.;
+        let later = (1..=65)
+            .filter(|i| step(&mut game, 18000 + i, 0).is_some())
+            .count();
+        check_edge(format!("after_blocked {later}"), "after_blocked 0");
+        check_edge(
+            format!("rate outside 200 {}", immediate(&mut game)),
+            "rate outside 200 18",
+        );
+    }
+
+    #[test]
+    fn siege_edges_return_after_midnight() {
+        let (mut game, _dir) = plot();
+        homes(&mut game, 2);
+        for mode in ["empty", "nether"] {
+            if mode == "nether" {
+                join_probe(&mut game, [8., 80., 8.]);
+                game.change_dimension(1, Dimension::Nether, [8., 80., 8.], None, false);
+                game.enter(Dimension::Overworld);
+            }
+            let mut hits = 0;
+            for seed in 0..200 {
+                let player = game.players.pop().unwrap();
+                step(&mut game, 6000, 0);
+                game.world.set_day_time(18000);
+                game.world.settle_sky();
+                game.spawning.random.reseed(seed);
+                game.spawn_natural_mobs();
+                game.players.push(player);
+                hits += usize::from(step(&mut game, 18005, 0).is_some());
+            }
+            check_edge(
+                format!("return {mode} 200 {hits}"),
+                &format!("return {mode} 200 20"),
+            );
+        }
+    }
+
+    #[test]
+    fn siege_edges_surface_and_light() {
+        let (mut game, _dir) = plot();
+        homes(&mut game, 2);
+        check_spawn(&mut game, 3184, "spawn 0 35.5 -60.0 -11.5 108.510635");
+        check_spawn(&mut game, 5070, "spawn 0 19.5 -60.0 44.5 229.64099");
+        let light = block::LIGHT
+            .with(glowberry_data::property::LEVEL, 2)
+            .unwrap();
+        game.world.set_block(BlockPos::new(25, -60, -13), light);
+        game.world.settle_test_light();
+        check_edge(
+            format!(
+                "light1 {}",
+                game.world.block_light(BlockPos::new(24, -60, -13))
+            ),
+            "light1 1",
+        );
+        check_spawn(&mut game, 0, "spawn 0 21.5 -60.0 -27.5 302.00052");
+        for (name, state) in [
+            ("short_grass", block::SHORT_GRASS),
+            ("poppy", block::POPPY),
+            ("rail", block::RAIL),
+            ("redstone_wire", block::REDSTONE_WIRE),
+            (
+                "stone_button[face=floor]",
+                block::STONE_BUTTON
+                    .with(
+                        glowberry_data::property::FACE,
+                        glowberry_data::property::Face::Floor,
+                    )
+                    .unwrap(),
+            ),
+            ("stone_pressure_plate", block::STONE_PRESSURE_PLATE),
+            ("cobweb", block::COBWEB),
+            ("sweet_berry_bush", block::SWEET_BERRY_BUSH),
+            ("torch", block::TORCH),
+            ("air", block::AIR),
+        ] {
+            for x in -32..=48 {
+                for z in -32..=48 {
+                    game.world.set_block(BlockPos::new(x, -60, z), state);
+                }
+            }
+            game.world.settle_test_light();
+            let expected = if state == block::AIR { 18 } else { 0 };
+            check_edge(
+                format!("rate {name} 200 {}", immediate(&mut game)),
+                &format!("rate {name} 200 {expected}"),
+            );
         }
     }
 }

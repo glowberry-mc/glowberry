@@ -104,11 +104,28 @@ from equipment rolls. The replay checks the steady wave against
 `GLOWBERRY_SIEGE_TRACE`. The `whole` rows use level ticks with 80 husks to
 fill the normal monster cap and test the game rules.
 
+Record and run `siege-edges` the same way. The replay checks the first
+eligible player, a failed search followed by a move, non-solid surfaces,
+block light 1 and entry five ticks after midnight. The `level` rows tick
+the overworld with a player in the Nether or nobody online. The replay
+uses the `return` rows, which seed the custom spawners directly so other
+level work cannot shift the roll. An empty server must still be ticking.
+
+Run `tools/mob-probe/run.sh "$ref/village" siege natural` in a fresh
+directory to sample the nearest generated village. Villagers have 400
+ticks to settle. The probe saves the world and runs 4,096 seeded nights
+at the recorded position. Each night advances the clock and siege for
+100 ticks, removing new zombies after counting them. Compare each
+`night` row against a copy of that save. A missing seed means no zombies.
+Villager claims can differ between fresh runs.
+
 For packet and save checks, use a fresh directory outside the checkout.
 The reload run starts a new server on a copy of the saved chunks at the
 same time of night. Read each directory's `mobs.txt`. View counts are
-cumulative zombie additions, removals and boss bar packets. Chunk unloading
-can change how many attempts succeed while the viewer is away.
+cumulative zombie additions, removals and boss bar packets. Both servers
+spend attempts on unloaded chunks without loading or generating them.
+Glowberry retains cross-chunk claims on unload. A local bed can stop
+counting towards a neighbouring section until its villager loads again.
 
 ```sh
 SIEGE_LIFE=save tools/mob-probe/run.sh "$ref/save" siege
