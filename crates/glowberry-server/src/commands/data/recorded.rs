@@ -66,18 +66,6 @@ const UNKEPT_IN_BLOCKS: [&str; 13] = [
 /// The same for one kind of entity or block.
 fn unkept_by(kind: &str) -> &'static [&'static str] {
     match kind {
-        // Shown as they are saved, without what a spawner fills in.
-        "spawner_minecart" => &[
-            "Delay",
-            "MaxNearbyEntities",
-            "MaxSpawnDelay",
-            "MinSpawnDelay",
-            "RequiredPlayerRange",
-            "SpawnCount",
-            "SpawnData",
-            "SpawnPotentials",
-            "SpawnRange",
-        ],
         "spawner" => &["SpawnPotentials"],
         "comparator" => &["components"],
         // Their first tick sets these in vanilla.

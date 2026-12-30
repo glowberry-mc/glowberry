@@ -116,6 +116,47 @@ pub(crate) fn placed_spawner(raw: &Compound, nbt: &mut Compound) {
     for (key, default) in DEFAULTS {
         nbt.insert(key, raw.get(key).and_then(Tag::as_short).unwrap_or(default));
     }
+    if nbt
+        .list("SpawnPotentials")
+        .is_none_or(|entries| entries.iter().any(|e| weighted(e).is_none()))
+    {
+        nbt.remove("SpawnPotentials");
+    }
+    qualify_spawns(nbt);
+}
+
+/// Commands see the saved widths even before a cart has ticked. A missing
+/// list starts with the chosen mob, but an explicit empty list stays empty.
+pub(super) fn cart_data(nbt: &mut Compound, previous: Option<&Compound>) {
+    for (key, default) in DEFAULTS {
+        let value = nbt.get(key).and_then(Tag::as_short).unwrap_or(default);
+        nbt.insert(key, value);
+    }
+    if chosen(nbt).is_none()
+        && let Some(data) = previous.and_then(chosen)
+    {
+        nbt.insert("SpawnData", data.clone());
+    }
+    if let Some(Tag::List(entries)) = nbt.get_mut("SpawnPotentials") {
+        let mut valid = std::mem::take(entries).into_vec();
+        valid.retain_mut(|entry| {
+            let Some((weight, _)) = weighted(entry) else {
+                return false;
+            };
+            // The reply shows an integer weight after the data.
+            if let Tag::Compound(entry) = entry {
+                entry.remove("weight");
+                entry.insert("weight", weight);
+            }
+            true
+        });
+        *entries = valid.into_boxed_slice();
+    }
+    qualify_spawns(nbt);
+    complete(nbt);
+}
+
+fn qualify_spawns(nbt: &mut Compound) {
     fn qualify(data: &mut Compound) {
         if let Some(entity) = data.compound_mut("entity")
             && let Some(id) = entity.str("id")
@@ -131,12 +172,7 @@ pub(crate) fn placed_spawner(raw: &Compound, nbt: &mut Compound) {
     } else {
         nbt.remove("SpawnData");
     }
-    if nbt
-        .list("SpawnPotentials")
-        .is_none_or(|entries| entries.iter().any(|e| weighted(e).is_none()))
-    {
-        nbt.remove("SpawnPotentials");
-    } else if let Some(Tag::List(entries)) = nbt.get_mut("SpawnPotentials") {
+    if let Some(Tag::List(entries)) = nbt.get_mut("SpawnPotentials") {
         for entry in entries.iter_mut() {
             if let Tag::Compound(entry) = entry
                 && let Some(data) = entry.compound_mut("data")

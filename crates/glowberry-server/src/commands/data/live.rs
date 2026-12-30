@@ -785,3 +785,43 @@ fn the_deepest_values_fit_on_the_stack() {
         replay.run(&format!("summon pig 3 -60 3 {{CustomData:{}}}", deep(n)));
     }
 }
+
+#[test]
+fn spawner_cart_data_before_the_first_tick() {
+    let mut replay = flat();
+    replay.frozen = true;
+    replay.run("summon spawner_minecart 1 -60 1 {Tags:[probe]}");
+    let target = "entity @e[tag=probe,limit=1]";
+    for (cmd, result) in [
+        ("get ! Delay", Some(20)),
+        ("merge ! {Delay:20s}", None),
+        ("remove ! Delay", Some(1)),
+        ("get ! Delay", Some(20)),
+        ("get ! SpawnPotentials[0].weight", Some(1)),
+        (
+            "get entity @e[tag=probe,nbt={Delay:20s,SpawnCount:4s},limit=1] SpawnRange",
+            Some(4),
+        ),
+        ("modify ! SpawnData set value {entity:{id:cow}}", Some(1)),
+        ("get ! SpawnPotentials[0].data.entity.id", None),
+        ("remove ! SpawnPotentials", Some(1)),
+        ("get ! SpawnPotentials[0].data.entity.id", Some(13)),
+        ("remove ! SpawnData", Some(1)),
+        ("get ! SpawnData.entity.id", Some(13)),
+        ("modify ! SpawnPotentials set value []", Some(1)),
+        ("get ! SpawnPotentials", Some(0)),
+        (
+            "modify ! SpawnPotentials set value [{},{weight:3s,data:{entity:{id:pig}}}]",
+            Some(1),
+        ),
+        ("get ! SpawnPotentials", Some(1)),
+        ("get ! SpawnPotentials[{weight:3}].data.entity.id", Some(13)),
+    ] {
+        let line = format!("data {}", cmd.replace('!', target));
+        assert_eq!(
+            replay::player_results(&mut replay.game, &line, 4),
+            [result],
+            "{line}"
+        );
+    }
+}
