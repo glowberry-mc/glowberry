@@ -59,8 +59,7 @@ struct Settings {
 }
 
 impl Settings {
-    /// Vanilla reads the time left as a short and everything else as an int,
-    /// although it saves shorts throughout.
+    /// The running timer can exceed a short after a reset.
     fn read(nbt: &Compound) -> Self {
         let [
             delay,
@@ -80,7 +79,7 @@ impl Settings {
             _ => i32::from(default),
         });
         Self {
-            delay: i32::from(delay as i16),
+            delay,
             min_delay,
             max_delay,
             // No more than a save can hold.
@@ -103,13 +102,17 @@ fn chosen(nbt: &Compound) -> Option<&Compound> {
         .filter(|data| data.compound("entity").is_some())
 }
 
+fn integer(value: &Tag) -> Option<i32> {
+    match value {
+        Tag::Long(n) => Some(*n as i32),
+        n => n.as_double().map(|v| v as i32),
+    }
+}
+
 /// An entry of the weighted list, unless it can't be read.
 fn weighted(entry: &Tag) -> Option<(i32, &Compound)> {
     let entry = entry.as_compound()?;
-    let weight = match entry.get("weight")? {
-        Tag::Long(n) => *n as i32,
-        n => n.as_double()? as i32,
-    };
+    let weight = integer(entry.get("weight")?)?;
     let data = entry.compound("data")?;
     (weight >= 0 && data.compound("entity").is_some()).then_some((weight, data))
 }
@@ -176,12 +179,25 @@ pub(crate) fn edit_spawner(nbt: &mut Compound, before: &Compound) {
     }
 }
 
+/// Only the initial delay is read as a short. A reset draws a full integer.
+pub(crate) fn read_delay(nbt: &mut Compound) {
+    if let Some(delay) = nbt.get("Delay").and_then(Tag::as_short) {
+        nbt.insert("Delay", delay);
+    }
+}
+
 /// Save widths are independent of the wider values used while ticking.
 pub(crate) fn save_spawner(nbt: &mut Compound) {
-    for (key, default) in DEFAULTS {
-        nbt.insert(key, nbt.get(key).and_then(Tag::as_short).unwrap_or(default));
-    }
     complete(nbt);
+    narrow_settings(nbt);
+}
+
+pub(crate) fn narrow_settings(nbt: &mut Compound) {
+    for (key, default) in DEFAULTS {
+        if let Some(value) = nbt.get_mut(key) {
+            *value = Tag::Short(value.as_short().unwrap_or(default));
+        }
+    }
 }
 
 fn ordered(fields: Compound) -> Compound {
@@ -255,7 +271,7 @@ pub(crate) fn spawner_defaults(nbt: &mut Compound) {
 
 /// Writes out what vanilla would have saved: every setting, and the weighted
 /// list the next mob is picked from.
-fn complete(nbt: &mut Compound) {
+pub(crate) fn complete(nbt: &mut Compound) {
     spawner_defaults(nbt);
     if nbt.list("SpawnPotentials").is_none() {
         let data = chosen(nbt).cloned().unwrap_or_else(nobody);
@@ -278,16 +294,18 @@ type LightRules = ((i32, i32), (i32, i32));
 /// The light levels `custom_spawn_rules` allow, all of them if `limit` can't be
 /// read. `None` if it asks for a level there isn't.
 fn light_limit(limit: Option<&Tag>) -> Option<(i32, i32)> {
-    let level = |tag: &Tag| tag.as_double().map(|n| n as i32);
     let range = match limit {
+        Some(Tag::IntArray(a)) if a.len() == 2 => Some((a[0], a[1])),
+        Some(Tag::ByteArray(a)) if a.len() == 2 => Some((a[0].into(), a[1].into())),
+        Some(Tag::LongArray(a)) if a.len() == 2 => Some((a[0] as i32, a[1] as i32)),
         Some(Tag::Compound(range)) => range
             .get("min_inclusive")
-            .and_then(level)
-            .zip(range.get("max_inclusive").and_then(level)),
+            .and_then(integer)
+            .zip(range.get("max_inclusive").and_then(integer)),
         Some(tag) => match tag.as_list() {
-            Some([min, max]) => level(min).zip(level(max)),
+            Some([min, max]) => integer(min).zip(integer(max)),
             Some(_) => None,
-            None => level(tag).map(|level| (level, level)),
+            None => integer(tag).map(|level| (level, level)),
         },
         None => None,
     };
@@ -456,7 +474,7 @@ impl Game {
         }
         if delay > 0 {
             if let Some(nbt) = self.spawner_data_mut(pos, cart) {
-                nbt.insert("Delay", (delay - 1) as i16);
+                nbt.insert("Delay", delay - 1);
             }
             return;
         }
@@ -595,6 +613,8 @@ impl Game {
     /// How many of a kind are near a spawner.
     fn spawner_crowd(&self, pos: BlockPos, settings: &Settings, kind: EntityTypeId) -> i32 {
         let spread = f64::from(settings.spawn_range);
+        // Negative ranges reverse the corners of the crowd box.
+        let spread = spread.max(-spread - 1.0);
         let near = Aabb {
             min: [pos.x, pos.y, pos.z].map(|axis| f64::from(axis) - spread),
             max: [pos.x, pos.y, pos.z].map(|axis| f64::from(axis) + 1.0 + spread),
@@ -951,9 +971,7 @@ impl Game {
             let span = settings.max_delay.saturating_sub(settings.min_delay);
             settings.min_delay + self.spawning.random.below(span)
         };
-        // A wait too long to save is as long as one can be.
-        let delay = delay.clamp(i16::MIN.into(), i16::MAX.into());
-        nbt.insert("Delay", delay as i16);
+        nbt.insert("Delay", delay);
         // Keep the current spawn data if the list has nothing to draw.
         let next = draw_next(nbt, &mut |total| self.spawning.random.below(total));
         if let Some(data) = next {
@@ -1719,6 +1737,15 @@ mod tests {
             };
             assert_eq!(run(raw), run(saved));
         }
+
+        // A reset to 65536 shows zero, but the next tick still counts down.
+        *game.entities.cart_mut(slot).data_mut() =
+            probe_tag("{MinSpawnDelay:65536,MaxSpawnDelay:20}");
+        assert_eq!(game.restart_spawner(pos, Some(slot)), 65536);
+        let shown = |game: &Game| game.entities.snapshot_data(slot).unwrap().short("Delay");
+        assert_eq!(shown(&game), Some(0));
+        game.tick_spawner(pos, Some(slot));
+        assert_eq!(shown(&game), Some(-1));
     }
 
     #[test]
@@ -1842,6 +1869,16 @@ mod tests {
         assert_eq!(mob.type_id.name(), "minecraft:slime");
         assert_eq!(mob.health, 4.0);
         game.world.shutdown();
+    }
+
+    #[test]
+    fn light_limits_read_arrays_and_wrap_long_values() {
+        for range in ["[I;0,7]", "[B;0b,7b]", "[L;0L,7L]"] {
+            let data = crate::game::commands::probe_tag(&format!(
+                "{{custom_spawn_rules:{{block_light_limit:{range},sky_light_limit:4294967297L}}}}"
+            ));
+            assert_eq!(light_rules(&data), Some(((0, 7), (1, 1))));
+        }
     }
 
     #[test]

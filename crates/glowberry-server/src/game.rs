@@ -160,7 +160,10 @@ mod riding;
 mod shriekers;
 mod sleep;
 mod spawners;
-pub(crate) use spawners::{edit_spawner, placed_spawner, save_spawner, spawner_defaults};
+pub(crate) use spawners::{
+    complete as complete_spawner, edit_spawner, narrow_settings, placed_spawner, read_delay,
+    save_spawner, spawner_defaults,
+};
 mod spawning;
 mod spectator;
 mod springs;
