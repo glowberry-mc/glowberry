@@ -497,6 +497,9 @@ impl Game {
         }
         let seat = entities.by_id(player.controls.vehicle)?;
         let root = entities.root(seat);
+        if entities.rides_part(root) {
+            return None;
+        }
         // A pearl and its passengers belong to the thrower, never the rider.
         if root.pool() == crate::entity::PEARLS && entities.fireball(root).player_pearl {
             return None;
@@ -1170,7 +1173,11 @@ impl Game {
     }
 
     pub(super) fn dismount(&mut self, index: usize) {
-        let Some(vehicle) = self.vehicle(index) else {
+        let Some(vehicle) = self
+            .entities
+            .seat_slot(self.players[index].controls.vehicle)
+            .and_then(Vehicle::of)
+        else {
             return;
         };
         let player = &self.players[index];
@@ -1314,7 +1321,7 @@ impl Game {
         let vehicle = self
             .entities
             .parent(slot)
-            .and_then(|id| self.entities.by_id(id))
+            .and_then(|id| self.entities.seat_slot(id))
             .and_then(Vehicle::of);
         // A display and its like are left hanging where their seat was.
         let stays = slot.pool() == crate::entity::PROPS;

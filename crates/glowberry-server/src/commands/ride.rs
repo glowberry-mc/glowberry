@@ -24,13 +24,23 @@ fn seat_of(game: &Game, id: i32) -> Option<i32> {
         .find_map(|(_, _, pool)| pool.links.vehicle(id))
 }
 
+// Detached parts have a seat only in their rider's level.
+fn seat_name(game: &Game, rider: i32) -> Option<Text> {
+    game.entity_sets().find_map(|(_, _, pool)| {
+        let id = pool.links.vehicle(rider)?;
+        Some(match pool.seat_slot(id) {
+            Some(slot) => names::entity_display_name(game.world.board(), pool, slot),
+            None => name_of(game, id),
+        })
+    })
+}
+
 fn mount(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
     let source = Source::new(game, sender);
     let rider = pick(game, source, context.get("target"))?[0];
     let vehicle = pick(game, source, context.get("vehicle"))?[0];
     let who = name_of(game, rider);
-    if let Some(seat) = seat_of(game, rider) {
-        let seat = name_of(game, seat);
+    if let Some(seat) = seat_name(game, rider) {
         return Err(CommandError::with_args(
             "commands.ride.already_riding",
             [who.into(), seat.into()],
@@ -78,14 +88,14 @@ fn dismount(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<i3
     let source = Source::new(game, sender);
     let rider = pick(game, source, context.get("target"))?[0];
     let who = name_of(game, rider);
-    let Some(vehicle) = seat_of(game, rider) else {
+    let Some(vehicle) = seat_name(game, rider) else {
         return Err(CommandError::with_args(
             "commands.ride.not_riding",
             [who.into()],
             None,
         ));
     };
-    let names = [who.into(), name_of(game, vehicle).into()];
+    let names = [who.into(), vehicle.into()];
     if let Some(body) = Body::find(game, rider) {
         game.enter(body.dim);
         game.get_off(rider);

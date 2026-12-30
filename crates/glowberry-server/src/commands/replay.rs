@@ -1261,11 +1261,133 @@ fn part_riders_survive_body_removal() {
         .riders(part)
         .find_map(|id| replay.game.entities.by_id(id))
         .unwrap();
-    assert!(replay.game.entities.snapshot(pig).is_some());
+    let uuid = replay
+        .game
+        .entities
+        .identity(replay.game.entities.by_id(part).unwrap())
+        .1;
     replay.run("kill @e[tag=root]");
     replay.tick();
+    let seat = replay.game.players[0].controls.vehicle;
+    assert_ne!(seat, 0);
+    assert_eq!(replay.game.entities.parent(pig), Some(seat));
+    assert!(replay.game.entities.by_id(part).is_none());
+    replay.run("ride Alice dismount");
     assert_eq!(replay.game.players[0].controls.vehicle, 0);
+    assert!(
+        format!("{:?}", replay.run("ride @n[type=pig] dismount"))
+            .contains(&uuid::Uuid::from_u128(uuid).to_string())
+    );
     assert_eq!(replay.game.entities.parent(pig), None);
+    assert!(replay.game.entities.seat_slot(seat).is_none());
+    assert!(replay.game.entities.snapshot(pig).is_some());
+}
+
+#[test]
+fn part_riders_stay_with_the_original_part_on_transfer() {
+    let (mut replay, part) = part_fixture();
+    replay.frozen = true;
+    replay.run("ride Alice mount @n[tag=part,distance=..100]");
+    let original = replay.game.entities.by_id(part).unwrap();
+    replay.run("execute in the_nether run tp @e[tag=root] 9.5 100 9.5");
+    assert!(replay.game.entities.by_id(part).is_none());
+    let seat = replay.game.players[0].controls.vehicle;
+    assert_eq!(replay.game.entities.seat_slot(seat), Some(original));
+    replay.game.enter(Dimension::Nether);
+    assert!(replay.game.entities.by_id(part).is_some());
+    replay
+        .game
+        .move_entity(part - 1, Dimension::Overworld, [0., 10., 0.])
+        .unwrap();
+    assert!(
+        replay
+            .game
+            .entities
+            .by_id(part)
+            .is_some_and(|slot| slot != original)
+    );
+    assert_eq!(replay.game.entities.seat_slot(seat), Some(original));
+    replay.ride(None);
+    assert_eq!(replay.game.players[0].controls.vehicle, 0);
+    assert!(replay.game.entities.seat_slot(seat).is_none());
+}
+
+#[test]
+fn part_riders_match_vanilla() {
+    let (mut replay, part) = part_fixture();
+    replay.run("ride Alice mount @n[tag=part,distance=..100]");
+    replay.run("ride @n[type=pig] mount @n[tag=part,distance=..100]");
+    let part_uuid = |game: &Game, id| {
+        game.entities
+            .seat_slot(id)
+            .map(|slot| game.entities.identity(slot).1)
+    };
+    let head = part_uuid(&replay.game, part).unwrap();
+    let pig = replay
+        .game
+        .entities
+        .links
+        .riders(part)
+        .find_map(|id| replay.game.entities.by_id(id))
+        .unwrap();
+    let body = replay.game.entities.by_id(part - 1).unwrap();
+    replay.game.entities.mob_mut(body).health = 0.;
+    for _ in 0..210 {
+        replay.tick();
+    }
+    assert!(replay.game.entities.by_id(part - 1).is_none());
+    let player_seated =
+        part_uuid(&replay.game, replay.game.players[0].controls.vehicle) == Some(head);
+    let pig_seated = replay
+        .game
+        .entities
+        .parent(pig)
+        .and_then(|id| part_uuid(&replay.game, id))
+        == Some(head);
+    replay.run("ride Alice dismount");
+    let seated = replay.game.players[0].controls.vehicle != 0;
+    let mut trace = format!("death KILLED {player_seated} {pig_seated}\ndismount {seated}\n");
+
+    let (mut replay, part) = part_fixture();
+    replay.game.save_and_flush();
+    replay.run("ride @n[type=pig] mount @n[tag=part,distance=..100]");
+    let pig = replay.game.entities.links.riders(part).next().unwrap();
+    let head = part_uuid(&replay.game, part).unwrap();
+    let riding = |game: &Game| {
+        game.entities
+            .links
+            .vehicle(pig)
+            .and_then(|id| part_uuid(game, id))
+            == Some(head)
+    };
+    replay.run("tp Alice 1032 -58 8");
+    replay.arrive();
+    replay.game.unload_chunks();
+    assert!(replay.game.entities.by_id(part - 1).is_none());
+    assert!(replay.game.entities.by_id(pig).is_some());
+    trace.push_str(&format!(
+        "unload UNLOADED_TO_CHUNK null {}\n",
+        riding(&replay.game)
+    ));
+    replay.run("tp Alice 0 -58 0");
+    replay.arrive();
+    let dragon_back = replay.test("if entity @e[tag=root]");
+    let same_pig = replay.game.entities.by_id(pig).is_some();
+    trace.push_str(&format!(
+        "reload {dragon_back} {same_pig} {}\n",
+        riding(&replay.game)
+    ));
+    let expected = std::env::var_os("GLOWBERRY_DRAGON_RIDERS_TRACE")
+        .map(|path| std::fs::read_to_string(path).unwrap())
+        .unwrap_or_else(|| "death KILLED true true\ndismount false\nunload UNLOADED_TO_CHUNK null true\nreload true true true\n".into());
+    assert_eq!(trace, expected);
+
+    // A save from before mounting must not bring the pig back.
+    let mut restored = replay.reopen("minecraft:flat");
+    restored.join("Alice");
+    restored.arrive();
+    assert!(restored.test("if entity @e[tag=root]"));
+    assert!(!restored.test("if entity @e[type=pig]"));
 }
 
 #[test]

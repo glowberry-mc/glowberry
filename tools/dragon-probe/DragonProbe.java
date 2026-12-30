@@ -2257,6 +2257,43 @@ public final class DragonProbe {
         }
     }
 
+    /** Riders on a body part through the full death animation and a chunk unload. */
+    static void riders(String[] args) throws Exception {
+        boot("riders", 42);
+        var player = join(0, GameType.CREATIVE, new Vec3(100.5, 49, 0.5));
+        arrive();
+        inEnd("summon ender_dragon 0.5 180 0.5 {Health:0f}");
+        var body = (EnderDragon) entities().getLast();
+        var head = parts(body)[0];
+        var pig = thing("pig", new Vec3(0.5, 180, 0.5));
+        if (!player.startRiding(head, true, true) || !pig.startRiding(head, true, true))
+            throw new AssertionError("mount");
+        for (int i = 0; i < 210; i++) step();
+        say("death " + body.getRemovalReason() + " " + (player.getVehicle() == head) + " " + (pig.getVehicle() == head));
+        player.stopRiding();
+        say("dismount " + player.isPassenger());
+
+        end.setChunkForced(64, 0, true);
+        end.getChunk(64, 0);
+        for (int i = 0; i < 40; i++) step();
+        inEnd("summon ender_dragon 1032 180 8 {NoAI:1b}");
+        body = (EnderDragon) entities().getLast();
+        head = parts(body)[0];
+        pig = thing("pig", new Vec3(1032, 180, 8));
+        if (!pig.startRiding(head, true, true)) throw new AssertionError("mount");
+        for (int i = 0; i < 10; i++) step();
+        end.getChunkSource().save(true);
+        end.setChunkForced(64, 0, false);
+        for (int i = 0; i < 3000 && !body.isRemoved(); i++) step();
+        if (!body.isRemoved()) throw new AssertionError("dragon still loaded");
+        for (int i = 0; i < 100; i++) step();
+        say("unload " + body.getRemovalReason() + " " + pig.getRemovalReason() + " " + (pig.getVehicle() == head));
+        end.setChunkForced(64, 0, true);
+        end.getChunk(64, 0);
+        for (int i = 0; i < 100; i++) step();
+        say("reload " + (end.getEntity(body.getUUID()) != null) + " " + (end.getEntity(pig.getUUID()) == pig) + " " + (pig.getVehicle() == head));
+    }
+
     /** impacts: one tick straight down at a solid object, then loose dragons dying beside the first fight. */
     static void impacts(String[] args) throws Exception {
         boot("impacts", 42);
