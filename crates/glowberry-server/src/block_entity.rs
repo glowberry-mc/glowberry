@@ -610,6 +610,7 @@ impl BlockEntityData {
                         update.insert(key, value.clone());
                     }
                 }
+                crate::game::narrow_settings(&mut update);
                 ("minecraft:mob_spawner", update)
             }
             Self::Unmodelled(nbt) if TickerKind::of(nbt) == Some(TickerKind::TrialSpawner) => {
@@ -715,6 +716,9 @@ impl BlockEntityData {
             Self::Conduit(nbt, TickScratch::new(0))
         } else if id == "minecraft:beehive" {
             Self::Hive(Box::new(Hive::new(*nbt)))
+        } else if id == "minecraft:mob_spawner" {
+            crate::game::read_delay(&mut nbt);
+            Self::Unmodelled(nbt)
         } else if id == "minecraft:vault" {
             // Vanilla writes the count but never reads it back.
             if let Some(data) = nbt.compound_mut("server_data") {
@@ -1031,6 +1035,9 @@ impl BlockEntityData {
             }
             Self::Conduit(nbt, _) | Self::Unmodelled(nbt) => {
                 let mut nbt = (**nbt).clone();
+                if TickerKind::of(&nbt) == Some(TickerKind::Spawner) {
+                    crate::game::narrow_settings(&mut nbt);
+                }
                 // A block placed without data has no position of its own yet,
                 // and loading goes by the one saved.
                 for (key, at) in [("x", pos.x), ("y", pos.y), ("z", pos.z)] {

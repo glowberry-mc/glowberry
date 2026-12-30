@@ -7,7 +7,7 @@ use glowberry_protocol::{
 };
 
 use super::{BlockEntityData, StorageKind};
-use crate::game::{beacon_grants, save_spawner};
+use crate::game::{beacon_grants, spawner_defaults};
 
 impl crate::world::World {
     /// Includes the defaults of untouched containers that have no allocation.
@@ -47,7 +47,10 @@ impl BlockEntityData {
             nbt.insert("bees", Vec::<Tag>::new());
         }
         if nbt.str("id") == Some("minecraft:mob_spawner") {
-            save_spawner(&mut nbt);
+            spawner_defaults(&mut nbt);
+            if !nbt.contains("SpawnPotentials") {
+                nbt.insert("SpawnPotentials", Vec::<Tag>::new());
+            }
         }
         nbt
     }

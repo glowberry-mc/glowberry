@@ -1214,6 +1214,7 @@ fn read_cart(kind: Kind, nbt: &Compound, base: Base) -> Cart {
             });
             cart.push = [x, 0., z];
         }
+        Kind::Spawner if nbt.contains("Delay") => crate::game::read_delay(cart.data_mut()),
         Kind::Tnt => cart.fuse = nbt.int("fuse").unwrap_or(-1),
         // Reading a command counts as giving a new one.
         Kind::Command if nbt.str("Command").is_some_and(|c| !c.is_empty()) => {

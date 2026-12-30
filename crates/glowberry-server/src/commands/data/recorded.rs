@@ -66,7 +66,6 @@ const UNKEPT_IN_BLOCKS: [&str; 13] = [
 /// The same for one kind of entity or block.
 fn unkept_by(kind: &str) -> &'static [&'static str] {
     match kind {
-        "spawner" => &["SpawnPotentials"],
         "comparator" => &["components"],
         // Their first tick sets these in vanilla.
         "villager" => &["CanPickUpLoot", "VillagerDataFinalized"],

@@ -841,6 +841,26 @@ fn spawner_passengers_and_blocks_read_command_spawn_data() {
         [Some(20)]
     );
     replay.run("setblock 2 -60 2 spawner");
+    for (line, result) in [
+        ("data get block 2 -60 2 SpawnPotentials", Some(0)),
+        (
+            "data modify block 2 -60 2 SpawnPotentials set value []",
+            None,
+        ),
+        (
+            "data modify block 2 -60 2 SpawnData set value {entity:{id:pig}}",
+            Some(1),
+        ),
+        ("data get block 2 -60 2 SpawnPotentials", Some(0)),
+        ("setblock 2 -60 2 spawner{}", Some(1)),
+        ("data get block 2 -60 2 SpawnPotentials", Some(1)),
+    ] {
+        assert_eq!(
+            replay::player_results(&mut replay.game, line, 4),
+            [result],
+            "{line}"
+        );
+    }
     for target in ["block 2 -60 2", "entity @e[type=spawner_minecart,limit=1]"] {
         replay.run(&format!("data merge {target} {{SpawnPotentials:[{{weight:3000000000L,data:{{entity:{{}}}}}},{{weight:4294967297L,data:{{entity:{{id:3}},unknown:1}}}}]}}"));
         replay.run(&format!(r#"data modify {target} SpawnData set value {{entity:{{id:"NOT VALID!!"}},custom_spawn_rules:{{block_light_limit:[8,2],sky_light_limit:3}},equipment:{{loot_table:test,slot_drop_chances:{{head:2,feet:-1,bad:3}}}}}}"#));
