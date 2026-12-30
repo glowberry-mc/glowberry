@@ -601,6 +601,17 @@ impl Io {
         }
     }
 
+    pub(in crate::world) fn is_benchmark(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            matches!(self.driver, Driver::Benchmark)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
     pub fn send(&self, request: Request) {
         #[cfg(not(target_arch = "wasm32"))]
         debug_assert!(!matches!(
@@ -1381,6 +1392,10 @@ impl Worker {
                 }
             }
             Request::Unloaded(positions) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if !positions.is_empty() {
+                    self.needs_trim = true;
+                }
                 if let Generation::Staged(pipeline) = &mut self.generation {
                     for pos in positions {
                         pipeline.released(pos);

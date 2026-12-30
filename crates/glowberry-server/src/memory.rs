@@ -6,6 +6,8 @@
 pub fn configure_allocator() {
     use std::ffi::c_int;
 
+    const M_TRIM_THRESHOLD: c_int = -1;
+    const M_TOP_PAD: c_int = -2;
     const M_MMAP_THRESHOLD: c_int = -3;
     const M_ARENA_MAX: c_int = -8;
     unsafe extern "C" {
@@ -17,6 +19,8 @@ pub fn configure_allocator() {
     unsafe {
         mallopt(M_ARENA_MAX, 2);
         mallopt(M_MMAP_THRESHOLD, 16 * 1024);
+        mallopt(M_TRIM_THRESHOLD, 16 * 1024);
+        mallopt(M_TOP_PAD, 0);
     }
 }
 
