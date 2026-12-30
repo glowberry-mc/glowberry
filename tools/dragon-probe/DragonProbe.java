@@ -2284,6 +2284,68 @@ public final class DragonProbe {
         return entities().stream().filter(e -> e instanceof net.minecraft.world.entity.item.ItemEntity).count();
     }
 
+    /** A new viewer pairs the old riders and the returned body together. */
+    static void rider_trip(String[] args) throws Exception {
+        boot("rider-trip", 42);
+        var player = join(0, GameType.CREATIVE, new Vec3(100.5, 49, 0.5));
+        arrive();
+        forceRiderChunk(0);
+        overworld.setChunkForced(0, 0, true);
+        overworld.getChunk(0, 0);
+        for (int i = 0; i < 3000 && !overworld.isPositionTickingWithEntitiesLoaded(0); i++) {
+            step();
+            for (int j = 0; j < 256 && overworld.getChunkSource().pollTask(); j++) {}
+        }
+        if (!overworld.isPositionTickingWithEntitiesLoaded(0)) throw new AssertionError("overworld not ready");
+        var original = riderDragon("trip", "0.5 180 0.5", "NoAI:1b");
+        var head = parts(original)[0];
+        var pig = riderEntity("pig", "aboard", "0.5 180 0.5", "NoAI:1b");
+        if (!player.startRiding(head, true, true) || !pig.startRiding(head, true, true))
+            throw new AssertionError("mount");
+        inEnd("execute as @e[tag=trip] in minecraft:overworld run tp @s 0.5 180 0.5");
+        for (int i = 0; i < 10; i++) step();
+        EnderDragon away = null;
+        for (var e : overworld.getAllEntities()) if (e instanceof EnderDragon dragon) away = dragon;
+        if (away == null) throw new AssertionError("outbound " + original.getRemovalReason() + " " + overworld.isPositionTickingWithEntitiesLoaded(0));
+        command("execute as @e[tag=trip] in minecraft:the_end run tp @s 0.5 180 0.5");
+        for (int i = 0; i < 10; i++) step();
+        EnderDragon back = null;
+        for (var e : entities()) if (e instanceof EnderDragon dragon && save(e).toString().contains("trip")) back = dragon;
+        if (back == null) throw new AssertionError("return");
+        for (var dragon : List.of(original, away, back)) {
+            say("ids " + dragon.getId() + " " + java.util.Arrays.stream(parts(dragon)).map(Entity::getId).toList());
+        }
+        say("old " + (player.getVehicle() == head) + " " + (pig.getVehicle() == head));
+        join(1, GameType.CREATIVE, pig.position().add(3, 0, 0));
+        for (int i = 0; i < 60; i++) step();
+        for (int i = 0; i < 4; i++) {
+            inEnd("tag @e[tag=aboard] remove matches");
+            inEnd("execute as @e[tag=aboard] if predicate {type:entity_properties,entity:this,predicate:{vehicle:{periodic_tick:2}}} run tag @s add matches");
+            say("period " + head.tickCount + " " + save(pig).toString().contains("matches"));
+            step();
+        }
+        for (String phase : List.of("pair", "player", "pig")) {
+            if (phase.equals("player")) player.stopRiding();
+            if (phase.equals("pig")) pig.stopRiding();
+            for (int i = 0; i < 10; i++) step();
+            for (var packet : recorders.get(1).packets) {
+                if (packet instanceof ClientboundAddEntityPacket add) {
+                    if (add.getId() == back.getId()) say(phase + " dragon");
+                    if (add.getId() == player.getId()) say(phase + " player");
+                    if (add.getId() == pig.getId()) say(phase + " pig");
+                }
+                if (packet instanceof ClientboundSetPassengersPacket seats) {
+                    var names = new ArrayList<String>();
+                    for (int id : seats.getPassengers())
+                        names.add(id == player.getId() ? "player" : id == pig.getId() ? "pig" : "?");
+                    say(phase + " seats " + seats.getVehicle() + " " + names);
+                }
+            }
+            say(phase + " mounted " + player.isPassenger() + " " + pig.isPassenger());
+            forget();
+        }
+    }
+
     /** Riders on a body part through the full death animation and a chunk unload. */
     static void riders(String[] args) throws Exception {
         boot("riders", 42);

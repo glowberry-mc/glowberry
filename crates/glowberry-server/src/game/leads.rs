@@ -651,8 +651,10 @@ pub(super) fn link_packets(
             .riders(vehicle)
             .filter(|&child| !leaving || knows(entities, p, child))
             .collect();
-        if leaving || !passengers.is_empty() {
-            packets.push(encode(&entities.passenger_packet(vehicle, &passengers)));
+        if (leaving || !passengers.is_empty())
+            && let Some(packet) = entities.passenger_packet(vehicle, &passengers)
+        {
+            packets.push(encode(&packet));
         }
     }
     packets
