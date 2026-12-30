@@ -76,4 +76,25 @@ if [[ ${1:-} == raids ]]; then
     record waves 120 hard:0 hard:2 hard:3 hard:4
     exit
 fi
+if [[ ${1:-} == script ]]; then
+    shift
+    if [ $# -eq 0 ]; then
+        echo "no script files given" >&2
+        exit 1
+    fi
+    # Each script records to its own name, so a repeat or a leftover would pass as this run's.
+    for script in "$@"; do basename "$script"; done | sort | uniq -d | grep . >&2 && { echo "duplicate script names" >&2; exit 1; }
+    for script in "$@"; do
+        [ ! -e "$work/$(basename "$script")" ] || { echo "already recorded: $(basename "$script")" >&2; exit 1; }
+    done
+    "$here/../run-java.sh" "$here/MobProbe.java" "$work" script "$@"
+    for script in "$@"; do
+        out="$work/$(basename "$script")"
+        if [ ! -s "$out" ] || ! grep -q '^> ' "$out" || [ "$(tail -n 1 "$out")" != "# end" ]; then
+            echo "incomplete script recording: $(basename "$script")" >&2
+            exit 1
+        fi
+    done
+    exit
+fi
 exec "$here/../run-java.sh" "$here/MobProbe.java" "$work" "$@"

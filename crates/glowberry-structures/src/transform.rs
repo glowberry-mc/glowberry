@@ -383,8 +383,11 @@ mod tests {
             eprintln!("GLOWBERRY_STRUCTURE_PROBE unset: block state rotations not checked");
             return;
         };
-        let text =
-            std::fs::read_to_string(std::path::Path::new(&dir).join("rotations.txt")).unwrap();
+        let text = std::fs::read_to_string(std::path::Path::new(&dir).join("rotations.txt"))
+            .unwrap_or_else(|err| {
+                eprintln!("GLOWBERRY_INCOMPLETE_RECORDING");
+                panic!("missing rotations.txt: {err}");
+            });
         // Failures grouped by which properties differ, with the blocks
         // sharing each and one example, so a failure stays readable.
         let mut wrong: std::collections::BTreeMap<String, (Vec<&str>, String, usize)> =
@@ -433,7 +436,10 @@ mod tests {
             }
             checked += 1;
         }
-        assert!(checked > 30_000, "the dump is short: {checked} states");
+        if checked <= 30_000 {
+            eprintln!("GLOWBERRY_INCOMPLETE_RECORDING");
+            panic!("the dump is short: {checked} states");
+        }
         let report: Vec<String> = wrong
             .iter()
             .map(|(what, (blocks, example, count))| {

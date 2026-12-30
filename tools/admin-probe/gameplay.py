@@ -132,6 +132,13 @@ if __name__ == "__main__":
             print(json.dumps(row))
         if replay:
             expected = json.loads((Path(replay) / "gameplay.json").read_text())
-            assert actual == expected, expected
+            assert expected, "empty gameplay recording"
+            failed = 0
+            for i, (want, got) in enumerate(zip(expected, actual, strict=True)):
+                if got != want:
+                    print(f"FAIL_CASE row:{i}")
+                    failed += 1
+            print(f"DRIVE_RESULT {len(expected) - failed} {failed}")
+            sys.exit(1 if failed else 0)
         else:
             (folder / "gameplay.json").write_text(json.dumps(actual) + "\n")

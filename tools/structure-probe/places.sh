@@ -17,12 +17,16 @@ hole="$flat / 51..51 85..85 : bedrock,stone*10"
 
 # place <name> <structure> <seed> <terrain> <biome>, in chunk 3,5 unless
 # PROBE_CHUNK names another.
+failed=0
 place() {
     case "$1" in "$only"*) ;; *) return ;; esac
-    while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done
-    PROBE_BIOME="$5" GLOWBERRY_PROBE_WORK="${GLOWBERRY_PROBE_WORK:-/tmp/structure-probe}/$1" "$here/run.sh" place "$2" "$3" ${PROBE_CHUNK:-3 5} "$4" all 2>/dev/null \
-        | sed 's/^\[[^]]*\] \[[^]]*\]: \[STDOUT\]: //' \
-        | grep -E '^(run|dimension|tag|nbt|chunk|tag after|nbt after|final|block entity|start) ' > "$out/$1.txt" || echo "$1: nothing dumped" >&2 &
+    while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n || failed=1; done
+    (
+        PROBE_BIOME="$5" GLOWBERRY_PROBE_WORK="${GLOWBERRY_PROBE_WORK:-/tmp/structure-probe}/$1" "$here/run.sh" place "$2" "$3" ${PROBE_CHUNK:-3 5} "$4" all 2>/dev/null \
+            | sed 's/^\[[^]]*\] \[[^]]*\]: \[STDOUT\]: //' \
+            | grep -E '^(run|dimension|tag|nbt|chunk|tag after|nbt after|final|block entity|start) ' > "$out/$1.txt" \
+            || { echo "$1: nothing dumped" >&2; exit 1; }
+    ) &
 }
 
 # End cities with several ship orientations, including a peaceful crew.
@@ -368,4 +372,10 @@ nether bastion_buried_6 minecraft:bastion_remnant 6 'bedrock,netherrack*100' min
 for seed in 1 7; do
     PROBE_DIFFICULTY=peaceful nether "bastion_peaceful_$seed" minecraft:bastion_remnant "$seed" 'bedrock,netherrack*30' minecraft:nether_wastes
 done
-wait
+while :; do
+    rc=0
+    wait -n || rc=$?
+    [ "$rc" -eq 127 ] && break
+    [ "$rc" -eq 0 ] || failed=1
+done
+exit "$failed"

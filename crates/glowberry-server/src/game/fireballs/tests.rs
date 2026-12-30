@@ -80,7 +80,7 @@ fn launch(game: &mut Game, name: &str, hand: Hand) -> Slot {
 
 fn trace(name: &str) -> Option<String> {
     let root = PathBuf::from(std::env::var_os("GLOWBERRY_THROW_TRACE")?);
-    Some(fs::read_to_string(root.join(name)).unwrap())
+    Some(crate::checks::read_recording(&root.join(name)))
 }
 
 fn close(value: f64, expected: &str) {
@@ -713,6 +713,9 @@ fn pearl_lifecycle_matches_vanilla() {
                 .any(|prefix| line.starts_with(prefix))
         })
         .collect();
+    if expected.is_empty() {
+        crate::checks::incomplete_recording("no pearl lifecycle rows in pearls.txt");
+    }
     let mut actual = Vec::new();
     let (dir, mut game) = fixture();
     let uuid = game.players[0].uuid;
@@ -1070,10 +1073,10 @@ fn frozen_pearl_expiry_matches_vanilla() {
     let Some(root) = std::env::var_os("GLOWBERRY_PEARL_TRACE") else {
         return;
     };
-    for (scene, crossing) in [("isolated", false), ("prepared", true)] {
-        let rows =
-            std::fs::read_to_string(std::path::Path::new(&root).join(scene).join("trace.tsv"))
-                .unwrap();
+    for (scene, crossing, expected) in [("isolated", false, 12), ("prepared", true, 9)] {
+        let rows = crate::checks::read_recording(
+            &std::path::Path::new(&root).join(scene).join("trace.tsv"),
+        );
         let (_dir, mut game) = fixture();
         load_chunk(&mut game, ChunkPos { x: 1, z: 0 });
         let slot = launch(&mut game, "ender_pearl", Hand::Main);
@@ -1081,6 +1084,7 @@ fn frozen_pearl_expiry_matches_vanilla() {
         shot.no_gravity = true;
         shot.velocity = [0.; 3];
         let mut elapsed = 0;
+        let mut samples = 0;
         for row in rows
             .lines()
             .filter_map(|line| line.strip_prefix("expiry\t"))
@@ -1104,8 +1108,14 @@ fn frozen_pearl_expiry_matches_vanilla() {
                 last.parse::<i64>().unwrap(),
                 "{scene} at {age}"
             );
+            samples += 1;
         }
         game.shutdown();
+        if samples != expected {
+            crate::checks::incomplete_recording(&format!(
+                "{scene} had {samples} expiry rows, expected {expected}"
+            ));
+        }
     }
 }
 

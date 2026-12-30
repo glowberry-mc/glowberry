@@ -313,7 +313,7 @@ fn replay(mode: &str) {
         return;
     };
     let from = PathBuf::from(dir).join(mode);
-    let text = std::fs::read_to_string(from.join(format!("{mode}.tsv"))).unwrap();
+    let text = crate::checks::read_recording(&from.join(format!("{mode}.tsv")));
     let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
     let dir = tempfile::tempdir().unwrap();
     // The pack the probe wrote for its own server.
@@ -578,6 +578,9 @@ fn replay(mode: &str) {
         if !watching {
             theirs.clear();
         }
+    }
+    if checked == 0 {
+        crate::checks::incomplete_recording(&format!("{mode}: nothing was recorded"));
     }
     if let Some(dir) = std::env::var_os("GLOWBERRY_DATA_REPORT") {
         let path = PathBuf::from(dir).join(format!("{mode}.txt"));

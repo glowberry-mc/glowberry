@@ -7,9 +7,28 @@
 //! `GLOWBERRY_CHECK_SEEDS` runs other seeds than a test's own: `17` for one or
 //! `0..100000` for a range.
 
-use std::{fmt::Debug, ops::Range, panic::AssertUnwindSafe};
+use std::{fmt::Debug, ops::Range, panic::AssertUnwindSafe, path::Path};
 
 use crate::rng::Rng;
+
+/// Marks a recording as incomplete so `tools/replays.sh` treats the failure as
+/// a crash rather than a known failure, without exposing paths in public logs.
+#[track_caller]
+pub(crate) fn incomplete_recording(what: &str) -> ! {
+    eprintln!("GLOWBERRY_INCOMPLETE_RECORDING");
+    panic!("incomplete recording: {what}");
+}
+
+/// Reads a recording file, marking a missing or empty file as incomplete.
+#[track_caller]
+pub(crate) fn read_recording(path: &Path) -> String {
+    let text = std::fs::read_to_string(path)
+        .unwrap_or_else(|err| incomplete_recording(&format!("missing {}: {err}", path.display())));
+    if text.trim().is_empty() {
+        incomplete_recording(&format!("empty {}", path.display()));
+    }
+    text
+}
 
 /// What differs, for a case that fails.
 pub type Checked = Result<(), String>;

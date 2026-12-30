@@ -109,6 +109,9 @@ final class StandProbe {
                         for (var part : line.substring(bar + 1).split(" ; ")) record(part.strip().replace("$", value));
                 } else record(line);
             }
+            out.println("# end");
+            out.flush();
+            if (out.checkError()) throw new java.io.IOException("write failed: " + script.getFileName());
         }
     }
 

@@ -1184,7 +1184,9 @@ fn stands_match_vanilla() {
         }
         faults.append(&mut replay.faults);
     }
-    assert!(steps > 0);
+    if steps == 0 {
+        crate::checks::incomplete_recording("no stand steps recorded");
+    }
     if let Some(out) = std::env::var_os("GLOWBERRY_STAND_FAULTS") {
         std::fs::write(out, faults.join("\n")).unwrap();
     }

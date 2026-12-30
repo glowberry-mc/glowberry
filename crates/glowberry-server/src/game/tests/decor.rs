@@ -1404,16 +1404,21 @@ fn compare_plots(variable: &str) {
     files.sort();
     let next = std::sync::Mutex::new(files.into_iter());
     let faults = std::sync::Mutex::new(Vec::new());
+    let steps = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
                 while let Some(path) = { next.lock().unwrap().next() } {
-                    let found = replay(&path);
+                    let (n, found) = replay(&path);
+                    steps.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
                     faults.lock().unwrap().extend(found);
                 }
             });
         }
     });
+    if steps.into_inner() == 0 {
+        crate::checks::incomplete_recording(&format!("no steps recorded in {variable}"));
+    }
     let mut faults = faults.into_inner().unwrap();
     faults.sort();
     if let Some(out) = std::env::var_os("GLOWBERRY_DECOR_FAULTS") {
@@ -1422,13 +1427,18 @@ fn compare_plots(variable: &str) {
     assert!(faults.is_empty(), "{} faults", faults.len());
 }
 
-fn replay(path: &std::path::Path) -> Vec<String> {
+fn replay(path: &std::path::Path) -> (usize, Vec<String>) {
     let text = std::fs::read_to_string(path).unwrap();
+    if !text.starts_with("> ") {
+        return (0, Vec::new());
+    }
     let file = path.file_stem().unwrap().to_str().unwrap();
     let mut replay = Replay::new();
     let (mut plot, mut scene) = (String::new(), String::new());
+    let mut steps = 0;
     let lines: Vec<_> = text.lines().collect();
     for block in lines.chunk_by(|_, next| !next.starts_with("> ")) {
+        steps += 1;
         let step = &block[0][2..];
         if let Some(name) = step.strip_prefix("plot ") {
             replay.settle();
@@ -1456,7 +1466,7 @@ fn replay(path: &std::path::Path) -> Vec<String> {
         replay.check(&at, step, &block[1..]);
     }
     replay.settle();
-    replay.faults
+    (steps, replay.faults)
 }
 
 fn slots(replay: &Replay, pool: usize) -> Vec<Slot> {

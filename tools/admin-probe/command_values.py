@@ -83,13 +83,19 @@ def compare(record, key, filename, fields):
     """Replay every row exactly, reporting the command before large payloads."""
     if trace := os.getenv(key):
         expected = json.loads(Path(trace).read_text())
+        assert expected, f"empty {filename} recording"
         with tempfile.TemporaryDirectory() as work:
             actual = record(Path(work), str(Path(sys.argv[1]).resolve()))
+        failed = 0
         for want, got in zip(expected, actual, strict=True):
             if want != got:
                 print(want[:fields], "vanilla", str(want[fields:])[:500],
                       "glowberry", str(got[fields:])[:500])
-        sys.exit(expected != actual)
+                label = ":".join(str(x).replace(" ", "_") for x in want[:fields])
+                print(f"FAIL_CASE {label}")
+                failed += 1
+        print(f"DRIVE_RESULT {len(expected) - failed} {failed}")
+        sys.exit(1 if failed else 0)
     folder = Path(sys.argv[1]).resolve()
     (folder / filename).write_text(json.dumps(record(folder, None), indent=2) + "\n")
 

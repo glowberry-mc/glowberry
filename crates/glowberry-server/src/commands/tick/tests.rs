@@ -128,7 +128,9 @@ fn replay(mode: &str) {
     let mut world = Some(tempfile::tempdir().unwrap());
     let mut open: Option<Replay> = None;
     let mut failures = Vec::new();
+    let mut compared = 0;
     let mut check = |what: String, ours: String, theirs: String| {
+        compared += 1;
         if ours != theirs {
             failures.push(format!("{what}\n   ours: {ours}\n theirs: {theirs}"));
         }
@@ -276,6 +278,9 @@ fn replay(mode: &str) {
             _ => panic!("{row:?}"),
         }
     }
+    if compared == 0 {
+        crate::checks::incomplete_recording(&format!("{mode}: nothing was recorded"));
+    }
     assert!(
         failures.is_empty(),
         "{} differ:\n{}",
@@ -390,12 +395,15 @@ fn in_step(mode: &str, unsettled: &[(&str, &str)]) {
     let mut rows = trace.lines().map(cells).skip(1).peekable();
     let mut replay = Replay::open(world, rows.next().unwrap()[1]);
     let mut failures = Vec::new();
+    let mut compared = 0;
     // Vanilla took a while to be frozen.
     let mut frozen = false;
     let first = trace
         .lines()
         .find(|row| row.starts_with("sample\t"))
-        .unwrap();
+        .unwrap_or_else(|| {
+            crate::checks::incomplete_recording(&format!("{mode}: no sample row in recording"))
+        });
     let starts = super::super::probe_tag(cells(first)[2])
         .long("game")
         .unwrap();
@@ -462,6 +470,7 @@ fn in_step(mode: &str, unsettled: &[(&str, &str)]) {
             // `play` says how long to wait, and Alice is an operator already.
             "wait" | "console" | "leave" => {}
             "sample" => {
+                compared += 1;
                 let expected = super::super::probe_tag(row[2]);
                 let play = expected.int("play");
                 let sampler = samplers.join(format!("sample_{}.mcfunction", row[1]));
@@ -497,6 +506,9 @@ fn in_step(mode: &str, unsettled: &[(&str, &str)]) {
             }
             _ => panic!("{row:?}"),
         }
+    }
+    if compared == 0 {
+        crate::checks::incomplete_recording(&format!("{mode}: nothing was recorded"));
     }
     assert!(
         failures.is_empty(),

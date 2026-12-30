@@ -226,7 +226,8 @@ Clippy and tests. Check the relevant platform job in
 ### Vanilla comparisons
 
 **A passing replay can mean it never ran.** Tests skip missing recordings
-and CI has none of the local dumps. From the root, choose a fresh folder
+and pull-request CI has none of the local dumps; [Nightly replays](.github/workflows/nightly-replays.yml)
+records and runs them on `main` each night. From the root, choose a fresh folder
 outside the checkout and use the same case names for both steps.
 
 ```sh

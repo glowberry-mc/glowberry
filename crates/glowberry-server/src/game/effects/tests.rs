@@ -354,10 +354,12 @@ fn component_limits_match_vanilla() {
         return;
     };
     let (_dir, mut game, _rx) = fixture();
+    let mut compared = 0;
     for line in std::fs::read_to_string(path).unwrap().lines() {
         let row = line.split_whitespace().collect::<Vec<_>>();
         match row.as_slice() {
             ["accept", item, ok] => {
+                compared += 1;
                 let command = format!("item replace entity @a armor.head with {item}");
                 assert_eq!(
                     probe_run(&mut game, &command) == [Some(1)],
@@ -366,6 +368,7 @@ fn component_limits_match_vanilla() {
                 );
             }
             ["creative", hex, ok] => {
+                compared += 1;
                 let bytes = (0..hex.len())
                     .step_by(2)
                     .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
@@ -374,6 +377,7 @@ fn component_limits_match_vanilla() {
                 assert_eq!(stack.is_ok(), *ok == "true", "{line}");
             }
             ["range", item, mob, distances @ ..] => {
+                compared += 1;
                 let player = &mut game.players[0];
                 player
                     .inventory
@@ -390,6 +394,7 @@ fn component_limits_match_vanilla() {
                 }
             }
             ["instant", protect, item, values @ ..] => {
+                compared += 1;
                 let (_dir, mut subject, _rx) = fixture();
                 let player = &mut subject.players[0];
                 player.spawn_protection = 0;
@@ -426,6 +431,9 @@ fn component_limits_match_vanilla() {
             _ => {}
         }
     }
+    if compared == 0 {
+        crate::checks::incomplete_recording("no component limit rows in recording");
+    }
 }
 
 #[test]
@@ -442,7 +450,9 @@ fn reaction_timing_and_counts_match_vanilla() {
     }
     let mut expected = [0_i32; 3];
     let mut actual = [0_i32; 3];
+    let mut compared = 0;
     for line in trace.lines().filter(|s| s.starts_with("reaction ")) {
+        compared += 1;
         game.entities.remove_where(|_, _| true);
         for pos in floor() {
             game.world.set_block(pos, block::AIR);
@@ -554,6 +564,7 @@ fn reaction_timing_and_counts_match_vanilla() {
     game.kill(0);
     let mut tick = 0;
     for line in trace.lines().filter(|s| s.starts_with("death ")) {
+        compared += 1;
         let row = line.split_whitespace().collect::<Vec<_>>();
         while tick < row[1].parse::<i32>().unwrap() {
             game.tick_player_effects(0);
@@ -567,6 +578,9 @@ fn reaction_timing_and_counts_match_vanilla() {
             game.entities.mob_slots().count(),
             row[3].parse::<usize>().unwrap()
         );
+    }
+    if compared == 0 {
+        crate::checks::incomplete_recording("no reaction or death rows in recording");
     }
 }
 
@@ -623,7 +637,9 @@ fn removal_and_launch_match_vanilla() {
     let trace = std::fs::read_to_string(path).unwrap();
     let (_dir, mut game, _rx) = fixture();
     let cramming = find_rule("max_entity_cramming").unwrap();
+    let mut compared = 0;
     for line in trace.lines() {
+        compared += 1;
         let row: Vec<_> = line.split_whitespace().collect();
         let count = || row.last().unwrap().parse::<usize>().unwrap();
         if row[0] == "shortplayer" {
@@ -732,6 +748,9 @@ fn removal_and_launch_match_vanilla() {
             }
             _ => panic!("{line}"),
         }
+    }
+    if compared == 0 {
+        crate::checks::incomplete_recording("no reaction rows in recording");
     }
 }
 

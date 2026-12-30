@@ -86,7 +86,9 @@ fn unprivileged_items_cannot_install_commands_or_spawn_data() {
 
 fn recording(file: &str) -> Option<String> {
     let root = std::env::var_os("GLOWBERRY_PLACED_TRACE")?;
-    Some(std::fs::read_to_string(std::path::PathBuf::from(root).join(file)).unwrap())
+    Some(crate::checks::read_recording(
+        &std::path::PathBuf::from(root).join(file),
+    ))
 }
 
 #[test]
@@ -225,7 +227,9 @@ fn contacts_match_vanilla() {
     };
     let mut r = Replay::new();
     let mut faults = Vec::new();
+    let mut scenes = 0;
     for scene in trace.split("> plot ").skip(1) {
+        scenes += 1;
         let (name, steps) = scene.split_once('\n').unwrap();
         r.step("plot");
         if name == "projectiles" {
@@ -396,6 +400,9 @@ fn contacts_match_vanilla() {
             assert!(crystals[0].base && !crystals[1].base);
             assert_eq!(crystals[1].beam, Some(BlockPos::new(1, 2, 3)));
         }
+    }
+    if scenes == 0 {
+        crate::checks::incomplete_recording("no scenes in gaps.txt");
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
