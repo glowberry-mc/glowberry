@@ -346,6 +346,10 @@ Run `tools/replays.sh record "$ref" vehicle-shots` and then
 on each boat, raft and cart, including drops and projectile motion. The
 probe fixes the approach and removes the random critical bonus from the
 Piercing shot. The draw samples keep their launch speed and critical bonus.
-Read the sound, seat, storm, victim, return, late viewer and reload rows beside
+For thrown items, the replay checks isolated impact packets and vibrations,
+including their order and the positions of game events. It checks the boat
+driver's impulse separately from the vehicle's motion. Hatch counts vary,
+so compare the chick's position when an egg hatches.
+Read the seat, storm, victim, return, late viewer and reload rows beside
 the impact they describe. The TNT explosion changes the shot's velocity
 by a random amount. Compare removal and damage there instead.

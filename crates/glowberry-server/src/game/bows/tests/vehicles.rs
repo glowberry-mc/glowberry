@@ -133,7 +133,10 @@ fn vehicle_shots_match_vanilla() {
         let arrow = game.entities.arrow_mut(slot);
         arrow.owner = owner;
         match f[2] {
-            edge if edge.starts_with("edge:") => {
+            edge if edge.starts_with("edge:") || edge.starts_with("graze:") => {
+                if edge.starts_with("graze:") {
+                    arrow.pos[2] = 8.2;
+                }
                 let mut values = edge.split(':').skip(1);
                 arrow.flight_ticks = values.next().unwrap().parse().unwrap();
                 arrow.pos[0] = values.next().unwrap().parse().unwrap();
@@ -238,7 +241,7 @@ fn vehicle_shots_match_vanilla() {
             assert!(game.entities.arrow(slot).kind.returning());
         }
     }
-    assert_eq!(count, 224);
+    assert_eq!(count, 226);
     game.shutdown();
 }
 
@@ -537,16 +540,28 @@ fn thrown_vehicle_shots_match_vanilla() {
     let Some(path) = std::env::var_os("GLOWBERRY_VEHICLE_SHOTS") else {
         return;
     };
-    let (_dir, mut game) = fixture();
+    let (mut _dir, mut game) = fixture();
     let mut count = 0;
+    let mut notes = Vec::new();
     let mut chicks = 0;
     let mut hatches = 0;
-    for row in fs::read_to_string(path).unwrap().lines() {
+    let recording = fs::read_to_string(path).unwrap();
+    let hatch_pos = vector(
+        recording
+            .split_once("chicks [(")
+            .expect("no recorded hatch")
+            .1,
+    );
+    for row in recording.lines() {
+        if row.starts_with("shot ") {
+            notes.clear();
+        }
         let f: Vec<_> = row.split_whitespace().collect();
         if f.len() < 15
             || !matches!(
                 f[1],
-                "snowball"
+                "ice_ball"
+                    | "snowball"
                     | "egg"
                     | "ender_pearl"
                     | "wind_charge"
@@ -557,16 +572,28 @@ fn thrown_vehicle_shots_match_vanilla() {
                     | "llama_spit"
             )
         {
+            notes.push(row);
             continue;
         }
         let case = f[2];
+        let griefing = !matches!(case, "mob" | "player" | "unowned");
+        if game
+            .world
+            .game_rules()
+            .get_bool("minecraft:mob_griefing", true)
+            != griefing
+        {
+            crate::game::commands::console(&mut game, &format!("gamerule mob_griefing {griefing}"));
+        }
         if matches!(case, "dead" | "offline") {
-            continue;
+            game.shutdown();
+            (_dir, game) = fixture();
+            game.players[0].spawn_protection = 0;
         }
         count += 1;
         game.entities.remove_where(|_, _| true);
         game.players[0].position = START;
-        game.players[0].game_mode = if case == "creative" {
+        game.players[0].game_mode = if case.starts_with("creative") {
             GameMode::Creative
         } else {
             GameMode::Survival
@@ -602,8 +629,8 @@ fn thrown_vehicle_shots_match_vanilla() {
             );
         }
         let owner = match (case, f[1]) {
-            ("normal" | "dispenser" | "other", _) => 0,
-            ("owner", "llama_spit" | "breeze_wind_charge") => {
+            ("normal" | "dispenser" | "other" | "unowned", _) => 0,
+            ("mob", _) | ("owner", "llama_spit" | "breeze_wind_charge") => {
                 let mob = game
                     .summon(
                         if f[1] == "llama_spit" {
@@ -625,7 +652,10 @@ fn thrown_vehicle_shots_match_vanilla() {
         if overlap {
             ball.velocity[1] = 0.1;
         }
-        if let ["edge", age, x, y, vy] = case.split(':').collect::<Vec<_>>().as_slice() {
+        if let ["edge" | "graze", age, x, y, vy] = case.split(':').collect::<Vec<_>>().as_slice() {
+            if case.starts_with("graze:") {
+                ball.pos[2] = 8.2;
+            }
             ball.no_gravity = true;
             ball.flight_ticks = age.parse().unwrap();
             ball.pos[0] = x.parse().unwrap();
@@ -642,17 +672,53 @@ fn thrown_vehicle_shots_match_vanilla() {
                 Some(crate::entity::projectile::Thrown::Egg(_))
             ));
         }
-        if case == "away" {
+        if matches!(case, "dead" | "offline") {
+            ball.player_pearl = true;
+            if case == "dead" {
+                game.kill(0);
+            } else {
+                game.leave(game.players[0].conn, None);
+            }
+        }
+        if matches!(case, "away" | "creativeAway") {
             game.change_dimension(0, crate::world::Dimension::Nether, START, None, false);
             game.enter(crate::world::Dimension::Overworld);
         }
+        let (out, mut packets) = crate::net::play_channel();
+        if let Some(player) = game.players.first_mut() {
+            player.out = out;
+            player.tracking.insert(game.entities.identity(slot).0);
+        }
+        // Compare isolated impacts. Passenger and overlapping targets can also
+        // make sounds of their own, and the edge shots have a launch run-up.
+        let isolated = matches!(
+            case,
+            "normal"
+                | "immune"
+                | "hatch"
+                | "speed"
+                | "mob"
+                | "player"
+                | "unowned"
+                | "mounted"
+                | "other"
+        ) || case == "owner" && f[1] != "ender_pearl";
+        if isolated {
+            game.world
+                .set_block(BlockPos::new(1, 100, 8), block::SCULK_SENSOR);
+            game.world.trace = Some(Vec::new());
+        }
         game.tick_fireball(slot);
+        let sent: Vec<_> = std::iter::from_fn(|| packets.try_recv().ok()).collect();
+        check_driver(&notes, &sent, id);
+        if isolated {
+            check_impact(&notes, &sent, game.world.trace.take().unwrap(), row);
+        }
         if case == "hatch" {
             for chick in game.entities.all_slots().filter(|s| s.is_mob()) {
                 let mob = game.entities.mob(chick);
                 assert_eq!(mob.type_id.name(), "minecraft:chicken");
-                close(mob.pos[1], "99.9787");
-                close(mob.pos[2], f[7]);
+                assert_position(mob.pos, hatch_pos);
                 chicks += 1;
             }
         }
@@ -668,12 +734,11 @@ fn thrown_vehicle_shots_match_vanilla() {
         if f[0] == "tnt_minecart" {
             assert_eq!(game.entities.cart(target).fuse, -1);
         }
-        for (actual, expected) in game.entities.velocity(target).into_iter().zip(&f[11..14]) {
-            let expected = expected
-                .trim_matches(['(', ')', ','])
-                .parse::<f64>()
-                .unwrap();
-            assert!((actual - expected).abs() < 1e-6, "{row} got {actual}");
+        assert_position(game.entities.velocity(target), vector(&f[11..14].join(" ")));
+        if f[1] == "llama_spit" && matches!(case, "away" | "creativeAway") {
+            game.enter(crate::world::Dimension::Nether);
+            game.change_dimension(0, crate::world::Dimension::Overworld, START, None, false);
+            game.enter(crate::world::Dimension::Overworld);
         }
         if f[1] == "ender_pearl" && matches!(case, "owner" | "returning" | "sharedBack" | "away") {
             assert_eq!(game.players[0].position, [8.5, 100.2, 7.3]);
@@ -690,7 +755,7 @@ fn thrown_vehicle_shots_match_vanilla() {
     }
     assert_eq!(hatches, 64);
     assert!(chicks > 0);
-    assert_eq!(count, 29 * 9 + 13 * 9 + 6 + 10 + 64 + 1);
+    assert_eq!(count, (29 + 13) * 10 + 6 + 10 + 64 + 3 + 24 + 2);
     game.shutdown();
 }
 
@@ -698,6 +763,7 @@ fn thrown_vehicle_shots_match_vanilla() {
 fn thrown_hits_wobble_vehicles_and_wind_does_not_light_tnt() {
     let (_dir, mut game) = fixture();
     for name in [
+        "ice_ball",
         "snowball",
         "egg",
         "ender_pearl",
@@ -716,12 +782,248 @@ fn thrown_hits_wobble_vehicles_and_wind_does_not_light_tnt() {
         assert_eq!(cart.fuse, -1);
         assert_eq!(
             cart.hurt,
-            if name.ends_with("wind_charge") {
-                10.
-            } else {
-                0.
+            match name {
+                "ice_ball" => 20.,
+                "wind_charge" | "breeze_wind_charge" => 10.,
+                _ => 0.,
             }
         );
+    }
+    game.shutdown();
+}
+
+fn vector(text: &str) -> [f64; 3] {
+    let mut values = text
+        .trim_start_matches('(')
+        .split(')')
+        .next()
+        .unwrap()
+        .split(", ");
+    std::array::from_fn(|_| values.next().unwrap().parse().unwrap())
+}
+
+fn assert_position(actual: [f64; 3], expected: [f64; 3]) {
+    for (a, b) in actual.into_iter().zip(expected) {
+        assert!((a - b).abs() < 1e-6, "{actual:?} vs {expected:?}");
+    }
+}
+
+fn check_driver(notes: &[&str], sent: &[bytes::Bytes], entity_id: i32) {
+    let expected = notes
+        .iter()
+        .find_map(|line| line.strip_prefix("driver "))
+        .map(|v| {
+            encode(&play::AddEntityMotion {
+                entity_id,
+                impulse: vector(v),
+            })
+        });
+    let actual = sent.iter().find(|body| {
+        let mut r = Reader::new(body);
+        r.varint().unwrap() == ids::ADD_ENTITY_MOTION && r.varint().unwrap() == entity_id
+    });
+    assert_eq!(actual, expected.as_ref(), "{notes:?}");
+}
+
+fn check_impact(
+    notes: &[&str],
+    sent: &[bytes::Bytes],
+    trace: Vec<crate::world::Traced>,
+    row: &str,
+) {
+    use glowberry_data::game_event as ev;
+    let mut heard = trace.iter().filter_map(|e| match e {
+        crate::world::Traced::Heard(id, at) => Some((*id, *at)),
+        _ => None,
+    });
+    let mut packets = sent.iter().filter_map(|body| {
+        let mut r = Reader::new(body);
+        let id = r.varint().unwrap();
+        matches!(
+            id,
+            ids::ENTITY_EVENT | ids::SOUND | ids::EXPLODE | ids::LEVEL_EVENT
+        )
+        .then_some((id, r))
+    });
+    for line in notes {
+        let f: Vec<_> = line.split_whitespace().collect();
+        if let Some(event) = line.strip_prefix("heard ") {
+            let (name, pos) = event.split_once(' ').unwrap();
+            let id = match name {
+                "projectile_shoot" => ev::PROJECTILE_SHOOT,
+                "projectile_land" => ev::PROJECTILE_LAND,
+                "entity_damage" => ev::ENTITY_DAMAGE,
+                "explode" => ev::EXPLODE,
+                _ => panic!("{line}"),
+            };
+            let (got, at) = heard.next().unwrap_or_else(|| panic!("{line} {row}"));
+            assert_eq!(got, id, "{line} {row}");
+            assert_position(at, vector(pos));
+            continue;
+        }
+        let expected = match f[0] {
+            "level" => ids::LEVEL_EVENT,
+            "event" => ids::ENTITY_EVENT,
+            "burst" => ids::EXPLODE,
+            "sound" => ids::SOUND,
+            _ => continue,
+        };
+        let (id, mut r) = packets.next().unwrap_or_else(|| panic!("{line} {row}"));
+        assert_eq!(id, expected, "{line} {row}");
+        match id {
+            ids::LEVEL_EVENT => assert_eq!(
+                r.bytes(4).unwrap(),
+                f[1].parse::<i32>().unwrap().to_be_bytes()
+            ),
+            ids::ENTITY_EVENT => {
+                r.bytes(4).unwrap();
+                assert_eq!(r.u8().unwrap(), f[1].parse::<u8>().unwrap());
+            }
+            ids::EXPLODE => {
+                r.bytes(24).unwrap();
+                assert_eq!(r.f32().unwrap(), f[1].parse::<f32>().unwrap());
+                r.bytes(4).unwrap();
+                assert!(r.bool().unwrap());
+                assert_eq!(
+                    r.varint().unwrap(),
+                    glowberry_data::StaticRegistry::get("minecraft:particle_type")
+                        .unwrap()
+                        .id_of(f[2])
+                        .unwrap() as i32
+                );
+                assert!(r.bool().unwrap());
+                assert_eq!(
+                    r.varint().unwrap(),
+                    i32::from(SoundEventId::from_name(f[3]).unwrap().0) + 1
+                );
+            }
+            _ => assert_eq!(
+                r.varint().unwrap(),
+                i32::from(SoundEventId::from_name(f[1]).unwrap().0) + 1
+            ),
+        }
+    }
+    assert!(packets.next().is_none() && heard.next().is_none(), "{row}");
+}
+
+#[test]
+fn blast_vehicle_shots_match_vanilla() {
+    use crate::game::explosion::{Explosion, Interaction};
+    let Some(path) = std::env::var_os("GLOWBERRY_VEHICLE_SHOTS") else {
+        return;
+    };
+    let recording = fs::read_to_string(path).unwrap();
+    let mut count = 0;
+    for case in recording.split("\nblast ").skip(1) {
+        let (before, result) = case.split_once("\nvehicle ").unwrap();
+        let notes: Vec<_> = before.lines().collect();
+        let fields: Vec<_> = notes[0].split_whitespace().collect();
+        let value = |prefix: &str| {
+            notes
+                .iter()
+                .find_map(|line| line.strip_prefix(prefix))
+                .unwrap()
+        };
+        let centre = vector(value("heard explode "));
+        let power = value("burst ")
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let (_dir, mut game) = fixture();
+        let target = game
+            .summon(&format!("minecraft:{}", fields[1]), BODY, Compound::new())
+            .unwrap();
+        let id = game.entities.identity(target).0;
+        game.players[0].game_mode = GameMode::Creative;
+        if fields[2] == "true" {
+            assert!(game.ride(game.players[0].entity_id, id));
+        }
+        let (out, mut packets) = crate::net::play_channel();
+        game.players[0].out = out;
+        if fields[0] == "mace" {
+            game.wind_burst(&enchanted("mace", "wind_burst", 1), centre, 5.);
+        } else {
+            let interaction = match fields[0] {
+                "tnt" => Interaction::Tnt,
+                "creeper" => Interaction::Mob,
+                "charged" => Interaction::Charged,
+                _ => unreachable!(),
+            };
+            game.explode(Explosion {
+                centre,
+                power,
+                interaction,
+                source: None,
+                fire: false,
+            });
+        }
+        let sent: Vec<_> = std::iter::from_fn(|| packets.try_recv().ok()).collect();
+        check_driver(&notes, &sent, id);
+        let (hurt, motion) = result.split_once(' ').unwrap();
+        close(f64::from(damage(&game, target)), hurt);
+        assert_position(game.entities.velocity(target), vector(motion));
+        game.shutdown();
+        count += 1;
+    }
+    assert_eq!(count, 16);
+}
+
+#[test]
+fn spit_finishes_its_step_and_chicks_drop_on_entity_hits() {
+    let (_dir, mut game) = fixture();
+    let owner = game.players[0].uuid.as_u128();
+    for kind in ["pig", "item_frame", "painting"] {
+        game.rng = crate::rng::Rng::seeded(42);
+        let mut hatched = false;
+        for i in 0..=64 {
+            game.entities.remove_where(|_, _| true);
+            let target = game
+                .summon(
+                    &format!("minecraft:{kind}"),
+                    BODY,
+                    Compound::new().with("Facing", 3_i8),
+                )
+                .unwrap();
+            let bounds = game.entities.bounds(target).unwrap();
+            let mut start: [f64; 3] =
+                std::array::from_fn(|i| (bounds.min[i] + bounds.max[i]) * 0.5);
+            start[2] -= 1.;
+            let slot = thrown(
+                &mut game,
+                if i == 0 { "llama_spit" } else { "egg" },
+                2.,
+                owner,
+            );
+            game.entities.fireball_mut(slot).pos = start;
+            game.world.trace = Some(Vec::new());
+            game.tick_fireball(slot);
+            let ball = game.entities.fireball(slot);
+            assert!(
+                game.world.trace.take().unwrap().iter().any(|e| matches!(
+                    e,
+                    crate::world::Traced::Heard(glowberry_data::game_event::PROJECTILE_LAND, _)
+                )),
+                "{kind}"
+            );
+            if i == 0 {
+                assert!(!ball.removed);
+                assert_eq!(ball.pos[2], start[2] + 2.);
+            } else if let Some(chick) = game
+                .entities
+                .all_slots()
+                .find(|s| s.is_mob() && *s != target)
+            {
+                let chick = game.entities.mob(chick);
+                let mut expected = ball.pos;
+                expected[1] -= chick.dimensions()[1] / 2.;
+                assert_position(chick.pos, expected);
+                hatched = true;
+                break;
+            }
+        }
+        assert!(hatched, "{kind}");
     }
     game.shutdown();
 }

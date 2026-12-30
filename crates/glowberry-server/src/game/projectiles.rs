@@ -1048,6 +1048,9 @@ impl Game {
             .then_some(owner)
             .and_then(|uuid| self.all_players().find(|p| p.uuid.as_u128() == uuid));
         let cause = player.map(|p| p.entity_id).or(cause);
+        if kind == DamageKind::Spit && cause.is_none() {
+            return false;
+        }
         let hit = VehicleHit::Attributed {
             creative: player.is_some_and(|p| p.game_mode == GameMode::Creative),
             bypass: kind.has(glowberry_data::tags::damage_type::BYPASSES_INVULNERABILITY),

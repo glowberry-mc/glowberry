@@ -98,6 +98,9 @@ public class ThrowProbe {
             @Override public void send(Packet<?> packet) {
                 if (!scenario.equals("vehicles")) return;
                 switch (packet) {
+                    case net.minecraft.network.protocol.game.ClientboundAddEntityMotionPacket p -> {
+                        if (player.getVehicle() != null && p.id() == player.getVehicle().getId()) out.println("driver " + p.impulse());
+                    }
                     case ClientboundSoundPacket p -> out.println("sound " + p.getSound().value().location());
                     case ClientboundExplodePacket p -> out.println("burst " + p.radius() + " " +
                         BuiltInRegistries.PARTICLE_TYPE.getKey(p.explosionParticle().orElseThrow().getType()) + " " +
