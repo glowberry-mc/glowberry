@@ -1192,9 +1192,8 @@ impl Game {
                 source,
                 "minecraft:thrown" | "minecraft:wind_charge" | "minecraft:fireworks"
             );
-        let attacker = attack
-            .cause
-            .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id));
+        let attacker = attack.player(self);
+        let attacker_id = attacker.map(|p| p.uuid.as_u128());
         let shot = attack
             .direct
             .and_then(|id| self.entities.by_id(id))
@@ -1434,16 +1433,16 @@ impl Game {
             amount,
             bypass
                 || kind.has(tags::damage_type::BYPASSES_INVULNERABILITY)
-                || attack.ordered && attacker.is_some_and(|p| p.game_mode == GameMode::Creative),
+                || attack.ordered && creative,
             mitigate,
         ) else {
             return false;
         };
-        if let Some(attacker) = attacker
+        if let Some(attacker) = attacker_id
             && let Some(v) = mob.villager_mut()
         {
             v.add_gossip(
-                attacker.uuid.as_u128(),
+                attacker,
                 crate::entity::mob::villager::GossipKind::MinorNegative,
                 25,
             );
@@ -1628,10 +1627,7 @@ impl Game {
                     lightning: kind.has(tags::damage_type::IS_LIGHTNING),
                     fireball: reflected_ghast_shot,
                     player: reflected_ghast_shot,
-                    luck: attack
-                        .cause
-                        .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id))
-                        .map_or(0., |p| p.luck()),
+                    luck: attack.player(self).map_or(0., |p| p.luck()),
                 };
                 // A bite or a blow cooks the meat as a player's would.
                 let own = attacker.filter(|_| attack.direct == attack.cause.map(|(id, _)| id));
@@ -1647,8 +1643,20 @@ impl Game {
                         tool.as_ref().unwrap_or(&ItemStack::EMPTY),
                         Stage::when(|| {
                             let cast = Cast::around(&self.players, &self.entities);
-                            let cause = attack.cause.and_then(|(id, _)| cast.find(id));
-                            let direct = attack.direct.and_then(|id| cast.find(id)).or(cause);
+                            let find = |id| {
+                                cast.find(id).or_else(|| {
+                                    if !attack.ordered {
+                                        return None;
+                                    }
+                                    self.parked
+                                        .iter()
+                                        .flat_map(|level| &level.players)
+                                        .find(|p| p.entity_id == id)
+                                        .map(Who::Player)
+                                })
+                            };
+                            let cause = attack.cause.and_then(|(id, _)| find(id));
+                            let direct = attack.direct.and_then(find).or(cause);
                             Stage::new(Cast {
                                 attacker: cause.or(direct),
                                 direct,

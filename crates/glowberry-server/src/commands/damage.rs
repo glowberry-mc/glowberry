@@ -6,7 +6,12 @@ use super::{
     *,
 };
 use crate::entity::{BOATS, CARTS, CRYSTALS, ITEMS, ORBS, PROPS, Slot};
-use crate::game::{boats::VehicleHit, effects::Living, fixtures::Force, projectiles::HitSource};
+use crate::game::{
+    boats::VehicleHit,
+    effects::Living,
+    fixtures::{Blow, Force},
+    projectiles::HitSource,
+};
 use crate::loot::enchantment_level;
 use crate::vitals::DamageKind;
 use glowberry_data::{
@@ -99,10 +104,7 @@ impl Game {
             Some(Living::Player(index)) => self.hurt_with_source(index, kind, amount, hit),
             Some(Living::Stand(slot)) => self.damage_stand(slot, amount, kind, hit),
             Some(Living::Mob(slot)) => {
-                let weapon = hit
-                    .cause
-                    .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id))
-                    .map(|player| player.inventory.main_hand());
+                let weapon = hit.player(self).map(|player| player.inventory.main_hand());
                 let looting = weapon.map_or(0, |w| enchantment_level(w, "minecraft:looting"));
                 self.damage_mob_from(slot, amount, kind.registry_name(), hit, looting, false)
             }
@@ -140,18 +142,10 @@ impl Game {
         {
             return false;
         }
-        let striker = hit
-            .cause
-            .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id));
+        let striker = hit.player(self);
         let creative = striker.is_some_and(|p| p.game_mode == play::GameMode::Creative);
         let bypass = kind.has(harm::BYPASSES_INVULNERABILITY);
-        let vehicle_hit = if creative {
-            VehicleHit::Creative
-        } else if bypass {
-            VehicleHit::Bypass
-        } else {
-            VehicleHit::Normal
-        };
+        let vehicle_hit = VehicleHit::Command { creative, bypass };
         let blast = kind.has(harm::IS_EXPLOSION);
         let fire = kind.has(harm::IS_FIRE);
         match slot.pool() {
@@ -170,7 +164,10 @@ impl Game {
                 } else {
                     Force::Hit
                 };
-                let blow = self.blow_by(hit.cause.map(|(id, _)| id), force);
+                let blow = match striker {
+                    Some(player) => Blow::by_player(player, force),
+                    None => self.blow_by(hit.cause.map(|(id, _)| id), force),
+                };
                 self.knock(slot, blow)
             }
             PROPS if self.entities.prop(slot).is_knot() => {

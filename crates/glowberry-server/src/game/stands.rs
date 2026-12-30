@@ -479,10 +479,7 @@ impl Game {
             self.fell_stand(slot);
             return false;
         }
-        let striker = source
-            .cause
-            .and_then(|(id, _)| self.players.iter().find(|p| p.entity_id == id))
-            .map(|player| player.game_mode);
+        let striker = source.player(self).map(|player| player.game_mode);
         let creative = striker == Some(GameMode::Creative);
         if stand.is(Flags::MARKER)
             || stand.is(Flags::INVISIBLE)
