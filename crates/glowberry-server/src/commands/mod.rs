@@ -315,12 +315,20 @@ const ROOT: NodeId = 0;
 
 #[derive(Clone)]
 struct CommandError {
+    exception: Option<&'static str>,
     key: &'static str,
     args: Vec<TranslationArg>,
     cursor: Option<usize>,
 }
 
 impl CommandError {
+    fn exception(message: &'static str) -> Self {
+        Self {
+            exception: Some(message),
+            ..Self::new("command.failed")
+        }
+    }
+
     fn new(key: &'static str) -> Self {
         Self::with_args(key, [], None)
     }
@@ -335,6 +343,7 @@ impl CommandError {
         cursor: Option<usize>,
     ) -> Self {
         Self {
+            exception: None,
             key,
             args: args.into(),
             cursor,
@@ -358,7 +367,10 @@ impl CommandError {
     }
 
     fn send(self, game: &Game, source: Sender, input: &str) {
-        let message = Text::translate(self.key, self.args);
+        let mut message = Text::translate(self.key, self.args);
+        if let Some(detail) = self.exception {
+            message = message.hover_text(Text::plain(detail));
+        }
         source.complain(game, Text::default().color("red").append(message));
         if let Some(cursor) = self.cursor {
             let before = &input[..cursor];

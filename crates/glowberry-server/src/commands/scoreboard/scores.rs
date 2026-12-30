@@ -235,32 +235,50 @@ fn objectives(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
         0
     })
 }
-pub(in crate::game::commands) fn value_changed(game: &mut Game, name: &str, id: usize) {
+pub(in crate::game::commands) fn write(
+    game: &mut Game,
+    name: &str,
+    id: usize,
+    value: i32,
+) -> ResultOf<()> {
     let board = game.world.board();
-    if board.objectives[id]
-        .bool("display_auto_update")
-        .unwrap_or(false)
-    {
-        let display = game
-            .all_players()
+    let objective = &board.objectives[id];
+    if automatic(criterion(objective)) {
+        game.world.board_mut().score_mut(name, id);
+        return Err(CommandError::exception("Cannot modify read-only score"));
+    }
+    let display = if objective.bool("display_auto_update").unwrap_or(false) {
+        game.all_players()
             .find(|p| p.name == name)
             .map(|p| display_name(board, p))
             .or_else(|| {
                 entity_holder(game, name)
                     .map(|(entities, slot)| entity_display_name(board, entities, slot))
             })
-            .map(automatic_name);
-        if let Some(display) = display {
-            game.world
-                .board_mut()
-                .score_mut(name, id)
-                .extra
-                .get_or_insert_default()
-                .insert("display", display);
-        }
+            .map(automatic_name)
+    } else {
+        None
+    };
+    if let Some(score) = board.score(name, id)
+        && score.value == value
+        && display
+            .as_ref()
+            .is_none_or(|d| score.extra.as_ref().and_then(|n| n.get("display")) == Some(d))
+    {
+        return Ok(());
+    }
+    let score = game.world.board_mut().score_mut(name, id);
+    score.value = value;
+    if let Some(display) = display {
+        score
+            .extra
+            .get_or_insert_default()
+            .insert("display", display);
     }
     sync(game, name, id);
+    Ok(())
 }
+
 fn sync(game: &Game, name: &str, id: usize) {
     let b = game.world.board();
     if b.visible(id)
@@ -296,10 +314,8 @@ pub(super) fn trigger(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf
         }
         _ => return Err(syntax()),
     };
-    let s = game.world.board_mut().score_mut(&name, id);
-    s.value = value;
-    s.enabled = false;
-    value_changed(game, &name, id);
+    game.world.board_mut().score_mut(&name, id).enabled = false;
+    write(game, &name, id, value)?;
     reply(
         game,
         i,
@@ -354,7 +370,7 @@ fn players(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
     )?;
     let targets = names.len() as i32;
     let single = names.len() == 1;
-    let count = if single { "single" } else { "multiple" };
+    let mut count = if single { "single" } else { "multiple" };
     let who: TranslationArg = if single {
         holder_display(game, &names[0]).into()
     } else {
@@ -512,22 +528,24 @@ fn players(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
             let sources = ctx.holders(game, i, "source")?;
             let other = objective(b, ctx.word("sourceObjective"))?;
             for name in names {
-                let mut fresh = game.world.board().score(&name, id).is_none();
-                let mut value = game.world.board_mut().score_mut(&name, id).value;
+                let mut value = game.world.board().score(&name, id).map_or(0, |s| s.value);
                 for source in &sources {
-                    let new_source =
-                        op == "><" && game.world.board().score(source, other).is_none();
-                    let input = game.world.board_mut().score_mut(source, other).value;
-                    let result = operation(op, value, input)?;
-                    // Earlier writes remain visible even if a later divisor is zero.
-                    if fresh || result != value {
-                        game.world.board_mut().score_mut(&name, id).value = result;
-                        value_changed(game, &name, id);
-                        fresh = false;
-                    }
-                    if op == "><" && (new_source || input != value) {
-                        game.world.board_mut().score_mut(source, other).value = value;
-                        value_changed(game, source, other);
+                    // A read creates a zero score. Leave new writes to write() so
+                    // they still send the first packet when the value is zero.
+                    let input = if op == "><" || (id == other && source == &name) {
+                        game.world
+                            .board()
+                            .score(source, other)
+                            .map_or(0, |s| s.value)
+                    } else {
+                        game.world.board_mut().score_mut(source, other).value
+                    };
+                    let result = operation(op, value, input).inspect_err(|_| {
+                        game.world.board_mut().score_mut(&name, id);
+                    })?;
+                    write(game, &name, id, result)?;
+                    if op == "><" {
+                        write(game, source, other, value)?;
                     }
                     value = result;
                 }
@@ -543,20 +561,25 @@ fn players(game: &mut Game, i: Sender, ctx: &Context<'_>) -> ResultOf<i32> {
                 values.insert(0, amount.into())
             }
             for name in names {
-                let score = game.world.board_mut().score_mut(&name, id);
-                score.value = match action {
-                    "add" => score.value.wrapping_add(amount),
-                    "remove" => score.value.wrapping_sub(amount),
+                let old = game.world.board().score(&name, id).map_or(0, |s| s.value);
+                let value = match action {
+                    "add" => old.wrapping_add(amount),
+                    "remove" => old.wrapping_sub(amount),
                     _ => amount,
                 };
-                total = total.wrapping_add(score.value);
+                write(game, &name, id, value)?;
+                total = total.wrapping_add(value);
                 if single {
-                    values.push(score.value.into())
+                    values.push(value.into())
                 }
-                value_changed(game, &name, id)
             }
             if !single && action == "set" {
                 values.push(amount.into())
+            }
+            // Vanilla reports zero holders when setting zero, even for a single name.
+            if action == "set" && amount == 0 {
+                count = "multiple";
+                values[1] = 0.into();
             }
         }
         _ => return Err(syntax()),

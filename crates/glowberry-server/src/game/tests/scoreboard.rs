@@ -646,3 +646,58 @@ fn scoreboard_operation_keeps_changes_before_division_by_zero() {
         assert_eq!(packet(rx, out::SET_SCORE), "066f75747075740178040000");
     }
 }
+
+#[test]
+fn scoreboard_swap_stops_before_writing_a_read_only_score() {
+    let (_dir, mut game, _alice) = joined_game();
+    op(&mut game);
+    run(
+        &mut game,
+        &[
+            "scoreboard objectives add x dummy",
+            "scoreboard objectives add hp health",
+            "scoreboard players set alice x 7",
+            "scoreboard players set result x 9",
+            "execute store result score result x run scoreboard players operation alice x >< alice hp",
+        ],
+    );
+    let board = game.world.board();
+    assert_eq!(board.score("alice", 0).unwrap().value, 0);
+    assert_eq!(board.score("alice", 1).unwrap().value, 0);
+    assert_eq!(board.score("result", 0).unwrap().value, 9);
+}
+
+#[test]
+fn scoreboard_swap_refreshes_both_displays_once() {
+    let (_dir, mut game, mut alice) = joined_game();
+    op(&mut game);
+    let mut bob = join_reader(&mut game, 2, "bob");
+    run(
+        &mut game,
+        &[
+            "scoreboard objectives add x dummy",
+            "scoreboard objectives setdisplay sidebar x",
+            "scoreboard objectives modify x displayautoupdate true",
+            "team add t",
+            "team join t @a",
+            "scoreboard players set @a x 4",
+            "team modify t color blue",
+        ],
+    );
+    for rx in [&mut alice, &mut bob] {
+        while rx.try_recv().is_ok() {}
+    }
+    let line = "scoreboard players operation alice x >< bob x";
+    run(&mut game, &[line, line]);
+    for rx in [&mut alice, &mut bob] {
+        let mut names = Vec::new();
+        while let Ok(body) = rx.try_recv() {
+            let mut r = Reader::new(&body);
+            if r.varint().unwrap() == out::SET_SCORE {
+                names.push(r.string(40).unwrap().to_owned());
+                assert!(body.windows(4).any(|w| w == b"blue"));
+            }
+        }
+        assert_eq!(names, ["alice", "bob"]);
+    }
+}

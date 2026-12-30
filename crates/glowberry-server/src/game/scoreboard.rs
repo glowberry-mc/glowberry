@@ -20,6 +20,22 @@ fn source(c: &str) -> Option<Source> {
     })
 }
 
+fn automatic_value(player: &Player, source: Source) -> Option<i32> {
+    Some(match source {
+        Source::Stat(..) => return None,
+        Source::Health => (player.vitals.health + player.effects.absorption()).ceil() as i32,
+        Source::Food => player.vitals.food,
+        Source::Air => i32::from(player.air),
+        Source::Level => player.experience.level,
+        Source::Xp => player.experience.total,
+        Source::Armour => crate::inventory::ARMOUR
+            .map(|slot| {
+                super::mobs::armour(player.inventory.slot(slot), 12 - slot as i32)[0] as i32
+            })
+            .sum(),
+    })
+}
+
 impl Game {
     fn watches(&self) -> Vec<Tracked> {
         self.world
@@ -44,11 +60,13 @@ impl Game {
         };
         let objective = self.world.board().objectives.len() - 1;
         for p in self.all_players_mut() {
+            // A new objective starts watching now. Only a later change creates a score.
+            let delta = automatic_value(p, source);
             p.statistics.scores_changed = true;
             p.statistics.tracked.push(Tracked {
                 objective,
                 source,
-                delta: None,
+                delta,
                 reset: false,
             });
         }
@@ -80,42 +98,28 @@ impl Game {
             }
             for w in 0..self.players[i].statistics.tracked.len() {
                 let player = &mut self.players[i];
+                let current = automatic_value(player, player.statistics.tracked[w].source);
                 let watch = &mut player.statistics.tracked[w];
                 let id = watch.objective;
-                let value = match watch.source {
-                    Source::Stat(..) => {
-                        let Some(amount) = watch.delta.take() else {
-                            continue;
-                        };
-                        if std::mem::take(&mut watch.reset) {
-                            amount
-                        } else {
-                            self.world
-                                .board()
-                                .score(&player.name, id)
-                                .map_or(0, |s| s.value)
-                                .wrapping_add(amount)
-                        }
+                let value = if let Some(value) = current {
+                    if watch.delta.replace(value) == Some(value) {
+                        continue;
                     }
-                    Source::Health => {
-                        (player.vitals.health + player.effects.absorption()).ceil() as i32
+                    value
+                } else {
+                    let Some(amount) = watch.delta.take() else {
+                        continue;
+                    };
+                    if std::mem::take(&mut watch.reset) {
+                        amount
+                    } else {
+                        self.world
+                            .board()
+                            .score(&player.name, id)
+                            .map_or(0, |s| s.value)
+                            .wrapping_add(amount)
                     }
-                    Source::Food => player.vitals.food,
-                    Source::Air => i32::from(player.air),
-                    Source::Level => player.experience.level,
-                    Source::Xp => player.experience.total,
-                    Source::Armour => crate::inventory::ARMOUR
-                        .map(|slot| {
-                            super::mobs::armour(player.inventory.slot(slot), 12 - slot as i32)[0]
-                                as i32
-                        })
-                        .sum(),
                 };
-                if !matches!(watch.source, Source::Stat(..))
-                    && watch.delta.replace(value) == Some(value)
-                {
-                    continue;
-                }
                 let display = self.world.board().objectives[id]
                     .bool("display_auto_update")
                     .unwrap_or(false)
@@ -291,6 +295,7 @@ fn range(
     }
     modifiers.apply(base, 60_000_000.)
 }
+
 impl Game {
     pub(super) fn forget_waypoints(&mut self, index: usize) {
         let (before, rest) = self.players.split_at_mut(index);

@@ -487,6 +487,9 @@ Use `command-scores` to compare all nine scoreboard operations. Each row
 keeps the visible score packets and chat in wire order, then the stored
 success and result. The two sources are ordered by distance so the second
 divisor is zero. Check the preceding score update even on failure.
+The probe changes team colours before repeating equal writes. Compare the
+decoded display compound as well as the number. A stored value of -999
+means the callback never ran, as happens on a read-only swap.
 
 ## Multipart command targets
 
