@@ -496,7 +496,7 @@ fn print_table(
                 let (verdict, stats) = compare_pairs(&runs[0], &runs[1], pick);
                 let (diff, mad) = stats.map_or_else(
                     || ("n/a".into(), "n/a".into()),
-                    |(m, d)| (format_pct(m), format!("±{d:.1}%")),
+                    |(m, d)| (format_pct(m), format!("{d:.1}%")),
                 );
                 println!(
                     "| {world} | {metric} | {cell_a} | {cell_b} | {diff} | {mad} | {verdict} |"
