@@ -186,6 +186,35 @@ impl Ray {
         (time > 0.0).then_some(time)
     }
 
+    /// Arrow and trident hits allow a small overhang across each face.
+    /// Expanding the whole box would also move the impact along the ray.
+    pub(super) fn arrow_entry(&self, bounds: &Aabb) -> Option<f64> {
+        const EDGE: f64 = 1e-7;
+        let mut first = self.reach;
+        for axis in 0..3 {
+            let step = self.direction[axis];
+            if step == 0.0 {
+                continue;
+            }
+            let face = if step > 0.0 {
+                bounds.min[axis]
+            } else {
+                bounds.max[axis]
+            };
+            let time = (face - self.origin[axis]) / step;
+            if time > 0.0
+                && time < first
+                && (0..3).all(|i| {
+                    let at = self.origin[i] + self.direction[i] * time;
+                    i == axis || (bounds.min[i] - EDGE < at && at < bounds.max[i] + EDGE)
+                })
+            {
+                first = time;
+            }
+        }
+        (first < self.reach).then_some(first)
+    }
+
     /// Where this first meets one of a block's boxes.
     pub(super) fn meets(&self, pos: BlockPos, boxes: &[Aabb]) -> Option<([f64; 3], Direction)> {
         let corner = [pos.x, pos.y, pos.z].map(f64::from);

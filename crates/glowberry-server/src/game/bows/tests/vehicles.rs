@@ -133,7 +133,13 @@ fn vehicle_shots_match_vanilla() {
         let arrow = game.entities.arrow_mut(slot);
         arrow.owner = owner;
         match f[2] {
-            height if height.starts_with("100.") => arrow.pos[1] = height.parse().unwrap(),
+            edge if edge.starts_with("edge:") => {
+                let mut values = edge.split(':').skip(1);
+                arrow.flight_ticks = values.next().unwrap().parse().unwrap();
+                arrow.pos[0] = values.next().unwrap().parse().unwrap();
+                arrow.pos[1] = values.next().unwrap().parse().unwrap();
+                arrow.velocity[1] = values.next().unwrap().parse().unwrap();
+            }
             "rider" => arrow.pos[1] = 100.7,
             "returning" => arrow.left_owner = true,
             _ if overlap || case == "vertical" => arrow.velocity[1] = 0.1,
@@ -188,7 +194,14 @@ fn vehicle_shots_match_vanilla() {
         assert_eq!(game.entities.removed(vehicle), f[5] == "true", "{row}");
         let arrow = game.entities.arrow(slot);
         assert_eq!(arrow.removed, f[6] == "true", "{row}");
-        close(arrow.pos[2], f[7]);
+        if case.starts_with("edge:") {
+            assert!(
+                (arrow.pos[2] - f[7].parse::<f64>().unwrap()).abs() < 1e-10,
+                "{row}"
+            );
+        } else {
+            close(arrow.pos[2], f[7]);
+        }
         if !blast {
             close(arrow.velocity[2], f[8]);
         }
@@ -225,7 +238,7 @@ fn vehicle_shots_match_vanilla() {
             assert!(game.entities.arrow(slot).kind.returning());
         }
     }
-    assert_eq!(count, 201);
+    assert_eq!(count, 224);
     game.shutdown();
 }
 

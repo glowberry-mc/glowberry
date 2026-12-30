@@ -71,9 +71,26 @@ class VehicleShots {
         for (String test : List.of("litOff", "litImmuneOff", "credit")) {
             shot(world, player, area, out, "tnt_minecart", "arrow", test, 1);
         }
-        for (String h : List.of("100.70000008", "100.70000009", "100.700001")) {
-            shot(world, player, area, out, "minecart", "trident", h, 1);
+        for (String projectile : List.of("arrow", "trident")) {
+            for (int age : new int[]{0, 8}) {
+                double margin = age == 0 ? 0 : 0.3f;
+                for (double height : new double[]{100.7, 100.70000008, 100.70000009}) {
+                    shot(world, player, area, out, "minecart", projectile,
+                        "edge:" + age + ":8.5:" + (height + margin) + ":0", 1);
+                }
+                for (double offset : new double[]{9e-8, 1.1e-7}) {
+                    double x = 8.5 + 0.49f + margin + offset;
+                    shot(world, player, area, out, "minecart", projectile,
+                        "edge:" + age + ":" + x + ":100.2:0", 1);
+                }
+            }
+            for (double vy : new double[]{1e-10, -1e-10}) {
+                shot(world, player, area, out, "minecart", projectile, "edge:0:8.5:100.70000008:" + vy, 1);
+            }
         }
+        // With the full margin, compare direct contact with the clear path from the expanded box.
+        shot(world, player, area, out, "minecart", "arrow", "edge:8:8.5:100.70000008:1e-10", 1);
+        shot(world, player, area, out, "minecart", "arrow", "edge:8:8.5:100.70000009:1e-10", 1);
         for (String order : List.of("brc", "bcr", "rcb", "rbc", "crb", "cbr")) {
             shot(world, player, area, out, "oak_boat", "trident", order, 3);
         }
@@ -168,11 +185,21 @@ class VehicleShots {
             // Remove the random critical bonus for the Piercing comparison.
             if (test.equals("pierce")) ((net.minecraft.world.entity.projectile.arrow.AbstractArrow)e).setCritArrow(false);
             if (test.startsWith("bow")) speed = e.getDeltaMovement().length();
-            e.setPos(8.5, test.startsWith("100.") ? Double.parseDouble(test) : test.equals("rider") ? 100.7 : 100.2, 7.8 - speed * 0.5);
+            double vy = test.equals("vertical") || overlap ? 0.1 : 0;
+            if (test.startsWith("edge:")) {
+                String[] edge = test.split(":");
+                e.setPos(2, 110, 1);
+                e.setDeltaMovement(0, 0, 1);
+                for (int t = 0; t < Integer.parseInt(edge[1]); t++) world.tickNonPassenger(e);
+                e.setPos(Double.parseDouble(edge[2]), Double.parseDouble(edge[3]), 7.8 - speed * 0.5);
+                vy = Double.parseDouble(edge[4]);
+            } else {
+                e.setPos(8.5, test.equals("rider") ? 100.7 : 100.2, 7.8 - speed * 0.5);
+            }
             if (test.equals("creativeAway")) {
                 player.teleportTo(server.getLevel(net.minecraft.world.level.Level.NETHER), 8, 80, 8, java.util.Set.of(), 0, 0, true);
             }
-            e.setDeltaMovement(0, test.equals("vertical") || overlap ? 0.1 : 0, speed);
+            e.setDeltaMovement(0, vy, speed);
             world.tickNonPassenger(e);
             if (test.equals("creativeAway")) player.teleportTo(world, 8, 100, 4, java.util.Set.of(), 0, 0, true);
             if (kind.equals("tnt_minecart")) {
@@ -187,7 +214,7 @@ class VehicleShots {
                         out.println("victim " + ThrowProbe.name(mob) + " " + mob.getHealth() + " " + (mob.getLastHurtByMob() == player));
                 }
             }
-            out.printf("%s %s %s %s %s %s %s %.5f %.5f %d %d %s %s%n", kind, arrow, test, speed,
+            out.printf("%s %s %s %s %s %s %s %.12f %.5f %d %d %s %s%n", kind, arrow, test, speed,
                 body.getDamage(), body.isRemoved(), e.isRemoved(), e.getZ(), e.getDeltaMovement().z,
                 body.getRemainingFireTicks(), body.getPassengers().size(), body.getDeltaMovement(),
                 world.getEntities(player, area).stream().filter(x -> x instanceof ItemEntity)
