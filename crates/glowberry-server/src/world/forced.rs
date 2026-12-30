@@ -49,6 +49,11 @@ impl PlayerArea {
         distance <= self.square() as u32 || self.terrain(view).contains(pos)
     }
 
+    /// Sending terrain keeps it resident without increasing the ticket radii.
+    pub fn holds(self, view: View, pos: ChunkPos) -> bool {
+        self.contains(view, pos) || view.sends(pos)
+    }
+
     /// The IO queue uses rounded views to cancel work. Cover the corners
     /// here, but only request the exact union below.
     pub fn cover(self, view: View) -> View {
@@ -120,6 +125,16 @@ struct Limits {
     other: Vec<View>,
     // Tick functions still see the previous player tickets for one turn.
     previous: Vec<View>,
+    // Neighbours needed only for scheduled ticks on the sent border.
+    support: Vec<ChunkPos>,
+}
+
+impl Limits {
+    fn supports(&self, pos: ChunkPos) -> bool {
+        self.support
+            .binary_search_by_key(&key(pos), |&p| key(p))
+            .is_ok()
+    }
 }
 
 /// Landed pearls have a single chunk rather than a rounded view.
@@ -234,18 +249,19 @@ impl Forced {
     }
 
     pub(crate) fn holds(&self, pos: ChunkPos) -> bool {
-        self.standing(pos).is_some()
+        self.standing(pos).is_some() || self.limits.as_ref().is_some_and(|l| l.supports(pos))
     }
 
     pub(crate) fn refresh_players(&mut self, area: PlayerArea, views: &[View], count: usize) {
         let (players, other) = views.split_at(count);
-        if !players.is_empty() && (area.simulation < area.view || area.view < 8) {
+        if !players.is_empty() {
             let limits = self.limits.get_or_insert_with(|| {
                 Box::new(Limits {
                     area,
                     players: Vec::new(),
                     other: Vec::new(),
                     previous: Vec::new(),
+                    support: Vec::new(),
                 })
             });
             limits.area = area;
@@ -257,16 +273,7 @@ impl Forced {
         } else {
             self.limits = None;
         }
-        // A player at the edge of a forced area can grant only block ticks.
-        // In that case decide on each lookup instead of promoting the ring.
         self.refresh(other);
-        if self.limits.is_none() {
-            for (pos, standing) in &mut self.held {
-                if players.iter().any(|&view| area.contains(view, *pos)) {
-                    *standing = Standing::Full;
-                }
-            }
-        }
     }
 
     pub(crate) fn advance_loaded_condition(&mut self) {
@@ -308,14 +315,14 @@ impl Forced {
                 .abs_diff(pos.x)
                 .max(view.center.z.abs_diff(pos.z));
             if distance <= u32::from(radius) {
-                if limits.area.contains(view, pos) {
+                if limits.area.holds(view, pos) {
                     return false;
                 }
             } else if !held {
-                held = limits.area.contains(view, pos);
+                held = limits.area.holds(view, pos);
             }
         }
-        held && !limits.other.iter().any(|&view| ticket_covers(view, pos))
+        (held || limits.supports(pos)) && !limits.other.iter().any(|&view| ticket_covers(view, pos))
     }
 
     /// Whether this chunk is only loaded to support its neighbours.
@@ -385,6 +392,54 @@ impl Forced {
 }
 
 impl super::World {
+    /// Scheduled ticks need all eight neighbours. Only request missing
+    /// support outside the sent border while that border has pending work.
+    pub(crate) fn request_border_neighbours(&mut self, refresh: bool) {
+        let Some(limits) = &mut self.forced.limits else {
+            return;
+        };
+        let mut support = std::mem::take(&mut limits.support);
+        // Keep neighbours frozen until the next unload, even when the
+        // last scheduled tick has just run.
+        if refresh {
+            support.clear();
+        }
+        if self.ticking.is_empty() {
+            limits.support = support;
+            return;
+        }
+        let edge = u32::from(limits.area.view.min(limits.area.simulation)) + 1;
+        for &at in &self.ticking {
+            if !limits.players.iter().any(|&view| {
+                view.center
+                    .x
+                    .abs_diff(at.x)
+                    .max(view.center.z.abs_diff(at.z))
+                    <= edge
+                    && !view.contains(at)
+                    && view.sends(at)
+            }) {
+                continue;
+            }
+            for pos in super::pipeline::around(at, 1) {
+                if !limits.players.iter().any(|&v| limits.area.holds(v, pos)) {
+                    support.push(pos);
+                }
+            }
+        }
+        if !support.is_empty() {
+            support.sort_unstable_by_key(|&pos| key(pos));
+            support.dedup();
+            {
+                let mut batch = self.chunk_batch(true);
+                for &pos in &support {
+                    batch.chunk(pos);
+                }
+            }
+            self.forced.limits.as_mut().unwrap().support = support;
+        }
+    }
+
     /// Asks for the next held chunks once the last ones are in. Returns
     /// whether the loads to keep have changed.
     pub(crate) fn plan_forced_loads(&mut self) -> bool {

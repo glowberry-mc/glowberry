@@ -2211,6 +2211,103 @@ fn a_fast_fireball_saved_beyond_loaded_terrain_returns_once_at_rest() {
 }
 
 #[test]
+fn client_chunk_ring_keeps_terrain_and_entities_until_the_last_view_leaves() {
+    use crate::game::tests::join_reader;
+    use glowberry_protocol::packets::play::Serverbound;
+    let dir = world("client-ring");
+    let mut game = open_game(&dir.0);
+    game.shared.config.view_distance.set(10);
+    game.shared.config.simulation_distance.set(10);
+    let mut alice = join_probe(&mut game, [8., -60., 8.]);
+    game.acknowledge_spawn(0);
+    game.set_view(
+        0,
+        View {
+            center: ORIGIN,
+            radius: 10,
+        },
+    );
+    let mut wait = Wait::new("the outer ring");
+    while !game.players[0].chunks.pending.is_empty() {
+        wait.on_world(&game.world);
+        game.tick();
+        while alice.try_recv().is_ok() {}
+        game.handle_packet(
+            0,
+            Serverbound::ChunkBatchReceived {
+                chunks_per_tick: 64.,
+            },
+        );
+    }
+    let edge = ChunkPos { x: 11, z: 0 };
+    let corner = ChunkPos { x: 10, z: 7 };
+    assert_eq!(game.players[0].chunks.sent.len(), 473);
+    assert!(game.players[0].chunks.on_border(edge));
+    assert!(!game.players[0].chunks.on_border(ChunkPos { x: 10, z: 0 }));
+    game.unload_chunks();
+    assert_eq!(game.world.loaded_chunks(), 473);
+    assert!(game.world.ticking_chunk(corner).is_some());
+    assert!(!game.world.forced.entities_wait(corner));
+    assert!(game.world.ticking_chunk(edge).is_none());
+    assert!(game.world.forced.entities_wait(edge));
+    assert!(!game.world.forced.still(edge));
+
+    let at = BlockPos::new(177, 100, 8);
+    game.world.set_block(at, block::GLOWSTONE);
+    pig(&mut game, 27, [178.5, 100., 8.5]);
+    console(&mut game, "setblock 176 100 12 water");
+    let below = BlockPos::new(176, 99, 12);
+    while game.world.block(below) == block::AIR {
+        wait.on_world(&game.world);
+        game.tick();
+    }
+    assert_eq!(game.world.block(below).block(), block::WATER.block());
+    let support = ChunkPos { x: 12, z: 0 };
+    assert!(game.world.loaded(support).is_some());
+    assert!(game.world.forced.still(support));
+    assert!(!game.players[0].chunks.sent.contains(&support));
+
+    // Stop the flow and let the next unload retire its neighbours
+    // while Alice still has the entire sent area.
+    console(&mut game, "setblock 176 100 12 stone");
+    console(&mut game, "setblock 176 99 12 stone");
+    while game.world.loaded(support).is_some() {
+        wait.on_world(&game.world);
+        game.tick();
+    }
+    assert_eq!(game.world.loaded_chunks(), 473);
+
+    let _bob = join_reader(&mut game, 2, "Bob");
+    game.teleport_player(1, [24., -60., 8.], [0.; 2], [false; 5]);
+    game.set_view(
+        1,
+        View {
+            center: EAST,
+            radius: 10,
+        },
+    );
+    game.finish_dimension_tick();
+    assert!(!game.world.forced.entities_wait(edge));
+    game.leave(2, None);
+    game.finish_dimension_tick();
+    assert!(game.world.forced.entities_wait(edge));
+    game.unload_chunks();
+    assert!(game.entities.find_mob_by_uuid(27).is_some());
+    game.leave(1, None);
+    game.finish_dimension_tick();
+    game.unload_chunks();
+    assert!(game.world.loaded(edge).is_none());
+    assert!(game.entities.find_mob_by_uuid(27).is_none());
+    game.shutdown();
+
+    let mut game = open_game(&dir.0);
+    load(&mut game, edge);
+    assert_eq!(game.world.block(at), block::GLOWSTONE);
+    assert!(game.entities.find_mob_by_uuid(27).is_some());
+    game.shutdown();
+}
+
+#[test]
 fn late_cancellation_after_return_retries_the_unseen_ring() {
     let dir = world("cancelled");
     let mut game = open_game(&dir.0);

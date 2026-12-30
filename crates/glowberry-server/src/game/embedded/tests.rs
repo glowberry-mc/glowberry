@@ -16,6 +16,42 @@ fn flat() -> Settings {
 }
 
 #[test]
+fn client_chunk_ring_is_sent_and_released_in_the_embedded_host() {
+    use glowberry_data::packets::play::{clientbound, serverbound};
+    use glowberry_protocol::Reader;
+    let mut host = Embedded::open(Content(()), flat()).unwrap();
+    let player = host.join("Builder", true).unwrap();
+    let mut wait = crate::world::wait::Wait::new("embedded chunk batches");
+    let mut received = std::collections::HashSet::new();
+    while !host.game.players[0].chunks.pending.is_empty() || host.game.world.waiting_chunks() != 0 {
+        wait.on_world(&host.game.world);
+        assert!(host.tick());
+        for body in host.drain(player).unwrap() {
+            let mut r = Reader::new(&body);
+            match r.varint().unwrap() {
+                clientbound::LEVEL_CHUNK_WITH_LIGHT => assert!(received.insert(r.i64().unwrap())),
+                clientbound::CHUNK_BATCH_FINISHED => {
+                    let mut ack = BytesMut::new();
+                    ack.put_varint(serverbound::CHUNK_BATCH_RECEIVED);
+                    ack.extend_from_slice(&64_f32.to_be_bytes());
+                    host.packet(player, &ack).unwrap();
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(received.len(), 49);
+    // At distance two the existing player tickets already cover the ring.
+    assert_eq!(host.game.world.loaded_chunks(), 81);
+    host.leave(player);
+    while host.game.world.loaded_chunks() != 0 {
+        wait.on_world(&host.game.world);
+        assert!(host.tick());
+    }
+    host.finish().unwrap();
+}
+
+#[test]
 fn restored_flat_world_keeps_its_layers_and_pending_bonus_chest() {
     let mut settings = flat();
     settings.generator_settings = r#"{"layers":[{"block":"minecraft:stone","height":12}]}"#.into();

@@ -930,7 +930,7 @@ impl ChunkSender {
     fn new(view: View) -> Self {
         let mut sender = Self {
             sent: FastSet::default(),
-            pending: view.chunks().collect(),
+            pending: view.sent_chunks().collect(),
             peer_view: None,
             batches_in_flight: 0,
             chunks_per_tick: 9.0,
@@ -962,20 +962,21 @@ impl ChunkSender {
     /// Queues whatever `view` adds and returns chunks the client should forget.
     fn update(&mut self, previous: View, view: View) -> Vec<ChunkPos> {
         self.peer_view = None;
-        let forget: Vec<_> = self
+        let mut forget: Vec<_> = self
             .sent
             .iter()
             .copied()
-            .filter(|&pos| !view.contains(pos))
+            .filter(|&pos| !view.sends(pos))
             .collect();
+        forget.sort_unstable_by_key(|p| (p.x, p.z));
         for pos in &forget {
             self.sent.remove(pos);
         }
-        self.pending.retain(|&pos| view.contains(pos));
+        self.pending.retain(|&pos| view.sends(pos));
         // Sending moves a chunk from pending to sent, so together they
         // cover the previous view even when a batch was only partly ready.
         self.pending
-            .extend(view.chunks().filter(|&pos| !previous.contains(pos)));
+            .extend(view.sent_chunks().filter(|&pos| !previous.sends(pos)));
         self.sort_pending(view);
         forget
     }
@@ -3881,12 +3882,18 @@ impl Game {
                 .chain(self.world.chest_views());
             views.extend(other);
             for view in &mut views[..count] {
+                // Cover two diagonal steps for IO cancellation only: the
+                // sent border and any neighbours its scheduled ticks need.
+                let radius = view.radius + 3;
                 *view = area.cover(*view);
+                view.radius = view.radius.max(radius);
             }
             views.extend(self.world.forced.load_views());
             self.world.set_views(views);
         }
         self.world.request_forced();
+        let unload = held != self.entities.pearl_holds.len() || self.ticks.is_multiple_of(20);
+        self.world.request_border_neighbours(changed || unload);
         // No chunk changes between players. Release our references before unloading.
         let mut shared = Vec::new();
         for i in 0..self.players.len() {
@@ -3943,7 +3950,7 @@ impl Game {
             self.leave(conn, Some(kick(reason)));
         }
 
-        if held != self.entities.pearl_holds.len() || self.ticks.is_multiple_of(20) {
+        if unload {
             self.unload_chunks();
         }
         self.world.continue_save();
@@ -4303,6 +4310,79 @@ pub(crate) mod tests {
     use entity_chunks::tests::{TestWorld, open_game};
 
     #[test]
+    fn client_chunk_ring_follows_vanilla_at_every_distance() {
+        let center = ChunkPos { x: -3, z: 7 };
+        for radius in 2..=32 {
+            let view = View { center, radius };
+            // The probe saw the old rounded view plus its eight neighbours.
+            let mut expected = FastSet::default();
+            for pos in view.chunks() {
+                for x in pos.x - 1..=pos.x + 1 {
+                    for z in pos.z - 1..=pos.z + 1 {
+                        expected.insert(ChunkPos { x, z });
+                    }
+                }
+            }
+            let chunks = ChunkSender::new(view);
+            assert_eq!(chunks.pending.len(), expected.len());
+            assert!(chunks.pending.iter().all(|pos| expected.remove(pos)));
+            for (distance, count) in [(2, 49), (5, 157), (10, 473), (16, 1057), (32, 3725)] {
+                if radius == distance {
+                    assert_eq!(chunks.pending.len(), count);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn client_chunk_ring_tracks_distance_changes_and_border_crossings() {
+        let (_dir, mut game, mut packets) = joined_game();
+        game.shared.config.view_distance.set(10);
+        game.view_distance_changed();
+        for (distance, count) in [(2, 49), (5, 157), (10, 473), (32, 473)] {
+            game.handle_packet(
+                0,
+                play::Serverbound::ClientInformation(ClientInformation {
+                    view_distance: distance,
+                    ..Default::default()
+                }),
+            );
+            assert_eq!(game.players[0].chunks.pending.len(), count);
+        }
+        for (distance, count) in [(2, 49), (10, 473), (16, 1057), (32, 3725), (10, 473)] {
+            game.shared.config.view_distance.set(distance);
+            game.view_distance_changed();
+            assert_eq!(game.players[0].chunks.pending.len(), count);
+        }
+        let player = &mut game.players[0];
+        let center = player.view.center;
+        player.chunks.sent.extend(player.chunks.pending.drain(..));
+        drain(&mut packets);
+        for dx in [1, 0, 1, 0] {
+            let old = game.players[0].chunks.sent.clone();
+            game.players[0].position[0] = f64::from((center.x + dx) * 16) + 0.5;
+            game.update_view_centre(0);
+            let player = &mut game.players[0];
+            let chunks = &mut player.chunks;
+            assert_eq!(chunks.pending.len(), 23);
+            assert_eq!(chunks.sent.len(), 450);
+            let mut expected = vec![encode(&play::SetChunkCacheCenter {
+                x: center.x + dx,
+                z: center.z,
+            })];
+            let mut removed: Vec<_> = old.difference(&chunks.sent).copied().collect();
+            removed.sort_unstable_by_key(|p| (p.x, p.z));
+            for pos in removed {
+                expected.push(encode(&play::ForgetLevelChunk { x: pos.x, z: pos.z }));
+            }
+            assert_eq!(drain(&mut packets), expected);
+            chunks.sent.extend(chunks.pending.drain(..));
+            assert_eq!(chunks.sent.len(), 473);
+        }
+        game.shutdown();
+    }
+
+    #[test]
     fn chunk_queue_after_a_partial_batch() {
         let pos = |x, z| ChunkPos { x, z };
         let view = View {
@@ -4310,7 +4390,7 @@ pub(crate) mod tests {
             radius: 2,
         };
         let mut chunks = ChunkSender::new(view);
-        let sent = [view.center, pos(-2, 0)];
+        let sent = [view.center, pos(-3, 0)];
         chunks.pending.retain(|p| !sent.contains(p));
         chunks.sent.extend(sent);
 
@@ -4318,9 +4398,9 @@ pub(crate) mod tests {
             center: pos(1, 0),
             ..view
         };
-        assert_eq!(chunks.update(view, moved), [pos(-2, 0)]);
-        assert_eq!(chunks.pending.len() + 1, moved.chunks().count());
-        for p in moved.chunks() {
+        assert_eq!(chunks.update(view, moved), [pos(-3, 0)]);
+        assert_eq!(chunks.pending.len() + 1, moved.sent_chunks().count());
+        for p in moved.sent_chunks() {
             assert_eq!(chunks.pending.contains(&p), p != view.center);
         }
         // Equidistant survivors keep their old delivery order.

@@ -118,7 +118,7 @@ fn ticket_strength_matches_all_nearby_views() {
                     let distance = |c: ChunkPos| c.x.abs_diff(x).max(c.z.abs_diff(z));
                     let player = views[..n]
                         .iter()
-                        .filter(|&&v| area.contains(v, at))
+                        .filter(|&&v| area.contains(v, at) || v.sends(at))
                         .map(|v| distance(v.center))
                         .min();
                     let ticket = forced
