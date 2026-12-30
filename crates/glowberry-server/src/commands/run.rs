@@ -714,8 +714,13 @@ impl Run {
                 if self.under_way().is_none() {
                     (0..times).for_each(|_| observe(value));
                 }
-                for store in branches.into_iter().filter_map(|branch| branch.stores) {
-                    store.write(game, value);
+                for branch in branches {
+                    if let Some(store) = branch.stores
+                        && let Err(error) = store.write(game, value)
+                    {
+                        error.send(game, Sender::Branch(branch.source), input);
+                        return None;
+                    }
                 }
                 self.answer(value, times);
                 None
@@ -796,13 +801,27 @@ impl Run {
                 }
                 continue;
             }
+            // A runtime exception aborts the command before its result callbacks,
+            // including the remaining forks.
+            if let Err(
+                error @ CommandError {
+                    exception: Some(_), ..
+                },
+            ) = outcome
+            {
+                error.send(game, sender, input);
+                return None;
+            }
             let value = outcome.as_ref().ok().copied();
             self.trace_result(&outcome);
             if !in_function {
                 observe(value);
             }
-            if let Some(store) = branch.stores {
-                store.write(game, value);
+            if let Some(store) = branch.stores
+                && let Err(error) = store.write(game, value)
+            {
+                error.send(game, sender, input);
+                return None;
             }
             // Reported once, even in a fork.
             let mut full = |error: &CommandError| {
@@ -841,8 +860,11 @@ impl Run {
         for branch in branches {
             let sender = branch.source.enter(game);
             let fail = |game: &mut Game, error: &CommandError| {
-                if let Some(store) = &branch.stores {
-                    store.write(game, None);
+                if let Some(store) = &branch.stores
+                    && let Err(e) = store.write(game, None)
+                {
+                    e.send(game, sender, input);
+                    return;
                 }
                 if !at.forked {
                     error.clone().send(game, sender, input);
@@ -1048,8 +1070,12 @@ impl Run {
                 if !in_function {
                     observe(value);
                 }
-                if let Some(store) = &calls.branches[index as usize].stores {
-                    store.write(game, value);
+                let branch = &calls.branches[index as usize];
+                if let Some(store) = &branch.stores
+                    && let Err(error) = store.write(game, value)
+                {
+                    error.send(game, Sender::Branch(branch.source), "");
+                    return;
                 }
             }
             if returning {

@@ -284,8 +284,10 @@ impl Game {
                 run.trace_result(&outcome);
             }
             let value = outcome.as_ref().ok().copied();
-            if let Some(store) = held.stores {
-                store.write(self, value);
+            if let Some(store) = held.stores
+                && let Err(error) = store.write(self, value)
+            {
+                error.send(self, source, &held.input);
             }
             if let Err(error) = outcome
                 && !held.quiet

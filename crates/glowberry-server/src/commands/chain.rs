@@ -464,7 +464,13 @@ pub(super) fn holders(
             .collect(),
     };
     if names.is_empty() {
-        return Err(CommandError::new("argument.entity.notfound.entity"));
+        return Err(CommandError::new(
+            if matches!(ctx.get(key), Some(Argument::String(s)) if s == "*") {
+                "argument.scoreHolder.empty"
+            } else {
+                "argument.entity.notfound.entity"
+            },
+        ));
     }
     Ok(names)
 }
@@ -672,9 +678,9 @@ impl Store {
             _charge: held.charge(size_of::<Self>() + names),
         })
     }
-    pub(super) fn write(&self, game: &mut Game, result: Option<i32>) {
+    pub(super) fn write(&self, game: &mut Game, result: Option<i32>) -> ResultOf<()> {
         if let Some(previous) = &self.previous {
-            previous.write(game, result);
+            previous.write(game, result)?;
         }
         let value = if self.success {
             i32::from(result.is_some())
@@ -688,8 +694,7 @@ impl Store {
             Destination::Score(names, key) => {
                 if let Some(id) = game.world.board().objective(key) {
                     for name in names {
-                        game.world.board_mut().score_mut(name, id).value = value;
-                        scoreboard::scores::value_changed(game, name, id);
+                        scoreboard::scores::write(game, name, id, value)?;
                     }
                 }
             }
@@ -697,7 +702,7 @@ impl Store {
                 use glowberry_protocol::packets::scoreboard::{BossChange, BossEvent};
                 let board = game.world.board_mut();
                 let Some(bar) = board.bars.get_mut(key.as_str()) else {
-                    return;
+                    return Ok(());
                 };
                 board.bars_changed = true;
                 bar.data.insert(*field, value);
@@ -708,6 +713,7 @@ impl Store {
                 }
             }
         }
+        Ok(())
     }
 }
 

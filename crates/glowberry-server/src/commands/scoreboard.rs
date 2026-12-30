@@ -224,12 +224,7 @@ impl Context<'_> {
     }
 
     fn holders(&self, game: &Game, i: Sender, key: &str) -> ResultOf<Vec<String>> {
-        let holders = chain::holders(game, i, self, key);
-        if matches!(self.get(key), Some(Argument::String(s)) if s == "*") {
-            holders.map_err(|_| CommandError::new("argument.scoreHolder.empty"))
-        } else {
-            holders
-        }
+        chain::holders(game, i, self, key)
     }
 
     fn format_value(&self) -> Option<Tag> {
