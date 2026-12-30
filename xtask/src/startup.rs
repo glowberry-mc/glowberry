@@ -38,7 +38,8 @@ const JVM_ENV_VARS: &[&str] = &[
 
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
-type Outcome = std::result::Result<Sample, String>;
+pub(crate) type Outcome<T> = std::result::Result<T, String>;
+pub(crate) type Metric<T> = (&'static str, fn(T) -> f64);
 
 #[derive(Clone, Copy)]
 struct Sample {
@@ -46,7 +47,7 @@ struct Sample {
     chunk_ms: f64,
 }
 
-enum Server {
+pub(crate) enum Server {
     Glowberry {
         name: &'static str,
         binary: PathBuf,
@@ -90,18 +91,18 @@ impl Server {
         })
     }
 
-    fn name(&self) -> String {
+    pub(crate) fn name(&self) -> String {
         match self {
             Self::Glowberry { name, .. } => (*name).into(),
             Self::Vanilla { .. } => format!("Vanilla {MC_VERSION}"),
         }
     }
 
-    fn prepare(&self, dir: &Path, port: u16) -> Result<()> {
+    pub(crate) fn prepare(&self, dir: &Path, port: u16, view_distance: u8) -> Result<()> {
         let props = format!(
             "server-ip=127.0.0.1\nserver-port={port}\nonline-mode=false\nwhite-list=false\n\
              enforce-whitelist=false\ngamemode=creative\ndifficulty=peaceful\nallow-flight=true\n\
-             view-distance={VIEW_DISTANCE}\nsimulation-distance={VIEW_DISTANCE}\nmax-players=32\n\
+             view-distance={view_distance}\nsimulation-distance={VIEW_DISTANCE}\nmax-players=32\n\
              pause-when-empty-seconds=120\nlevel-seed={SEED}\ngenerate-structures=true\n\
              level-type=minecraft:normal\n"
         );
@@ -119,7 +120,7 @@ impl Server {
 
     /// Starts the server under `setsid nice -n 15`, waiting for one line on
     /// stdin before `exec` so the parent controls the exact start instant.
-    fn command(&self) -> Command {
+    pub(crate) fn command(&self) -> Command {
         let mut cmd = Command::new("setsid");
         cmd.args(["nice", "-n", "15", "sh", "-c"])
             .arg("IFS= read -r _ || exit 1; exec \"$@\" 2>&1")
@@ -149,12 +150,15 @@ impl Server {
     }
 }
 
-struct Options {
-    runs: usize,
-    compare: Option<(PathBuf, PathBuf)>,
+pub(crate) struct Options {
+    pub runs: usize,
+    pub compare: Option<(PathBuf, PathBuf)>,
 }
 
-fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Options>> {
+pub(crate) fn parse_args(
+    mut args: impl Iterator<Item = String>,
+    usage: &str,
+) -> Result<Option<Options>> {
     let mut runs = None;
     let mut compare = None;
     while let Some(arg) = args.next() {
@@ -173,10 +177,10 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Options>>
                 compare = Some((resolve_binary(&base)?, resolve_binary(&cand)?));
             }
             "-h" | "--help" => {
-                println!("{USAGE}");
+                println!("{usage}");
                 return Ok(None);
             }
-            other => return Err(format!("unknown option {other}\n{USAGE}").into()),
+            other => return Err(format!("unknown option {other}\n{usage}").into()),
         }
     }
     let runs = runs.unwrap_or(if compare.is_some() { 6 } else { 3 });
@@ -197,19 +201,15 @@ fn resolve_binary(raw: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
-    let Some(opts) = parse_args(args)? else {
-        return Ok(());
-    };
-    let runs = opts.runs;
-
+pub(crate) fn prepare_servers(
+    compare: Option<(PathBuf, PathBuf)>,
+) -> Result<([Server; 2], PathBuf)> {
     ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::Relaxed))?;
     let root = workspace_root();
     let (target, bot_target) = target_dirs(&root)?;
     let data = generated_data_dir()?;
 
-    let comparing = opts.compare.is_some();
-    let servers = match opts.compare {
+    let servers = match compare {
         Some((base_bin, cand_bin)) => [
             Server::glowberry(
                 "Base",
@@ -251,15 +251,28 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
     };
 
     build_cargo(&root.join("tools/azbot"), &bot_target, &[])?;
-    let bot_bin = bot_target.join("release/azbot");
-    let mut new_runs: [Vec<Outcome>; 2] = [Vec::new(), Vec::new()];
-    let mut existing_runs: [Vec<Outcome>; 2] = [Vec::new(), Vec::new()];
+    Ok((servers, bot_target.join("release/azbot")))
+}
 
-    for run_idx in 0..runs {
+pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
+    let Some(opts) = parse_args(args, USAGE)? else {
+        return Ok(());
+    };
+    let comparing = opts.compare.is_some();
+    let (servers, bot_bin) = prepare_servers(opts.compare)?;
+    let mut new_runs: [Vec<Outcome<Sample>>; 2] = [Vec::new(), Vec::new()];
+    let mut existing_runs: [Vec<Outcome<Sample>>; 2] = [Vec::new(), Vec::new()];
+
+    for run_idx in 0..opts.runs {
         for srv_idx in order_for_run(run_idx) {
             check_interrupt()?;
             let server = &servers[srv_idx];
-            eprintln!("[startup] run {}/{runs} {}", run_idx + 1, server.name());
+            eprintln!(
+                "[startup] run {}/{} {}",
+                run_idx + 1,
+                opts.runs,
+                server.name()
+            );
             let dir = TrialDir::new("glowberry-startup")?;
             let (first, saved) = run_one(&bot_bin, server, &dir.0, true)?;
             let second = if first.is_err() {
@@ -276,17 +289,31 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
         }
     }
 
-    let failed = print_table(&servers, &new_runs, &existing_runs, comparing);
+    let failed = print_table(
+        &servers,
+        "World",
+        &[("new", &new_runs), ("existing", &existing_runs)],
+        &[
+            ("play (ms)", |s: Sample| s.play_ms),
+            ("first chunk (ms)", |s: Sample| s.chunk_ms),
+        ],
+        comparing,
+    );
     if failed > 0 {
         return Err(format!("{failed} startup run(s) failed").into());
     }
     Ok(())
 }
 
-fn run_one(bot_bin: &Path, server: &Server, dir: &Path, save: bool) -> Result<(Outcome, bool)> {
+fn run_one(
+    bot_bin: &Path,
+    server: &Server,
+    dir: &Path,
+    save: bool,
+) -> Result<(Outcome<Sample>, bool)> {
     let phase = if save { "new" } else { "existing" };
     let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
-    server.prepare(dir, port)?;
+    server.prepare(dir, port, VIEW_DISTANCE)?;
 
     let addr = format!("127.0.0.1:{port}");
     let mut bot_cmd = Command::new("setsid");
@@ -306,16 +333,11 @@ fn run_one(bot_bin: &Path, server: &Server, dir: &Path, save: bool) -> Result<(O
         return Err("startup bot failed to arm".into());
     }
 
-    let mut srv = Process::piped(server.command(), dir)?;
-    let mut srv_in = srv.0.stdin.take();
-    let srv_rx = spawn_lines(srv.0.stdout.take().ok_or("missing server stdout")?);
+    let mut srv = RunningServer::spawn(server, dir)?;
 
     // Start the clock before releasing the wrapper's stdin gate and the armed bot.
     let start = Instant::now();
-    if let Some(pipe) = srv_in.as_mut() {
-        let _ = writeln!(pipe, "go");
-        let _ = pipe.flush();
-    }
+    srv.release();
     if let Some(mut pipe) = bot_in.take() {
         writeln!(pipe, "go")?;
         pipe.flush()?;
@@ -344,25 +366,13 @@ fn run_one(bot_bin: &Path, server: &Server, dir: &Path, save: bool) -> Result<(O
             Ok(bot_ok || bot_err.is_some())
         },
         || {
-            if let Some(status) = srv.0.try_wait()? {
-                srv_err = Some(format!("server exited early ({status})"));
-                return Ok(true);
-            }
-            Ok(false)
+            srv_err = srv.exited()?;
+            Ok(srv_err.is_some())
         },
     )?;
     drop(bot);
 
-    let saved = save
-        && srv_err.is_none()
-        && srv.0.try_wait()?.is_none()
-        && srv.stop_gracefully(&mut srv_in)?;
-    drop((srv_in, srv));
-    if srv_err.is_none() {
-        srv_err = srv_rx
-            .into_iter()
-            .find_map(|(line, _)| scan_fatal_log(&line));
-    }
+    let (saved, srv_err) = srv.finish(save, srv_err)?;
 
     let outcome = if let Some(err) = srv_err.or(bot_err) {
         Err(err)
@@ -380,7 +390,7 @@ fn run_one(bot_bin: &Path, server: &Server, dir: &Path, save: bool) -> Result<(O
     Ok((outcome, saved))
 }
 
-fn median(vals: &mut [f64]) -> f64 {
+pub(crate) fn median(vals: &mut [f64]) -> f64 {
     vals.sort_by(f64::total_cmp);
     let mid = vals.len() / 2;
     if vals.len().is_multiple_of(2) {
@@ -390,7 +400,7 @@ fn median(vals: &mut [f64]) -> f64 {
     }
 }
 
-fn format_cell(runs: &[Outcome], pick: fn(Sample) -> f64) -> String {
+fn format_cell<T: Copy>(runs: &[Outcome<T>], pick: fn(T) -> f64) -> String {
     let mut vals: Vec<f64> = runs
         .iter()
         .filter_map(|r| r.as_ref().ok().map(|&s| pick(s)))
@@ -412,30 +422,51 @@ fn format_cell(runs: &[Outcome], pick: fn(Sample) -> f64) -> String {
 /// deviation (MAD). Any lost run blocks a faster/slower verdict; a change counts
 /// only with >= 3 pairs, directional agreement (>= 5/6 scaled), and a median
 /// shift clearing both 2% and twice the MAD.
-fn compare_pairs(
-    base: &[Outcome],
-    cand: &[Outcome],
-    pick: fn(Sample) -> f64,
+fn compare_pairs<T: Copy>(
+    base: &[Outcome<T>],
+    cand: &[Outcome<T>],
+    pick: fn(T) -> f64,
 ) -> (&'static str, Option<(f64, f64)>) {
     let mut diffs = Vec::new();
     let mut incomplete = base.len() != cand.len();
+    let (mut zero_base, mut all_zero) = (false, true);
     for (a, b) in base.iter().zip(cand) {
         match (a, b) {
-            (Ok(a), Ok(b)) if pick(*a) > 0.0 => {
-                diffs.push((pick(*b) - pick(*a)) / pick(*a) * 100.0);
+            (Ok(a), Ok(b)) => {
+                let (va, vb) = (pick(*a), pick(*b));
+                if va != 0.0 || vb != 0.0 {
+                    all_zero = false;
+                }
+                if va > 0.0 {
+                    diffs.push((vb - va) / va * 100.0);
+                } else {
+                    zero_base = true;
+                }
             }
             _ => incomplete = true,
         }
     }
-    if diffs.is_empty() {
-        return ("incomplete", None);
-    }
-    let med = median(&mut diffs);
-    let mut abs_devs: Vec<f64> = diffs.iter().map(|d| (d - med).abs()).collect();
-    let mad = median(&mut abs_devs);
+    let stats = (!diffs.is_empty()).then(|| {
+        let med = median(&mut diffs);
+        let mut abs_devs: Vec<f64> = diffs.iter().map(|d| (d - med).abs()).collect();
+        (med, median(&mut abs_devs))
+    });
     if incomplete {
-        return ("incomplete", Some((med, mad)));
+        return ("incomplete", stats);
     }
+    if zero_base {
+        let verdict = if base.len() < MIN_COMPARE_RUNS {
+            "inconclusive"
+        } else if all_zero {
+            "both 0 ms"
+        } else {
+            "zero baseline"
+        };
+        return (verdict, None);
+    }
+    let Some((med, mad)) = stats else {
+        return ("incomplete", None);
+    };
     let n = diffs.len();
     let needed = (n * 5).div_ceil(6);
     let agree = diffs
@@ -462,10 +493,11 @@ fn format_pct(pct: f64) -> String {
     }
 }
 
-fn print_table(
+pub(crate) fn print_table<T: Copy>(
     servers: &[Server; 2],
-    new_runs: &[Vec<Outcome>; 2],
-    existing_runs: &[Vec<Outcome>; 2],
+    group_hdr: &str,
+    groups: &[(&str, &[Vec<Outcome<T>>; 2])],
+    metrics: &[Metric<T>],
     comparing: bool,
 ) -> usize {
     let extra_hdr = if comparing {
@@ -479,17 +511,14 @@ fn print_table(
         ""
     };
     println!(
-        "\n| World | Metric | {} med [min..max] | {} med [min..max] |{extra_hdr}",
+        "\n| {group_hdr} | Metric | {} med [min..max] | {} med [min..max] |{extra_hdr}",
         servers[0].name(),
         servers[1].name()
     );
     println!("| --- | --- | ---: | ---: |{extra_sep}");
     let mut failures = Vec::new();
-    for (world, runs) in [("new", new_runs), ("existing", existing_runs)] {
-        for (metric, pick) in [
-            ("play (ms)", (|s: Sample| s.play_ms) as fn(Sample) -> f64),
-            ("first chunk (ms)", |s: Sample| s.chunk_ms),
-        ] {
+    for (group, runs) in groups {
+        for &(metric, pick) in metrics {
             let cell_a = format_cell(&runs[0], pick);
             let cell_b = format_cell(&runs[1], pick);
             if comparing {
@@ -499,17 +528,17 @@ fn print_table(
                     |(m, d)| (format_pct(m), format!("{d:.1}%")),
                 );
                 println!(
-                    "| {world} | {metric} | {cell_a} | {cell_b} | {diff} | {mad} | {verdict} |"
+                    "| {group} | {metric} | {cell_a} | {cell_b} | {diff} | {mad} | {verdict} |"
                 );
             } else {
-                println!("| {world} | {metric} | {cell_a} | {cell_b} |");
+                println!("| {group} | {metric} | {cell_a} | {cell_b} |");
             }
         }
         for (srv_idx, list) in runs.iter().enumerate() {
             for (i, item) in list.iter().enumerate() {
                 if let Err(reason) = item {
                     failures.push(format!(
-                        "  {world} {} run {}: {reason}",
+                        "  {group} {} run {}: {reason}",
                         servers[srv_idx].name(),
                         i + 1
                     ));
@@ -523,7 +552,7 @@ fn print_table(
     failures.len()
 }
 
-fn order_for_run(run_idx: usize) -> [usize; 2] {
+pub(crate) fn order_for_run(run_idx: usize) -> [usize; 2] {
     if run_idx.is_multiple_of(2) {
         [0, 1]
     } else {
@@ -547,7 +576,7 @@ fn scrub_env(cmd: &mut Command, include_jvm: bool) {
     }
 }
 
-fn scan_fatal_log(log: &str) -> Option<String> {
+pub(crate) fn scan_fatal_log(log: &str) -> Option<String> {
     log.lines()
         .find(|l| {
             l.contains("OutOfMemoryError") || l.contains("ERROR") || l.contains("panicked at")
@@ -619,7 +648,7 @@ fn run_interruptible(cmd: &mut Command) -> Result<ExitStatus> {
     }
 }
 
-fn spawn_lines(stdout: ChildStdout) -> Receiver<(String, Instant)> {
+pub(crate) fn spawn_lines(stdout: ChildStdout) -> Receiver<(String, Instant)> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         for line in BufReader::new(stdout)
@@ -634,7 +663,7 @@ fn spawn_lines(stdout: ChildStdout) -> Receiver<(String, Instant)> {
     rx
 }
 
-fn recv_until(
+pub(crate) fn recv_until(
     rx: &Receiver<(String, Instant)>,
     secs: u64,
     mut on_line: impl FnMut(&str, Instant) -> Result<bool>,
@@ -654,18 +683,67 @@ fn recv_until(
     Ok(false)
 }
 
-fn check_interrupt() -> Result<()> {
+pub(crate) fn check_interrupt() -> Result<()> {
     if INTERRUPTED.load(Ordering::Relaxed) {
         return Err("benchmark interrupted".into());
     }
     Ok(())
 }
 
+pub(crate) struct RunningServer {
+    proc: Process,
+    stdin: Option<ChildStdin>,
+    rx: Receiver<(String, Instant)>,
+}
+
+impl RunningServer {
+    pub(crate) fn spawn(server: &Server, dir: &Path) -> Result<Self> {
+        let mut proc = Process::piped(server.command(), dir)?;
+        let stdin = proc.0.stdin.take();
+        let rx = spawn_lines(proc.0.stdout.take().ok_or("missing server stdout")?);
+        Ok(Self { proc, stdin, rx })
+    }
+
+    pub(crate) fn release(&mut self) {
+        if let Some(pipe) = self.stdin.as_mut() {
+            let _ = writeln!(pipe, "go");
+            let _ = pipe.flush();
+        }
+    }
+
+    pub(crate) fn exited(&mut self) -> Result<Option<String>> {
+        Ok(self
+            .proc
+            .0
+            .try_wait()?
+            .map(|status| format!("server exited early ({status})")))
+    }
+
+    pub(crate) fn finish(
+        mut self,
+        save: bool,
+        mut err: Option<String>,
+    ) -> Result<(bool, Option<String>)> {
+        if err.is_none() {
+            err = self.exited()?;
+        }
+        let saved = save && err.is_none() && self.proc.stop_gracefully(&mut self.stdin)?;
+        drop((self.stdin, self.proc));
+        if err.is_none() {
+            err = self
+                .rx
+                .into_iter()
+                .find_map(|(line, _)| scan_fatal_log(&line));
+        }
+        Ok((saved, err))
+    }
+}
+
 /// Child process started with `setsid`; kills its process group on drop.
-struct Process(Child);
+pub(crate) struct Process(pub(crate) Child);
 
 impl Process {
-    fn piped(mut cmd: Command, dir: &Path) -> Result<Self> {
+    pub(crate) fn piped(mut cmd: Command, dir: &Path) -> Result<Self> {
         let child = cmd
             .current_dir(dir)
             .stdin(Stdio::piped())
@@ -734,14 +812,14 @@ mod tests {
             "190.0 [180.0..200.0] (2/3)"
         );
         assert_eq!(
-            format_cell(&[Err("boom".into())], |s| s.play_ms),
+            format_cell(&[Err("boom".into())], |s: Sample| s.play_ms),
             "FAILED (0/1)"
         );
     }
 
     #[test]
     fn compares_paired_runs_with_mad_and_lost_run_guard() {
-        let ok = |vals: &[f64]| -> Vec<Outcome> {
+        let ok = |vals: &[f64]| -> Vec<Outcome<Sample>> {
             vals.iter()
                 .map(|&play_ms| {
                     Ok(Sample {
@@ -804,11 +882,38 @@ mod tests {
             "inconclusive"
         );
         assert_eq!(judge(&[200.0, 200.0], &[250.0, 250.0]), "inconclusive");
+
+        // Zero baselines must never divide by zero or report misleading percentages.
+        assert_eq!(
+            compare_pairs(&ok(&[0.0; 3]), &ok(&[0.0; 3]), pick),
+            ("both 0 ms", None)
+        );
+        assert_eq!(
+            compare_pairs(&ok(&[0.0; 3]), &ok(&[10.0; 3]), pick),
+            ("zero baseline", None)
+        );
+    }
+
+    #[test]
+    fn finish_without_save_reports_early_server_exit() {
+        let mut cmd = Command::new("setsid");
+        cmd.args(["sh", "-c", "exit 7"]);
+        let mut proc = Process::piped(cmd, &env::temp_dir()).unwrap();
+        let stdin = proc.0.stdin.take();
+        let rx = spawn_lines(proc.0.stdout.take().unwrap());
+        proc.0.wait().unwrap();
+        let srv = RunningServer { proc, stdin, rx };
+        let (saved, err) = srv.finish(false, None).unwrap();
+        assert!(!saved);
+        assert!(
+            err.as_deref()
+                .is_some_and(|m| m.contains("server exited early"))
+        );
     }
 
     #[test]
     fn rejects_invalid_compare_arguments() {
-        let missing = parse_args(["--compare".into(), "only-one".into()].into_iter());
+        let missing = parse_args(["--compare".into(), "only-one".into()].into_iter(), USAGE);
         assert!(missing.is_err());
         let missing_file = parse_args(
             [
@@ -817,6 +922,7 @@ mod tests {
                 "no-such-bin-b".into(),
             ]
             .into_iter(),
+            USAGE,
         );
         assert!(missing_file.is_err());
     }
