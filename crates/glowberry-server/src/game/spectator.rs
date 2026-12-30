@@ -3,7 +3,7 @@ use super::*;
 
 impl Player {
     pub(super) fn loads_chunks(&self, spectators_generate_chunks: bool) -> bool {
-        !self.body_gone() && (spectators_generate_chunks || self.game_mode != GameMode::Spectator)
+        spectators_generate_chunks || self.game_mode != GameMode::Spectator
     }
 }
 

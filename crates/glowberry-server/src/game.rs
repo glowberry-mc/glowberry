@@ -1371,10 +1371,12 @@ impl Game {
     fn finish_joins(&mut self) {
         for mut read in self.world.players_read() {
             let Some(index) = self.joining.iter().position(|j| j.conn == read.conn) else {
+                self.views_changed |= read.waiting_for_bed;
                 continue;
             };
             // Admission can change while the file or exit chunks load.
             if !self.admits(&self.joining[index]) {
+                self.views_changed |= read.waiting_for_bed;
                 self.joining.swap_remove(index);
                 continue;
             }
@@ -4074,8 +4076,7 @@ impl Game {
     fn send_chunks(&mut self, index: usize, shared: &mut Vec<(ChunkPos, Bytes)>) {
         let more_players = index + 1 < self.players.len();
         let player = &self.players[index];
-        if player.body_gone()
-            || player.chunks.pending.is_empty()
+        if player.chunks.pending.is_empty()
             || player.chunks.batches_in_flight >= MAX_BATCHES_IN_FLIGHT
             || !player.out.can_send_bulk()
         {

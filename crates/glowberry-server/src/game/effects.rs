@@ -634,7 +634,6 @@ impl Game {
                 self.players[index].effects = Effects::default();
                 self.sync_player_effect_data(index);
                 self.remove_body(index);
-                self.views_changed = true;
             } else {
                 self.tick_effects(Living::Player(index), self.ticks, false);
             }

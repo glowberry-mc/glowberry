@@ -1232,3 +1232,30 @@ fn a_cross_dimension_respawn_precedes_sleep_progress() {
     assert_eq!(order, [ids::RESPAWN, ids::SYSTEM_CHAT]);
     game.shutdown();
 }
+
+#[test]
+fn abandoned_sleeping_joins_release_the_exit_view() {
+    for disconnect in [true, false] {
+        let (dir, id) = saved_sleeper();
+        let mut game = open_game(&dir.0);
+        let (hello, _packets) = joining(id, 1);
+        game.begin_join(hello);
+        let mut wait = Wait::new("bed exit");
+        while !game.world.is_loading(CHUNK) {
+            wait.on_world(&game.world);
+            game.world.tick();
+            game.finish_joins();
+        }
+        game.finish_dimension_tick();
+        assert_eq!(game.sleeping_joins().count(), 1);
+        if disconnect {
+            game.handle(crate::game::Event::Leave { conn: 1 });
+        } else {
+            game.shared.config.max_players.set(0);
+        }
+        game.finish_joins();
+        assert!(game.views_changed);
+        assert_eq!(game.sleeping_joins().count(), 0);
+        game.shutdown();
+    }
+}

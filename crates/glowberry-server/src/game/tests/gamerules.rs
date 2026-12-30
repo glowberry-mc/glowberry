@@ -722,11 +722,6 @@ impl AngerArena {
                 (0, [alice_x, -60.0, 2.5], -90.0),
                 (1, [6.5, -60.0, 2.5], 0.0),
             ] {
-                // Trials share the arena. Restoring health alone leaves a
-                // killed bystander without a body or a chunk ticket.
-                if game.players[idx].death_ticks != 0 {
-                    game.finish_respawn(idx, Dimension::Overworld, pos, [yaw, 0.0]);
-                }
                 let p = &mut game.players[idx];
                 p.game_mode = GameMode::Survival;
                 p.vitals = Default::default();
@@ -838,9 +833,11 @@ impl AngerArena {
         {
             let game = self.game();
             if how == "dead" {
-                // Spawn search can still be waiting for terrain. Complete the
-                // respawn in the loaded arena before testing anger again.
-                game.finish_respawn(0, Dimension::Overworld, [2.5, -60.0, 2.5], [0.; 2]);
+                game.handle_packet(
+                    0,
+                    play::Serverbound::ClientCommand(play::ClientCommand::Respawn),
+                );
+                game.run_travels();
             }
             // Move bystander B far away and bring original attacker A back in survival.
             game.players[1].position = [6.5, -60.0, 40.5];

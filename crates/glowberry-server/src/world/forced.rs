@@ -286,6 +286,19 @@ impl Forced {
                 }
                 current.peek().is_some_and(|&&(id, _)| id == conn)
             });
+            // A newcomer has no old ticket. Include their current view even
+            // when another player is still using the previous tick's view.
+            let kept = limits.previous.len();
+            if kept != 0 && kept < limits.players.len() {
+                let mut next = 0;
+                for &(id, view) in &limits.players {
+                    if next < kept && limits.previous[next].0 == id {
+                        next += 1;
+                    } else {
+                        limits.previous.push((id, view));
+                    }
+                }
+            }
             other.clone_into(&mut limits.other);
         } else {
             self.limits = None;
