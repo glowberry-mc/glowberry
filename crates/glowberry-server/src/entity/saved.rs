@@ -546,6 +546,9 @@ fn fill_summon(
             fill_summon(child, pos, crate::host::uuid().as_u128(), mobs, depth + 1)?;
         }
     }
+    if nbt.str("id") == Some(Kind::Spawner.name()) {
+        crate::game::edit_spawner(nbt, &Compound::new());
+    }
     let uuid = read_uuid(nbt, "UUID").unwrap_or(uuid);
     nbt.insert("UUID", uuid_words(uuid));
     nbt.insert("Pos", pos.map(Tag::Double).to_vec());
@@ -1265,6 +1268,7 @@ fn write_cart(cart: Cart) -> Compound {
         Kind::Tnt => {
             nbt.insert("fuse", cart.fuse);
         }
+        Kind::Spawner => crate::game::save_spawner(&mut nbt),
         // One that has yet to run keeps only what it was given.
         Kind::Command if !nbt.contains("UpdateLastExecution") => {
             crate::block_entity::command::Orders::read(&nbt).write(&mut nbt);

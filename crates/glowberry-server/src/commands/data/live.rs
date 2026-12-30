@@ -825,3 +825,44 @@ fn spawner_cart_data_before_the_first_tick() {
         );
     }
 }
+
+#[test]
+fn spawner_passengers_and_blocks_read_command_spawn_data() {
+    let mut replay = flat();
+    replay.frozen = true;
+    replay
+        .run(r#"summon pig 1 -60 1 {Tags:[mount],Passengers:[{id:"minecraft:spawner_minecart"}]}"#);
+    assert_eq!(
+        replay::player_results(
+            &mut replay.game,
+            "data get entity @e[nbt={Passengers:[{Delay:20s}]},limit=1] Passengers[0].Delay",
+            4
+        ),
+        [Some(20)]
+    );
+    replay.run("setblock 2 -60 2 spawner");
+    for target in ["block 2 -60 2", "entity @e[type=spawner_minecart,limit=1]"] {
+        replay.run(&format!("data merge {target} {{SpawnPotentials:[{{weight:3000000000L,data:{{entity:{{}}}}}},{{weight:4294967297L,data:{{entity:{{id:3}},unknown:1}}}}]}}"));
+        replay.run(&format!(r#"data modify {target} SpawnData set value {{entity:{{id:"NOT VALID!!"}},custom_spawn_rules:{{block_light_limit:[8,2],sky_light_limit:3}},equipment:{{loot_table:test,slot_drop_chances:{{head:2,feet:-1,bad:3}}}}}}"#));
+        for (key, result) in [
+            ("SpawnPotentials", 1),
+            ("SpawnPotentials[0].weight", 1),
+            ("SpawnPotentials[0].data", 1),
+            ("SpawnPotentials[0].data.entity", 0),
+            ("SpawnData.entity", 0),
+            ("SpawnData.custom_spawn_rules", 1),
+            ("SpawnData.custom_spawn_rules.sky_light_limit", 3),
+            ("SpawnData.equipment.loot_table", 14),
+            ("SpawnData.equipment.slot_drop_chances", 2),
+            ("SpawnData.equipment.slot_drop_chances.head", 2),
+            ("SpawnData.equipment.slot_drop_chances.feet", -1),
+        ] {
+            let line = format!("data get {target} {key}");
+            assert_eq!(
+                replay::player_results(&mut replay.game, &line, 4),
+                [Some(result)],
+                "{line}"
+            );
+        }
+    }
+}

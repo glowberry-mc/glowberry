@@ -106,6 +106,9 @@ impl Entities {
                 tidy(&mut edited, mob.extra.as_deref());
             }
         }
+        if slot.pool() == CARTS && self.cart(slot).kind == super::cart::Kind::Spawner {
+            crate::game::edit_spawner(&mut edited, &before);
+        }
         tidy(&mut edited, &before);
         if before.get("attributes") != edited.get("attributes") {
             let list = attributes::merged(&before, &edited, |name| match slot.pool() {
@@ -318,6 +321,14 @@ impl Entities {
                 let live = self.cart_mut(slot);
                 take!(live, old, new; pos, velocity, rotation, fall, on_ground, enabled, fuel,
                     push, fuse, flipped, first);
+                // Changing the current mob keeps the previous implicit list.
+                if live.kind == super::cart::Kind::Spawner
+                    && changed("SpawnData")
+                    && let Some(list) = new.data().and_then(|d| d.get("SpawnPotentials"))
+                    && live.data().is_none_or(|d| !d.contains("SpawnPotentials"))
+                {
+                    live.data_mut().insert("SpawnPotentials", list.clone());
+                }
                 live.cargo.saved.take(&old.cargo.saved, &new.cargo.saved);
                 if changed("Items") || changed("LootTable") {
                     live.cargo.replace(new.cargo.items);

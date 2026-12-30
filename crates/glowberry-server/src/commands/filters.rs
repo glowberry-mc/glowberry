@@ -64,7 +64,7 @@ impl Found<'_> {
     fn data(self, game: &Game) -> Compound {
         match self {
             Self::Player(player) => game.snapshot_player(player.conn),
-            Self::Entity(pool, slot) => pool.command_data(slot),
+            Self::Entity(pool, slot) => pool.snapshot_data(slot),
         }
         .unwrap_or_default()
     }

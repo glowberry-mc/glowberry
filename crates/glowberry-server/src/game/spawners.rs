@@ -106,7 +106,10 @@ fn chosen(nbt: &Compound) -> Option<&Compound> {
 /// An entry of the weighted list, unless it can't be read.
 fn weighted(entry: &Tag) -> Option<(i32, &Compound)> {
     let entry = entry.as_compound()?;
-    let weight = entry.get("weight")?.as_double()? as i32;
+    let weight = match entry.get("weight")? {
+        Tag::Long(n) => *n as i32,
+        n => n.as_double()? as i32,
+    };
     let data = entry.compound("data")?;
     (weight >= 0 && data.compound("entity").is_some()).then_some((weight, data))
 }
@@ -116,47 +119,6 @@ pub(crate) fn placed_spawner(raw: &Compound, nbt: &mut Compound) {
     for (key, default) in DEFAULTS {
         nbt.insert(key, raw.get(key).and_then(Tag::as_short).unwrap_or(default));
     }
-    if nbt
-        .list("SpawnPotentials")
-        .is_none_or(|entries| entries.iter().any(|e| weighted(e).is_none()))
-    {
-        nbt.remove("SpawnPotentials");
-    }
-    qualify_spawns(nbt);
-}
-
-/// Commands see the saved widths even before a cart has ticked. A missing
-/// list starts with the chosen mob, but an explicit empty list stays empty.
-pub(super) fn cart_data(nbt: &mut Compound, previous: Option<&Compound>) {
-    for (key, default) in DEFAULTS {
-        let value = nbt.get(key).and_then(Tag::as_short).unwrap_or(default);
-        nbt.insert(key, value);
-    }
-    if chosen(nbt).is_none()
-        && let Some(data) = previous.and_then(chosen)
-    {
-        nbt.insert("SpawnData", data.clone());
-    }
-    if let Some(Tag::List(entries)) = nbt.get_mut("SpawnPotentials") {
-        let mut valid = std::mem::take(entries).into_vec();
-        valid.retain_mut(|entry| {
-            let Some((weight, _)) = weighted(entry) else {
-                return false;
-            };
-            // The reply shows an integer weight after the data.
-            if let Tag::Compound(entry) = entry {
-                entry.remove("weight");
-                entry.insert("weight", weight);
-            }
-            true
-        });
-        *entries = valid.into_boxed_slice();
-    }
-    qualify_spawns(nbt);
-    complete(nbt);
-}
-
-fn qualify_spawns(nbt: &mut Compound) {
     fn qualify(data: &mut Compound) {
         if let Some(entity) = data.compound_mut("entity")
             && let Some(id) = entity.str("id")
@@ -172,7 +134,12 @@ fn qualify_spawns(nbt: &mut Compound) {
     } else {
         nbt.remove("SpawnData");
     }
-    if let Some(Tag::List(entries)) = nbt.get_mut("SpawnPotentials") {
+    if nbt
+        .list("SpawnPotentials")
+        .is_none_or(|entries| entries.iter().any(|e| weighted(e).is_none()))
+    {
+        nbt.remove("SpawnPotentials");
+    } else if let Some(Tag::List(entries)) = nbt.get_mut("SpawnPotentials") {
         for entry in entries.iter_mut() {
             if let Tag::Compound(entry) = entry
                 && let Some(data) = entry.compound_mut("data")
@@ -181,6 +148,100 @@ fn qualify_spawns(nbt: &mut Compound) {
             }
         }
     }
+}
+
+/// Normalise only command inputs. An unrelated edit must leave foreign
+/// fields in existing spawn data alone.
+pub(crate) fn edit_spawner(nbt: &mut Compound, before: &Compound) {
+    if nbt.get("SpawnData") != before.get("SpawnData") {
+        let data = nbt
+            .remove("SpawnData")
+            .and_then(Tag::into_compound)
+            .and_then(spawn_data);
+        if let Some(data) = data.or_else(|| chosen(before).cloned()) {
+            nbt.insert("SpawnData", data);
+        }
+    }
+    if nbt.get("SpawnPotentials") != before.get("SpawnPotentials")
+        && let Some(entries) = nbt.remove("SpawnPotentials").and_then(Tag::into_list)
+    {
+        let valid = entries.into_vec().into_iter().filter_map(|entry| {
+            let (weight, _) = weighted(&entry)?;
+            let data = spawn_data(entry.into_compound()?.remove("data")?.into_compound()?)?;
+            Some(Tag::compound(
+                Compound::new().with("data", data).with("weight", weight),
+            ))
+        });
+        nbt.insert("SpawnPotentials", valid.collect::<Vec<_>>());
+    }
+}
+
+/// Save widths are independent of the wider values used while ticking.
+pub(crate) fn save_spawner(nbt: &mut Compound) {
+    for (key, default) in DEFAULTS {
+        nbt.insert(key, nbt.get(key).and_then(Tag::as_short).unwrap_or(default));
+    }
+    complete(nbt);
+}
+
+fn ordered(fields: Compound) -> Compound {
+    let mut entries = fields.into_iter().collect::<Vec<_>>();
+    super::commands::hash_order(&mut entries);
+    entries.into_iter().collect()
+}
+
+fn spawn_data(mut raw: Compound) -> Option<Compound> {
+    let mut entity = raw.remove("entity")?.into_compound()?;
+    if let Some(id) = entity.remove("id").and_then(Tag::into_str)
+        && let Ok(id) = super::tables::identifier(&id)
+    {
+        entity.insert("id", id.into_owned());
+    }
+    let mut data = Compound::new();
+    if let Some((block, sky)) = light_rules(&raw) {
+        let mut rules = Compound::new();
+        for (key, (min, max)) in [("block_light_limit", block), ("sky_light_limit", sky)] {
+            if min == max {
+                rules.insert(key, min);
+            } else if (min, max) != (0, 15) {
+                rules.insert(key, vec![Tag::Int(min), Tag::Int(max)]);
+            }
+        }
+        data.insert("custom_spawn_rules", rules);
+    }
+    if let Some(gear) = raw.compound("equipment")
+        && let Some(table) = gear
+            .str("loot_table")
+            .and_then(|id| super::tables::identifier(id).ok())
+    {
+        let mut equipment = Compound::new();
+        let key = "slot_drop_chances";
+        if let Some(value) = gear.get(key).and_then(Tag::as_float) {
+            equipment.insert(key, value);
+        } else if let Some(slots) = gear.compound(key) {
+            let mut chances = Compound::new();
+            for (slot, chance) in slots.iter() {
+                if crate::entity::stand::SLOTS.contains(&slot)
+                    && let Some(value) = chance.as_float()
+                {
+                    chances.insert(slot, value);
+                }
+            }
+            if !chances.is_empty() {
+                let first = chances.iter().next()?.1;
+                if chances.len() == crate::entity::stand::SLOTS.len()
+                    && chances.iter().all(|(_, value)| value == first)
+                {
+                    equipment.insert(key, first.clone());
+                } else {
+                    equipment.insert(key, ordered(chances));
+                }
+            }
+        }
+        equipment.insert("loot_table", table.into_owned());
+        data.insert("equipment", equipment);
+    }
+    Some(ordered(data.with("entity", ordered(entity))))
 }
 
 /// Fills in every setting that `nbt` leaves out.
@@ -1618,6 +1679,46 @@ mod tests {
             }
         }
         text.len()
+    }
+
+    #[test]
+    fn saving_a_cart_preserves_the_countdown_and_random_draws() {
+        use crate::{
+            entity::cart::{Cart, Kind},
+            game::{
+                commands::probe_tag,
+                entity_chunks::tests::{join_probe, load, open_game},
+            },
+        };
+        use glowberry_features::random::CarverRandom;
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = open_game(dir.path());
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        join_probe(&mut game, [8.5, -60., 8.5]);
+        let pos = BlockPos::new(8, -60, 8);
+        let mut cart = Cart::new(Kind::Spawner, 17, [8.5, -60., 8.5]);
+        cart.id = 17;
+        let slot = game.entities.add_cart(cart);
+        for source in [
+            "{}",
+            "{Delay:5s,SpawnPotentials:[{weight:2,data:{entity:{id:pig}}},{weight:3,data:{entity:{id:cow}}}]}",
+        ] {
+            let raw = probe_tag(source);
+            *game.entities.cart_mut(slot).data_mut() = raw.clone();
+            let saved = game.entities.snapshot_data(slot).unwrap();
+            let mut run = |data: Compound| {
+                *game.entities.cart_mut(slot).data_mut() = data;
+                game.spawning.random = CarverRandom::new(123);
+                for _ in 0..4 {
+                    game.tick_spawner(pos, Some(slot));
+                }
+                let delay = game.entities.cart(slot).data().unwrap().short("Delay");
+                let next = game.restart_spawner(pos, Some(slot));
+                let mob = chosen(game.entities.cart(slot).data().unwrap()).cloned();
+                (delay, next, mob, game.spawning.random.below(1000000))
+            };
+            assert_eq!(run(raw), run(saved));
+        }
     }
 
     #[test]
