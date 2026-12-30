@@ -590,15 +590,15 @@ impl Game {
             // An arrow has to touch the body or have a clear way to it.
             // A trident counts as soon as it is close enough.
             let first = if trident { &inflated } else { &bounds };
-            let time = path.arrow_entry(first).or_else(|| {
+            let time = path.projectile_entry(first).or_else(|| {
                 if margin == 0.0 || trident {
                     return None;
                 }
-                let contact = path.arrow_entry(&inflated)?;
+                let contact = path.projectile_entry(&inflated)?;
                 let centre =
                     std::array::from_fn(|axis| (bounds.min[axis] + bounds.max[axis]) * 0.5);
                 let toward = Ray::between(path.point(contact), centre);
-                let surface = toward.arrow_entry(&bounds)?;
+                let surface = toward.projectile_entry(&bounds)?;
                 if toward
                     .collision(&self.world)
                     .is_some_and(|(_, block)| block <= surface)
@@ -887,17 +887,7 @@ impl Game {
                 landed
             }
             Target::Vehicle(victim) => {
-                let player = (arrow.owner != 0)
-                    .then_some(arrow.owner)
-                    .and_then(|uuid| self.all_players().find(|p| p.uuid.as_u128() == uuid));
-                let cause = player
-                    .map(|p| p.entity_id)
-                    .or_else(|| owner.map(|(id, ..)| id));
-                let hit = VehicleHit::Attributed {
-                    creative: player.is_some_and(|p| p.game_mode == GameMode::Creative),
-                    bypass: kind.has(glowberry_data::tags::damage_type::BYPASSES_INVULNERABILITY),
-                };
-                self.vehicle_shot(victim, slot, damage, hit, cause)
+                self.vehicle_shot(victim, slot, damage, kind, owner.map(|(id, ..)| id))
             }
             Target::Crystal(victim) => self.hit_crystal(victim, owner.map(|(id, ..)| id), false),
             Target::Stand(victim) => {
@@ -1036,17 +1026,32 @@ impl Game {
         false
     }
 
-    fn vehicle_shot(
+    pub(super) fn vehicle_shot(
         &mut self,
         victim: Slot,
         shot: Slot,
         damage: f32,
-        hit: VehicleHit,
+        kind: DamageKind,
         cause: Option<i32>,
     ) -> bool {
-        let arrow = self.entities.arrow(shot);
-        let burning = arrow.fire > 0;
-        let trident = matches!(arrow.kind, Kind::Trident { .. });
+        let (owner, burning, trident) = if shot.pool() == ARROWS {
+            let arrow = self.entities.arrow(shot);
+            (
+                arrow.owner,
+                arrow.fire > 0,
+                matches!(arrow.kind, Kind::Trident { .. }),
+            )
+        } else {
+            (self.entities.fireball(shot).owner, false, false)
+        };
+        let player = (owner != 0)
+            .then_some(owner)
+            .and_then(|uuid| self.all_players().find(|p| p.uuid.as_u128() == uuid));
+        let cause = player.map(|p| p.entity_id).or(cause);
+        let hit = VehicleHit::Attributed {
+            creative: player.is_some_and(|p| p.game_mode == GameMode::Creative),
+            bypass: kind.has(glowberry_data::tags::damage_type::BYPASSES_INVULNERABILITY),
+        };
         // A burning projectile detonates a TNT cart before its damage check.
         let tnt = burning
             && victim.pool() == CARTS

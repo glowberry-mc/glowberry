@@ -1,4 +1,10 @@
 import java.io.PrintWriter;
+import net.minecraft.world.level.gameevent.BlockPositionSource;
+import net.minecraft.world.level.gameevent.GameEvent;
+import net.minecraft.world.level.gameevent.GameEventListener;
+import net.minecraft.world.level.gameevent.PositionSource;
+import net.minecraft.core.Holder;
+import net.minecraft.world.phys.Vec3;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -27,6 +33,18 @@ import net.minecraft.world.phys.AABB;
 
 // Keep the incoming speed and distance fixed to separate impact from launch spread.
 class VehicleShots {
+    static final List<String> THROWS = List.of("snowball", "egg", "ender_pearl", "wind_charge",
+        "breeze_wind_charge", "splash_potion", "lingering_potion", "experience_bottle", "llama_spit");
+
+    record Ear(PrintWriter out) implements GameEventListener {
+        public PositionSource getListenerSource() { return new BlockPositionSource(new BlockPos(8, 100, 8)); }
+        public int getListenerRadius() { return 16; }
+        public boolean handleGameEvent(ServerLevel level, Holder<GameEvent> event, GameEvent.Context context, Vec3 pos) {
+            out.println("heard " + event.unwrapKey().orElseThrow().identifier().getPath() + " " + pos);
+            return false;
+        }
+    }
+
     static void record(ServerLevel world, ServerPlayer player, AABB area, PrintWriter out) {
         player.setNoGravity(true);
         world.getServer().getPlayerList().getPlayers().add(player);
@@ -54,9 +72,6 @@ class VehicleShots {
             for (String test : List.of("power", "punch", "repeat", "dispenser", "bow5", "bow10", "bow20",
                     "save", "pierce", "immuneFlame", "flameBow")) {
                 shot(world, player, area, out, kind, "arrow", test, 1);
-            }
-            for (String other : List.of("snowball", "egg", "ender_pearl", "wind_charge")) {
-                shot(world, player, area, out, kind, other, "normal", 1);
             }
         }
         for (String kind : List.of("chest_minecart", "hopper_minecart", "oak_chest_boat")) {
@@ -99,7 +114,36 @@ class VehicleShots {
             shot(world, player, area, out, "oak_boat", arrow, "creativeAway", 1);
         }
         shot(world, player, area, out, "oak_boat", "trident", "vertical", 1);
-        world.getServer().getPlayerList().getPlayers().remove(player);
+        // Let the viewer track projectile events as well as level sounds.
+        for (int i = 0; i < 80; i++) {
+            player.doTick();
+            player.connection.chunkSender.sendNextChunks(player);
+            player.connection.chunkSender.onChunkBatchReceivedByClient(64);
+        }
+        world.getChunkAt(new BlockPos(8, 100, 8)).getListenerRegistry(6).register(new Ear(out));
+        for (String projectile : THROWS) {
+            for (var key : BuiltInRegistries.ENTITY_TYPE.keySet()) {
+                String kind = key.getPath();
+                if (kind.endsWith("_boat") || kind.endsWith("_raft") || kind.endsWith("minecart"))
+                    shot(world, player, area, out, kind, projectile, "normal", 1);
+            }
+            for (String test : List.of("owner", "mounted", "shared", "returning", "sharedBack", "immune", "creative", "brc", "crb",
+                    "edge:0:8.5:100.70000008:1e-10", "edge:0:8.5:100.70000009:0", "edge:8:9.290000111457672:100.2:0", "edge:8:9.290000131457672:100.2:0")) {
+                shot(world, player, area, out, test.startsWith("edge:") ? "minecart" : "oak_boat", projectile, test, test.matches("[brc]{3}") ? 3 : 1);
+            }
+            if (!projectile.equals("breeze_wind_charge") && !projectile.equals("llama_spit"))
+                shot(world, player, area, out, "minecart", projectile, "dispenser", 1);
+        }
+        for (String projectile : List.of("wind_charge", "breeze_wind_charge")) {
+            for (String kind : List.of("oak_boat", "minecart")) {
+                shot(world, player, area, out, kind, projectile, "passenger", 1);
+                shot(world, player, area, out, kind, projectile, "other", 1);
+                if (kind.equals("minecart")) shot(world, player, area, out, kind, projectile, "returning", 1);
+            }
+        }
+        for (int i = 0; i < 64; i++) shot(world, player, area, out, "minecart", "egg", "hatch", 1);
+        for (String test : List.of("away", "dead", "offline")) shot(world, player, area, out, "minecart", "ender_pearl", test, 1);
+
     }
 
     static void shot(ServerLevel world, ServerPlayer player, AABB area, PrintWriter out,
@@ -107,6 +151,8 @@ class VehicleShots {
         var server = world.getServer();
         java.util.function.Consumer<String> run = line ->
             server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), line);
+        player.setHealth(20);
+        player.setDeltaMovement(Vec3.ZERO);
         player.setGameMode(test.startsWith("creative") || test.equals("both") ? GameType.CREATIVE : GameType.SURVIVAL);
         player.setPos(8.5, 100, 4.5);
         run.accept("gamerule tnt_explodes " + !(test.equals("off") || test.endsWith("Off")));
@@ -131,15 +177,20 @@ class VehicleShots {
             .filter(VehicleEntity.class::isInstance).findFirst().orElseThrow();
         if (test.equals("credit")) run.accept("summon pig 9.5 100 8.5");
         Entity owner = player;
-        if (test.equals("mob")) {
-            run.accept("summon skeleton 8 100 3");
+        String shooter = switch (arrow) {
+            case "llama_spit" -> "llama";
+            case "breeze_wind_charge" -> "breeze";
+            default -> null;
+        };
+        if (test.equals("mob") || test.equals("owner") && shooter != null) {
+            run.accept("summon " + (test.equals("mob") ? "skeleton" : shooter) + " 8 100 3");
             owner = world.getEntities(player, area).getLast();
         }
-        if (test.equals("shared") || test.equals("mounted") || test.equals("returning")) {
+        if (test.equals("other") || test.startsWith("shared") || test.equals("mounted") || test.equals("returning")) {
             player.startRiding(body, true, false);
             body.positionRider(player);
         }
-        if (test.equals("shared") || test.equals("passenger") || test.equals("rider")) {
+        if (test.startsWith("shared") || test.equals("passenger") || test.equals("rider")) {
             run.accept("summon pig 8.5 101 8.5");
             var pig = world.getEntities(player, area).getLast();
             pig.startRiding(body, true, false);
@@ -150,7 +201,7 @@ class VehicleShots {
         String field = arrow.equals("trident") ? "item" : "weapon";
         String props = switch (test) {
             case "litOff", "litImmuneOff", "credit", "flame", "off", "creativeOff", "immuneFlame" -> "Fire:100s";
-            case "returning" -> "LeftOwner:1b";
+            case "returning", "sharedBack" -> "LeftOwner:1b";
             case "power", "punch", "impaling", "loyalty", "channeling" ->
                 field + ":{id:'minecraft:" + item + "',count:1,components:{'minecraft:enchantments':{'" + test + "':1}}}";
             default -> "pickup:1b";
@@ -161,7 +212,7 @@ class VehicleShots {
                 var state = Blocks.DISPENSER.defaultBlockState().setValue(BlockStateProperties.FACING, Direction.SOUTH);
                 world.setBlockAndUpdate(pos, state);
                 var box = (DispenserBlockEntity)world.getBlockEntity(pos);
-                box.setItem(0, new ItemStack(Items.ARROW));
+                box.setItem(0, new ItemStack(BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.withDefaultNamespace(arrow))));
                 state.tick(world, pos, world.getRandom());
             } else if (test.startsWith("bow") || test.equals("flameBow") || test.equals("pierce")) {
                 boolean crossbow = test.equals("pierce");
@@ -179,15 +230,20 @@ class VehicleShots {
             } else {
                 run.accept("summon " + arrow + " 8.5 100 7 {" + props + "}");
             }
+            if (test.equals("dispenser") && world.getEntities(player, area).stream().anyMatch(x -> x instanceof ItemEntity)) {
+                out.println("dispensed_item " + arrow);
+                break;
+            }
             var e = (Projectile)world.getEntities(player, area).stream()
                 .filter(x -> ThrowProbe.name(x).equals(arrow)).findFirst().orElseThrow();
-            if (!test.equals("normal") && !test.equals("dispenser")) e.setOwner(owner);
+            if (!test.equals("normal") && !test.equals("other") && !test.equals("dispenser")) e.setOwner(owner);
             // Remove the random critical bonus for the Piercing comparison.
             if (test.equals("pierce")) ((net.minecraft.world.entity.projectile.arrow.AbstractArrow)e).setCritArrow(false);
             if (test.startsWith("bow")) speed = e.getDeltaMovement().length();
             double vy = test.equals("vertical") || overlap ? 0.1 : 0;
             if (test.startsWith("edge:")) {
                 String[] edge = test.split(":");
+                e.setNoGravity(true);
                 e.setPos(2, 110, 1);
                 e.setDeltaMovement(0, 0, 1);
                 for (int t = 0; t < Integer.parseInt(edge[1]); t++) world.tickNonPassenger(e);
@@ -199,15 +255,25 @@ class VehicleShots {
             if (test.equals("creativeAway")) {
                 player.teleportTo(server.getLevel(net.minecraft.world.level.Level.NETHER), 8, 80, 8, java.util.Set.of(), 0, 0, true);
             }
+            if (test.equals("away")) player.teleportTo(server.getLevel(net.minecraft.world.level.Level.NETHER), 8, 80, 8, java.util.Set.of(), 0, 0, true);
+            if (test.equals("dead")) player.setHealth(0);
+            if (test.equals("offline")) {
+                server.getPlayerList().remove(player);
+                out.println("logout " + e.isRemoved());
+            }
             e.setDeltaMovement(0, vy, speed);
-            world.tickNonPassenger(e);
+            if (!e.isRemoved()) world.tickNonPassenger(e);
+            if (arrow.equals("ender_pearl")) out.println("pearl " + test + " " + player.level().dimension() + " " + player.position() + " " + player.getHealth() + " " + player.isPassenger());
+            if (test.equals("hatch")) out.println("chicks " + world.getEntities(player, area).stream()
+                .filter(x -> ThrowProbe.name(x).equals("chicken")).map(Entity::position).toList());
+            if (test.equals("away") && player.level() != world) player.teleportTo(world, 8, 100, 4, java.util.Set.of(), 0, 0, true);
             if (test.equals("creativeAway")) player.teleportTo(world, 8, 100, 4, java.util.Set.of(), 0, 0, true);
             if (kind.equals("tnt_minecart")) {
                 var tag = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, world.registryAccess());
                 body.saveWithoutId(tag);
                 out.println("fuse " + test + " " + tag.buildResult().getIntOr("fuse", -1));
             }
-            if (overlap || test.equals("credit") || test.equals("shared") || test.equals("vertical")) {
+            if (overlap || test.equals("credit") || test.startsWith("shared") || test.equals("vertical")) {
                 out.println("impact " + test + " " + e.getDeltaMovement().y);
                 for (var target : world.getEntities(player, area)) {
                     if (target instanceof net.minecraft.world.entity.LivingEntity mob)

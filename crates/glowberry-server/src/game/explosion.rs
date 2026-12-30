@@ -361,6 +361,28 @@ impl Game {
                         self.crystal_lost(slot, cause);
                     }
                 }
+                crate::entity::BOATS | crate::entity::CARTS
+                    if matches!(blast.interaction, Interaction::Wind | Interaction::Gust) =>
+                {
+                    // A player steers their boat locally. Carts still take the impulse.
+                    if slot.pool() == crate::entity::BOATS
+                        && self.entities.links.riders(id).next().is_some_and(|driver| {
+                            self.players.iter().any(|p| p.entity_id == driver)
+                        })
+                    {
+                        continue;
+                    }
+                    if let Some(bounds) = self.entities.bounds(slot) {
+                        let impact = blast.impact(
+                            &self.world,
+                            pos,
+                            self.entities.eye_height(slot),
+                            bounds,
+                            0.,
+                        );
+                        push(self.entities.velocity_mut(slot).unwrap(), impact.impulse);
+                    }
+                }
                 crate::entity::BOATS if !self.entities.removed(slot) => {
                     let bounds = self.entities.boat(slot).bounds();
                     let impact = blast.impact(&self.world, pos, 0.28125, bounds, 0.);
