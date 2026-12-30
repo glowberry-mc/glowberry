@@ -42,7 +42,7 @@ Total: about **55 KB per full chunk** before block entities.
 
 Vanilla's player tickets follow the **server** view distance. With VD 10 a
 player can keep a 25 by 25 square of full chunks including two outer rings.
-The client receives a rounded view, at most 385 chunks at VD 10. Reducing
+The client receives a rounded view, at most 473 chunks at VD 10. Reducing
 the client distance alone does not shrink vanilla's simulation area.
 
 Other ticket types: forced chunks, portal (300 ticks), ender pearl (40 ticks), dragon fight, player spawn search, and a one-tick "unknown" ticket for any chunk game logic touches. An empty server keeps only forced chunks.
@@ -559,16 +559,18 @@ server view and simulation distances. To cover spawn attempts and nearby
 block work, take the union with a square of radius
 `min(server view + 2, 8)`. Players share the same loaded chunks.
 
-With both server distances at 10 this keeps 385 chunks whether the client
-asks for 2 or 10. The eight-chunk square fits inside the rounded view.
-Vanilla's full square with support rings would hold 625 chunks. To save
-memory we omit its outer corners and support rings. Near that boundary
-a scheduled tick can wait for a missing neighbour and a distant mob can
-unload earlier than on vanilla. At shorter
-distances a player can hold terrain beyond the last entity or block tick.
-Only those configurations keep a separate list of views for tick checks.
+The client receives the rounded view plus one chunk in every direction.
+With both server distances at 10, a client asking for 2 keeps 385 chunks
+loaded and one asking for 10 keeps 473. Vanilla's full square with support
+rings would hold 625. Glowberry omits the outer corners and requests
+neighbours for scheduled ticks on the sent border as needed. A scheduled
+tick outside that border can still wait for a missing neighbour.
 
-Unloading happens at the end of the tick in which the last reason to stay loaded goes away: the chunk is serialised and handed to the IO task. A read that arrives before the write lands is served from the pending write, as vanilla's IO worker does.
+Each dimension tracks active player and traveller views to decide which
+chunks can tick. Losing the last ticket stops work even when the chunk
+remains in memory. The regular unload pass runs every 20 ticks and hands
+the chunk to the IO thread. Long teleports can retire the old view sooner.
+A read that arrives before the write lands is served from the pending write, as vanilla's IO worker does.
 
 **Autosave.** The IO thread needs its own copy of a chunk to write, and the game thread makes it. Copying every changed chunk in one tick held a second copy of most of the world until the IO thread caught up: with 1,267 fresh chunks that took RSS from 78 MiB to 121 MiB, and the allocator never gave it back. So a save only marks the changed chunks at the end of a tick (a flag in the chunk and 8 B in a list), and each tick after it tops the IO thread's backlog up to eight copies, about 350 KB.
 
