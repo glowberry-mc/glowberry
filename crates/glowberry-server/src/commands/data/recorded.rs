@@ -338,7 +338,7 @@ fn replay(folder: &str, mode: &'static str) {
     if packs.exists() && !crate::packs::tests::alone() {
         return;
     }
-    let trace = std::fs::read_to_string(dir.join(format!("{mode}.tsv"))).unwrap();
+    let trace = crate::checks::read_recording(&dir.join(format!("{mode}.tsv")));
     let mut rows = trace
         .lines()
         .map(|row| row.split('\t').collect::<Vec<_>>())
@@ -353,7 +353,9 @@ fn replay(folder: &str, mode: &'static str) {
     };
     // One with packs says where it kept them first.
     let named = rows.next_if(|row| row[0] == "world");
-    let start = rows.find(|row| row[0] == "start").unwrap();
+    let start = rows
+        .find(|row| row[0] == "start")
+        .unwrap_or_else(|| crate::checks::incomplete_recording(&format!("{mode}: missing start")));
     let mut trace = Trace {
         replay: Replay::open(
             named.map_or_else(|| world("good"), |row| world(row[1])),
@@ -710,6 +712,9 @@ fn replay(folder: &str, mode: &'static str) {
 
 impl Trace {
     fn finish(self) {
+        if self.checked == 0 {
+            crate::checks::incomplete_recording(&format!("{}: nothing was recorded", self.mode));
+        }
         let count = self.failures.len();
         if let Some(dir) = std::env::var_os("GLOWBERRY_DATA_REPORT") {
             let path = PathBuf::from(dir).join(format!("{}.txt", self.mode));
@@ -949,7 +954,7 @@ fn offers(folder: &str, mode: &str) {
     if packs.exists() && !crate::packs::tests::alone() {
         return;
     }
-    let trace = std::fs::read_to_string(dir.join(format!("{mode}.tsv"))).unwrap();
+    let trace = crate::checks::read_recording(&dir.join(format!("{mode}.tsv")));
     let world = tempfile::tempdir().unwrap();
     if packs.exists() {
         copy(&packs, &world.path().join("datapacks"));
@@ -960,6 +965,7 @@ fn offers(folder: &str, mode: &str) {
     let admin = &replay.game.shared.admin;
     admin.write().unwrap().op(uuid, "Alice".into());
     let mut failures = Vec::new();
+    let mut compared = 0;
     for row in trace.lines() {
         match row.split('\t').collect::<Vec<_>>()[..] {
             ["storage", id, doc] => {
@@ -969,6 +975,7 @@ fn offers(folder: &str, mode: &str) {
                 replay.run(line);
             }
             ["file", file, data] => {
+                compared += 1;
                 let saved =
                     glowberry_anvil::world_state::read_saved_data(&replay.dir.path().join(file));
                 let ours = json(&Tag::compound(saved.unwrap().unwrap().0));
@@ -978,6 +985,7 @@ fn offers(folder: &str, mode: &str) {
                 }
             }
             ["complete", input, start, list] => {
+                compared += 1;
                 let ours = offered(&mut replay, input);
                 let theirs = format!("{start} {list}");
                 // Clients complete items, slots and numbers themselves.
@@ -988,6 +996,9 @@ fn offers(folder: &str, mode: &str) {
             }
             _ => {}
         }
+    }
+    if compared == 0 {
+        crate::checks::incomplete_recording(&format!("{mode}: nothing was recorded"));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

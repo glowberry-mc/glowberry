@@ -339,7 +339,9 @@ impl Replay {
 
 fn traces(name: &str) -> Option<String> {
     let dir = std::env::var_os("GLOWBERRY_STEP_TRACE")?;
-    Some(std::fs::read_to_string(std::path::Path::new(&dir).join(name)).unwrap())
+    Some(crate::checks::read_recording(
+        &std::path::Path::new(&dir).join(name),
+    ))
 }
 
 fn replay(script: &str) {
@@ -384,7 +386,9 @@ fn replay(script: &str) {
         }
         wrong.extend(least.into_iter().flatten());
     }
-    assert!(rows > 0);
+    if rows == 0 {
+        crate::checks::incomplete_recording(&format!("no rows in {script}"));
+    }
     let shown = wrong
         .iter()
         .take(40)
@@ -824,7 +828,9 @@ fn driven_steps_match_vanilla() {
         replay.game.entities.remove_where(|_, _| true);
         cases += 1;
     }
-    assert!(cases > 0);
+    if cases == 0 {
+        crate::checks::incomplete_recording("no cases in mounts.trial");
+    }
 }
 
 const MOUNTS: &str = include_str!("../../../../../tools/mob-probe/steps/mounts.trial");
@@ -939,7 +945,9 @@ fn mounts_fall_like_vanilla() {
         }
         cases += 1;
     }
-    assert!(cases > 0);
+    if cases == 0 {
+        crate::checks::incomplete_recording("no cases in mounts.trial");
+    }
     assert!(
         wrong.is_empty(),
         "{} of {cases}:\n{}",

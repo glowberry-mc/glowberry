@@ -541,7 +541,9 @@ fn storage_matches_vanilla() {
     game.players[0].inventory.ender.as_mut().unwrap()[26] = stack("diamond", 7);
     game.save_players();
     let mut opened = false;
+    let mut compared = 0;
     for line in std::fs::read_to_string(path).unwrap().lines() {
+        compared += 1;
         let fields: Vec<_> = line.split('\t').collect();
         match fields[..] {
             ["pair", first, other, id, second] => {
@@ -723,6 +725,9 @@ fn storage_matches_vanilla() {
             ["opened", expected] => assert_eq!(opened, expected == "true", "{line}"),
             _ => panic!("{line}"),
         }
+    }
+    if compared == 0 {
+        crate::checks::incomplete_recording("no storage rows in recording");
     }
 }
 

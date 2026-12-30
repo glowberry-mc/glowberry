@@ -29,10 +29,8 @@ impl Check {
     fn open(name: &'static str) -> Option<Self> {
         let dir = PathBuf::from(std::env::var_os("GLOWBERRY_LIGHT_REF")?);
         let path = dir.join(format!("{name}.txt"));
-        let Ok(text) = fs::read_to_string(&path) else {
-            eprintln!("skipping {name}: no {}", path.display());
-            return None;
-        };
+        let text = fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("missing {}: {err}", path.display()));
         Some(Self {
             name,
             lines: text.lines().map(str::to_owned).collect(),

@@ -432,7 +432,7 @@ fn starting_weapons_match_vanilla() {
     let Some(dir) = std::env::var_os("GLOWBERRY_STEP_TRACE") else {
         return;
     };
-    let trace = std::fs::read_to_string(std::path::Path::new(&dir).join("weapons.txt")).unwrap();
+    let trace = crate::checks::read_recording(&std::path::Path::new(&dir).join("weapons.txt"));
     let (_dir, mut game) = fixture();
     crate::game::commands::console(&mut game, "gamerule spawn_mobs false");
     let mut rows = 0;

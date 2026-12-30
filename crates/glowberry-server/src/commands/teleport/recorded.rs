@@ -334,7 +334,10 @@ fn replay(mode: &str) -> Vec<String> {
         return Vec::new();
     };
     let path = std::path::Path::new(&dir).join(format!("{mode}/{mode}.tsv"));
-    let text = std::fs::read_to_string(&path).unwrap();
+    let text = crate::checks::read_recording(&path);
+    if !text.lines().any(|line| line.starts_with("command\t")) {
+        crate::checks::incomplete_recording(&format!("no commands in {mode}/{mode}.tsv"));
+    }
     replay_lines(mode, &text)
 }
 

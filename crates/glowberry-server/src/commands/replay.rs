@@ -72,7 +72,7 @@ pub(super) fn translation_key(tag: &Tag) -> Option<(&str, &[Tag])> {
 pub(super) fn trace(mode: &str) -> Option<String> {
     let dir = std::env::var_os("GLOWBERRY_LOCATE_TRACE")?;
     let path = std::path::Path::new(&dir).join(format!("{mode}/{mode}.tsv"));
-    Some(std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
+    Some(crate::checks::read_recording(&path))
 }
 
 pub(super) fn hex(text: &str) -> Vec<u8> {
@@ -858,7 +858,9 @@ fn replay(trace: &str) {
             _ => panic!("{row}"),
         }
     }
-    assert!(compared > 0, "nothing was recorded");
+    if compared == 0 {
+        crate::checks::incomplete_recording("nothing was recorded");
+    }
 }
 
 macro_rules! replays {

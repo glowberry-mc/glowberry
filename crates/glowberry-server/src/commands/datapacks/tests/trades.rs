@@ -75,6 +75,7 @@ fn pack_trades_match_vanilla() {
     let mut replay = Replay::open(dir, CONFIG);
     join(&mut replay);
     let mut restart = false;
+    let mut compared = 0;
     for row in trace.lines() {
         let parts = row.split('\t').collect::<Vec<_>>();
         match parts.as_slice() {
@@ -88,6 +89,7 @@ fn pack_trades_match_vanilla() {
             }
             ["restart", _] => restart = true,
             ["offers", label, body] => {
+                compared += 1;
                 if restart {
                     replay = replay.reopen(CONFIG);
                     join(&mut replay);
@@ -96,6 +98,7 @@ fn pack_trades_match_vanilla() {
                 assert_eq!(menu(&mut replay, label), hex(body), "{label}");
             }
             ["refused", stage] => {
+                compared += 1;
                 let other = tempfile::tempdir().unwrap();
                 copy(&packs.join(stage), &other.path().join("datapacks"));
                 let before = kept_bytes();
@@ -109,6 +112,9 @@ fn pack_trades_match_vanilla() {
             }
             _ => {}
         }
+    }
+    if compared == 0 {
+        crate::checks::incomplete_recording("no trade comparisons in trades.tsv");
     }
     replay.game.shutdown();
 }
@@ -346,10 +352,12 @@ fn map_searches_match_vanilla() {
     join(&mut replay);
     let trace = std::fs::read_to_string(root.join("maps.tsv")).unwrap();
     let mut replies = Vec::new();
+    let mut compared = 0;
     for row in trace.lines() {
         match row.split('\t').collect::<Vec<_>>().as_slice() {
             ["do" | "command", command] => replies = replay.run(command),
             ["reply", body, _] => {
+                compared += 1;
                 let expected = component(&hex(body)).unwrap();
                 let actual = replies.remove(0);
                 let (key, args) = translation_key(&expected).unwrap();
@@ -364,9 +372,15 @@ fn map_searches_match_vanilla() {
                     assert_eq!(plain(&actual), plain(&expected));
                 }
             }
-            ["offers", label, body] => assert_eq!(menu(&mut replay, label), hex(body), "{label}"),
+            ["offers", label, body] => {
+                compared += 1;
+                assert_eq!(menu(&mut replay, label), hex(body), "{label}");
+            }
             _ => {}
         }
+    }
+    if compared == 0 {
+        crate::checks::incomplete_recording("no map search comparisons in maps.tsv");
     }
     replay.game.shutdown();
 }

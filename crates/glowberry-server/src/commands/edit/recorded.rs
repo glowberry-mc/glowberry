@@ -580,7 +580,9 @@ fn replay(mode: &str, chance: impl Fn(&str) -> Chance) {
             other => panic!("{other}"),
         }
     }
-    assert!(compared > 0, "nothing was recorded");
+    if compared == 0 {
+        crate::checks::incomplete_recording("nothing was recorded");
+    }
     assert!(
         wrong.is_empty(),
         "{} differences in {compared}\n{}",

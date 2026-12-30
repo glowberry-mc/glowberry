@@ -207,9 +207,10 @@ fn rings_match_vanilla() {
         return;
     };
     let path = std::path::Path::new(&directory).join("rings.txt");
-    let Ok(dump) = std::fs::read_to_string(path) else {
-        return;
-    };
+    let dump = std::fs::read_to_string(&path).unwrap_or_else(|err| {
+        eprintln!("GLOWBERRY_INCOMPLETE_RECORDING");
+        panic!("missing {}: {err}", path.display());
+    });
     let mut groups = std::collections::BTreeMap::new();
     for line in dump.lines() {
         let fields: Vec<_> = line.split_whitespace().collect();
@@ -242,7 +243,10 @@ fn rings_match_vanilla() {
             count += 1;
         }
     }
-    assert!(count > 0, "no ring positions");
+    if count == 0 {
+        eprintln!("GLOWBERRY_INCOMPLETE_RECORDING");
+        panic!("no ring positions");
+    }
     eprintln!("{count} ring positions checked");
     assert!(mismatches.is_empty(), "{mismatches:?}");
 }

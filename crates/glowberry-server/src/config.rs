@@ -1019,7 +1019,9 @@ mod tests {
         let trace = fs::read_to_string(Path::new(&dir).join("vanilla.tsv")).unwrap();
         let dir = TestDir::new();
         let path = dir.0.join(FILE);
+        let mut compared = 0;
         for row in trace.lines().filter_map(|l| l.strip_prefix("limit\t")) {
+            compared += 1;
             let mut fields = row.split('\t');
             let input = fields.next().unwrap();
             let limit = fields.next().unwrap().parse::<i32>().unwrap();
@@ -1030,6 +1032,9 @@ mod tests {
                     .max_world_size,
                 limit
             );
+        }
+        if compared == 0 {
+            crate::checks::incomplete_recording("no limit rows in border vanilla.tsv");
         }
     }
 

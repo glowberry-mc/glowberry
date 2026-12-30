@@ -99,7 +99,9 @@ fn replay(mode: &str) {
     let mut completions = 0;
     let mut signs = 0;
     let mut failures = Vec::new();
+    let mut compared = 0;
     let mut check = |what: String, ours: String, theirs: String| {
+        compared += 1;
         if ours != theirs {
             failures.push(format!("{what}\n   ours: {ours}\n theirs: {theirs}"));
         }
@@ -246,6 +248,9 @@ fn replay(mode: &str) {
             }
             _ => panic!("{row:?}"),
         }
+    }
+    if compared == 0 {
+        crate::checks::incomplete_recording(&format!("{mode}: nothing was recorded"));
     }
     assert!(
         failures.is_empty(),

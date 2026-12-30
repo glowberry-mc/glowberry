@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 # Runs every replay of a vanilla recording, to notice the ones that no longer match.
-# The replays only run with their environment variables set, so CI doesn't see them.
+# Pull-request CI doesn't see these; .github/workflows/nightly-replays.yml runs `nightly`
+# on main each night and throws the recordings away afterwards.
 #
-#   tools/replays.sh list                       every replay, its probe and its variables
-#   tools/replays.sh record <folder> [name...]  record vanilla into <folder>/<name>
-#   tools/replays.sh run <folder> [name...]     replay what the folder has
+#   tools/replays.sh list                                 every replay, its probe and its variables
+#   tools/replays.sh shard <k>/<n>                        replays assigned to shard k of n
+#   tools/replays.sh record <folder> [name...]            record vanilla into <folder>/<name>
+#   tools/replays.sh run <folder> [name...]               replay what the folder has
+#   tools/replays.sh nightly <folder> [--shard k/n | ...] record, replay with retries, summarise
 #
-# A name can be a pattern, such as 'redstone-*'. JOBS (3) sets how many run at once and
-# PROFILE=release picks the build. Keep the folder outside the checkout: recordings hold
-# Mojang's output. Everything a replay or a probe printed goes in <folder>/logs.
+# A name can be a pattern, such as 'redstone-*'. JOBS (3) sets how many run at once,
+# PROFILE=release picks the build and REQUIRE_RECORDINGS=1 fails on missing recordings.
+# Keep the folder outside the checkout: recordings hold Mojang's output. Everything a
+# replay or a probe printed goes in <folder>/logs.
 # `run` prints "passed", "failed" or "no recording" for each and fails if any did.
 # The probes' READMEs say what each recording holds and how close a replay has to come.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export repo="$PWD"
+export data_dir="${GLOWBERRY_DATA_DIR:-$repo/data/generated}"
 
 # add <name> <probe> <variables> <tests>
 # $D is the recording's own folder. Tests are filters for the server's library tests;
@@ -22,6 +27,7 @@ export repo="$PWD"
 names=()
 declare -A probe vars tests
 add() {
+    [[ ! -v probe[$1] ]] || { echo "Duplicate replay name: $1" >&2; exit 2; }
     names+=("$1")
     probe[$1]=$2 vars[$1]=$3 tests[$1]=$4
 }
@@ -36,16 +42,17 @@ explosion='tools/run-java.sh tools/explosion-probe/ExplosionProbe.java'
 
 # Blocks, fluids and plants
 add player-farms 'python3 tools/farm-probe/farms.py "$D"' 'GLOWBERRY_PLAYER_FARMS="$D/farms.json"' 'drive tools/farm-probe/farms.py'
-for mode in grinders machines pickup end slime plants animals; do
+for mode in grinders machines pickup end slime plants; do
     add "farm-$mode" "python3 tools/farm-probe/farms.py \"\$D\" --mode $mode" "GLOWBERRY_PLAYER_FARMS=\"\$D/$mode.json\"" 'drive tools/farm-probe/farms.py'
 done
+add farm-livestock 'python3 tools/farm-probe/farms.py "$D" --mode animals' 'GLOWBERRY_PLAYER_FARMS="$D/animals.json"' 'drive tools/farm-probe/farms.py'
 add farm 'tools/farm-probe/run.sh $D' 'GLOWBERRY_FARM_TRACE=$D/farm.txt' matches_vanilla_farm_trace
 add growth 'tools/farm-probe/run.sh $D growth' 'GLOWBERRY_GROWTH_TRACE=$D/growth.txt' matches_vanilla_growth_trace
 add trees 'tools/farm-probe/run.sh $D trees' 'GLOWBERRY_TREE_TRACE=$D/trees.txt' matches_vanilla_tree_trace
 add spread 'tools/farm-probe/run.sh $D spread' 'GLOWBERRY_SPREAD_TRACE=$D/spread.txt' matches_vanilla_spread_trace
 add natural 'tools/farm-probe/run.sh $D natural' 'GLOWBERRY_NATURAL_TRACE=$D/natural.txt' matches_vanilla_natural_trace
 add transform 'tools/farm-probe/run.sh $D transform' 'GLOWBERRY_TRANSFORM_TRACE=$D/transform.txt' matches_vanilla_transform_trace
-add transform-pack 'tools/farm-probe/run.sh $D transform-pack; cp -as "$(realpath data/generated)" $D/generated; cp --remove-destination tools/farm-probe/axe.json $D/generated/data/minecraft/block_transformer/axe.json' \
+add transform-pack 'tools/farm-probe/run.sh $D transform-pack; cp -as "$(realpath "$data_dir")" $D/generated; cp --remove-destination tools/farm-probe/axe.json $D/generated/data/minecraft/block_transformer/axe.json' \
     'GLOWBERRY_DATA_DIR=$D/generated GLOWBERRY_TRANSFORM_TRACE=$D/transform-pack.txt' matches_vanilla_transform_trace
 add copper 'tools/farm-probe/run.sh $D copper' 'GLOWBERRY_COPPER_TRACE=$D/copper.txt' matches_vanilla_copper_trace
 add sniffer-eggs 'tools/farm-probe/run.sh $D sniffer-eggs' 'GLOWBERRY_SNIFFER_EGG_TRACE=$D/sniffer-eggs.txt' matches_vanilla_sniffer_egg_trace
@@ -87,7 +94,7 @@ add boat-storage "$storage \$D boats" 'GLOWBERRY_BOAT_STORAGE=$D/vanilla.tsv' ch
 add bundles "$storage \$D bundles" 'GLOWBERRY_BUNDLE_TRACE=$D/vanilla.tsv' bundles_match_vanilla
 add beacon "$storage \$D beacon" 'GLOWBERRY_BEACON_TRACE=$D/vanilla.tsv' beacon
 add jukebox "$storage \$D jukebox" 'GLOWBERRY_JUKEBOX_TRACE=$D/vanilla.tsv' jukebox_listeners_match
-add brew "$storage \$D brew \$repo/data/generated/data/minecraft/structure/igloo/bottom.nbt" 'GLOWBERRY_BREW_TRACE=$D/vanilla.tsv' stand_totals_match_vanilla
+add brew "$storage \$D brew \$data_dir/data/minecraft/structure/igloo/bottom.nbt" 'GLOWBERRY_BREW_TRACE=$D/vanilla.tsv' stand_totals_match_vanilla
 add crafter-menu "$storage \$D crafter" 'GLOWBERRY_CRAFTER_MENU=$D/vanilla.tsv' crafter_menu_matches_vanilla
 add archaeology "GLOWBERRY_PROBE_WORK=\$D/structures tools/structure-probe/places.sh \$D ruin_warm_large_8; $storage \$D/brush archaeology \$D/place/ruin_warm_large_8.txt; $storage \$D/extra archextra; $storage \$D/pots potproj; $storage \$D/potdrops potdrops" \
     'GLOWBERRY_BRUSH_TRACE=$D/brush/vanilla.tsv GLOWBERRY_BRUSH_EXTRA=$D/extra/vanilla.tsv GLOWBERRY_POT_TRACE=$D/pots/vanilla.tsv GLOWBERRY_POT_DROPS_TRACE=$D/potdrops/vanilla.tsv' tests::archaeology
@@ -111,6 +118,8 @@ for flight in false true; do
     add "player-flight-$flight" "$(player "${flags}allow-flight=$flight\\n" '')" 'GLOWBERRY_PLAYER_TRACE=$D/players.txt' player_packets_and_flight_match_vanilla
 done
 add movement-edges "$(player "$flags" edges)" 'GLOWBERRY_MOVEMENT_EDGES_TRACE=$D/players.txt' movement_edges
+add offsets 'tools/movement-probe/run.sh $D offset' 'GLOWBERRY_OFFSET_TRACE=$D/vanilla.txt' column_offsets_match_vanilla
+add offsets-sim 'tools/movement-probe/run.sh $D offset' 'GLOWBERRY_OFFSET_TRACE=$D/vanilla.txt' '-p glowberry-block-updates column_offsets_for_placement_match_vanilla'
 add jumps "$(player "$flags" jumps)" 'GLOWBERRY_JUMP_TRACE=$D/players.txt' jumps_match_vanilla
 add hunger "$(player "$flags" hunger)" 'GLOWBERRY_HUNGER_TRACE=$D/players.txt' hunger_matches_vanilla
 flags='online-mode=false\nenforce-secure-profile=false\nview-distance=2\nsimulation-distance=2\n'
@@ -279,6 +288,9 @@ add flight-edge 'tools/mob-probe/run.sh "$D" script "$repo/tools/mob-probe/fligh
 add placed-data 'tools/mob-probe/run.sh $D script "$repo/tools/mob-probe/placed.txt" "$repo/tools/mob-probe/gaps.txt" "$repo/tools/mob-probe/placing.txt"' 'GLOWBERRY_PLACED_TRACE=$D' tests::stands::placement
 script cubes GLOWBERRY_CUBE_TRACE
 script events GLOWBERRY_EVENT_TRACE
+for rate in event-rates free-ghast witch-rate; do
+    add "$rate" "tools/mob-probe/run.sh \$D script \"\$repo/tools/mob-probe/$rate.txt\"" "GLOWBERRY_EVENT_RATES=\$D/$rate.txt" repeated_mob_events_match_vanilla
+done
 script springs GLOWBERRY_SPRING_TRACE
 script displays GLOWBERRY_DISPLAY_TRACE
 script mannequins GLOWBERRY_MANNEQUIN_TRACE
@@ -345,7 +357,7 @@ add breezes 'tools/spawn-probe/run.sh breezes $D' 'GLOWBERRY_BREEZE_TRACE=$D/bre
 add wardens 'tools/spawn-probe/run.sh wardens $D' 'GLOWBERRY_SHRIEKER_TRACE=$D/shriekers.txt GLOWBERRY_WARDEN_TRACE=$D/wardens.txt' 'shriekers_match_vanilla wardens_match_vanilla'
 add catalysts 'tools/spawn-probe/run.sh catalysts $D' 'GLOWBERRY_CATALYST_TRACE=$D/catalysts.txt' deaths_match_vanilla
 add sculk-spread 'tools/spawn-probe/run.sh sculk-spread $D' 'GLOWBERRY_SCULK_TRACE=$D/sculk-spread.txt' spreading_matches_vanilla
-add monument 'tools/structure-probe/places.sh $D monument_basin_1; tools/spawn-probe/run.sh monument $D/bounds > $D/bounds.txt; cat $D/place/monument_basin_1.txt $D/bounds.txt > $D/monument.txt' \
+add monument 'GLOWBERRY_PROBE_WORK=$D/work tools/structure-probe/places.sh $D monument_basin_1; tools/spawn-probe/run.sh monument $D/bounds > $D/bounds.txt; cat $D/place/monument_basin_1.txt $D/bounds.txt > $D/monument.txt' \
     'GLOWBERRY_MONUMENT_TRACE=$D/monument.txt' guardian_bounds
 
 # Commands, chat and administration
@@ -376,7 +388,7 @@ for mode in bed text effects; do
     add "command-$mode" "python3 tools/admin-probe/replies.py \$D $mode" "GLOWBERRY_REPLY_TRACE=\$D/$mode.json" 'drive tools/admin-probe/replies.py'
 done
 add teleports "$(modes 'python3 tools/admin-probe/teleport.py' 'forms mobs flying placed others riders players leads sleepers crossings turns views many far carts cart_trips cart_riders cart_seats cart_order')" 'GLOWBERRY_TELEPORT_TRACE=$D' teleport::recorded
-add lists 'python3 tools/admin-probe/lists.py $D' 'GLOWBERRY_LIST_TRACE=$D' damaged_lists_match_vanilla
+add lists 'rmdir "$D"; python3 tools/admin-probe/lists.py $D' 'GLOWBERRY_LIST_TRACE=$D' damaged_lists_match_vanilla
 add anger 'python3 tools/admin-probe/anger.py $D' 'GLOWBERRY_ANGER_TRACE=$D/universal-anger.json GLOWBERRY_PACK_ALERT_TRACE=$D/pack-alerts.json' replays_vanilla_recording
 add game-modes 'python3 tools/admin-probe/modes.py $D' 'GLOWBERRY_MODE_TRACE=$D' 'drive tools/admin-probe/modes.py'
 add harvest-drops 'python3 tools/admin-probe/harvest.py $D' 'GLOWBERRY_HARVEST_TRACE=$D' 'drive tools/admin-probe/harvest.py'
@@ -389,9 +401,12 @@ add gameplay 'python3 tools/admin-probe/gameplay.py $D' 'GLOWBERRY_GAMEPLAY_TRAC
 add held-items 'python3 tools/admin-probe/held.py $D' 'GLOWBERRY_HELD_TRACE=$D' 'drive tools/admin-probe/held.py'
 add spectator 'python3 tools/admin-probe/spectator.py $D' 'GLOWBERRY_SPECTATOR_TRACE=$D' 'drive tools/admin-probe/spectator.py'
 add game-rules 'python3 tools/admin-probe/gamerules.py $D' 'GLOWBERRY_GAMERULE_TRACE=$D' 'drive tools/admin-probe/gamerules.py'
-add entity-paths 'python3 tools/admin-probe/overlays.py $D --paths' 'GLOWBERRY_ENTITY_PATH_TRACE=$D' entity_path_follows_the_chase
+add overlays 'rmdir "$D"; python3 tools/admin-probe/overlays.py $D' 'GLOWBERRY_OVERLAY_TRACE=$D' \
+    'block_overlays_match_vanilla idle_bee_and_breeze_overlays_match_vanilla village_and_intersection_markers_match_vanilla raid_overlay_matches_vanilla nether_structure_matches_vanilla'
+add entity-paths 'rmdir "$D"; python3 tools/admin-probe/overlays.py $D --paths' 'GLOWBERRY_ENTITY_PATH_TRACE=$D' entity_path_follows_the_chase
+add pearl-expiry 'python3 tools/admin-probe/pearl_expiry.py $D/isolated stationary && python3 tools/admin-probe/pearl_expiry.py $D/prepared crossing' 'GLOWBERRY_PEARL_TRACE=$D' frozen_pearl_expiry_matches_vanilla
 add game-tests 'python3 tools/admin-probe/game_tests.py $D' 'GLOWBERRY_GAME_TEST_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/game_tests.py'
-add test-timelines 'python3 tools/admin-probe/test_timelines.py $D' 'GLOWBERRY_TIMELINE_TRACE=$D' 'drive tools/admin-probe/test_timelines.py'
+add test-timelines 'rmdir "$D"; python3 tools/admin-probe/test_timelines.py $D' 'GLOWBERRY_TIMELINE_TRACE=$D' 'drive tools/admin-probe/test_timelines.py'
 add pack-tests 'python3 tools/admin-probe/test_instances.py $D runs' 'GLOWBERRY_PACK_TEST_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/test_instances.py'
 add test-instances 'python3 tools/admin-probe/test_instances.py $D' 'GLOWBERRY_TEST_INSTANCE_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/test_instances.py'
 add test-blocks 'python3 tools/admin-probe/test_blocks.py $D' 'GLOWBERRY_TEST_BLOCK_TRACE=$D/vanilla.tsv' 'drive tools/admin-probe/test_blocks.py'
@@ -437,8 +452,8 @@ add data "$(modes 'python3 tools/datapack-probe/data_commands.py' 'paths edits s
     'GLOWBERRY_DATA_TRACE=$D' data::recorded
 add pack-registries "$(modes 'python3 tools/datapack-probe/registries.py' 'wire damage_new damage_changed enchant_new decor variants restarts')" \
     'GLOWBERRY_REGISTRY_TRACE=$D' 'registry_ entity_replay::damage_new entity_replay::damage_changed'
-add pack-references 'PROBE_ONLY="^(damage_tag_missing|pot_empty|timeline_clock|table_enchantment)$" python3 tools/datapack-probe/registries.py $D broken' 'GLOWBERRY_PACK_BROKEN_TRACE=$D' registry_broken_references
-add pack-broken 'python3 tools/datapack-probe/registries.py $D broken' 'GLOWBERRY_PACK_BROKEN_TRACE=$D' '-p glowberry-data broken_entries'
+add pack-references 'rmdir "$D"; PROBE_ONLY="^(damage_tag_missing|pot_empty|timeline_clock|table_enchantment)$" python3 tools/datapack-probe/registries.py $D broken' 'GLOWBERRY_PACK_BROKEN_TRACE=$D' registry_broken_references
+add pack-broken 'rmdir "$D"; python3 tools/datapack-probe/registries.py $D broken' 'GLOWBERRY_PACK_BROKEN_TRACE=$D' '-p glowberry-data broken_entries'
 add pack-loot "$(modes 'python3 tools/datapack-probe/loot.py' 'broken modifiers predicates players entities numbers selectors modify tables contexts chests')" \
     'GLOWBERRY_PACK_LOOT_TRACE=$D' data::recorded
 add environment 'python3 tools/datapack-probe/entity_commands.py $D/environment environment' 'GLOWBERRY_ENVIRONMENT_TRACE=$D' data::recorded::environment_values
@@ -471,18 +486,77 @@ add features "for c in seeds order mth ellipsoids reach simplex states; do tools
     'GLOWBERRY_FEATURE_PROBE=$D' '-p glowberry-features seeds_dump order_matches ellipsoids_match reach_matches shapes_match noise:: trig:: places_match'
 add end-cities "mkdir -p \$D/starts \$D/place; export PROBE_DIMENSION=the_end PROBE_BIOME=minecraft:end_highlands GLOWBERRY_PROBE_WORK=\$D/work; tools/structure-probe/run.sh starts 42 -256 -256 255 255 all pieces | $strip > \$D/starts/end_42.txt; tools/structure-probe/run.sh place minecraft:end_city 1..512 3 5 'end_stone*65' none | $strip > \$D/place/end_city.txt" \
     'GLOWBERRY_STRUCTURE_PROBE=$D GLOWBERRY_STRUCTURE_ONLY=end_city' '-p glowberry-structures starts_match places_match'
-add structures "tools/structure-probe/places.sh \$D; tools/structure-probe/run.sh rotations | $strip > \$D/rotations.txt; tools/structure-probe/run.sh rings minecraft:strongholds 42 | $strip > \$D/rings.txt" \
+add structures "GLOWBERRY_PROBE_WORK=\$D/work tools/structure-probe/places.sh \$D; GLOWBERRY_PROBE_WORK=\$D/work tools/structure-probe/run.sh rotations | $strip > \$D/rotations.txt; GLOWBERRY_PROBE_WORK=\$D/work tools/structure-probe/run.sh rings minecraft:strongholds 42 | $strip > \$D/rings.txt" \
     'GLOWBERRY_STRUCTURE_PROBE=$D' '-p glowberry-structures places_match rings_match states_match'
 
+add pack-terrain 'python3 tools/datapack-probe/terrain.py $D' 'GLOWBERRY_PACK_TERRAIN_REF=$D' pack_surface_matches_harness
 for kind in 'presets settings glowberry-server preset::tests::settings' 'preset-spawns spawns glowberry-server preset::tests::spawns' \
     'preset-features settings glowberry-features flat_features' 'preset-rings settings glowberry-structures rings'; do
     read -r name mode package test <<< "$kind"
     add "$name" "tools/preset-probe/run.sh \$D $mode" 'GLOWBERRY_PRESET_PROBE=$D' "-p $package $test"
 done
 
+# Known failures on main: exact failing test or drive case names plus triage reason.
+# Nightly only treats a failure as known if the run finished normally and every
+# failing test/case is listed here. Crashes, timeouts or extra failures fail the run.
+declare -A known_tests known_reason
+known() {
+    [[ -v probe[$1] ]] || { echo "Unknown replay in known failures: $1" >&2; exit 2; }
+    known_tests[$1]=$2
+    known_reason[$1]=$3
+}
+known throws 'game::fireballs::tests::pearl_lifecycle_matches_vanilla' 'Glowberry regression (ab6aa507, #729): spawn_protection blocks post-respawn ender pearl damage; test also misses sync_views (ce1e810c)'
+known steps 'game::tests::footsteps::mounts_fall_like_vanilla' 'Glowberry regression (abbc145c): awaiting_drive skips mount travel on ticks 1-3, delaying horse/camel steering and stalling stick-steered pigs'
+known storage 'game::tests::storage::storage_matches_vanilla' 'Glowberry bug: open_storage lets spectators open their ender chest'
+known polar-bears 'game::mobs::polar_bear::tests::matches_vanilla_bear_trace' 'Glowberry bug: takes_up_chase resets 20-tick patience while airborne from knockback; test Watch::begin also never respawns dead players'
+known teleports 'game::commands::teleport::recorded::flying game::commands::teleport::recorded::others game::commands::teleport::recorded::placed' 'Glowberry regression (27322b7b): tracking delays remove_entities by 1 tick when /tp moves projectiles out of view'
+known raids 'game::raids::tests::omens_match_vanilla' 'Glowberry regression (c3fd44d9): tick_omens decrements fresh Raid Omen immediately on tick 2'
+known gameplay 'row:7 row:8' 'Glowberry regression (95fb429d): flowing water emits splash sound on stationary creative players'
+known command-targets 'order:place_template_minecraft:igloo/top_5_-57_5 order:kick_Cal' 'Glowberry bug: /place template runs asynchronously and /kick broadcasts leave synchronously before command feedback'
+known events 'game::tests::events::game_events_match_vanilla' 'test/probe bugs (daylight detector time mismatch and single-run chance plots) plus minor Glowberry bugs (cactus item fire event and pig snow step tick)'
+known structures 'places_match_vanilla' 'test bug: Layered::min_y hardcodes 0 for flat depth instead of -64 used by StructureProbe'
+known trials 'game::trials::tests::trials_match_vanilla' 'test bug: stale filter strips vanilla 600-tick trial_omen resends now matched by Glowberry (b77e0a77)'
+known effects 'game::effects::tests::reaction_timing_and_counts_match_vanilla' 'test bug: joins player without acknowledge_spawn so spawn_protection (ab6aa507) blocks /kill'
+known effects-reactions 'game::effects::tests::removal_and_launch_match_vanilla' 'test bug: joins player without acknowledge_spawn so spawn_protection (ab6aa507) blocks /kill'
+known statistics 'game::statistics::tests::statistics_match_vanilla' 'test bug: joins player without acknowledge_spawn so spawn_protection (ab6aa507) blocks /kill'
+known catalysts 'game::catalysts::tests::deaths_match_vanilla' 'test bug: joins players without acknowledge_spawn so spawn_protection (ab6aa507) blocks player death cases'
+known decor 'game::tests::decor::decor_matches_vanilla' 'test bug: joins Alice without acknowledge_spawn so spawn_protection (ab6aa507) blocks void damage'
+known creeper-drops 'game::explosion::tests::creeper_drops_match_vanilla_probe' 'test bug: missing forced chunk ticket after 2820e530 paused projectiles outside simulation'
+known redstone-switches 'game::redstone::tests::matches_vanilla_redstone_traces' 'test bug: only forces chunk (0,0), pausing projectiles crossing into (0,1) after 2820e530'
+known streams 'game::tests::streams::streams_match_vanilla' 'test bug: uses add_test_chunk without entity chunks or forced tickets, pausing projectiles after 2820e530'
+known stands 'game::tests::stands::stands_match_vanilla' 'test bug: inline chunk-gen mob at tick 234 gets highest entity ID and hijacks Alice hit last'
+known placed-data 'game::tests::stands::placement::contacts_match_vanilla' 'test bug: formats coordinates to 6 decimals while probe writes 12'
+known displays 'game::tests::displays::displays_match_vanilla' 'test bug: skips labelling lightning_bolt in vanilla traces after 3c7a3707 kept bolts tracked'
+known surface 'game::tests::surface::matches_vanilla_surface_trace' 'test bug: skips SurfaceProbe hold() pre-tick, diverging on wet drag after 9561e744'
+known archaeology 'game::tests::archaeology::pot_projectiles_match_vanilla' 'probe bug: shulker_bullet added to projectile list without updating StorageProbe'
+known wildlife-spawns 'game::spawning::tests::wildlife_spawns_match_vanilla' 'test bug: panda attribute formatting order differs from SpawnProbe alphabetical order'
+known egg-use 'game::mobs::utility::tests::egg_use_matches_vanilla' 'test bug: never clears awaiting_teleport so mob spawn-egg interactions are rejected'
+known bees 'game::mobs::bees::tests::matches_vanilla_hive_entry_with_leads_and_passengers' 'test bug: calls tick_entities without sync_entities after ec82b637 deferred seat broadcasts'
+known locations 'game::commands::replay::spread_of_the_dead_matches_vanilla' 'probe bug: locations.py spams non-op list commands and sends player_loaded before respawn finishes'
+
+# Measured seconds (record + replay) for the slowest replays, used to pack
+# nightly shards evenly and cap retries on long replays. Unlisted default to 24s.
+declare -A weight=(
+    [entity-commands]=2254 [structure-blocks]=1349 [anger]=1343 [world-edits]=1161
+    [structures]=1126 [teleports]=1083 [locations]=989 [data]=907 [settings]=831
+    [wildlife]=721 [functions]=706 [features]=646 [tick]=610 [reloads]=510
+    [events]=398 [inhabited-time]=341 [pack-broken]=310 [dragon-fight]=296
+    [pack-loot]=287 [pack-registries]=269 [rivers]=252 [remote]=251
+    [pearl-expiry]=232 [farm-grinders]=218 [idle-walks]=215 [redstone]=194
+    [player-farms]=179 [steps]=174 [raids]=169 [dragon-flight]=164
+    [farm-plants]=157 [redstone-reload]=154 [growth]=152 [pack-trades]=129
+    [game-tests]=127 [rabbit-farms]=125 [bees]=122 [free-ghast]=116
+    [farm-livestock]=115 [polar-bears]=111 [sleep-clock]=98 [event-rates]=94
+    [sleep]=86 [archaeology]=72 [throws]=70 [spawn-caps]=68 [maps]=68
+    [game-rules]=67 [charged]=63 [wither-blasts]=58 [test-timelines]=58
+    [movement-edges]=56 [trades]=53 [pack-tests]=53 [time-clocks]=53
+    [streams]=52 [allay-deliveries]=51 [witch-rate]=50 [border]=49
+    [monster-rules]=47 [overlays]=44 [contacts]=37 [pack-terrain]=37
+)
+
 usage() { sed -n '2,/^set/{/^set/d;s/^# \{0,1\}//;p}' "$0"; exit 2; }
 command="${1:-}"
-[[ $command == list || ($command == @(record|run) && $# -ge 2) ]] || usage
+[[ $command == list || ($command == shard && $# -eq 2) || ($command == @(record|run|nightly) && $# -ge 2) ]] || usage
 
 # A replay that nobody listed here would go unnoticed again. These read a whole world or something hand made,
 # narrow a run down or, for the admin probe, need a bot to record.
@@ -495,107 +569,293 @@ unlisted="$(comm -23 \
     <(printf '%s\n' "${vars[@]}" $elsewhere | grep -oE 'GLOWBERRY_[A-Z_]+' | sort -u))"
 [ -z "$unlisted" ] || echo "not in $0:" $unlisted >&2
 
+shard_pick() {
+    [[ $1 =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || { echo "Invalid shard: $1 (expected k/n)" >&2; exit 2; }
+    local k=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
+    (( k >= 1 && k <= n )) || { echo "Shard $k out of range 1..$n" >&2; exit 2; }
+    for name in "${names[@]}"; do printf '%s\t%s\n' "$name" "${weight[$name]:-24}"; done |
+        python3 "$repo/tools/replays_helper.py" shard "$k" "$n"
+}
+
 if [ "$command" = list ]; then
     for name in "${names[@]}"; do
         printf '%s\n    %s\n    %s\n    %s\n' "$name" "${probe[$name]}" "${vars[$name]}" "${tests[$name]}"
     done
     exit
 fi
+[ "$command" != shard ] || { shard_pick "$2"; exit; }
 
 export folder="$(realpath -m "$2")"
 shift 2
 case "$folder/" in "$repo"/*) echo "Keep recordings outside the checkout." >&2; exit 2 ;; esac
-# The commands above split on spaces.
 [[ $folder$repo != *[[:space:]]* ]] || { echo "Neither the folder nor the checkout can have a space in its path." >&2; exit 2; }
 mkdir -p "$folder/logs"
-chosen=()
-for name in "${names[@]}"; do
-    for pattern in "${@:-*}"; do
-        # shellcheck disable=SC2053
-        if [[ $name == $pattern ]]; then chosen+=("$name"); break; fi
-    done
-done
-[ ${#chosen[@]} != 0 ] || { echo "No such replay: $*" >&2; exit 2; }
 
+chosen=()
+shard_label=""
+if [ "${1:-}" = --shard ]; then
+    [ $# -eq 2 ] || usage
+    shard_label="shard $2"
+    mapfile -t chosen < <(shard_pick "$2")
+else
+    for name in "${names[@]}"; do
+        for pattern in "${@:-*}"; do
+            # shellcheck disable=SC2053
+            if [[ $name == $pattern ]]; then chosen+=("$name"); break; fi
+        done
+    done
+fi
+[ ${#chosen[@]} != 0 ] || { echo "No such replay: $*" >&2; exit 2; }
 export jobs="${JOBS:-3}"
-# Runs a function for each chosen name, several at once, and fails if one did.
-each() {
-    export -f "$1"
-    for name in "${chosen[@]}"; do
-        printf '%s\0%s\0%s\0%s\0' "$name" "${probe[$name]}" "${vars[$name]}" "${tests[$name]}"
-    done | xargs -0 -n 4 -P "$jobs" bash -c "$1"' "$@"' _
+
+# Records one replay atomically into $folder/$name, keeping probe output private.
+record_one() {
+    local name=$1 probe_cmd=$2
+    export D="$folder/unfinished/$name"
+    rm -rf "$D" && mkdir -p "$D"
+    if nice -n 15 bash -euo pipefail -c "$probe_cmd" > "$folder/logs/$name.record.log" 2>&1; then
+        mv "$D" "$folder/$name"
+        return 0
+    fi
+    rm -rf "$D"
+    return 1
 }
+export -f record_one
 
 if [ "$command" = record ]; then
     record() {
         [ ! -e "$folder/$1" ] || { echo "kept          $1"; return; }
-        # Half a recording must not look like a whole one, so it only moves into place at the end.
-        export D="$folder/unfinished/$1"
-        rm -rf "$D" && mkdir -p "$D"
-        if nice -n 15 bash -euo pipefail -c "$2" > "$folder/logs/$1.record.log" 2>&1; then
-            mv "$D" "$folder/$1"
-            echo "recorded      $1 (${SECONDS}s)"
-        else
-            echo "failed        $1 (${SECONDS}s, see logs/$1.record.log)"
-            return 1
-        fi
+        if record_one "$1" "$2"; then echo "recorded      $1 (${SECONDS}s)"
+        else echo "failed        $1 (${SECONDS}s, see logs/$1.record.log)"; return 1; fi
     }
-    each record
+    export -f record
+    for name in "${chosen[@]}"; do printf '%s\0%s\0' "$name" "${probe[$name]}"; done |
+        xargs -0 -n 2 -P "$jobs" bash -c 'record "$@"' _
     exit
 fi
 
-# Build once, then run the test programs themselves, so replays don't wait for each other's
-# builds and a source file saved meanwhile can't change what runs.
-packages=() server=
-for name in "${chosen[@]}"; do
-    [ -e "$folder/$name" ] || continue
-    case "${tests[$name]}" in
-        -p*) read -r _ package _ <<< "${tests[$name]}"; packages+=("$package") ;;
-        drive*) server=1 ;;
-        *) packages+=(glowberry-server) ;;
-    esac
-done
-[ -z "$server" ] || cargo build --locked ${PROFILE:+--profile "$PROFILE"} -p glowberry-server
-export programs="$folder/logs/programs" target="${CARGO_TARGET_DIR:-$repo/target}/${PROFILE:-debug}"
-: > "$programs"
-for package in $(printf '%s\n' "${packages[@]}" | sort -u); do
-    only=()
-    [ "$package" != glowberry-server ] || only=(--lib)
-    cargo test --locked ${PROFILE:+--profile "$PROFILE"} -p "$package" "${only[@]}" --no-run --message-format=json |
-        python3 -c 'import json, sys
-for line in sys.stdin:
-    made = json.loads(line)
-    if made.get("executable") and made["profile"]["test"]:
-        print(sys.argv[1], made["executable"])' "$package" >> "$programs"
-done
+# Build once, keeping compiler output in private logs, and cache each package's --list.
+build_targets() {
+    local require_existing=$1 packages=() server= rc=0
+    for name in "${chosen[@]}"; do
+        [ "$require_existing" = 1 ] && [ ! -e "$folder/$name" ] && continue
+        case "${tests[$name]}" in
+            -p*) read -r _ package _ <<< "${tests[$name]}"; packages+=("$package") ;;
+            drive*) server=1 ;;
+            *) packages+=(glowberry-server) ;;
+        esac
+    done
+    if [ -n "$server" ]; then
+        cargo build --locked ${PROFILE:+--profile "$PROFILE"} -p glowberry-server > "$folder/logs/build-server.log" 2>&1 || rc=$?
+        echo "built glowberry-server (exit $rc)"
+        [ "$rc" -eq 0 ] || exit "$rc"
+    fi
+    export programs="$folder/logs/programs" target="${CARGO_TARGET_DIR:-$repo/target}/${PROFILE:-debug}"
+    : > "$programs"
+    for package in $(printf '%s\n' "${packages[@]}" | sort -u); do
+        local only=() json="$folder/logs/build-$package.json"
+        [ "$package" != glowberry-server ] || only=(--lib)
+        rc=0
+        cargo test --locked ${PROFILE:+--profile "$PROFILE"} -p "$package" "${only[@]}" --no-run --message-format=json \
+            > "$json" 2> "$folder/logs/build-$package.log" || rc=$?
+        echo "built $package tests (exit $rc)"
+        [ "$rc" -eq 0 ] || exit "$rc"
+        python3 "$repo/tools/replays_helper.py" programs "$package" "$json" >> "$programs"
+        rm -f "$json"
+        local all="$folder/logs/tests.$package.all" ign="$folder/logs/tests.$package.ignored"
+        : > "$all"; : > "$ign"
+        while read -r _ program; do
+            "$program" --list --include-ignored 2>/dev/null | sed -n 's/: test$//p' >> "$all"
+            "$program" --list --ignored 2>/dev/null | sed -n 's/: test$//p' >> "$ign"
+        done < <(grep "^$package " "$programs" || true)
+        sort -u -o "$all" "$all"; sort -u -o "$ign" "$ign"
+        comm -23 "$all" "$ign" > "$folder/logs/tests.$package.active"
+    done
+}
+
+# Verify every path variable and required recording entry exists and is non-empty.
+check_inputs() {
+    python3 "$repo/tools/replays_helper.py" check-inputs "$@"
+}
+
+# Verify a replay's script or test filters before (and during) execution.
+check_spec() {
+    local -a filters; read -ra filters <<< "$1"
+    if [ "${filters[0]}" = drive ]; then
+        [ -f "${filters[1]}" ] || { echo "missing drive script"; return 1; }
+        return 0
+    fi
+    local package=glowberry-server exact=0 f
+    if [ "${filters[0]}" = -p ]; then package="${filters[1]}" filters=("${filters[@]:2}"); fi
+    local list="$folder/logs/tests.$package.active" matchers=()
+    for f in "${filters[@]}"; do
+        case "$f" in
+            --include-ignored) list="$folder/logs/tests.$package.all" ;;
+            --ignored) list="$folder/logs/tests.$package.ignored" ;;
+            --exact) exact=1 ;;
+            -*) ;;
+            *) matchers+=("$f") ;;
+        esac
+    done
+    if [ "${#matchers[@]}" = 0 ]; then [ -s "$list" ] || { echo "ran no tests"; return 1; }; return 0; fi
+    local gf=(-Fq); [ "$exact" = 0 ] || gf=(-Fxq)
+    for f in "${matchers[@]}"; do grep "${gf[@]}" -- "$f" "$list" || { echo "filter matched no tests: $f"; return 1; }; done
+}
+
+# Shared replay runner for both `run` and `nightly`.
+# Sets `outcome` (pass|normal_fail|crash_fail|config_fail) and `detail` (allowlisted/fixed text only).
+replay_one() {
+    local name=$1 var_expr=$2 test_spec=$3
+    export D="$folder/$name"
+    local log="$folder/logs/$name.log" package=glowberry-server
+    local -a set filters
+    eval "set=($var_expr)"
+    read -ra filters <<< "$test_spec"
+    outcome="" detail=""
+    if ! detail=$(check_spec "$test_spec"); then outcome=config_fail; return 0; fi
+    if ! detail=$(check_inputs "${set[@]}"); then outcome=crash_fail; return 0; fi
+
+    if [ "${filters[0]}" = drive ]; then
+        local rc=0
+        env GLOWBERRY_DATA_DIR="$data_dir" "${set[@]}" nice -n 15 timeout 3600 python3 "${filters[1]}" "$target/glowberry" > "$log" 2>&1 || rc=$?
+        [ "$rc" -eq 0 ] && { outcome=pass; return 0; }
+        IFS=$'\t' read -r outcome detail < <(python3 "$repo/tools/replays_helper.py" parse-drive "$rc" "$log")
+        return 0
+    fi
+
+    [ "${filters[0]}" != -p ] || { package="${filters[1]}"; filters=("${filters[@]:2}"); }
+    : > "$log"
+    local -a runs=()
+    local i=0 program rc bin_log
+    while read -r _ program; do
+        i=$((i + 1)); bin_log="$folder/logs/$name.bin.$i.$$.log"; rc=0
+        (cd "$repo/crates/$package" && env GLOWBERRY_DATA_DIR="$data_dir" "${set[@]}" \
+            nice -n 15 timeout 3600 "$program" "${filters[@]}" --nocapture --test-threads 2) > "$bin_log" 2>&1 || rc=$?
+        cat "$bin_log" >> "$log"; runs+=("$rc:$bin_log")
+    done < <(grep "^$package " "$programs" || true)
+    IFS=$'\t' read -r outcome detail < <(python3 "$repo/tools/replays_helper.py" parse-tests "$folder/logs/tests.$package.all" "${runs[@]}")
+    for spec in "${runs[@]}"; do rm -f "${spec#*:}"; done
+}
+
+write_result() {
+    local tmp="$folder/results/$1.tsv.tmp.$$"
+    printf '%s\t%s\t%d\t%d\t%s\n' "$1" "$2" "$3" "$4" "$5" > "$tmp"
+    mv -f "$tmp" "$folder/results/$1.tsv"
+}
+export -f check_inputs check_spec replay_one write_result
+
+if [ "$command" = nightly ]; then
+    nightly_start=$SECONDS
+    build_targets 0
+    mkdir -p "$folder/results"
+    export retries="${RETRIES:-2}"
+    nightly_one() {
+        local name=$1 probe_cmd=$2 var_expr=$3 test_spec=$4 k_tests=$5 k_reason=$6 wt=$7
+        local start=$SECONDS attempt unexpected_err="" last_err="" is_drive=0
+        [[ $test_spec != drive\ * ]] || is_drive=1
+        if ! detail=$(check_spec "$test_spec"); then
+            write_result "$name" failed 0 $((SECONDS - start)) "$detail"
+            echo "failed        $name (0s): $detail"; return 0
+        fi
+        # Cap retries on long replays (>=10 min) to 1 so shards keep clear timeout headroom.
+        local max_retries=$retries
+        (( wt < 600 || max_retries <= 1 )) || max_retries=1
+        local max_attempts=$((max_retries + 1))
+
+        for (( attempt = 1; attempt <= max_attempts; attempt++ )); do
+            rm -rf "$folder/$name" "$folder/unfinished/$name"
+            if ! record_one "$name" "$probe_cmd"; then
+                last_err="record failed"
+                [ -n "$unexpected_err" ] || unexpected_err="$last_err"
+                continue
+            fi
+            replay_one "$name" "$var_expr" "$test_spec"
+            rm -rf "$folder/$name"
+            local elapsed=$((SECONDS - start))
+            if [ "$outcome" = pass ]; then
+                if [ -n "$unexpected_err" ]; then
+                    write_result "$name" unstable "$attempt" "$elapsed" "$unexpected_err"
+                    echo "unstable      $name (${elapsed}s, $((attempt - 1))/$max_retries retries): $unexpected_err"
+                elif [ -n "$k_tests" ]; then
+                    write_result "$name" fixed "$attempt" "$elapsed" "$k_reason"
+                    echo "fixed         $name (${elapsed}s, known failure now passing: $k_reason)"
+                else
+                    write_result "$name" passed 1 "$elapsed" ""
+                    echo "passed        $name (${elapsed}s)"
+                fi
+                return 0
+            fi
+            if [ "$outcome" = config_fail ]; then
+                local err="${unexpected_err:-$detail}"
+                write_result "$name" failed "$attempt" "$elapsed" "$err"
+                echo "failed        $name (${elapsed}s): $err"; return 0
+            fi
+            local safe_err="$detail"
+            if [ "$outcome" = normal_fail ]; then
+                if [ -n "$k_tests" ]; then
+                    local extra="" recovered="" item
+                    set -f
+                    for item in $detail; do
+                        [[ " $k_tests " == *" ""$item"" "* ]] || extra+="${extra:+ }$item"
+                    done
+                    set +f
+                    if [ -z "$extra" ]; then
+                        if [ -n "$unexpected_err" ]; then
+                            write_result "$name" failed "$attempt" "$elapsed" "$unexpected_err"
+                            echo "failed        $name (${elapsed}s): $unexpected_err"; return 0
+                        fi
+                        set -f
+                        for item in $k_tests; do
+                            [[ " $detail " == *" ""$item"" "* ]] || recovered+="${recovered:+ }$item"
+                        done
+                        set +f
+                        local note="$k_reason"
+                        [ -z "$recovered" ] || note+=" [recovered: $recovered]"
+                        write_result "$name" known "$attempt" "$elapsed" "$note"
+                        echo "known failure $name (${elapsed}s): $note"; return 0
+                    fi
+                    if [ "$is_drive" = 1 ]; then safe_err="unexpected drive mismatch ($(wc -w <<< "$extra" | tr -d ' ') extra)"
+                    else safe_err="unexpected failing tests: $extra"; fi
+                elif [ "$is_drive" = 1 ]; then
+                    safe_err="drive mismatch ($(wc -w <<< "$detail" | tr -d ' ') cases)"
+                fi
+            fi
+            last_err="$safe_err"
+            [ -n "$unexpected_err" ] || unexpected_err="$safe_err"
+        done
+        local elapsed=$((SECONDS - start)) err="${unexpected_err:-$last_err}"
+        write_result "$name" failed "$max_attempts" "$elapsed" "$err"
+        echo "failed        $name (${elapsed}s, $max_attempts attempts): $err"
+    }
+    export -f nightly_one
+    for name in "${chosen[@]}"; do
+        printf '%s\0%s\0%s\0%s\0%s\0%s\0%s\0' "$name" "${probe[$name]}" "${vars[$name]}" \
+            "${tests[$name]}" "${known_tests[$name]:-}" "${known_reason[$name]:-}" "${weight[$name]:-24}"
+    done | xargs -0 -n 7 -P "$jobs" bash -c 'nightly_one "$@"' _
+
+    python3 "$repo/tools/replays_helper.py" summary "$shard_label" $((SECONDS - nightly_start)) "$folder/results" "${chosen[@]}"
+    exit
+fi
+
+build_targets 1
 
 run() {
-    if [ ! -e "$folder/$1" ]; then echo "no recording  $1"; return; fi
-    export D="$folder/$1"
-    local log="$folder/logs/$1.log" package=glowberry-server status=0 why=
-    local -a set filters
-    eval "set=($3)"
-    read -ra filters <<< "$4"
-    if [ "${filters[0]}" = drive ]; then
-        env "${set[@]}" nice -n 15 python3 "${filters[1]}" "$target/glowberry" > "$log" 2>&1 || status=1
-    else
-        if [ "${filters[0]}" = -p ]; then package="${filters[1]}" filters=("${filters[@]:2}"); fi
-        : > "$log"
-        while read -r _ program; do
-            (cd "$repo/crates/$package" && env GLOWBERRY_DATA_DIR="$repo/data/generated" "${set[@]}" \
-                nice -n 15 timeout 3600 "$program" "${filters[@]}" --nocapture --test-threads 2) >> "$log" 2>&1 || status=1
-        done < <(grep "^$package " "$programs")
-        # A filter that matches nothing passes too.
-        [ $status != 0 ] || grep -q '^test result: .* [1-9][0-9]* passed' "$log" || status=1 why='ran no tests'
+    if [ ! -e "$folder/$1" ]; then
+        echo "no recording  $1"
+        [ "${REQUIRE_RECORDINGS:-0}" = 1 ] && return 1 || return 0
     fi
-    if [ $status = 0 ]; then echo "passed        $1 (${SECONDS}s)"; return; fi
-    : "${why:=$(sed -n '/^failures:$/,$s/^    //p' "$log" | sort -u | tr '\n' ' ')}"
-    # Its own recording may be what's wrong: the probe can have changed since.
+    replay_one "$1" "$3" "$4"
+    if [ "$outcome" = pass ]; then echo "passed        $1 (${SECONDS}s)"; return; fi
+    local why="$detail"
+    [[ $4 != drive\ * || $outcome != normal_fail ]] || why="drive mismatch ($(wc -w <<< "$detail" | tr -d ' ') cases)"
     local recorded changed
-    recorded=$(stat -L -c %Y "$D")
+    recorded=$(stat -L -c %Y "$folder/$1")
     changed=$(git log -1 --format=%ct -- $(grep -oE 'tools/[a-z-]+' <<< "$2" | sort -u))
     [ "$recorded" -ge "${changed:-0}" ] || why+=' (the recording is older than its probe)'
     echo "failed        $1 (${SECONDS}s, see logs/$1.log): $why"
     return 1
 }
-each run
+export -f run
+for name in "${chosen[@]}"; do
+    printf '%s\0%s\0%s\0%s\0' "$name" "${probe[$name]}" "${vars[$name]}" "${tests[$name]}"
+done | xargs -0 -n 4 -P "$jobs" bash -c 'run "$@"' _

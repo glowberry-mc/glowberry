@@ -1,0 +1,76 @@
+name: Nightly replays
+
+# Records fresh vanilla references on the runner, replays Glowberry against
+# them, reports the outcome and throws the recordings away. Never runs on pull
+# requests and never caches or uploads recordings, jars, build outputs or
+# generated data.
+on:
+  schedule:
+    - cron: '15 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
+jobs:
+  replays:
+    name: replays shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install --profile minimal
+
+      - name: Cache Cargo downloads
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          # Downloads only: build outputs can contain vanilla data, and forks
+          # can restore caches saved on main.
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-nightly-replays-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-nightly-replays-
+            ${{ runner.os }}-${{ runner.arch }}-cargo-check-
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Generate vanilla data and run replays
+        env:
+          JOBS: '2'
+        run: |
+          ref="$RUNNER_TEMP/replays"
+          rm -rf "$ref" data
+          trap 'rm -rf "$ref" data' EXIT
+          mkdir -p "$ref/logs"
+          rc=0
+          cargo xtask datagen > "$ref/logs/datagen.log" 2>&1 || rc=$?
+          echo "datagen exited with status $rc"
+          [ "$rc" -eq 0 ] || exit "$rc"
+          tools/replays.sh nightly "$ref" --shard "${{ matrix.shard }}/6"
+
+      - name: Clean up vanilla data
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/replays" data

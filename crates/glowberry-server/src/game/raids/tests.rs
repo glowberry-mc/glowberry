@@ -157,21 +157,29 @@ fn slay(game: &mut Game, slot: Slot, player: Option<usize>) {
     assert!(game.entities.mob(slot).health <= 0.);
 }
 
-fn traces(scene: &str) -> Vec<String> {
+fn traces(scene: &str, expected: usize) -> Vec<String> {
     fn search(dir: &Path, file: &str, found: &mut Vec<String>) {
-        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let entries = std::fs::read_dir(dir).unwrap_or_else(|e| {
+            crate::checks::incomplete_recording(&format!("unreadable {dir:?}: {e}"))
+        });
+        for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
                 search(&path, file, found);
             } else if path.file_name().is_some_and(|name| name == file) {
-                found.push(std::fs::read_to_string(path).unwrap());
+                found.push(crate::checks::read_recording(&path));
             }
         }
     }
     let mut found = Vec::new();
     if let Some(dir) = std::env::var_os("GLOWBERRY_RAID_TRACE") {
         search(Path::new(&dir), &format!("{scene}.txt"), &mut found);
-        assert!(!found.is_empty(), "no {scene}.txt in the recording");
+        if found.len() != expected {
+            crate::checks::incomplete_recording(&format!(
+                "expected {expected} {scene}.txt file(s), found {}",
+                found.len()
+            ));
+        }
     }
     found
 }
@@ -436,11 +444,11 @@ fn compare(name: &str, ours: &[String], vanilla: &[String]) {
 
 #[test]
 fn whole_raids_match_vanilla() {
-    for trace in traces("timeline") {
+    for trace in traces("timeline", 3) {
         let first = trace
             .lines()
             .find(|line| line.starts_with("raid "))
-            .unwrap();
+            .unwrap_or_else(|| crate::checks::incomplete_recording("no raid row in timeline.txt"));
         let difficulty = match value(first, "group_count:") {
             "3" => Difficulty::Easy,
             "5" => Difficulty::Normal,
@@ -521,8 +529,10 @@ fn whole_raids_match_vanilla() {
 #[test]
 fn raids_end_as_vanillas_do() {
     let peaceful = |watch: &mut Watch| watch.game.world.set_difficulty(Difficulty::Peaceful);
-    for trace in traces("endings") {
+    for trace in traces("endings", 2) {
+        let mut checked = 0;
         for plot in trace.split("plot ").skip(1) {
+            checked += 1;
             let name = plot.lines().next().unwrap();
             let expected = expected(plot.lines());
             // Each wave's raiders, all of one health in these plots.
@@ -645,6 +655,9 @@ fn raids_end_as_vanillas_do() {
             }
             compare(name, &watch.lines, &expected);
         }
+        if checked == 0 {
+            crate::checks::incomplete_recording("no ending plots in endings.txt");
+        }
     }
 }
 
@@ -685,7 +698,8 @@ fn raid_omen_counts_down_as_bad_omen_clears() {
 
 #[test]
 fn omens_match_vanilla() {
-    for trace in traces("omens") {
+    let mut checked = 0;
+    for trace in traces("omens", 1) {
         for plot in trace.split("plot ").skip(1) {
             let name = plot.lines().next().unwrap();
             let at = match name {
@@ -785,7 +799,11 @@ fn omens_match_vanilla() {
                 }
             }
             compare(name, &ours, &expected);
+            checked += 1;
         }
+    }
+    if std::env::var_os("GLOWBERRY_RAID_TRACE").is_some() && checked == 0 {
+        crate::checks::incomplete_recording("no omen plots in recording");
     }
 }
 
@@ -797,9 +815,10 @@ fn centres_match_vanilla() {
             .map(|n| n.parse().unwrap())
             .collect()
     };
-    for trace in traces("centres") {
+    for trace in traces("centres", 1) {
         let (_dir, mut game) = village(9);
         let _client = join_probe(&mut game, HERO);
+        let mut checked = 0;
         for line in trace.lines() {
             abandon(&mut game);
             game.entities.remove_where(|_, _| true);
@@ -807,6 +826,7 @@ fn centres_match_vanilla() {
             let fields: Vec<_> = line.splitn(5, ' ').collect();
             match fields[..] {
                 ["centre", _, sites, centre] => {
+                    checked += 1;
                     let sites = numbers(sites);
                     for site in sites.chunks(3) {
                         claim(&mut game, BlockPos::new(site[0], site[1], site[2]));
@@ -850,6 +870,9 @@ fn centres_match_vanilla() {
                 _ => panic!("{line}"),
             }
         }
+        if checked == 0 {
+            crate::checks::incomplete_recording("no centre rows in centres.txt");
+        }
     }
 }
 
@@ -870,7 +893,8 @@ type Tallies = BTreeMap<(String, i32), Tally>;
 
 fn recorded_waves() -> Tallies {
     let mut tallies = Tallies::new();
-    for trace in traces("waves") {
+    let files = traces("waves", 2);
+    for trace in &files {
         for line in trace.lines() {
             let fields: Vec<_> = line.split(' ').collect();
             let [what, setting, wave, ref rest @ ..] = fields[..] else {
@@ -909,6 +933,9 @@ fn recorded_waves() -> Tallies {
                 _ => (),
             }
         }
+    }
+    if !files.is_empty() && tallies.is_empty() {
+        crate::checks::incomplete_recording("no wave rows in recording");
     }
     tallies
 }
@@ -1365,7 +1392,7 @@ fn raiders_tour_the_beds_around_them() {
 
 #[test]
 fn tours_match_vanilla() {
-    for trace in traces("tour") {
+    for trace in traces("tour", 2) {
         let spots = |key: &str| -> Vec<[i32; 2]> {
             trace
                 .lines()
@@ -1377,6 +1404,9 @@ fn tours_match_vanilla() {
                 .collect()
         };
         let mut vanilla = spots("pick");
+        if vanilla.is_empty() {
+            crate::checks::incomplete_recording("no pick rows in tour.txt");
+        }
         vanilla.sort();
         let (_dir, mut game) = village(9);
         let _client = join_probe(&mut game, HERO);

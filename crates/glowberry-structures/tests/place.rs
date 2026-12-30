@@ -749,8 +749,12 @@ fn places_match_vanilla() {
         return;
     };
     let only = std::env::var("GLOWBERRY_STRUCTURE_ONLY").ok();
+    let incomplete = |what: &str| -> ! {
+        eprintln!("GLOWBERRY_INCOMPLETE_RECORDING");
+        panic!("incomplete recording: {what}");
+    };
     let mut files: Vec<_> = std::fs::read_dir(std::path::Path::new(&dir).join("place"))
-        .unwrap()
+        .unwrap_or_else(|e| incomplete(&format!("missing place dir: {e}")))
         .map(|entry| entry.unwrap().path())
         .collect();
     files.sort();
@@ -761,16 +765,21 @@ fn places_match_vanilla() {
         if only.as_deref().is_some_and(|only| !name.contains(only)) {
             continue;
         }
-        let text = std::fs::read_to_string(&path).unwrap();
-        let runs = text.strip_prefix("run ").expect("a run line");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| incomplete(&format!("unreadable {name}: {e}")));
+        let runs = text
+            .strip_prefix("run ")
+            .unwrap_or_else(|| incomplete(&format!("no run header in {name}")));
         for run in runs.split("\nrun ") {
             wrong.extend(replay(&name, run));
             replayed += 1;
         }
     }
     eprintln!("{replayed} placements replayed");
+    if replayed == 0 {
+        incomplete("no placement dumps");
+    }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    assert!(replayed > 0, "no placement dumps");
 }
 
 /// Whatever a camp lays down or hangs up says which block that is on, not
