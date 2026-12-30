@@ -298,6 +298,8 @@ pub enum Kind {
     Marker,
     /// A command target owned by a mob. Never tracked or saved on its own.
     Part {
+        /// The client keeps this id even after the part only exists as a seat.
+        network_id: i32,
         kind: glowberry_data::EntityTypeId,
         width: f32,
         height: f32,

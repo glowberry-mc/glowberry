@@ -652,10 +652,7 @@ pub(super) fn link_packets(
             .filter(|&child| !leaving || knows(entities, p, child))
             .collect();
         if leaving || !passengers.is_empty() {
-            packets.push(encode(&play::SetPassengers {
-                vehicle,
-                passengers: &passengers,
-            }));
+            packets.push(encode(&entities.passenger_packet(vehicle, &passengers)));
         }
     }
     packets

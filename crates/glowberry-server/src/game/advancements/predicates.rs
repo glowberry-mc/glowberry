@@ -151,7 +151,7 @@ struct Subject<'a> {
 
 impl<'a> Subject<'a> {
     fn entity(game: &Game, id: i32) -> Option<Self> {
-        if let Some(slot) = game.entities.by_id(id) {
+        if let Some(slot) = game.entities.seat_slot(id) {
             return Some(Self {
                 kind: game.entities.description(slot).0,
                 position: game.entities.identity(slot).2,
@@ -696,7 +696,11 @@ impl Game {
                 }
             }
         }
-        if riding && let Some(slot) = self.entities.by_id(self.players[index].controls.vehicle) {
+        if riding
+            && let Some(slot) = self
+                .entities
+                .seat_slot(self.players[index].controls.vehicle)
+        {
             let [x, y, z] = self.entities.identity(slot).2.map(|n| n.floor() as i32);
             lava |= self.world.block(BlockPos::new(x, y, z)).block().name() == "minecraft:lava";
         }

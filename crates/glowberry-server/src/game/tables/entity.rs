@@ -357,7 +357,13 @@ fn ask(decoder: &mut Decoder, key: &str, tag: &Tag) -> Decoded<Ask> {
                     Who::Slot(pool, slot) => pool.parent(slot),
                     Who::Mob(mob) => Some(mob.vehicle).filter(|&id| id != 0),
                 };
-                match mount.and_then(|id| cast.find(id)) {
+                match mount.and_then(|id| {
+                    if id >= 0 {
+                        return cast.find(id);
+                    }
+                    let pool = cast.entities?;
+                    Some(Who::Slot(pool, pool.seat_slot(id)?))
+                }) {
                     Some(mount) => test.passes(mount, roll),
                     None => Ok(false),
                 }

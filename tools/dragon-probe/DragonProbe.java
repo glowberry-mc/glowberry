@@ -2257,29 +2257,85 @@ public final class DragonProbe {
         }
     }
 
+    static void forceRiderChunk(int x) throws Exception {
+        end.setChunkForced(x, 0, true);
+        end.getChunk(x, 0);
+        for (int i = 0; i < 3000; i++) {
+            step();
+            if (end.isPositionTickingWithEntitiesLoaded(x)) return;
+        }
+        throw new AssertionError("chunk not ready " + x);
+    }
+
+    static Entity riderEntity(String kind, String tag, String pos, String data) {
+        var before = entities();
+        inEnd("summon " + kind + " " + pos + " {Tags:[\"" + tag + "\"]," + data + "}");
+        return entities().stream().filter(e -> EntityType.getKey(e.getType()).getPath().equals(kind))
+            .filter(e -> !before.contains(e)).findFirst().orElseThrow();
+    }
+
+    static EnderDragon riderDragon(String tag, String pos, String data) {
+        var entity = riderEntity("ender_dragon", tag, pos, data);
+        if (entity instanceof EnderDragon dragon) return dragon;
+        throw new AssertionError("missing dragon " + tag);
+    }
+
+    static long items() {
+        return entities().stream().filter(e -> e instanceof net.minecraft.world.entity.item.ItemEntity).count();
+    }
+
     /** Riders on a body part through the full death animation and a chunk unload. */
     static void riders(String[] args) throws Exception {
         boot("riders", 42);
         var player = join(0, GameType.CREATIVE, new Vec3(100.5, 49, 0.5));
         arrive();
-        inEnd("summon ender_dragon 0.5 180 0.5 {Health:0f}");
-        var body = (EnderDragon) entities().getLast();
+        forceRiderChunk(0);
+        var body = riderDragon("dying", "0.5 180 0.5", "Health:0f");
         var head = parts(body)[0];
-        var pig = thing("pig", new Vec3(0.5, 180, 0.5));
-        if (!player.startRiding(head, true, true) || !pig.startRiding(head, true, true))
+        var pig = riderEntity("pig", "killed", "0.5 180 0.5", "NoAI:1b");
+        var hurt = riderEntity("pig", "hurt", "0.5 180 0.5", "NoAI:1b");
+        var zombie = riderEntity("zombie", "far", "0.5 180 0.5", "PersistenceRequired:0b");
+        if (!player.startRiding(head, true, true) || !pig.startRiding(head, true, true)
+            || !hurt.startRiding(head, true, true) || !zombie.startRiding(head, true, true))
             throw new AssertionError("mount");
         for (int i = 0; i < 210; i++) step();
         say("death " + body.getRemovalReason() + " " + (player.getVehicle() == head) + " " + (pig.getVehicle() == head));
+        join(1, GameType.CREATIVE, pig.position().add(3, 0, 0));
+        for (int i = 0; i < 60; i++) step();
+        for (var packet : recorders.get(1).packets) {
+            if (packet instanceof ClientboundAddEntityPacket add && add.getId() == pig.getId()) say("spawn pig");
+            if (packet instanceof ClientboundSetPassengersPacket seats && seats.getVehicle() == head.getId()) {
+                var names = new ArrayList<String>();
+                for (int id : seats.getPassengers()) names.add(id == player.getId() ? "player"
+                    : id == pig.getId() ? "pig" : id == hurt.getId() ? "hurt" : id == zombie.getId() ? "zombie" : "?");
+                say("seats " + names);
+            }
+        }
         player.stopRiding();
         say("dismount " + player.isPassenger());
 
-        end.setChunkForced(64, 0, true);
-        end.getChunk(64, 0);
-        for (int i = 0; i < 40; i++) step();
-        inEnd("summon ender_dragon 1032 180 8 {NoAI:1b}");
-        body = (EnderDragon) entities().getLast();
+        var before = pig.position();
+        int age = pig.tickCount;
+        pig.setRemainingFireTicks(80);
+        pig.setDeltaMovement(1, 1, 1);
+        for (int i = 0; i < 45; i++) step();
+        say("ticks " + (pig.tickCount - age) + " " + before.equals(pig.position()) + " " + pig.getRemainingFireTicks());
+        for (var victim : List.of(pig, hurt)) {
+            long drops = items();
+            inEnd(victim == pig ? "kill @e[tag=killed]" : "damage @n[tag=hurt] 100 minecraft:generic");
+            for (int i = 0; i < 45; i++) step();
+            say((victim == pig ? "kill" : "damage") + " " + ((LivingEntity) victim).getHealth() + " "
+                + victim.isRemoved() + " " + (victim.getVehicle() == head) + " " + (items() > drops));
+        }
+        spots[0] = spots[1] = new Vec3(200, 180, 0);
+        for (int i = 0; i < 60; i++) step();
+        say("far " + zombie.isRemoved() + " " + (zombie.getVehicle() == head));
+        end.setChunkForced(0, 0, false);
+
+        forceRiderChunk(64);
+        body = riderDragon("unloaded", "1032 180 8", "NoAI:1b");
         head = parts(body)[0];
-        pig = thing("pig", new Vec3(1032, 180, 8));
+        pig = riderEntity("pig", "unloaded_pig", "1032 180 8", "NoAI:1b");
         if (!pig.startRiding(head, true, true)) throw new AssertionError("mount");
         for (int i = 0; i < 10; i++) step();
         end.getChunkSource().save(true);
@@ -2288,10 +2344,15 @@ public final class DragonProbe {
         if (!body.isRemoved()) throw new AssertionError("dragon still loaded");
         for (int i = 0; i < 100; i++) step();
         say("unload " + body.getRemovalReason() + " " + pig.getRemovalReason() + " " + (pig.getVehicle() == head));
-        end.setChunkForced(64, 0, true);
-        end.getChunk(64, 0);
-        for (int i = 0; i < 100; i++) step();
+        forceRiderChunk(64);
+        for (int i = 0; i < 3000 && end.getEntity(body.getUUID()) == null; i++) step();
         say("reload " + (end.getEntity(body.getUUID()) != null) + " " + (end.getEntity(pig.getUUID()) == pig) + " " + (pig.getVehicle() == head));
+        end.setChunkForced(64, 0, false);
+        for (var joined : players) server.getPlayerList().remove(joined);
+        players.clear();
+        for (int i = 0; i < 700; i++) step();
+        say("empty " + (server.getLevel(Level.END) == end) + " " + (pig.getVehicle() == head)
+            + " " + hurt.isRemoved() + " " + zombie.isRemoved());
     }
 
     /** impacts: one tick straight down at a solid object, then loose dragons dying beside the first fight. */
