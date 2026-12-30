@@ -4,7 +4,7 @@ use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
     net::TcpListener,
-    os::unix::fs::symlink,
+    os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
     sync::{
@@ -22,6 +22,9 @@ use crate::{
 
 const SEED: i64 = 42;
 const VIEW_DISTANCE: u8 = 10;
+const MIN_COMPARE_RUNS: usize = 3;
+const MIN_DIFF_PCT: f64 = 2.0;
+const USAGE: &str = "usage: cargo xtask startup [--runs N] [--compare BASE CANDIDATE]";
 const JVM_ENV_VARS: &[&str] = &[
     "JAVA_TOOL_OPTIONS",
     "JDK_JAVA_OPTIONS",
@@ -45,6 +48,7 @@ struct Sample {
 
 enum Server {
     Glowberry {
+        name: &'static str,
         binary: PathBuf,
         content: PathBuf,
         data: PathBuf,
@@ -57,9 +61,34 @@ enum Server {
 }
 
 impl Server {
+    fn glowberry(
+        name: &'static str,
+        binary: PathBuf,
+        content: PathBuf,
+        data: PathBuf,
+    ) -> Result<Self> {
+        let mut bake = Command::new("setsid");
+        scrub_env(&mut bake, false);
+        bake.arg(&binary)
+            .arg("bake")
+            .env("GLOWBERRY_CACHE", &content)
+            .env("GLOWBERRY_DATA_DIR", &data)
+            .env("GLOWBERRY_EULA", "true");
+        let status = run_interruptible(&mut bake)?;
+        if !status.success() {
+            return Err(format!("baking content exited with {status}").into());
+        }
+        Ok(Self::Glowberry {
+            name,
+            binary,
+            content,
+            data,
+        })
+    }
+
     fn name(&self) -> String {
         match self {
-            Self::Glowberry { .. } => "Glowberry".into(),
+            Self::Glowberry { name, .. } => (*name).into(),
             Self::Vanilla { .. } => format!("Vanilla {MC_VERSION}"),
         }
     }
@@ -96,6 +125,7 @@ impl Server {
                 binary,
                 content,
                 data,
+                ..
             } => {
                 scrub_env(&mut cmd, false);
                 cmd.arg(binary)
@@ -115,65 +145,114 @@ impl Server {
     }
 }
 
-pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
-    let mut runs = 3usize;
+struct Options {
+    runs: usize,
+    compare: Option<(PathBuf, PathBuf)>,
+}
+
+fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Option<Options>> {
+    let mut runs = None;
+    let mut compare = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--runs" => runs = args.next().ok_or("--runs needs a count")?.parse()?,
-            "-h" | "--help" => {
-                println!("usage: cargo xtask startup [--runs N]");
-                return Ok(());
+            "--runs" => runs = Some(args.next().ok_or("--runs needs a count")?.parse()?),
+            "--compare" => {
+                if compare.is_some() {
+                    return Err("--compare may only be given once".into());
+                }
+                let base = args
+                    .next()
+                    .ok_or("--compare needs two binary paths: BASE CANDIDATE")?;
+                let cand = args
+                    .next()
+                    .ok_or("--compare needs two binary paths: BASE CANDIDATE")?;
+                compare = Some((resolve_binary(&base)?, resolve_binary(&cand)?));
             }
-            other => return Err(format!("unknown option {other}").into()),
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return Ok(None);
+            }
+            other => return Err(format!("unknown option {other}\n{USAGE}").into()),
         }
     }
+    let runs = runs.unwrap_or(if compare.is_some() { 6 } else { 3 });
     if runs == 0 {
         return Err("--runs must be at least 1".into());
     }
+    Ok(Some(Options { runs, compare }))
+}
+
+fn resolve_binary(raw: &str) -> Result<PathBuf> {
+    let path = Path::new(raw)
+        .canonicalize()
+        .map_err(|e| format!("{raw}: {e}"))?;
+    let meta = fs::metadata(&path)?;
+    if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
+        return Err(format!("{raw}: not an executable file").into());
+    }
+    Ok(path)
+}
+
+pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
+    let Some(opts) = parse_args(args)? else {
+        return Ok(());
+    };
+    let runs = opts.runs;
 
     ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::Relaxed))?;
     let root = workspace_root();
     let (target, bot_target) = target_dirs(&root)?;
-
     let data = generated_data_dir()?;
-    build_cargo(&root, &target, &["-p", "glowberry-server"])?;
-    let binary = target.join("release/glowberry");
-    let content = target.join("glowberry-content");
-    let mut bake = Command::new(&binary);
-    scrub_env(&mut bake, false);
-    let bake_status = bake
-        .arg("bake")
-        .env("GLOWBERRY_CACHE", &content)
-        .env("GLOWBERRY_DATA_DIR", &data)
-        .env("GLOWBERRY_EULA", "true")
-        .status()?;
-    if !bake_status.success() {
-        return Err(format!("baking content exited with {bake_status}").into());
-    }
 
-    let jar = vanilla_jar(&root)?;
-    let java = env::var_os("JAVA_HOME")
-        .map(|h| PathBuf::from(h).join("bin/java"))
-        .filter(|p| p.is_file())
-        .unwrap_or_else(|| PathBuf::from("java"));
-    let unpacked = target.join(format!("vanilla-unpacked-{}", &file_sha1(&jar)?[..12]));
-    pre_extract_vanilla(&java, &jar, &unpacked)?;
+    let (servers, comparing) = match opts.compare {
+        Some((base_bin, cand_bin)) => (
+            [
+                Server::glowberry(
+                    "Base",
+                    base_bin,
+                    target.join("glowberry-content-base"),
+                    data.clone(),
+                )?,
+                Server::glowberry(
+                    "Candidate",
+                    cand_bin,
+                    target.join("glowberry-content-candidate"),
+                    data,
+                )?,
+            ],
+            true,
+        ),
+        None => {
+            build_cargo(&root, &target, &["-p", "glowberry-server"])?;
+            let glowberry = Server::glowberry(
+                "Glowberry",
+                target.join("release/glowberry"),
+                target.join("glowberry-content"),
+                data,
+            )?;
+            let jar = vanilla_jar(&root)?;
+            let java = env::var_os("JAVA_HOME")
+                .map(|h| PathBuf::from(h).join("bin/java"))
+                .filter(|p| p.is_file())
+                .unwrap_or_else(|| PathBuf::from("java"));
+            let unpacked = target.join(format!("vanilla-unpacked-{}", &file_sha1(&jar)?[..12]));
+            pre_extract_vanilla(&java, &jar, &unpacked)?;
+            (
+                [
+                    glowberry,
+                    Server::Vanilla {
+                        jar,
+                        java,
+                        unpacked,
+                    },
+                ],
+                false,
+            )
+        }
+    };
 
     build_cargo(&root.join("tools/azbot"), &bot_target, &[])?;
     let bot_bin = bot_target.join("release/azbot");
-
-    let servers = [
-        Server::Glowberry {
-            binary,
-            content,
-            data,
-        },
-        Server::Vanilla {
-            jar,
-            java,
-            unpacked,
-        },
-    ];
     let mut new_runs: [Vec<Outcome>; 2] = [Vec::new(), Vec::new()];
     let mut existing_runs: [Vec<Outcome>; 2] = [Vec::new(), Vec::new()];
 
@@ -198,7 +277,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         }
     }
 
-    let failed = print_table(&servers, &new_runs, &existing_runs);
+    let failed = print_table(&servers, &new_runs, &existing_runs, comparing);
     if failed > 0 {
         return Err(format!("{failed} startup run(s) failed").into());
     }
@@ -302,28 +381,163 @@ fn run_one(bot_bin: &Path, server: &Server, dir: &Path, save: bool) -> Result<(O
     Ok((outcome, saved))
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Summary {
+    median: f64,
+    min: f64,
+    max: f64,
+    valid: usize,
+}
+
+impl Summary {
+    fn from_runs(runs: &[Outcome], pick: fn(Sample) -> f64) -> Option<Self> {
+        let mut vals: Vec<f64> = runs
+            .iter()
+            .filter_map(|r| r.as_ref().ok().map(|&s| pick(s)))
+            .collect();
+        if vals.is_empty() {
+            return None;
+        }
+        vals.sort_by(f64::total_cmp);
+        let mid = vals.len() / 2;
+        let median = if vals.len().is_multiple_of(2) {
+            (vals[mid - 1] + vals[mid]) * 0.5
+        } else {
+            vals[mid]
+        };
+        Some(Self {
+            median,
+            min: vals[0],
+            max: vals[vals.len() - 1],
+            valid: vals.len(),
+        })
+    }
+
+    fn spread(self) -> f64 {
+        self.max - self.min
+    }
+}
+
+fn format_cell(summary: Option<Summary>, total: usize) -> String {
+    match summary {
+        Some(s) => format!(
+            "{:.1} [{:.1}..{:.1}] ({}/{total})",
+            s.median, s.min, s.max, s.valid
+        ),
+        None => format!("FAILED (0/{total})"),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    Faster,
+    Slower,
+    WithinNoise,
+    TooFewRuns,
+    Failed,
+}
+
+impl Verdict {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Faster => "faster",
+            Self::Slower => "slower",
+            Self::WithinNoise => "within noise",
+            Self::TooFewRuns => "too few runs",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// Compares two summaries and treats a change as real only when both sides have
+/// enough valid runs, their ranges do not overlap, and the median shift clears
+/// both the run-to-run spread and the minimum percentage floor.
+fn compare_summaries(
+    base: Option<Summary>,
+    cand: Option<Summary>,
+) -> (Verdict, Option<(f64, f64, f64)>) {
+    let (Some(base), Some(cand)) = (base, cand) else {
+        return (Verdict::Failed, None);
+    };
+    let diff_ms = cand.median - base.median;
+    let pct = |ms: f64| {
+        if base.median > 0.0 {
+            ms / base.median * 100.0
+        } else {
+            0.0
+        }
+    };
+    let diff_pct = pct(diff_ms);
+    let spread_ms = base.spread().max(cand.spread());
+    let spread_pct = pct(spread_ms);
+    let overlap = base.min <= cand.max && cand.min <= base.max;
+    let verdict = if base.valid < MIN_COMPARE_RUNS || cand.valid < MIN_COMPARE_RUNS {
+        Verdict::TooFewRuns
+    } else if overlap || diff_ms.abs() <= spread_ms || diff_pct.abs() < MIN_DIFF_PCT {
+        Verdict::WithinNoise
+    } else if diff_ms > 0.0 {
+        Verdict::Slower
+    } else {
+        Verdict::Faster
+    };
+    (verdict, Some((diff_pct, spread_ms, spread_pct)))
+}
+
+fn format_pct(pct: f64) -> String {
+    if pct.abs() < 0.05 {
+        "0.0%".into()
+    } else {
+        format!("{pct:+.1}%")
+    }
+}
+
 fn print_table(
     servers: &[Server; 2],
     new_runs: &[Vec<Outcome>; 2],
     existing_runs: &[Vec<Outcome>; 2],
+    comparing: bool,
 ) -> usize {
+    let extra_hdr = if comparing {
+        " Diff | Spread | Verdict |"
+    } else {
+        ""
+    };
+    let extra_sep = if comparing {
+        " ---: | ---: | --- |"
+    } else {
+        ""
+    };
     println!(
-        "\n| World | Metric | {} med [min..max] | {} med [min..max] |",
+        "\n| World | Metric | {} med [min..max] | {} med [min..max] |{extra_hdr}",
         servers[0].name(),
         servers[1].name()
     );
-    println!("| --- | --- | ---: | ---: |");
+    println!("| --- | --- | ---: | ---: |{extra_sep}");
     let mut failures = Vec::new();
+    let mut verdicts = Vec::new();
     for (world, runs) in [("new", new_runs), ("existing", existing_runs)] {
         for (metric, pick) in [
             ("play (ms)", (|s: Sample| s.play_ms) as fn(Sample) -> f64),
             ("first chunk (ms)", |s: Sample| s.chunk_ms),
         ] {
-            println!(
-                "| {world} | {metric} | {} | {} |",
-                format_cell(&runs[0], pick),
-                format_cell(&runs[1], pick)
-            );
+            let a = Summary::from_runs(&runs[0], pick);
+            let b = Summary::from_runs(&runs[1], pick);
+            let cell_a = format_cell(a, runs[0].len());
+            let cell_b = format_cell(b, runs[1].len());
+            if comparing {
+                let (verdict, stats) = compare_summaries(a, b);
+                verdicts.push(verdict);
+                let (diff, spread) = stats.map_or_else(
+                    || ("n/a".into(), "n/a".into()),
+                    |(dp, sms, sp)| (format_pct(dp), format!("{sms:.1} ms ({sp:.1}%)")),
+                );
+                println!(
+                    "| {world} | {metric} | {cell_a} | {cell_b} | {diff} | {spread} | {} |",
+                    verdict.label()
+                );
+            } else {
+                println!("| {world} | {metric} | {cell_a} | {cell_b} |");
+            }
         }
         for (srv_idx, list) in runs.iter().enumerate() {
             for (i, item) in list.iter().enumerate() {
@@ -337,34 +551,23 @@ fn print_table(
             }
         }
     }
+    if comparing && failures.is_empty() {
+        if verdicts.iter().all(|&v| v == Verdict::WithinNoise) {
+            println!("\nNo real difference: every metric is within run-to-run noise.");
+        } else if verdicts.contains(&Verdict::TooFewRuns)
+            && !verdicts
+                .iter()
+                .any(|&v| matches!(v, Verdict::Faster | Verdict::Slower))
+        {
+            println!(
+                "\nToo few runs to tell apart from noise (use at least {MIN_COMPARE_RUNS} runs)."
+            );
+        }
+    }
     if !failures.is_empty() {
         println!("\nFailed runs:\n{}", failures.join("\n"));
     }
     failures.len()
-}
-
-fn format_cell(runs: &[Outcome], pick: fn(Sample) -> f64) -> String {
-    let mut vals: Vec<f64> = runs
-        .iter()
-        .filter_map(|r| r.as_ref().ok().map(|&s| pick(s)))
-        .collect();
-    if vals.is_empty() {
-        return format!("FAILED (0/{})", runs.len());
-    }
-    vals.sort_by(f64::total_cmp);
-    let mid = vals.len() / 2;
-    let med = if vals.len().is_multiple_of(2) {
-        (vals[mid - 1] + vals[mid]) * 0.5
-    } else {
-        vals[mid]
-    };
-    format!(
-        "{med:.1} [{:.1}..{:.1}] ({}/{})",
-        vals[0],
-        vals[vals.len() - 1],
-        vals.len(),
-        runs.len()
-    )
 }
 
 fn order_for_run(run_idx: usize) -> [usize; 2] {
@@ -574,13 +777,84 @@ mod tests {
             }),
         ];
         assert_eq!(
-            format_cell(&runs, |s| s.play_ms),
+            format_cell(Summary::from_runs(&runs, |s| s.play_ms), runs.len()),
             "190.0 [180.0..200.0] (2/3)"
         );
         assert_eq!(
-            format_cell(&[Err("boom".into())], |s| s.play_ms),
+            format_cell(Summary::from_runs(&[Err("boom".into())], |s| s.play_ms), 1),
             "FAILED (0/1)"
         );
+    }
+
+    #[test]
+    fn compares_builds_against_run_to_run_noise() {
+        let sum = |vals: &[f64]| {
+            let runs: Vec<Outcome> = vals
+                .iter()
+                .map(|&play_ms| {
+                    Ok(Sample {
+                        play_ms,
+                        chunk_ms: play_ms + 50.0,
+                    })
+                })
+                .collect();
+            Summary::from_runs(&runs, |s| s.play_ms)
+        };
+
+        // Overlapping runs: no real difference.
+        assert_eq!(
+            compare_summaries(sum(&[187.0, 188.0, 190.0]), sum(&[187.5, 188.5, 190.5])).0,
+            Verdict::WithinNoise
+        );
+
+        // Disjoint by a tiny margin below the 2% floor: still noise.
+        assert_eq!(
+            compare_summaries(sum(&[187.0, 187.5, 187.8]), sum(&[188.0, 188.4, 188.8])).0,
+            Verdict::WithinNoise
+        );
+
+        // Clear slowdown past both spread and 2% floor.
+        let (verdict, stats) =
+            compare_summaries(sum(&[187.0, 188.0, 190.0]), sum(&[212.0, 214.0, 216.0]));
+        assert_eq!(verdict, Verdict::Slower);
+        assert!(stats.unwrap().0 > 10.0);
+
+        // Clear speedup.
+        assert_eq!(
+            compare_summaries(sum(&[212.0, 214.0, 216.0]), sum(&[187.0, 188.0, 190.0])).0,
+            Verdict::Faster
+        );
+
+        // Too few valid runs cannot claim a difference.
+        assert_eq!(
+            compare_summaries(sum(&[180.0, 181.0]), sum(&[240.0, 241.0])).0,
+            Verdict::TooFewRuns
+        );
+
+        // Missing valid runs on one side marks failed.
+        assert_eq!(
+            compare_summaries(
+                sum(&[180.0, 181.0, 182.0]),
+                Summary::from_runs(&[Err("boom".into())], |s| s.play_ms),
+            )
+            .0,
+            Verdict::Failed
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_compare_arguments() {
+        let missing = parse_args(["--compare".into(), "only-one".into()].into_iter());
+        assert!(missing.is_err());
+        let missing_file = parse_args(
+            [
+                "--compare".into(),
+                "no-such-bin-a".into(),
+                "no-such-bin-b".into(),
+            ]
+            .into_iter(),
+        );
+        assert!(missing_file.is_err());
     }
 
     #[test]
