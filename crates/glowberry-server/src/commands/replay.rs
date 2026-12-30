@@ -1378,7 +1378,27 @@ fn part_riders_match_vanilla() {
         riding(&replay.game)
     ));
     let expected = std::env::var_os("GLOWBERRY_DRAGON_RIDERS_TRACE")
-        .map(|path| std::fs::read_to_string(path).unwrap())
+        .map(|path| {
+            let recording = std::fs::read_to_string(path).unwrap();
+            // Pairing and damage have their own command fixtures below.
+            let mut lifecycle = String::new();
+            for line in recording.lines() {
+                match line.split_whitespace().next().unwrap() {
+                    "death" | "dismount" | "unload" | "reload" => {
+                        lifecycle.push_str(line);
+                        lifecycle.push('\n');
+                    }
+                    "seats" => assert_eq!(line, "seats [player, pig, hurt, zombie]"),
+                    "spawn" => assert_eq!(line, "spawn pig"),
+                    "ticks" => assert_eq!(line, "ticks 0 true 80"),
+                    "kill" | "damage" => assert!(line.ends_with(" 0.0 false true true")),
+                    "far" => assert_eq!(line, "far false true"),
+                    "empty" => assert_eq!(line, "empty true true false false"),
+                    _ => panic!("unexpected rider observation {line}"),
+                }
+            }
+            lifecycle
+        })
         .unwrap_or_else(|| "death KILLED true true\ndismount false\nunload UNLOADED_TO_CHUNK null true\nreload true true true\n".into());
     assert_eq!(trace, expected);
 
@@ -1402,4 +1422,83 @@ fn part_box_reaches_across_the_owners_section() {
             .1,
         ["1", "1"]
     );
+}
+
+#[test]
+fn part_riders_pair_after_removal() {
+    let (mut replay, part) = part_fixture();
+    replay.run("ride Alice mount @n[tag=part,distance=..100]");
+    replay.run("ride @n[type=pig] mount @n[tag=part,distance=..100]");
+    let alice = replay.game.players[0].entity_id;
+    let pig = replay
+        .game
+        .entities
+        .links
+        .riders(part)
+        .find(|&id| id != alice)
+        .unwrap();
+    replay.run("kill @e[tag=root]");
+    replay.seen = Some(Vec::new());
+    replay.join("Bob");
+    replay.arrive();
+    replay.run("tp Bob 1 -58 0");
+    replay.arrive();
+    let mut spawns = Vec::new();
+    let mut links = Vec::new();
+    for (_, packet) in replay
+        .seen
+        .unwrap()
+        .into_iter()
+        .filter(|(viewer, _)| viewer == "Bob")
+    {
+        let mut read = Reader::new(&packet);
+        match read.varint().unwrap() {
+            id::ADD_ENTITY => spawns.push(read.varint().unwrap()),
+            id::SET_PASSENGERS => {
+                let vehicle = read.varint().unwrap();
+                let passengers: Vec<_> = (0..read.varint().unwrap())
+                    .map(|_| read.varint().unwrap())
+                    .collect();
+                links.push((vehicle, passengers));
+            }
+            _ => {}
+        }
+    }
+    assert!(spawns.contains(&alice) && spawns.contains(&pig));
+    assert!(!spawns.contains(&part));
+    assert_eq!(links, [(part, vec![alice, pig]), (part, vec![alice, pig])]);
+}
+
+#[test]
+fn part_riders_after_lethal_damage() {
+    for command in [
+        "kill @n[type=pig]",
+        "damage @n[type=pig] 100 minecraft:generic",
+    ] {
+        let (mut replay, part) = part_fixture();
+        replay.run("ride @n[type=pig] mount @n[tag=part,distance=..100]");
+        let pig = replay.game.entities.links.riders(part).next().unwrap();
+        replay.run("kill @e[tag=root]");
+        let pool = &mut replay.game.entities;
+        let slot = pool.by_id(pig).unwrap();
+        let seat = pool.parent(slot).unwrap();
+        let mob = pool.mob_mut(slot);
+        let (pos, ticks) = (mob.pos, mob.ticks);
+        mob.fire = 80;
+        mob.vel = [1.; 3];
+        for _ in 0..45 {
+            replay.tick();
+        }
+        let mob = replay.game.entities.mob(slot);
+        assert_eq!((mob.pos, mob.ticks, mob.fire), (pos, ticks, 80));
+        replay.run(command);
+        for _ in 0..45 {
+            replay.tick();
+        }
+        let pool = &replay.game.entities;
+        assert_eq!(pool.by_id(pig), Some(slot));
+        assert_eq!(pool.parent(slot), Some(seat));
+        assert_eq!(pool.mob(slot).health, 0.);
+        assert!(replay.test("if entity @e[type=item]"));
+    }
 }

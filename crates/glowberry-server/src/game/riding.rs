@@ -37,6 +37,29 @@ pub(super) struct Controls {
     pub reported: bool,
 }
 
+impl Entities {
+    /// Seat keys are local to a level. Only the original id belongs on the wire.
+    pub(super) fn passenger_packet<'a>(
+        &self,
+        seat: i32,
+        passengers: &'a [i32],
+    ) -> play::SetPassengers<'a> {
+        let vehicle = if seat < 0 {
+            let part = self.seat_slot(seat).expect("occupied part");
+            let crate::entity::prop::Kind::Part { network_id, .. } = self.prop(part).kind else {
+                unreachable!("only parts have private seat keys")
+            };
+            network_id
+        } else {
+            seat
+        };
+        play::SetPassengers {
+            vehicle,
+            passengers,
+        }
+    }
+}
+
 fn steering(mob: &Mob) -> Option<&'static Steering> {
     Some(&mob.ty.riding.saddle.as_ref()?.steering)
 }
@@ -1049,12 +1072,8 @@ impl Game {
     /// list to all viewers (including that player) if it changed this tick.
     fn show_seats(&self, vehicle: i32, viewers: &[Player]) {
         let passengers: SmallVec<[_; 2]> = self.entities.links.riders(vehicle).collect();
-        let seats = |passengers: &[i32]| {
-            encode(&play::SetPassengers {
-                vehicle,
-                passengers,
-            })
-        };
+        let seats =
+            |passengers: &[i32]| encode(&self.entities.passenger_packet(vehicle, passengers));
         let mut full = None;
         let owner = self.entities.tracking_id(vehicle);
         for viewer in viewers.iter().filter(|p| p.tracking.contains(&owner)) {
@@ -1140,10 +1159,7 @@ impl Game {
                     .riders(vehicle)
                     .filter(|&id| super::leads::knows(&self.entities, player, id))
                     .collect();
-                player.send(&play::SetPassengers {
-                    vehicle,
-                    passengers: &passengers,
-                });
+                player.send(&self.entities.passenger_packet(vehicle, &passengers));
             }
             player.position[1] = player.position[1].max(pos[1]);
             player.send_teleport(player.position, [0.; 2], KEEP_ALL);

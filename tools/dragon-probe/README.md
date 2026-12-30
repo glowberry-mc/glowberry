@@ -29,7 +29,9 @@ build limit against `GLOWBERRY_CEILING_TRACE` from `ceiling.txt`. The
 
 The `dragon-riders` replay reads `riders.txt` through `GLOWBERRY_DRAGON_RIDERS_TRACE`.
 It checks the original part after the full death animation and after unloading
-and reloading the dragon's chunk. The pig stays attached to the old part.
+and reloading the dragon's chunk. The pig stays attached to the old part. A late viewer receives the original
+part id once per rider. The probe also records fire, movement, despawning,
+lethal damage and what remains after both players leave.
 
 ## What has to match
 

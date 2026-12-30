@@ -989,6 +989,7 @@ impl Entities {
             // into the section and turn lists. Its turn places all the parts.
             for (offset, &(width, height)) in (1..).zip(parts.sizes) {
                 let kind = prop::Kind::Part {
+                    network_id: id + offset,
                     kind: entity.type_id,
                     width: width as f32,
                     height: height as f32,
