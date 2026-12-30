@@ -72,3 +72,22 @@ deviation, or MAD). It only says faster or slower when at least five sixths of
 the pairs agree and the median change is at least 2% and more than twice the
 MAD. Use a quiet machine and keep the default of six runs or more: on a noisy
 one, chance alone can look like a change.
+
+## Explore benchmark
+
+Use `cargo xtask explore [--runs N] [--compare BASE CANDIDATE]` on Unix to
+measure chunk streaming across new normal overworld terrain (seed 42,
+structures on, view distance 16) at two diagonal flight speeds: `elytra` (about
+34 blocks/s, normal elytra speed) and `stress` (about 141 blocks/s, a stress
+test). It shares the startup benchmark's server setup, alternating order,
+`--compare` binary mode and paired MAD verdicts.
+
+All three metrics (`chunk mean`, `chunk p50`, `chunk p95`) are observed
+directly by the client across every chunk in the destination view circle, with
+no flight-time floor: each chunk is timed from the move packet that first
+brought it into view distance until `LevelChunkWithLight` arrives. Chunks that
+arrive early count as 0 ms and their typical share is reported. Watch the
+`elytra` mean and the `stress` p95: `elytra` p50 can sit at 0 ms once most
+chunks arrive early, and that is fine. Server end-position confirmation runs
+after timers stop. A 20% generation slowdown is the smallest we have shown it
+can catch, not a guarantee for every change.

@@ -8,6 +8,8 @@ use std::{
 
 use azalea::{
     app::AppExit,
+    chat::FormattedText,
+    core::position::{ChunkPos, Vec3},
     protocol::{
         common::client_information::ClientInformation,
         packets::{ClientIntention, config::s_resource_pack::Action, game::*},
@@ -20,8 +22,9 @@ use super::client_config::{Play, join};
 const TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(crate) enum Event {
-    Pos,
-    Chunk,
+    Pos(Vec3),
+    Chunk(ChunkPos),
+    Chat(FormattedText),
     Other,
 }
 
@@ -135,7 +138,7 @@ pub(crate) async fn handle_packet(play: &mut Play, pkt: ClientboundGamePacket) -
                     },
                 )
                 .await?;
-            Ok(Event::Pos)
+            Ok(Event::Pos(p.change.pos))
         }
         ClientboundGamePacket::ChunkBatchFinished(_) => {
             play.conn
@@ -148,7 +151,8 @@ pub(crate) async fn handle_packet(play: &mut Play, pkt: ClientboundGamePacket) -
                 .await?;
             Ok(Event::Other)
         }
-        ClientboundGamePacket::LevelChunkWithLight(_) => Ok(Event::Chunk),
+        ClientboundGamePacket::LevelChunkWithLight(p) => Ok(Event::Chunk(ChunkPos::new(p.x, p.z))),
+        ClientboundGamePacket::SystemChat(p) => Ok(Event::Chat(p.content)),
         ClientboundGamePacket::Disconnect(p) => bail!("disconnected: {}", p.reason),
         ClientboundGamePacket::PlayerCombatKill(_) => bail!("died"),
         _ => Ok(Event::Other),
@@ -174,13 +178,13 @@ async fn wait_for_world(play: &mut Play, deadline: Instant) -> Result<()> {
         )
         .await?
         {
-            Event::Pos if !got_pos => {
+            Event::Pos(_) if !got_pos => {
                 got_pos = true;
                 play.conn
                     .write(Default::default(), ServerboundPlayerLoaded)
                     .await?;
             }
-            Event::Chunk if !got_chunk => {
+            Event::Chunk(_) if !got_chunk => {
                 got_chunk = true;
                 emit("FIRST_CHUNK");
             }
