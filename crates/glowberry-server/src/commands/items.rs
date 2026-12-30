@@ -274,7 +274,9 @@ fn put(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, Co
     let result = spread(game, source, context);
     game.enter(home);
     let (text, total) = result?;
-    feedback(game, source, text);
+    if let Some(text) = text {
+        feedback(game, source, text);
+    }
     Ok(total)
 }
 
@@ -282,8 +284,9 @@ fn spread(
     game: &mut Game,
     source: Sender,
     context: &Context<'_>,
-) -> Result<(Text, i32), CommandError> {
+) -> Result<(Option<Text>, i32), CommandError> {
     let home = game.dimension();
+    let heard = needs_feedback(game, source);
     let known = known_item(context)?;
     let not_a_container = "commands.item.target.not_a_container";
     let targets = holders_of(game, source, context, "target", not_a_container)?;
@@ -341,6 +344,9 @@ fn spread(
         });
     }
 
+    if !heard {
+        return Ok((None, total));
+    }
     let (kind, mut args) = match changed.as_slice() {
         [Holder::Block(container)] => {
             let (pos, _) = container.positions();
@@ -364,7 +370,7 @@ fn spread(
         key.push_str(".known_item");
         args.push(names::item_display_name(&stack).into());
     }
-    Ok((Text::translate(key, args), total))
+    Ok((Some(Text::translate(key, args)), total))
 }
 
 /// The stack after `with`, or nothing for `from`.

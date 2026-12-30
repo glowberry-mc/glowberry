@@ -2180,6 +2180,19 @@ impl From<Option<ConnId>> for FeedbackSource {
     }
 }
 
+// Check before constructing expensive success messages. Console replies and
+// command block output can still be needed when player feedback is off.
+fn needs_feedback(game: &Game, source: Sender) -> bool {
+    match source {
+        Sender::Branch(branch) if branch.silent => return false,
+        Sender::Branch(branch) if branch.post || branch.reply.is_none() => return true,
+        Sender::Console => return true,
+        _ => {}
+    }
+    let rules = game.world.game_rules();
+    rules.send_command_feedback() || rules.get_bool("minecraft:log_admin_commands", true)
+}
+
 pub(super) fn feedback(game: &Game, source: impl Into<Sender>, text: Text) {
     let source = source.into();
     if matches!(source, Sender::Branch(branch) if branch.silent) {

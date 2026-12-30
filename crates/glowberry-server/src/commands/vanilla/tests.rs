@@ -217,6 +217,11 @@ fn kill_matches_item_names_in_the_same_order_as_feedback() {
     let (_dir, mut game) = operator();
     for (nbt, filter, name) in [
         (
+            r#"{Item:{id:"minecraft:player_head",count:1,components:{"minecraft:profile":{name:"Steve",id:[I;1,2,3,4]},"minecraft:item_name":"Mask"}}}"#,
+            "Steve's Head",
+            Text::translate("block.minecraft.player_head.named", ["Steve".into()]),
+        ),
+        (
             r#"{Item:{id:"minecraft:potion",count:1,components:{"minecraft:item_name":"Fizz","minecraft:potion_contents":{potion:"minecraft:water"}}}}"#,
             "Water Bottle",
             Text::translate("item.minecraft.potion.effect.water", []),

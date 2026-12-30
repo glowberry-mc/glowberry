@@ -132,11 +132,10 @@ fn give(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, C
     };
     let max_stack = i32::from(template.max_stack_size());
     let limit = max_stack * 100;
-    let display = names::item_display_name(template);
     if count > limit {
         return Err(CommandError::with_args(
             "commands.give.failed.toomanyitems",
-            [limit.into(), display.into()],
+            [limit.into(), names::item_display_name(template).into()],
             None,
         ));
     }
@@ -181,6 +180,10 @@ fn give(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, C
         }
     }
     game.enter(home);
+    if !needs_feedback(game, source) {
+        return Ok(targets.len() as i32);
+    }
+    let display = names::item_display_name(template);
     let response = if targets.len() == 1 {
         Text::translate(
             "commands.give.success.single",
