@@ -452,11 +452,11 @@ impl Game {
 
     pub(super) fn spawn_natural_mobs(&mut self) {
         if self.players.is_empty() {
-            if self.spawning.siege != siege::Siege::Idle
-                && self
-                    .world
-                    .game_rules()
-                    .get_bool("minecraft:spawn_mobs", true)
+            // A ticking overworld can roll before a player arrives.
+            if self
+                .world
+                .game_rules()
+                .get_bool("minecraft:spawn_mobs", true)
             {
                 self.try_siege();
             }

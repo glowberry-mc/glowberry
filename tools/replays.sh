@@ -310,6 +310,7 @@ spawn farm-spawns GLOWBERRY_FARM_SPAWNS farm_animals_spawn_like_vanilla
 spawn companion-spawns GLOWBERRY_COMPANION_SPAWNS companion_spawns_match_vanilla
 spawn patrols GLOWBERRY_PATROL_TRACE illager_patrols_match_vanilla
 mob siege GLOWBERRY_SIEGE_TRACE siege_wave_and_late_viewer
+mob siege-edges GLOWBERRY_SIEGE_EDGES siege_edges "siege edges"
 spawn mount-spawns GLOWBERRY_MOUNT_SPAWNS mount_groups_match_vanilla
 spawn trader-spawns GLOWBERRY_TRADER_TRACE replay_trader
 spawn phantoms GLOWBERRY_PHANTOM_TRACE phantom_spawns_match_vanilla
