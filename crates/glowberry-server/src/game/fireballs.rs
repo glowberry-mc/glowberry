@@ -429,13 +429,7 @@ impl Game {
         let hits_objects = matches!(fireball.payload, fireball::Payload::Ball { .. });
         let owner_id = fireball.owner_id;
         let mount = if hits_objects && !left_owner && self.entities.links.any_riders() {
-            let vehicle = match self.entities.by_id(owner_id) {
-                Some(shooter) => self.entities.parent(shooter),
-                None => self.entities.links.vehicle(owner_id),
-            };
-            vehicle
-                .and_then(|id| self.entities.by_id(id))
-                .map(|slot| self.entities.root(slot))
+            self.projectile_mount(owner_id)
         } else {
             None
         };
@@ -1139,9 +1133,19 @@ impl Game {
         }
     }
 
+    pub(super) fn projectile_mount(&self, owner_id: i32) -> Option<Slot> {
+        let vehicle = match self.entities.by_id(owner_id) {
+            Some(shooter) => self.entities.parent(shooter),
+            None => self.entities.links.vehicle(owner_id),
+        };
+        vehicle
+            .and_then(|id| self.entities.by_id(id))
+            .map(|slot| self.entities.root(slot))
+    }
+
     /// A mounted shooter, their vehicle and its other passengers are
     /// protected together until the shot has flown clear of all of them.
-    fn near_mount(&self, slot: Slot, area: &Aabb) -> bool {
+    pub(super) fn near_mount(&self, slot: Slot, area: &Aabb) -> bool {
         self.entities
             .bounds(slot)
             .is_some_and(|bounds| intersects(area, &bounds))

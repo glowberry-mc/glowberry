@@ -230,7 +230,7 @@ impl Game {
         }]);
     }
 
-    fn explode_cart(&mut self, slot: Slot, speed: f64) {
+    pub(super) fn explode_cart(&mut self, slot: Slot, speed: f64, shot: Option<Slot>) {
         let cart = self.entities.cart_mut(slot);
         cart.removed = true;
         if !self
@@ -265,6 +265,9 @@ impl Game {
                 silent: false,
             }),
         };
+        if let Some(shot) = shot {
+            blast.push_projectile(&self.world, self.entities.arrow_mut(shot));
+        }
         self.explode(blast);
     }
 
@@ -412,9 +415,9 @@ impl Game {
                 }
                 let cart = self.entities.cart_mut(slot);
                 if path.landed >= 3. {
-                    self.explode_cart(slot, path.landed / 10.);
+                    self.explode_cart(slot, path.landed / 10., None);
                 } else if cart.fuse == 0 || path.impact && speed >= 0.1 {
-                    self.explode_cart(slot, speed);
+                    self.explode_cart(slot, speed, None);
                 } else if cart.fuse > 0 {
                     cart.fuse -= 1;
                 }
