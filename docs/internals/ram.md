@@ -62,3 +62,9 @@ runs three alternating pairs by default: a fresh world (`new`) stopped cleanly
 and restarted (`existing`). The clock starts right before server `exec` and
 measures time to Play Login and the first chunk. Failed runs are listed and
 excluded from medians.
+
+To compare two Glowberry builds against each other, pass two compiled
+binaries: `cargo xtask startup --compare BASE CANDIDATE [--runs N]`. This
+skips Java and vanilla, bakes each binary into its own cache, runs six
+alternating pairs by default, and reports each median, percentage change,
+run-to-run spread and whether the change clears noise.

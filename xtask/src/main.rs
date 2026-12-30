@@ -58,7 +58,7 @@ fn main() -> ExitCode {
         Some("redstone-bench") => redstone_bench::run(env::args().skip(2)),
         _ => {
             eprintln!(
-                "usage: cargo xtask datagen | client <address> [username] | ram [options] | startup [--runs N] | worlddiff [options] | worldgen-bench [options] | pregen-bench [options] | redstone-bench [options]"
+                "usage: cargo xtask datagen | client <address> [username] | ram [options] | startup [--runs N] [--compare BASE CANDIDATE] | worlddiff [options] | worldgen-bench [options] | pregen-bench [options] | redstone-bench [options]"
             );
             return ExitCode::FAILURE;
         }
