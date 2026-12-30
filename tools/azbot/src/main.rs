@@ -96,6 +96,7 @@ mod allay_sniffer;
 mod aquatic;
 mod armour_stands;
 mod beacon;
+mod bench;
 mod boat;
 mod border;
 mod brew;
@@ -283,6 +284,9 @@ async fn main() -> AppExit {
             "--interact" => state.farm = Some(farm::Mode::Interact),
             "--client-config" => return client_config::run(&name, &addr).await,
             "--settings" => return settings::run(&name, &addr).await,
+            "--bench-ping" | "--bench-startup" | "--bench-memory" | "--bench-explore" => {
+                return bench::dispatch(&name, &addr, &arg, args).await;
+            }
             "--consume" => state.consume = true,
             "--growth" => state.farm = Some(farm::Mode::Growth),
             "--trees" => state.farm = Some(farm::Mode::Trees),

@@ -19,7 +19,9 @@ use std::{
 
 use serde_json::Value;
 
+mod bench;
 mod client;
+mod process;
 mod ram;
 mod redstone_bench;
 mod worlddiff;
@@ -40,23 +42,30 @@ fn main() -> ExitCode {
         .expect("xtask sets the TLS provider once at startup");
 
     let task = env::args().nth(1);
-    let result = match task.as_deref() {
-        Some("datagen") => datagen(),
-        Some("client") => client::run(env::args().skip(2).collect()),
-        Some("ram") => ram::run(env::args().skip(2)),
-        Some("worlddiff") => worlddiff::run(env::args().skip(2)),
-        Some("worldgen-bench") => worldgen_bench::run(env::args().skip(2)),
-        Some("pregen-bench") => worldgen_bench::run_pregen(env::args().skip(2)),
-        Some("redstone-bench") => redstone_bench::run(env::args().skip(2)),
+    let result: Result<ExitCode> = match task.as_deref() {
+        Some("datagen") => datagen().map(|()| ExitCode::SUCCESS),
+        Some("client") => client::run(env::args().skip(2).collect()).map(|()| ExitCode::SUCCESS),
+        Some("ram") => ram::run(env::args().skip(2)).map(|()| ExitCode::SUCCESS),
+        Some("bench") => bench::run(env::args().skip(2)),
+        Some("worlddiff") => worlddiff::run(env::args().skip(2)).map(|()| ExitCode::SUCCESS),
+        Some("worldgen-bench") => {
+            worldgen_bench::run(env::args().skip(2)).map(|()| ExitCode::SUCCESS)
+        }
+        Some("pregen-bench") => {
+            worldgen_bench::run_pregen(env::args().skip(2)).map(|()| ExitCode::SUCCESS)
+        }
+        Some("redstone-bench") => {
+            redstone_bench::run(env::args().skip(2)).map(|()| ExitCode::SUCCESS)
+        }
         _ => {
             eprintln!(
-                "usage: cargo xtask datagen | client <address> [username] | ram [options] | worlddiff [options] | worldgen-bench [options] | pregen-bench [options] | redstone-bench [options]"
+                "usage: cargo xtask datagen | client <address> [username] | ram [options] | bench [options] | worlddiff [options] | worldgen-bench [options] | pregen-bench [options] | redstone-bench [options]"
             );
             return ExitCode::FAILURE;
         }
     };
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
             eprintln!("error: {error}");
             ExitCode::FAILURE
