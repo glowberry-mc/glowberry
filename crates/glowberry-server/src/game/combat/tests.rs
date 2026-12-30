@@ -2002,19 +2002,12 @@ fn registered_enchantment_effects_match_vanilla() {
                     );
                 }
                 for (i, ammo) in [(3, "arrow"), (4, "spectral_arrow")] {
-                    let context = Context {
-                        item: Some(item(ammo).item()),
-                        ..Default::default()
-                    };
                     assert_eq!(
-                        enchantments::modify(
+                        enchantments::ammo_use(
                             &gear("bow", &["infinity"], 1),
-                            MAIN,
-                            ValueKind::AmmoUse,
-                            1.,
-                            context,
-                            None
-                        ),
+                            &item(ammo),
+                            Context::default()
+                        ) as f32,
                         number(i)
                     );
                 }

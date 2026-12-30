@@ -905,10 +905,7 @@ impl Game {
                         enchanting::MAIN,
                         ValueKind::BlockExperience,
                         points as f32,
-                        EnchantContext {
-                            item: Some(tool.item()),
-                            ..Living::Player(index).enchantment_context(self)
-                        },
+                        Living::Player(index).enchantment_context(self),
                         Some(&mut self.rng),
                     ) as i32
                 } else {

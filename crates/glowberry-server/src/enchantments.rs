@@ -90,7 +90,6 @@ pub struct Context {
     pub attacker: Option<&'static str>,
     pub direct: Option<&'static str>,
     pub damage: Option<&'static str>,
-    pub item: Option<ItemId>,
 }
 
 /// Transient inputs for location, tick, impact and jab conditions.
@@ -219,7 +218,10 @@ impl Context {
                         .is_some_and(|value| value == expected),
                 }
             }),
-            Condition::Tool(set) => self.item.is_some_and(|item| set.contains_item(item)),
+            Condition::Tool(set) => tool.is_some_and(|stack| set.contains_item(stack.item())),
+            Condition::ToolCount { min, max } => {
+                tool.is_some_and(|stack| (min..=max).contains(&stack.count()))
+            }
             Condition::All(conditions) => conditions
                 .iter()
                 .all(|&condition| self.matches_with_tool(condition, level, rng, tool)),
@@ -248,6 +250,24 @@ pub fn modify(
     stack: &ItemStack,
     slot: u8,
     kind: ValueKind,
+    value: f32,
+    context: Context,
+    rng: Option<&mut Rng>,
+) -> f32 {
+    modify_with_tool(stack, stack, slot, kind, value, context, rng)
+}
+
+// Ammo predicates see the entire ammunition stack before the shot, while
+// the enchantments themselves come from the weapon.
+pub fn ammo_use(weapon: &ItemStack, ammo: &ItemStack, context: Context) -> i32 {
+    modify_with_tool(weapon, ammo, MAIN, ValueKind::AmmoUse, 1., context, None) as i32
+}
+
+fn modify_with_tool(
+    stack: &ItemStack,
+    tool: &ItemStack,
+    slot: u8,
+    kind: ValueKind,
     mut value: f32,
     context: Context,
     mut rng: Option<&mut Rng>,
@@ -258,7 +278,7 @@ pub fn modify(
         let Action::Value(component, operation, amount) = effect.action else {
             if let Action::ValueGroup(component, count) = effect.action
                 && (component != kind
-                    || !context.matches_with_tool(effect.condition, level, &mut rng, Some(stack)))
+                    || !context.matches_with_tool(effect.condition, level, &mut rng, Some(tool)))
                 && count != 0
             {
                 effects.nth(usize::from(count) - 1);
@@ -266,7 +286,7 @@ pub fn modify(
             continue;
         };
         if component != kind
-            || !context.matches_with_tool(effect.condition, level, &mut rng, Some(stack))
+            || !context.matches_with_tool(effect.condition, level, &mut rng, Some(tool))
         {
             continue;
         }
@@ -300,10 +320,7 @@ pub fn durability(stack: &ItemStack, amount: u16, rng: &mut Rng) -> i32 {
         ANY,
         ValueKind::ItemDamage,
         f32::from(amount),
-        Context {
-            item: Some(stack.item()),
-            ..Context::default()
-        },
+        Context::default(),
         Some(rng),
     ) as i32
 }

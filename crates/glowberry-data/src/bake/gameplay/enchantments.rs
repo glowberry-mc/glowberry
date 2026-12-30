@@ -109,6 +109,7 @@ impl Predicate {
     const DAMAGE_TAGS: u8 = 4;
     const TOOL: u8 = 5;
     const TOOL_DAMAGE: u8 = 14;
+    const TOOL_COUNT: u8 = 15;
     const ALL: u8 = 6;
     const NOT: u8 = 7;
     const CHANCE: u8 = 8;
@@ -339,6 +340,10 @@ impl Decoder<'_> {
             }
             Predicate::TOOL => Condition::Tool(self.set(raw.set)),
             Predicate::TOOL_DAMAGE => Condition::ToolDamage(raw.amount.values[0].to_bits() as i32),
+            Predicate::TOOL_COUNT => {
+                let [min, max] = raw.amount.values.map(|value| value.to_bits() as i32);
+                Condition::ToolCount { min, max }
+            }
             Predicate::ALL | Predicate::ANY | Predicate::NOT => {
                 let key = raw.terms.raw();
                 let terms = if let Some(&terms) = self.terms.get(&key) {
@@ -587,6 +592,7 @@ fn qualify(value: &mut Value) {
     match value {
         Value::Array(items) => items.iter_mut().for_each(qualify),
         Value::Object(fields) => {
+            entries::tool_count(fields);
             for (key, value) in fields {
                 match value {
                     // The type of a position is a plain word.
@@ -688,7 +694,6 @@ struct Inputs {
     living: bool,
     combat: bool,
     tool: bool,
-    tool_stack: bool,
     random: bool,
     block_hit: bool,
     active: bool,
@@ -714,7 +719,6 @@ impl Inputs {
                     }
                     ValueKind::ItemDamage => {
                         inputs.tool = true;
-                        inputs.tool_stack = true;
                         inputs.random = true;
                     }
                     ValueKind::FishingTimeReduction | ValueKind::FishingLuckBonus => {
@@ -1204,18 +1208,41 @@ impl Baker<'_> {
             }
             "minecraft:match_tool" if inputs.tool => {
                 let predicate = &json["predicate"];
-                let fields = ["items", "components"];
                 self.only(
                     "a tool predicate",
                     predicate,
-                    &fields[..1 + usize::from(inputs.tool_stack)],
+                    &["items", "components", "count"],
                 )?;
+                let mut terms = Vec::new();
                 if let Some(items) = predicate.get("items") {
                     if items.is_null() {
                         return Err(file.invalid("missing tool items"));
                     }
-                    raw.kind = Predicate::TOOL;
-                    raw.set = self.set(items, ITEM)?;
+                    terms.push(Predicate {
+                        kind: Predicate::TOOL,
+                        set: self.set(items, ITEM)?,
+                        ..raw
+                    });
+                }
+                if let Some(count) = predicate.get("count") {
+                    let bounds = if count.is_object() {
+                        self.only("a tool count", count, &["min", "max"])?;
+                        let bound = |key, default| {
+                            count
+                                .get(key)
+                                .map_or(Ok(default), |n| file.integer(n, "tool count"))
+                        };
+                        [bound("min", i32::MIN)?, bound("max", i32::MAX)?]
+                    } else {
+                        [file.integer::<i32>(count, "tool count")?; 2]
+                    };
+                    if bounds[0] > bounds[1] {
+                        return Err(file.invalid("tool count minimum exceeds maximum"));
+                    }
+                    let mut check = Predicate::zeroed();
+                    check.kind = Predicate::TOOL_COUNT;
+                    check.amount.values = bounds.map(|n| f32::from_bits(n as u32));
+                    terms.push(check);
                 }
                 if let Some(components) = predicate.get("components") {
                     self.only("tool components", components, &["minecraft:damage"])?;
@@ -1227,16 +1254,18 @@ impl Baker<'_> {
                     let mut check = Predicate::zeroed();
                     check.kind = Predicate::TOOL_DAMAGE;
                     check.amount.values[0] = f32::from_bits(damage as u32);
-                    if raw.kind != Predicate::TOOL {
-                        return Ok(check);
+                    terms.push(check);
+                }
+                match terms.as_slice() {
+                    [] => Predicate::ALWAYS,
+                    [term] => return Ok(*term),
+                    _ => {
+                        for _ in 1..terms.len() {
+                            self.spend()?;
+                        }
+                        raw.terms = self.out.slice_shared(&terms);
+                        Predicate::ALL
                     }
-                    self.spend()?;
-                    raw.terms = self.out.slice_shared(&[raw, check]);
-                    Predicate::ALL
-                } else if raw.kind == Predicate::TOOL {
-                    Predicate::TOOL
-                } else {
-                    return Err(file.invalid("missing tool items or components"));
                 }
             }
             "minecraft:all_of" | "minecraft:any_of" => {
@@ -1983,6 +2012,18 @@ fn condition_inputs_and_shapes_are_checked_before_publication() {
             .err()
             .expect("unread field");
         assert!(error.to_string().contains("test/enchantment/invalid.json"));
+    }
+    let tool = Inputs {
+        tool: true,
+        ..Default::default()
+    };
+    for count in [
+        json!(false),
+        json!({"min": 4, "max": 2}),
+        json!({"max": "3"}),
+    ] {
+        let condition = json!({"type":"minecraft:match_tool","predicate":{"count":count}});
+        assert!(baker.predicate(&condition, tool).is_err());
     }
     let periodic = entity(json!({"minecraft:periodic_tick":16777217}));
     let nested = json!({"type":"minecraft:inverted","term":periodic});

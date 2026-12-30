@@ -62,6 +62,8 @@ public final class EnchantmentProbe {
             try (var out = new PrintWriter("vanilla.tsv")) {
                 if (args.length > 0 && args[0].equals("values")) {
                     values(out, world, Path.of(args[1]));
+                } else if (args.length > 0 && args[0].equals("tools")) {
+                    tools(out, world, Path.of(args[1]));
                 } else if (args.length > 0 && args[0].equals("actions")) {
                     actions(out, world, player, Path.of(args[1]));
                 } else if (args.length > 0 && args[0].equals("frost-walker")) {
@@ -89,6 +91,34 @@ public final class EnchantmentProbe {
         var ops = world.registryAccess().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE);
         var json = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(file));
         return net.minecraft.world.item.enchantment.Enchantment.DIRECT_CODEC.parse(ops, json).getOrThrow();
+    }
+
+    private static void tools(PrintWriter out, ServerLevel world, Path file) throws Exception {
+        var enchantment = net.minecraft.core.Holder.direct(decode(world, file));
+        var bow = new ItemStack(Items.BOW);
+        bow.enchant(enchantment, 1);
+        bow.setDamageValue(1);
+        for (var item : new net.minecraft.world.item.Item[]{Items.ARROW, Items.SPECTRAL_ARROW}) {
+            for (int count = 1; count <= 6; count++) {
+                for (int damage : new int[]{-1, 0, 1}) {
+                    var ammo = new ItemStack(item, count);
+                    if (damage >= 0) ammo.set(DataComponents.DAMAGE, damage);
+                    out.printf("ammo %s %d %d %d%n", BuiltInRegistries.ITEM.getKey(item), count, damage,
+                        EnchantmentHelper.processAmmoUse(world, bow, ammo, 1));
+                }
+            }
+        }
+        for (int count = 1; count <= 2; count++) {
+            for (int damage : new int[]{-1, 0, 1}) {
+                var pick = new ItemStack(Items.IRON_PICKAXE, count);
+                pick.enchant(enchantment, 1);
+                if (damage < 0) pick.remove(DataComponents.DAMAGE);
+                else pick.setDamageValue(damage);
+                out.printf("pick %d %d %d %d%n", count, damage,
+                    EnchantmentHelper.processDurabilityChange(world, pick, 1),
+                    EnchantmentHelper.processBlockExperience(world, pick, 2));
+            }
+        }
     }
 
     private static void actions(PrintWriter out, ServerLevel world, ServerPlayer player, Path file) throws Exception {

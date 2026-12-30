@@ -1,0 +1,36 @@
+{
+  "description": "Tool probe",
+  "supported_items": ["minecraft:bow", "minecraft:iron_pickaxe"],
+  "weight": 1,
+  "max_level": 1,
+  "min_cost": {"base": 1, "per_level_above_first": 1},
+  "max_cost": {"base": 10, "per_level_above_first": 1},
+  "anvil_cost": 1,
+  "slots": ["mainhand"],
+  "effects": {
+    "minecraft:ammo_use": [
+      {
+        "requirements": {"type": "minecraft:match_tool", "predicate": {
+          "items": "minecraft:arrow", "count": {"min": 3, "max": 5}
+        }},
+        "effect": {"type": "minecraft:set", "value": 0}
+      },
+      {
+        "requirements": {"type": "minecraft:match_tool", "predicate": {
+          "count": 2, "components": {"minecraft:damage": 1}
+        }},
+        "effect": {"type": "minecraft:add", "value": 1}
+      }
+    ],
+    "minecraft:item_damage": [{
+      "requirements": {"type": "minecraft:match_tool", "predicate": {"count": {"max": 1}}},
+      "effect": {"type": "minecraft:add", "value": 3}
+    }],
+    "minecraft:block_experience": [{
+      "requirements": {"type": "minecraft:match_tool", "predicate": {
+        "items": "minecraft:iron_pickaxe", "count": {"min": 1}, "components": {"minecraft:damage": 0}
+      }},
+      "effect": {"type": "minecraft:add", "value": 5}
+    }]
+  }
+}
