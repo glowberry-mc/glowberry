@@ -3853,6 +3853,11 @@ impl Game {
                 .collect();
             let count = views.len();
             views.extend(pearls.chain(self.entities.exit_views()).chain(fight));
+            views.extend(
+                self.game_tests
+                    .iter()
+                    .flat_map(|batch| batch.views(self.dimension())),
+            );
             if changed {
                 let loads = views.len();
                 views.extend(
@@ -3872,11 +3877,6 @@ impl Game {
             // IO-only views protect pending reads without promoting a waiting ring.
             let other = maps
                 .chain(self.later.iter().flat_map(|c| c.views(self.dimension())))
-                .chain(
-                    self.game_tests
-                        .iter()
-                        .flat_map(|batch| batch.views(self.dimension())),
-                )
                 .chain(self.sleeping_joins())
                 .chain(guide)
                 .chain(self.world.chest_views());

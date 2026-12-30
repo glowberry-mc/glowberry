@@ -588,7 +588,9 @@ fn a_shoal_of_fed_dolphins_sends_one_search_and_holds_its_chunks_only_while_it_l
     let search = Guide::Searching(Box::new(search));
     game.entities.guides.insert(id, search);
     game.finish_dimension_tick();
-    assert!(game.entities.guide_view.is_some());
+    let target = game.entities.guide_view.unwrap().center;
+    assert!(game.world.forced.entities_wait(target));
+    assert!(game.world.forced.still(target));
     let slot = game.entities.by_id(id).unwrap();
     game.entities.mob_mut(slot).no_ai = true;
     run(&mut game, slot);

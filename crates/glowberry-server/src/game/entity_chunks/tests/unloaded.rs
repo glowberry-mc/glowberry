@@ -2350,6 +2350,9 @@ fn departing_chunks_wait_until_unload_or_a_new_ticket() {
         };
         let pos = ChunkPos { x, z: 0 };
         load(&mut game, pos);
+        if matches!(case, "leave" | "logout") {
+            load(&mut game, ChunkPos { x: 10, z: 0 });
+        }
         if case == "teleport" {
             load(&mut game, ChunkPos { x: 11, z: 0 });
             console(&mut game, "setblock 176 100 12 water");
@@ -2358,13 +2361,6 @@ fn departing_chunks_wait_until_unload_or_a_new_ticket() {
         if case == "teleport" {
             assert!(game.world.forced.holds(pos));
         }
-        let at = [f64::from(16 * x) + 0.5, 100., 8.5];
-        game.summon(
-            "minecraft:pig",
-            at,
-            crate::game::commands::saved_compound("{UUID:[I;0,0,0,27],NoAI:1b}").unwrap(),
-        )
-        .unwrap();
         match case {
             "leave" | "logout" => game.leave(1, None),
             "dimension" => {
@@ -2392,14 +2388,13 @@ fn departing_chunks_wait_until_unload_or_a_new_ticket() {
             }
         }
         game.finish_dimension_tick();
+        if matches!(case, "leave" | "logout") {
+            assert!(game.world.ticking_chunk(ChunkPos { x: 10, z: 0 }).is_none());
+        }
         game.world.forced.advance_loaded_condition();
         assert!(game.world.loaded(pos).is_some(), "{case}");
         assert!(!game.world.forced.holds(pos), "{case}");
-        for _ in 0..6 {
-            game.tick_entities();
-        }
-        let pig = game.entities.find_mob_by_uuid(27).unwrap();
-        assert_eq!(game.entities.mob(pig).pos, at, "{case}");
+        assert!(game.world.forced.entities_wait(pos), "{case}");
         assert!(game.world.forced.still(pos), "{case}");
         assert!(game.world.ticking_chunk(pos).is_none(), "{case}");
         if case == "step" {

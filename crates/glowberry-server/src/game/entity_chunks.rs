@@ -455,7 +455,14 @@ impl Game {
             area: self.player_area(),
             dimension,
             fight: self.fight_view(),
-            commands: commands.chain(self.sleeping_joins()).collect(),
+            commands: commands
+                .chain(
+                    self.game_tests
+                        .iter()
+                        .flat_map(|batch| batch.views(dimension)),
+                )
+                .chain(self.sleeping_joins())
+                .collect(),
             crossings: std::mem::take(&mut self.crossings),
             travels: std::mem::take(&mut self.travels),
             forced: std::mem::take(&mut self.world.forced),

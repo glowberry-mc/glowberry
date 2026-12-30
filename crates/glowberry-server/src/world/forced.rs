@@ -268,7 +268,9 @@ impl Forced {
                 })
             });
             limits.area = area;
-            if !limits.players.is_empty() && limits.players != players {
+            if players.len() < limits.players.len() {
+                limits.previous.clear();
+            } else if !limits.players.is_empty() && limits.players != players {
                 std::mem::swap(&mut limits.previous, &mut limits.players);
             }
             players.clone_into(&mut limits.players);

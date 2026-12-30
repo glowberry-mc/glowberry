@@ -209,6 +209,7 @@ impl Request {
         models: Vec<(&'static str, Model)>,
     ) -> Step {
         let mut areas = Vec::new();
+        let mut loads = Vec::new();
         let mut cells = 0;
         let ordered_names: Vec<_> = groups.iter().map(|g| g.name).collect();
         let mut add = |test: TestInfo, pos: BlockPos, mut block: Instance| {
@@ -259,6 +260,17 @@ impl Request {
                 return Err(CommandError::new("Test boxes overlap."));
             }
             areas.push((game.dimension(), space));
+            // Scheduled ticks need all eight neighbours before a block
+            // test starts. Keep the extra chunks out of overlap checks.
+            let load = if test.function.is_none() && !matches!(self.target, Target::Reset) {
+                Area::new(
+                    space.min.offset([-16, 0, -16]),
+                    space.max.offset([16, 0, 16]),
+                )
+            } else {
+                space
+            };
+            loads.push((game.dimension(), load));
             groups
                 .iter_mut()
                 .find(|g| g.name == test.environment)
@@ -309,7 +321,7 @@ impl Request {
                 add(test, *pos, block.clone())?;
             }
         }
-        when_loaded(game, &areas.clone(), move |game, source| {
+        when_loaded(game, &loads, move |game, source| {
             if authorised(game, source).is_none()
                 || self
                     .existing
@@ -1095,6 +1107,65 @@ mod tests {
             .prepare(&mut game, vec![test])
             .is_ok()
         );
+    }
+
+    #[test]
+    fn distant_game_test_ticks_through_unload_and_releases_its_chunks() {
+        let (_dir, mut game, _rx) = joined_game();
+        builder(&mut game);
+        console(&mut game, "fill 2 -59 3 4 -59 3 stone");
+        console(&mut game, "setblock 2 -58 3 test_block[mode=start]");
+        console(&mut game, "setblock 3 -58 3 repeater[facing=west,delay=2]");
+        console(&mut game, "setblock 4 -58 3 test_block[mode=accept]");
+        let size = [3, 2, 1];
+        let saved = capture(&game, area(POS, size).unwrap(), size, false, true).unwrap();
+        let mut test = glowberry_data::test_info("minecraft:always_pass").unwrap();
+        test.function = None;
+        test.setup = 22;
+        test.limit = 12;
+        test.structure = "probe:delayed";
+        game.world
+            .structures()
+            .remember(test.structure, saved, UNKNOWN);
+        let first = BlockPos::new(4096, -60, 4096);
+        let pos = ChunkPos::of_block(first);
+        for end in ["finish", "stop", "leave"] {
+            let request = Request {
+                target: Target::New {
+                    first,
+                    copies: 1,
+                    columns: 1,
+                    rotation: Rotation::ALL[0],
+                },
+                times: 1,
+                ..Default::default()
+            };
+            let work = request.prepare(&mut game, vec![test]).ok().unwrap();
+            let source = chain::Source::new(&game, Sender::Player(0));
+            later::begin(&mut game, source, Job::Structures(work));
+            ready(&mut game);
+            game.tick();
+            assert!(game.world.ticking_chunk(pos).is_some());
+            match end {
+                "stop" => execute(&mut game, 0, "test stop"),
+                "leave" => game.leave(1, None),
+                _ => {
+                    let mut wait = Wait::new("the delayed repeater");
+                    while game.game_tests.is_some() {
+                        wait.on_world(&game.world);
+                        game.tick();
+                    }
+                    let instance = game.world.instance(first).unwrap();
+                    assert_eq!(instance.status, TestStatus::Finished);
+                    assert!(instance.error.is_none(), "{:?}", instance.error);
+                }
+            }
+            game.tick();
+            assert!(game.game_tests.is_none());
+            game.unload_chunks();
+            assert!(game.world.loaded(pos).is_none(), "{end}");
+        }
+        game.shutdown();
     }
 
     #[test]
