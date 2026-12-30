@@ -168,6 +168,7 @@ mod spawning;
 mod special_crafting;
 mod special_mobs;
 mod spider;
+mod startup;
 mod stats;
 mod storage;
 mod storm;
@@ -281,6 +282,7 @@ async fn main() -> AppExit {
             "--adventure" => state.farm = Some(farm::Mode::Adventure),
             "--transform" => state.farm = Some(farm::Mode::Transform),
             "--interact" => state.farm = Some(farm::Mode::Interact),
+            "--startup" => return startup::run(&name, &addr).await,
             "--client-config" => return client_config::run(&name, &addr).await,
             "--settings" => return settings::run(&name, &addr).await,
             "--consume" => state.consume = true,
