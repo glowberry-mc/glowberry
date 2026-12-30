@@ -260,7 +260,7 @@ pub fn modify(
 // Ammo predicates see the entire ammunition stack before the shot, while
 // the enchantments themselves come from the weapon.
 pub fn ammo_use(weapon: &ItemStack, ammo: &ItemStack, context: Context) -> i32 {
-    modify_with_tool(weapon, ammo, MAIN, ValueKind::AmmoUse, 1., context, None) as i32
+    modify_with_tool(weapon, ammo, ANY, ValueKind::AmmoUse, 1., context, None) as i32
 }
 
 fn modify_with_tool(

@@ -902,7 +902,7 @@ impl Game {
                 let points = if xp.affected_by_enchantments {
                     enchanting::modify(
                         &tool,
-                        enchanting::MAIN,
+                        enchanting::ANY,
                         ValueKind::BlockExperience,
                         points as f32,
                         Living::Player(index).enchantment_context(self),

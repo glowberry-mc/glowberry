@@ -136,24 +136,48 @@ fn ammo_slot(player: &Player, crossbow: bool) -> Option<usize> {
         })
 }
 
+struct Ammunition {
+    stack: ItemStack,
+    shots: usize,
+    free: bool,
+}
+
 fn take_ammo(
     player: &mut Player,
     weapon: &ItemStack,
     context: EnchantContext,
-) -> Option<(ItemStack, bool)> {
+    shots: usize,
+) -> Option<Ammunition> {
     let creative = player.game_mode == GameMode::Creative;
     let Some(slot) = ammo_slot(player, weapon.item().name() == CROSSBOW) else {
-        return creative.then(|| (plain_arrow(), true));
+        return creative.then(|| Ammunition {
+            stack: plain_arrow(),
+            shots,
+            free: true,
+        });
     };
     let stack = player.inventory.slot(slot);
-    let ammo = stack.with_count(1);
-    let used = enchanting::ammo_use(weapon, stack, context);
-    if !creative && used > 0 {
-        player
-            .inventory
-            .set_slot(slot, stack.with_count(stack.count() - used));
+    let used = if creative {
+        0
+    } else {
+        enchanting::ammo_use(weapon, stack, context)
+    };
+    let primary = (0..=stack.count()).contains(&used);
+    // Multishot still makes its extra copies when the first shot fails.
+    let shots = shots - usize::from(!primary);
+    let ammo = stack.with_count(if primary { used.max(1) } else { 1 });
+    // Negative costs grow the stack in vanilla. Never create an oversized stack.
+    if used != 0
+        && let Some(left) = stack.count().checked_sub(used)
+        && (0..=i32::from(stack.max_stack_size())).contains(&left)
+    {
+        player.inventory.set_slot(slot, stack.with_count(left));
     }
-    Some((ammo, creative || used <= 0))
+    (shots != 0).then_some(Ammunition {
+        stack: ammo,
+        shots,
+        free: !primary || used == 0,
+    })
 }
 
 pub(super) fn load_shots(
@@ -162,7 +186,7 @@ pub(super) fn load_shots(
     count: usize,
     free: bool,
 ) -> ItemStack {
-    let copy = (count > 1 || free).then(|| copy_ammo(&ammo));
+    let copy = (count > 1 || free).then(|| copy_ammo(&ammo.with_count(1)));
     let shots = (0..count)
         .map(|i| {
             ComponentValue::Stack(if i == 0 && !free {
@@ -611,12 +635,12 @@ impl Game {
                     return;
                 }
                 let context = player.enchantment_context(&self.world);
-                let Some((ammo, free)) = take_ammo(player, &draw.stack, context) else {
+                let Some(ammo) = take_ammo(player, &draw.stack, context, 1) else {
                     return;
                 };
                 player.statistics.used(draw.stack.item());
-                let mut shot = player.shot(ammo, draw.stack, power * 3.0, power == 1.0, 0.0);
-                if free {
+                let mut shot = player.shot(ammo.stack, draw.stack, power * 3.0, power == 1.0, 0.0);
+                if ammo.free {
                     shot.pickup = Pickup::Creative;
                 }
                 let pos = player.position;
@@ -632,9 +656,6 @@ impl Game {
     fn load_crossbow(&mut self, index: usize, slot: usize, stack: ItemStack) {
         let player = &mut self.players[index];
         let context = player.enchantment_context(&self.world);
-        let Some((ammo, free)) = take_ammo(player, &stack, context) else {
-            return;
-        };
         let count = enchanting::modify(
             &stack,
             enchanting::ANY,
@@ -644,7 +665,10 @@ impl Game {
             None,
         )
         .clamp(1.0, 1024.0) as usize;
-        let loaded = load_shots(&stack, ammo, count, free);
+        let Some(ammo) = take_ammo(player, &stack, context, count) else {
+            return;
+        };
+        let loaded = load_shots(&stack, ammo.stack, ammo.shots, ammo.free);
         if let Some(active) = &mut player.draw {
             active.stack = loaded.clone();
         }
