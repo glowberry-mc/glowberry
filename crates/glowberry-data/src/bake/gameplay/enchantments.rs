@@ -592,7 +592,7 @@ fn qualify(value: &mut Value) {
     match value {
         Value::Array(items) => items.iter_mut().for_each(qualify),
         Value::Object(fields) => {
-            entries::tool_count(fields);
+            entries::normalise_tool(fields);
             for (key, value) in fields {
                 match value {
                     // The type of a position is a plain word.
@@ -1206,6 +1206,9 @@ impl Baker<'_> {
                 raw.terms = self.out.slice_shared(&terms);
                 Predicate::ALL
             }
+            "minecraft:match_tool" if inputs.tool && json["predicate"].is_null() => {
+                Predicate::ALWAYS
+            }
             "minecraft:match_tool" if inputs.tool => {
                 let predicate = &json["predicate"];
                 self.only(
@@ -1215,9 +1218,6 @@ impl Baker<'_> {
                 )?;
                 let mut terms = Vec::new();
                 if let Some(items) = predicate.get("items") {
-                    if items.is_null() {
-                        return Err(file.invalid("missing tool items"));
-                    }
                     terms.push(Predicate {
                         kind: Predicate::TOOL,
                         set: self.set(items, ITEM)?,
@@ -2017,12 +2017,30 @@ fn condition_inputs_and_shapes_are_checked_before_publication() {
         tool: true,
         ..Default::default()
     };
+    for mut condition in [
+        json!({"type":"match_tool"}),
+        json!({"type":"match_tool","predicate":null}),
+        json!({"type":"match_tool","predicate":{"items":null,"components":null}}),
+        json!({"type":"match_tool","predicate":{"components":{}}}),
+    ] {
+        qualify(&mut condition);
+        assert_eq!(
+            baker.predicate(&condition, tool).unwrap().kind,
+            Predicate::ALWAYS
+        );
+    }
+    let mut condition = json!({"type":"match_tool","predicate":{"components":{"damage":1.5}}});
+    qualify(&mut condition);
+    let damage = baker.predicate(&condition, tool).unwrap();
+    assert_eq!(damage.kind, Predicate::TOOL_DAMAGE);
+    assert_eq!(damage.amount.values[0].to_bits(), 1);
     for count in [
         json!(false),
         json!({"min": 4, "max": 2}),
         json!({"max": "3"}),
     ] {
-        let condition = json!({"type":"minecraft:match_tool","predicate":{"count":count}});
+        let mut condition = json!({"type":"match_tool","predicate":{"count":count}});
+        qualify(&mut condition);
         assert!(baker.predicate(&condition, tool).is_err());
     }
     let periodic = entity(json!({"minecraft:periodic_tick":16777217}));

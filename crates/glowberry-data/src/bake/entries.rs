@@ -305,21 +305,41 @@ pub(super) fn for_client(entry: &mut Value) {
     }
 }
 
-/// Keep the client and the enchantment baker on the same count bounds.
+/// Keep the client and the enchantment baker on the same tool predicate.
 /// Vanilla truncates fractions and takes the low 32 bits before comparing.
-pub(super) fn tool_count(fields: &mut Map<String, Value>) {
+pub(super) fn normalise_tool(fields: &mut Map<String, Value>) {
     if !matches!(
         fields.get("type").and_then(Value::as_str),
         Some("match_tool" | "minecraft:match_tool")
     ) {
         return;
     }
+    fields.insert("type".into(), "minecraft:match_tool".into());
+    if fields.get("predicate").is_some_and(Value::is_null) {
+        fields.remove("predicate");
+    }
     let Some(predicate) = fields.get_mut("predicate").and_then(Value::as_object_mut) else {
         return;
     };
-    let Some(count) = predicate.get_mut("count") else {
-        return;
-    };
+    predicate
+        .retain(|key, value| !matches!(key.as_str(), "items" | "components") || !value.is_null());
+    if let Some(items) = predicate.get_mut("items") {
+        let qualify = |item: &mut Value| {
+            if let Value::String(id) = item
+                && !id.contains(':')
+            {
+                id.insert_str(usize::from(id.starts_with('#')), "minecraft:");
+            }
+        };
+        if let Value::Array(list) = items {
+            list.iter_mut().for_each(qualify);
+            if list.len() == 1 && list[0].as_str().is_some_and(|id| !id.starts_with('#')) {
+                *items = list.remove(0);
+            }
+        } else {
+            qualify(items);
+        }
+    }
     let narrow = |value: &mut Value| {
         if let Some(n) = value.as_i64() {
             *value = (n as i32).into();
@@ -328,6 +348,25 @@ pub(super) fn tool_count(fields: &mut Map<String, Value>) {
         } else if let Some(n) = value.as_f64() {
             *value = ((n.trunc() % 4294967296.) as i64 as i32).into();
         }
+    };
+    if let Some(components) = predicate
+        .get_mut("components")
+        .and_then(Value::as_object_mut)
+    {
+        if !components.contains_key("minecraft:damage")
+            && let Some(damage) = components.remove("damage")
+        {
+            components.insert("minecraft:damage".into(), damage);
+        }
+        if let Some(damage) = components.get_mut("minecraft:damage") {
+            narrow(damage);
+        }
+        if components.is_empty() {
+            predicate.remove("components");
+        }
+    }
+    let Some(count) = predicate.get_mut("count") else {
+        return;
     };
     if let Some(bounds) = count.as_object_mut() {
         bounds.retain(|key, value| matches!(key.as_str(), "min" | "max") && !value.is_null());
@@ -353,7 +392,7 @@ fn effect_numbers(value: &mut Value) {
     match value {
         Value::Array(list) => list.iter_mut().for_each(effect_numbers),
         Value::Object(map) => {
-            tool_count(map);
+            normalise_tool(map);
             let float_bounds = matches!(
                 map.get("type")
                     .and_then(Value::as_str)
@@ -668,6 +707,16 @@ mod tests {
     fn only_one_namespace_separator_is_allowed() {
         assert_eq!(full_id(&json!(":foo")).unwrap(), "minecraft:foo");
         assert!(full_id(&json!("::foo")).is_err());
+    }
+
+    #[test]
+    fn tool_condition_uses_vanilla_network_ids() {
+        let mut entry =
+            json!({"effects":{"test":{"type":"match_tool","predicate":{"items":"arrow"}}}});
+        for_client(&mut entry);
+        let mut bytes = Vec::new();
+        crate::bake::nbt::write_floats(&entry["effects"]["test"], &mut bytes).unwrap();
+        assert_eq!(bytes, b"\x0a\x0a\x00\x09predicate\x08\x00\x05items\x00\x0fminecraft:arrow\x00\x08\x00\x04type\x00\x14minecraft:match_tool\x00");
     }
 
     #[test]

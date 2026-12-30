@@ -1077,7 +1077,7 @@ fn pack_enchantment_tools() {
                 }
                 let player = &mut game.players[0];
                 player.inventory.set_slot(OFF_HAND, ammo);
-                let (shot, free) = take_ammo(player, &bow, EnchantContext::default()).unwrap();
+                let shot = take_ammo(player, &bow, EnchantContext::default(), 1).unwrap();
                 let used = count - player.inventory.off_hand().count();
                 let expected = match (name, count, damage) {
                     ("arrow", 3..=5, _) => 0,
@@ -1085,8 +1085,8 @@ fn pack_enchantment_tools() {
                     _ => 1,
                 };
                 assert_eq!(used, expected, "{name} {count} {damage}");
-                assert_eq!(shot.count(), 1);
-                assert_eq!(free, used == 0);
+                assert_eq!(shot.stack.count(), used.max(1));
+                assert_eq!(shot.free, used == 0);
                 trace.push_str(&format!("ammo minecraft:{name} {count} {damage} {used}\n"));
             }
         }
@@ -1097,7 +1097,7 @@ fn pack_enchantment_tools() {
             let wear = enchanting::durability(&pick, 1, &mut game.rng);
             let xp = enchanting::modify(
                 &pick,
-                enchanting::MAIN,
+                enchanting::ANY,
                 ValueKind::BlockExperience,
                 2.,
                 EnchantContext::default(),
@@ -1129,6 +1129,93 @@ fn pack_enchantment_tools() {
         let inventory = &game.players[0].inventory;
         assert_eq!(inventory.off_hand().count(), left);
         assert_eq!(charged(inventory.main_hand()).len(), 1);
+    }
+    game.shutdown();
+}
+
+#[test]
+fn pack_ammunition_costs() {
+    use crate::packs::tests::{Server, alone};
+    if !alone() {
+        return;
+    }
+    let server = Server::new("ammo-costs");
+    let mut definition: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../tools/enchantment-probe/tools.json"
+    ))
+    .unwrap();
+    for (id, cost) in [
+        ("two", 2),
+        ("grow", -2),
+        ("large", 10_000_000),
+        ("overflow", -10_000_000),
+    ] {
+        definition["effects"] = serde_json::json!({"minecraft:ammo_use":[{
+            "effect":{"type":"minecraft:set", "value":cost}
+        }]});
+        server.pack(
+            "world/datapacks/tools",
+            &[(
+                &format!("data/test/enchantment/{id}.json"),
+                &definition.to_string(),
+            )],
+        );
+    }
+    let mut game = open_game(&server.config().world);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let _client = join_probe(&mut game, START);
+    game.players[0].game_mode = GameMode::Survival;
+    game.players[0].awaiting_teleport = None;
+    for (id, arrows, left, primary) in [
+        ("two", 1, 1, 0),
+        ("two", 5, 3, 2),
+        ("grow", 5, 7, 0),
+        ("grow", 64, 64, 0),
+        ("large", 5, 5, 0),
+        ("overflow", 5, 5, 0),
+    ] {
+        for (weapon, multi) in [("bow", false), ("crossbow", false), ("crossbow", true)] {
+            let mut enchants = Compound::new().with(format!("test:{id}"), 1);
+            if multi {
+                enchants.insert("minecraft:multishot", 1);
+            }
+            let stack = ItemStack::from_nbt(
+                &Compound::new()
+                    .with("id", format!("minecraft:{weapon}"))
+                    .with(
+                        "components",
+                        Compound::new().with("minecraft:enchantments", enchants),
+                    ),
+            )
+            .unwrap();
+            let before = game.entities.len();
+            let inventory = &mut game.players[0].inventory;
+            inventory.set_slot(36, stack);
+            inventory.set_slot(OFF_HAND, item("arrow").with_count(arrows));
+            use_item(&mut game, Hand::Main, 0.);
+            release(&mut game, 25);
+            let inventory = &game.players[0].inventory;
+            assert_eq!(inventory.off_hand().count(), left, "{id} {weapon} {arrows}");
+            let held = inventory.main_hand();
+            if weapon == "bow" {
+                assert_eq!(game.entities.len() - before, usize::from(primary > 0));
+                assert_eq!(wear(held), i32::from(primary > 0));
+            } else {
+                let shots = charged(held);
+                assert_eq!(
+                    shots.len(),
+                    usize::from(primary > 0) + if multi { 2 } else { 0 }
+                );
+                for (index, shot) in shots.iter().enumerate() {
+                    let ComponentValue::Stack(ammo) = shot else {
+                        panic!("expected ammunition")
+                    };
+                    let copy = primary == 0 || index != 0;
+                    assert_eq!(ammo.count(), if copy { 1 } else { primary });
+                    assert_eq!(ammo.has_unit_component(INTANGIBLE), copy);
+                }
+            }
+        }
     }
     game.shutdown();
 }
