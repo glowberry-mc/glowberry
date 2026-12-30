@@ -274,6 +274,14 @@ impl Edit {
         })
     }
 
+    /// Test boxes already passed the edit budget. Each can add at most
+    /// one chunk on every side, bounded by the batch size and box dimensions.
+    /// Poll still checks every read for failure and limits concurrent IO.
+    pub(super) fn with_test_neighbours(mut self, loads: &[(Dimension, Area)]) -> Self {
+        self.chunks = footprint(loads).collect();
+        self
+    }
+
     pub fn poll(&mut self, game: &mut Game, source: Sender, reads: &mut usize) -> Poll<Outcome> {
         let home = game.dimension();
         // Reads it has already asked for are its own to use again.

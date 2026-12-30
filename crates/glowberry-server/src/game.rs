@@ -1381,6 +1381,12 @@ impl Game {
             if let Ok(Some(data)) = &mut read.data
                 && !self.wake_on_login(data)
             {
+                // The first bed exit read may be the first view after a
+                // restart. Retain the terrain without granting ticks.
+                if !read.waiting_for_bed {
+                    self.views_changed = true;
+                    read.waiting_for_bed = true;
+                }
                 self.world.defer_join(read);
                 continue;
             }
@@ -3845,12 +3851,12 @@ impl Game {
                 .map(|p| pearls::Ticket::new(p).load_view());
             let spectators = self.spectators_generate_chunks();
             let area = self.player_area();
-            let mut views: Vec<_> = self
+            let players = self
                 .players
                 .iter()
                 .filter(|player| player.loads_chunks(spectators))
-                .map(|player| player.view)
-                .collect();
+                .map(|player| (player.conn, player.view));
+            let mut views: Vec<_> = players.clone().map(|(_, view)| view).collect();
             let count = views.len();
             views.extend(pearls.chain(self.entities.exit_views()).chain(fight));
             views.extend(
@@ -3866,7 +3872,9 @@ impl Game {
                         .iter()
                         .map(|&(center, _)| View { center, radius: 0 }),
                 );
-                self.world.forced.refresh_players(area, &views, count);
+                self.world
+                    .forced
+                    .refresh_players(area, players, &views[count..]);
                 views.truncate(loads);
             }
             let maps = self
@@ -4066,7 +4074,8 @@ impl Game {
     fn send_chunks(&mut self, index: usize, shared: &mut Vec<(ChunkPos, Bytes)>) {
         let more_players = index + 1 < self.players.len();
         let player = &self.players[index];
-        if player.chunks.pending.is_empty()
+        if player.body_gone()
+            || player.chunks.pending.is_empty()
             || player.chunks.batches_in_flight >= MAX_BATCHES_IN_FLIGHT
             || !player.out.can_send_bulk()
         {

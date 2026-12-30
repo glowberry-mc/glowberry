@@ -1204,6 +1204,8 @@ fn a_sleeping_join_holds_the_exit_through_an_unload() {
     }
     game.finish_dimension_tick();
     assert!(game.world.forced.entities_wait(CHUNK));
+    game.finish_joins();
+    assert!(!game.views_changed);
     load(&mut game, CHUNK);
     game.unload_chunks();
     assert!(game.world.loaded(CHUNK).is_some());

@@ -152,6 +152,7 @@ impl Io {
                 Request::LoadPlayer { conn, uuid } => {
                     return PlayerRead {
                         conn,
+                        waiting_for_bed: false,
                         data: files.player(uuid),
                         statistics: files.statistics(uuid),
                         advancements: files.advancements(uuid),
@@ -502,6 +503,7 @@ impl RegionStorage {
                 let data = files.player(uuid);
                 let _ = loaded.send(Loaded::Player(PlayerRead {
                     conn,
+                    waiting_for_bed: false,
                     data,
                     statistics: files.statistics(uuid),
                     advancements: files.advancements(uuid),

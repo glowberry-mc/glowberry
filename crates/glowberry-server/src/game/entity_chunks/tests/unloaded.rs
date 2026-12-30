@@ -2482,3 +2482,81 @@ fn teleport_keeps_the_old_loaded_condition_for_the_next_function() {
     assert_eq!(loaded(&game), [false, true]);
     game.shutdown();
 }
+
+#[test]
+fn changing_players_preserves_only_the_movers_previous_ticket() {
+    use crate::game::tests::join_reader;
+    let mut observed = Vec::new();
+    for case in ["leave", "dimension", "replace"] {
+        let dir = world("mixed-moves");
+        let mut game = open_game(&dir.0);
+        game.ticks = 1;
+        game.shared.config.view_distance.set(3);
+        game.shared.config.simulation_distance.set(2);
+        let view = |x| View {
+            center: ChunkPos { x, z: 20 },
+            radius: 3,
+        };
+        let _alice = join_reader(&mut game, 1, "Alice");
+        game.set_view(0, view(20));
+        let _bob = join_reader(&mut game, 2, "Bob");
+        game.set_view(1, view(50));
+        let edges = [17, 47, 57].map(|x| view(x).center);
+        for pos in edges {
+            load(&mut game, pos);
+        }
+        game.finish_dimension_tick();
+        game.world.forced.advance_loaded_condition();
+        if case == "dimension" {
+            game.change_dimension(0, Dimension::Nether, [8., 80., 8.], None, false);
+            game.enter(Dimension::Overworld);
+        } else {
+            game.leave(1, None);
+        }
+        game.set_view(0, view(54));
+        let _carol = (case == "replace").then(|| {
+            let packets = join_reader(&mut game, 3, "Carol");
+            game.set_view(1, view(80));
+            packets
+        });
+        game.finish_dimension_tick();
+        let loaded = |game: &Game| edges.map(|pos| game.world.ticking_chunk(pos).is_some());
+        observed.push(loaded(&game));
+        game.world.forced.advance_loaded_condition();
+        assert_eq!(loaded(&game), [false, false, true]);
+        game.shutdown();
+    }
+    assert_eq!(observed, [[false, true, false]; 3]);
+}
+
+#[test]
+fn death_keeps_the_ticket_until_the_body_disappears() {
+    let dir = world("death-ticket");
+    let mut game = open_game(&dir.0);
+    game.ticks = 1;
+    let _packets = join_probe(&mut game, [8., -60., 8.]);
+    game.acknowledge_spawn(0);
+    game.set_view(
+        0,
+        View {
+            center: ORIGIN,
+            radius: 3,
+        },
+    );
+    load(&mut game, ORIGIN);
+    game.finish_dimension_tick();
+    game.kill(0);
+    for _ in 0..19 {
+        game.tick_player_effects(0);
+    }
+    game.finish_dimension_tick();
+    assert!(game.world.ticking_chunk(ORIGIN).is_some());
+    game.tick_player_effects(0);
+    game.finish_dimension_tick();
+    assert!(game.players[0].body_gone());
+    assert!(game.world.ticking_chunk(ORIGIN).is_none());
+    game.finish_respawn(0, Dimension::Overworld, [8., -60., 8.], [0.; 2]);
+    game.finish_dimension_tick();
+    assert!(game.world.ticking_chunk(ORIGIN).is_some());
+    game.shutdown();
+}

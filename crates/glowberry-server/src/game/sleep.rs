@@ -382,9 +382,6 @@ impl Game {
         );
         let mut area = [crate::world::chunk::ChunkPos::of_block(head); 2];
         if !super::portals::load_exit(&mut self.world, &mut area, head, 2) {
-            // The exit read can be the first view after a restart. It
-            // keeps terrain resident but grants no ticks before admission.
-            self.views_changed = true;
             return false;
         }
         if let Some((pos, rotation)) = self.free_bed(head, data.rotation().unwrap_or_default()) {

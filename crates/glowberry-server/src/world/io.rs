@@ -468,6 +468,7 @@ pub enum Loaded {
 /// A player's file as read for a joining connection.
 pub struct PlayerRead {
     pub conn: u64,
+    pub waiting_for_bed: bool,
     pub statistics: Statistics,
     pub advancements: Box<crate::advancements::Saved>,
     /// `None` for a player with no file. An error means the file is there
@@ -1440,6 +1441,7 @@ impl Worker {
                 let advancements = Box::new(crate::advancements::Saved::read(&self.world, uuid));
                 let _ = self.loaded.send(Loaded::Player(PlayerRead {
                     conn,
+                    waiting_for_bed: false,
                     data,
                     statistics,
                     advancements,
