@@ -37,7 +37,8 @@ fn workstation_outcomes_match_vanilla() {
         return;
     };
     let trace = std::fs::read_to_string(file).unwrap();
-    let mut update = Reader::new(recipes::workstation_update());
+    let raw = recipes::workstation_update();
+    let mut update = Reader::new(&raw);
     assert_eq!(update.varint().unwrap(), 3);
     let mut cuts = Vec::new();
     let mut display = None;

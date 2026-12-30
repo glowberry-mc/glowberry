@@ -201,6 +201,8 @@ impl Clientbound for RegistryData {
     const ID: i32 = clientbound::REGISTRY_DATA;
     fn write(&self, out: &mut BytesMut) {
         let registry = self.registry;
+        let nbt = (self.with_contents || !registry.is_all_vanilla())
+            .then(|| registry.nbt_section());
         out.put_string(registry.name);
         out.put_varint(registry.entries.len() as i32);
         for (index, entry) in registry.entries.iter().enumerate() {
@@ -208,7 +210,7 @@ impl Clientbound for RegistryData {
             let contents = self.with_contents || !registry.is_vanilla(index);
             out.put_bool(contents);
             if contents {
-                out.extend_from_slice(registry.entry_nbt(index));
+                out.extend_from_slice(nbt.as_ref().expect("opened above").entry(index));
             }
         }
     }

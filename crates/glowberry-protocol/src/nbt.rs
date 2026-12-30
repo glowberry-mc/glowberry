@@ -45,8 +45,9 @@ mod tests {
     #[test]
     fn synced_registry_nbt_round_trips_byte_for_byte() {
         for registry in glowberry_data::SyncedRegistry::all() {
+            let nbt = registry.nbt_section();
             for i in 0..registry.entries.len() {
-                let raw = registry.entry_nbt(i);
+                let raw = nbt.entry(i);
                 let mut slice = raw;
                 let parsed = read_network_slice(&mut slice, Limits::network())
                     .unwrap_or_else(|e| panic!("{}/{}: {e}", registry.name, registry.entries[i]));

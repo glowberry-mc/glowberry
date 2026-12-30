@@ -66,15 +66,25 @@ impl SyncedRegistry {
         Some(index as u32)
     }
 
+    /// Opens this registry's network NBT section once, dropping it when done.
+    pub fn nbt_section(&self) -> bake::RegistryNbtSection {
+        bake::registry_nbt(self.index)
+    }
+
     /// An entry's full contents as network NBT, for clients that can't know
-    /// them. Read from the data image.
-    pub fn entry_nbt(&self, index: usize) -> &'static [u8] {
+    /// them. Read transiently from the data image.
+    pub fn entry_nbt(&self, index: usize) -> Box<[u8]> {
         assert!(
             index < self.entries.len(),
             "{} has no entry {index}",
             self.name
         );
         bake::entry_nbt(self.index, index)
+    }
+
+    /// Whether every entry in this registry is an unmodified vanilla stock entry.
+    pub fn is_all_vanilla(&self) -> bool {
+        self.entries.len() == self.stock && self.replaced.is_empty()
     }
 
     /// What an entry of a pack sounds like, for the registries of animals'

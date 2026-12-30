@@ -118,7 +118,8 @@ fn enchant(game: &mut Game, sender: Sender, context: &Context<'_>) -> Result<i32
             None => CommandError::new("commands.enchant.failed"),
         });
     }
-    let mut entry = registry().entry_nbt(id as usize);
+    let raw = registry().entry_nbt(id as usize);
+    let mut entry = &*raw;
     let description =
         glowberry_nbt::read_network_slice(&mut entry, glowberry_nbt::Limits::network())
             .ok()

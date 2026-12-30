@@ -73,7 +73,9 @@ pub struct Loose {
 impl Default for RecipeBook {
     fn default() -> Self {
         Self {
-            bits: vec![0; words() * 2].into_boxed_slice(),
+            // Allocate lazily on first recipe learnt so joining players do not
+            // load the baked recipe book section when they know no recipes.
+            bits: Box::default(),
             settings: RecipeBookSettings::default(),
             added: Vec::new(),
             crafted: Vec::new(),
@@ -108,7 +110,10 @@ impl RecipeBook {
         for (book_type, [open, filtering]) in RecipeBookKind::ALL.into_iter().zip(saved.settings) {
             book.settings.set(book_type, open, filtering);
         }
-        let words = words();
+        if saved.recipes.is_empty() && saved.highlighted.is_empty() {
+            return book;
+        }
+        let words = book.ensure_bits();
         for (ids, offset) in [(&saved.recipes, 0), (&saved.highlighted, words)] {
             for id in ids {
                 match book_recipe(id) {
@@ -138,16 +143,18 @@ impl RecipeBook {
     /// Takes the recipes back under the numbers in use now.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn renumber(&mut self, loose: Loose) {
-        let words = words();
-        self.bits = vec![0; words * 2].into_boxed_slice();
+        self.bits = Box::default();
         self.gone = Vec::new();
-        for (id, highlighted) in loose.known {
-            let Some(recipe) = book_recipe(id) else {
-                self.gone.push((id, highlighted));
-                continue;
-            };
-            set_bit(&mut self.bits[..words], recipe, true);
-            set_bit(&mut self.bits[words..], recipe, highlighted);
+        if !loose.known.is_empty() {
+            let words = self.ensure_bits();
+            for (id, highlighted) in loose.known {
+                let Some(recipe) = book_recipe(id) else {
+                    self.gone.push((id, highlighted));
+                    continue;
+                };
+                set_bit(&mut self.bits[..words], recipe, true);
+                set_bit(&mut self.bits[words..], recipe, highlighted);
+            }
         }
         self.added = loose.added.into_iter().filter_map(book_recipe).collect();
     }
@@ -168,16 +175,26 @@ impl RecipeBook {
         }
     }
 
+    fn ensure_bits(&mut self) -> usize {
+        if self.bits.is_empty() {
+            let count = words();
+            self.bits = vec![0; count * 2].into_boxed_slice();
+            count
+        } else {
+            self.bits.len() / 2
+        }
+    }
+
     fn known_bits(&self) -> &[u64] {
-        &self.bits[..words()]
+        &self.bits[..self.bits.len() / 2]
     }
 
     fn highlight_bits(&self) -> &[u64] {
-        &self.bits[words()..]
+        &self.bits[self.bits.len() / 2..]
     }
 
     pub fn knows(&self, recipe: u16) -> bool {
-        bit(self.known_bits(), recipe)
+        !self.bits.is_empty() && bit(self.known_bits(), recipe)
     }
 
     /// Whether limited crafting hides the result of recipe `id`.
@@ -195,7 +212,7 @@ impl RecipeBook {
         if self.knows(recipe) {
             return 0;
         }
-        let words = words();
+        let words = self.ensure_bits();
         set_bit(&mut self.bits[..words], recipe, true);
         set_bit(&mut self.bits[words..], recipe, true);
         self.added.push(recipe);
@@ -208,7 +225,7 @@ impl RecipeBook {
         if !self.knows(recipe) {
             return 0..0;
         }
-        let words = words();
+        let words = self.bits.len() / 2;
         set_bit(&mut self.bits[..words], recipe, false);
         set_bit(&mut self.bits[words..], recipe, false);
         self.added.retain(|&r| r != recipe);
@@ -217,7 +234,10 @@ impl RecipeBook {
 
     /// The player looked at a highlighted entry.
     pub fn seen(&mut self, recipe: u16) {
-        let words = words();
+        if self.bits.is_empty() {
+            return;
+        }
+        let words = self.bits.len() / 2;
         set_bit(&mut self.bits[words..], recipe, false);
     }
 

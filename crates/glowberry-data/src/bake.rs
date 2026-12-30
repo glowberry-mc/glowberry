@@ -20,7 +20,7 @@ pub mod transform;
 pub(crate) mod voices;
 pub(crate) mod workstations;
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
 
@@ -547,14 +547,33 @@ fn bake_names(source: &dyn Source, out: &mut Writer) -> Result<Span<[Str; 2]>, E
 }
 
 /// English text for selector matching and command output.
-pub fn name_translation(key: &str) -> Option<&'static str> {
-    static NAMES: OnceLock<View<Span<[Str; 2]>>> = OnceLock::new();
-    let view = *NAMES.get_or_init(|| section(|root| root.names));
-    let names = view.slice(*view);
-    let index = names
-        .binary_search_by_key(&key, |pair| view.str(pair[0]))
-        .ok()?;
-    Some(view.str(names[index][1]))
+/// Reads an English translation from the deferred names section without keeping
+/// the whole 700 KiB language table pinned in memory, caching recent keys.
+pub fn name_translation(key: &str) -> Option<String> {
+    const CACHE_CAP: usize = 64;
+    static CACHE: OnceLock<Mutex<Vec<(Box<str>, Option<Box<str>>)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    if let Some((_, value)) = cache
+        .lock()
+        .expect("translation cache poisoned")
+        .iter()
+        .find(|(k, _)| &**k == key)
+    {
+        return value.as_deref().map(str::to_owned);
+    }
+    let data = section_data(|root| root.names);
+    let names = data.slice(*data.root());
+    let text = |s: Str| std::str::from_utf8(data.slice(s.bytes())).expect("baked utf-8");
+    let found = names
+        .binary_search_by_key(&key, |pair| text(pair[0]))
+        .ok()
+        .map(|index| text(names[index][1]).to_owned());
+    let mut guard = cache.lock().expect("translation cache poisoned");
+    if guard.len() >= CACHE_CAP {
+        guard.remove(0);
+    }
+    guard.push((key.into(), found.as_deref().map(Into::into)));
+    found
 }
 
 #[repr(u8)]
@@ -652,15 +671,25 @@ fn try_entries(source: &dyn Source) -> Result<std::collections::BTreeSet<[String
 
 type RegistryNbt = Span<Span<u8>>;
 
-pub(crate) fn entry_nbt(registry: usize, index: usize) -> &'static [u8] {
-    static REGISTRIES: [OnceLock<View<RegistryNbt>>; crate::SYNCED_REGISTRIES.len()] =
-        [const { OnceLock::new() }; crate::SYNCED_REGISTRIES.len()];
-    let view = *REGISTRIES[registry].get_or_init(|| {
-        let data = content();
-        data.image()
-            .section(data.slice(data.registry_nbt)[registry])
-    });
-    view.slice(view.slice(*view)[index])
+/// One synced registry's network NBT section, read on demand and dropped when
+/// finished so joining clients do not pin ~1.2 MiB of registry data forever.
+pub struct RegistryNbtSection(SectionData<RegistryNbt>);
+
+impl RegistryNbtSection {
+    pub fn entry(&self, index: usize) -> &[u8] {
+        let entries = self.0.slice(*self.0.root());
+        self.0.slice(entries[index])
+    }
+}
+
+pub(crate) fn registry_nbt(registry: usize) -> RegistryNbtSection {
+    let data = content();
+    let section = data.slice(data.registry_nbt)[registry];
+    RegistryNbtSection(data.image().section_data(section))
+}
+
+pub(crate) fn entry_nbt(registry: usize, index: usize) -> Box<[u8]> {
+    registry_nbt(registry).entry(index).into()
 }
 
 /// Strings and marker lists need offsets in the resident index. Keep their

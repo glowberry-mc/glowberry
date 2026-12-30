@@ -333,10 +333,36 @@ pub fn cooking_speed(fast: bool) -> f32 {
     cooking().speeds[usize::from(fast)]
 }
 
+/// Transient view of encoded property sets and stonecutter displays for a
+/// joining client, so sending `update_recipes` does not pin the whole recipe
+/// book section in memory.
+pub struct WorkstationUpdate(WorkstationUpdateInner);
+
+enum WorkstationUpdateInner {
+    Borrowed(&'static [u8]),
+    Section(glowberry_bake::SectionData<crate::bake::recipe_book::BookRoot>),
+}
+
+impl std::ops::Deref for WorkstationUpdate {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match &self.0 {
+            WorkstationUpdateInner::Borrowed(bytes) => bytes,
+            WorkstationUpdateInner::Section(data) => data.slice(data.root().stations.update),
+        }
+    }
+}
+
 /// Encoded property sets and stonecutter displays for the joining client.
-pub fn workstation_update() -> &'static [u8] {
-    let book = crate::recipe_book::book();
-    book.slice(book.stations.update)
+pub fn workstation_update() -> WorkstationUpdate {
+    if let Some(views) = current().recipes {
+        return WorkstationUpdate(WorkstationUpdateInner::Borrowed(
+            views.book.slice(views.book.stations.update),
+        ));
+    }
+    let data = crate::bake::section_data(|root| root.recipes.book);
+    WorkstationUpdate(WorkstationUpdateInner::Section(data))
 }
 
 pub fn stonecutting(item: ItemId) -> impl Iterator<Item = (ItemId, i32)> {

@@ -250,14 +250,16 @@ pub(super) fn entity_name_matches(entities: &Entities, slot: Slot, filter: &str)
     match name(entities, slot).1 {
         Name::Empty => filter.is_empty(),
         Name::Custom(tag) => matches_text(tag, filter),
-        Name::Translated(key) => name_translation(&key).unwrap_or(&key) == filter,
+        Name::Translated(key) => {
+            let translated = name_translation(&key);
+            translated.as_deref().unwrap_or(&key) == filter
+        }
         head @ Name::Head(_) => plain(&shown(head)) == filter,
         Name::Falling(key) => {
-            let block = name_translation(&key).unwrap_or(&key);
-            name_translation(FALLING)
-                .unwrap_or(FALLING)
-                .replace("%s", block)
-                == filter
+            let block_owned = name_translation(&key);
+            let block = block_owned.as_deref().unwrap_or(&key);
+            let falling = name_translation(FALLING);
+            falling.as_deref().unwrap_or(FALLING).replace("%s", block) == filter
         }
     }
 }
@@ -337,7 +339,9 @@ impl<F: FnMut(&str) -> Option<()>> Plain<F> {
                     (self.emit)(value)?;
                 } else if let Some(key) = component.str("translate") {
                     self.work = self.work.checked_sub(LOOKUP + key.len().div_ceil(64))?;
-                    let mut template = name_translation(key)
+                    let translated = name_translation(key);
+                    let mut template = translated
+                        .as_deref()
                         .or_else(|| component.str("fallback"))
                         .unwrap_or(key);
                     self.work = self.work.checked_sub(template.len().div_ceil(64))?;
