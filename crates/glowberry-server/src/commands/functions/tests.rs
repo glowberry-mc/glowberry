@@ -963,3 +963,41 @@ fn a_big_pack_stays_small() {
     );
     assert!(library.heap() <= text + 20_000 * 8 + 1000 * 24);
 }
+
+#[test]
+fn failed_store_ends_nested_functions_even_after_a_wait() {
+    let (_dir, mut game) = world(&[
+        (
+            "data/t/function/outer.mcfunction",
+            "function t:inner\nscoreboard players set outer o 1",
+        ),
+        (
+            "data/t/function/inner.mcfunction",
+            "execute store result score a hp run locate poi minecraft:lodestone\nscoreboard players set inner o 1\nreturn 4",
+        ),
+    ]);
+    console(&mut game, "scoreboard objectives add hp health");
+    let mut packets = crate::game::entity_chunks::tests::join_probe(&mut game, [8.5, -60., 8.5]);
+    let uuid = game.players[0].uuid;
+    game.shared
+        .admin
+        .write()
+        .unwrap()
+        .op(uuid, "ZombieProbe".into());
+    chain::tests::chat_messages(&mut packets);
+    dispatch(
+        &mut game,
+        Sender::Player(0),
+        "execute store result score result o run function t:outer",
+        4,
+    );
+    assert_eq!(game.later.len(), 1);
+    finish(&mut game);
+    let messages = chain::tests::chat_messages(&mut packets);
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert_eq!(
+        ["inner", "outer", "result"].map(|name| score(&game, name)),
+        [None; 3]
+    );
+    game.shutdown();
+}

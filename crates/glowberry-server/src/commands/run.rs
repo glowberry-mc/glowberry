@@ -40,7 +40,7 @@ pub(super) fn line(
     let home = game.dimension();
     let source = Source::new(game, sender);
     let reply = source.reply;
-    Run::new(game).line(game, source, input, context, execute, &mut observe);
+    Run::new(game, source).line(game, input, context, execute, &mut observe);
     // A player's commands leave the game where the player is.
     if reply.is_none_or(|conn| game.locate(conn).is_none()) {
         game.enter(home);
@@ -81,6 +81,9 @@ impl PartialEq for Charge {
 }
 
 pub(super) struct Run {
+    /// The original caller gets runtime exceptions, even inside silent functions.
+    /// Taking it ends this run before any further work is dispatched.
+    caller: Option<Source>,
     /// What is left to do, the next last.
     tasks: Vec<Task>,
     /// What `tasks` adds up to.
@@ -253,12 +256,13 @@ fn plan(
 }
 
 impl Run {
-    pub(super) fn new(game: &Game) -> Self {
+    pub(super) fn new(game: &Game, caller: Source) -> Self {
         let rules = game.world.game_rules();
         let limit = rules
             .get_int("minecraft:max_command_sequence_length", 65536)
             .max(1);
         Self {
+            caller: Some(caller),
             tasks: Vec::new(),
             load: Load::default(),
             held: Held::default(),
@@ -284,7 +288,6 @@ impl Run {
     fn line(
         mut self,
         game: &mut Game,
-        source: Source,
         input: &str,
         context: &Context<'_>,
         execute: Execute,
@@ -297,7 +300,7 @@ impl Run {
             returning: false,
         };
         let branch = Branch {
-            source,
+            source: self.caller.expect("new run"),
             stores: None,
         };
         let line = Line::Typed(input.into());
@@ -316,14 +319,8 @@ impl Run {
 
     /// Calls a function no command asked for. One that needs arguments does
     /// nothing.
-    pub(super) fn function(
-        mut self,
-        game: &mut Game,
-        library: &Rc<Library>,
-        source: Source,
-        function: u32,
-    ) {
-        if self.start(game, library, source, function) {
+    pub(super) fn function(mut self, game: &mut Game, library: &Rc<Library>, function: u32) {
+        if self.start(game, library, self.caller.expect("new run"), function) {
             self.go_on(game, None, &mut |_| {});
         }
     }
@@ -506,8 +503,24 @@ impl Run {
         }
     }
 
+    pub(super) fn abort(&mut self, game: &Game, error: CommandError) {
+        if let Some(caller) = self.caller.take() {
+            error.send(game, Sender::Branch(caller), "");
+        }
+    }
+
+    fn store(&mut self, game: &mut Game, branch: &Branch, value: Option<i32>) -> Option<()> {
+        if let Some(store) = &branch.stores
+            && let Err(error) = store.write(game, value)
+        {
+            self.abort(game, error);
+            return None;
+        }
+        Some(())
+    }
+
     fn go_on(mut self, game: &mut Game, mut wait: Option<Wait>, observe: Observe<'_>) {
-        loop {
+        while self.caller.is_some() {
             if let Some(wait) = wait {
                 later::hold(
                     game,
@@ -702,7 +715,7 @@ impl Run {
         }
         match execute {
             Execute::Function => {
-                self.call(game, input, context, branches, at);
+                self.call(game, input, context, branches, at)?;
                 None
             }
             Execute::Return => {
@@ -714,13 +727,8 @@ impl Run {
                 if self.under_way().is_none() {
                     (0..times).for_each(|_| observe(value));
                 }
-                for branch in branches {
-                    if let Some(store) = branch.stores
-                        && let Err(error) = store.write(game, value)
-                    {
-                        error.send(game, Sender::Branch(branch.source), input);
-                        return None;
-                    }
+                for branch in &branches {
+                    self.store(game, branch, value)?;
                 }
                 self.answer(value, times);
                 None
@@ -772,7 +780,14 @@ impl Run {
                     job,
                     returning: at.returning,
                 };
-                if in_function {
+                // A read-only store can end the run. Don't start its next fork
+                // while the first command is still waiting.
+                if in_function
+                    || wait
+                        .stores
+                        .as_ref()
+                        .is_some_and(|s| s.writes_read_only_score(game))
+                {
                     let branches: Branches = branches.collect();
                     if !at.returning && !branches.is_empty() {
                         self.push(Task::Rest(Box::new(Rest {
@@ -801,15 +816,13 @@ impl Run {
                 }
                 continue;
             }
-            // A runtime exception aborts the command before its result callbacks,
-            // including the remaining forks.
             if let Err(
                 error @ CommandError {
                     exception: Some(_), ..
                 },
             ) = outcome
             {
-                error.send(game, sender, input);
+                self.abort(game, error);
                 return None;
             }
             let value = outcome.as_ref().ok().copied();
@@ -817,12 +830,7 @@ impl Run {
             if !in_function {
                 observe(value);
             }
-            if let Some(store) = branch.stores
-                && let Err(error) = store.write(game, value)
-            {
-                error.send(game, sender, input);
-                return None;
-            }
+            self.store(game, &branch, value)?;
             // Reported once, even in a fork.
             let mut full = |error: &CommandError| {
                 error.key == later::FULL && !std::mem::replace(&mut refused, true)
@@ -848,7 +856,7 @@ impl Run {
         context: &Context<'_>,
         branches: Branches,
         at: At,
-    ) {
+    ) -> Option<()> {
         let mut kept = Branches::new();
         let mut plans: SmallVec<[Plan; 1]> = SmallVec::new();
         let mut room = self.room();
@@ -859,26 +867,22 @@ impl Run {
         let mut last = None;
         for branch in branches {
             let sender = branch.source.enter(game);
-            let fail = |game: &mut Game, error: &CommandError| {
-                if let Some(store) = &branch.stores
-                    && let Err(e) = store.write(game, None)
-                {
-                    e.send(game, sender, input);
-                    return;
-                }
+            let fail = |run: &mut Self, game: &mut Game, error: &CommandError| {
+                run.store(game, &branch, None)?;
                 if !at.forked {
                     error.clone().send(game, sender, input);
                 }
+                Some(())
             };
             let arguments = functions::arguments(game, sender, context);
             let (called, arguments) = match (&named, arguments) {
                 (Ok(called), Ok(arguments)) => (*called, arguments),
                 (_, Err(error)) => {
-                    fail(game, &error);
+                    fail(self, game, &error)?;
                     continue;
                 }
                 (Err(error), _) => {
-                    fail(game, error);
+                    fail(self, game, error)?;
                     continue;
                 }
             };
@@ -893,7 +897,7 @@ impl Run {
                 match trace {
                     Ok(trace) => self.trace = Some(trace),
                     Err(error) => {
-                        fail(game, &error);
+                        fail(self, game, &error)?;
                         continue;
                     }
                 }
@@ -905,7 +909,7 @@ impl Run {
                 let plan = plan(game, library, called, arguments.as_deref(), &mut room);
                 let Ok((plan, refusal)) = plan else {
                     self.full = true;
-                    return;
+                    return None;
                 };
                 let refusal = refusal.map(|error| {
                     if tracing {
@@ -932,7 +936,7 @@ impl Run {
                         refusal.clone().send(game, sender, input);
                     }
                 } else {
-                    fail(game, refusal);
+                    fail(self, game, refusal)?;
                 }
             }
             kept.push(branch);
@@ -946,7 +950,7 @@ impl Run {
             if at.returning {
                 self.abandon();
             }
-            return;
+            return None;
         };
         let kind = if at.returning {
             Kind::Return
@@ -954,6 +958,7 @@ impl Run {
             Kind::Function
         };
         self.queue(library, kept, called, plans, kind);
+        Some(())
     }
 
     /// Lines up the functions an `execute if|unless function` asks. A branch
@@ -1070,11 +1075,10 @@ impl Run {
                 if !in_function {
                     observe(value);
                 }
-                let branch = &calls.branches[index as usize];
-                if let Some(store) = &branch.stores
-                    && let Err(error) = store.write(game, value)
+                if self
+                    .store(game, &calls.branches[index as usize], value)
+                    .is_none()
                 {
-                    error.send(game, Sender::Branch(branch.source), "");
                     return;
                 }
             }

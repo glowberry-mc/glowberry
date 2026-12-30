@@ -287,7 +287,14 @@ impl Game {
             if let Some(store) = held.stores
                 && let Err(error) = store.write(self, value)
             {
-                error.send(self, source, &held.input);
+                if let Some((mut run, _)) = held.then {
+                    run.abort(self, error);
+                } else {
+                    error.send(self, source, &held.input);
+                }
+                self.capture.take();
+                self.voice = None;
+                continue;
             }
             if let Err(error) = outcome
                 && !held.quiet

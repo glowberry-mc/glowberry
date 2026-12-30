@@ -394,3 +394,32 @@ fn a_second_map_keeps_its_command_place() {
     assert_eq!(result.ok(), Some(2));
     r.game.shutdown();
 }
+
+#[test]
+fn failed_store_stops_waiting_forks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    let mut alice = join(&mut game, 1, "Alice");
+    let _bob = join(&mut game, 2, "Bob");
+    console(&mut game, "scoreboard objectives add hp health");
+    chat(&mut alice);
+    run(
+        &mut game,
+        1,
+        "execute as @a store result score @s hp run locate poi minecraft:lodestone",
+    );
+    assert_eq!(game.later.len(), 1);
+    let store = Rc::downgrade(game.later[0].held.stores.as_ref().unwrap());
+    finish(&mut game, |_| {});
+    assert!(store.upgrade().is_none());
+    assert_eq!(chat(&mut alice).len(), 1);
+    let board = game.world.board();
+    assert_eq!(
+        ["Alice", "Bob"]
+            .iter()
+            .filter(|name| board.score(name, 0).is_some())
+            .count(),
+        1
+    );
+    game.shutdown();
+}

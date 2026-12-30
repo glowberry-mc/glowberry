@@ -219,9 +219,9 @@ pub(super) fn call(game: &mut Game, name: &str, event: Option<&Arc<Event>>) {
     for &function in called.functions(&library) {
         game.enter(Dimension::Overworld);
         let source = Source::new(game, Sender::Console).silenced();
-        run::Run::new(game)
+        run::Run::new(game, source)
             .scheduled_by(event)
-            .function(game, &library, source, function);
+            .function(game, &library, function);
     }
     game.enter(Dimension::Overworld);
 }
@@ -250,7 +250,7 @@ pub(in crate::game) fn run_rewards(game: &mut Game) {
     }
     let home = game.dimension();
     while let Some((library, source, function)) = next_reward(game) {
-        run::Run::new(game).function(game, &library, source, function);
+        run::Run::new(game, source).function(game, &library, function);
     }
     game.enter(home);
 }
