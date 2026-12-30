@@ -94,6 +94,29 @@ GLOWBERRY_MOB_TRACE=/tmp/example/mobs.txt cargo test --release -p glowberry-serv
   farm-animal group was an adult. Samples from plains, snowy taiga and
   savanna most often had white, black and brown wool respectively.
 
+## Zombie sieges
+
+Run `tools/replays.sh record "$ref" siege` and `tools/replays.sh run "$ref" siege`.
+The probe calls the vanilla spawner directly for seeded nights. The `rate`
+rows count immediate placements. The `nights` row also counts delayed starts.
+The `wave` plots reset the level random before each tick to isolate placement
+from equipment rolls. The replay checks the steady wave against
+`GLOWBERRY_SIEGE_TRACE`. The `whole` rows use level ticks with 80 husks to
+fill the normal monster cap and test the game rules.
+
+For packet and save checks, use a fresh directory outside the checkout.
+The reload run starts a new server on a copy of the saved chunks at the
+same time of night. Read each directory's `mobs.txt`. View counts are
+cumulative zombie additions, removals and boss bar packets. Chunk unloading
+can change how many attempts succeed while the viewer is away.
+
+```sh
+SIEGE_LIFE=save tools/mob-probe/run.sh "$ref/save" siege
+cp -a "$ref/save" "$ref/reload"
+SIEGE_LIFE=reload tools/mob-probe/run.sh "$ref/reload" siege
+SIEGE_LIFE=unload tools/mob-probe/run.sh "$ref/unload" siege
+```
+
 ## Natural spawning
 
 The `natural` mode runs vanilla's normal server tick in a Classic Flat plains

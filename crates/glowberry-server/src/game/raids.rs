@@ -160,7 +160,7 @@ fn section(pos: BlockPos) -> [i32; 3] {
 }
 
 /// Whether a site makes a section part of its village by touching it.
-fn covers(site: BlockPos, [x, y, z]: [i32; 3]) -> bool {
+pub(super) fn covers(site: BlockPos, [x, y, z]: [i32; 3]) -> bool {
     let [a, b, c] = section(site);
     a.abs_diff(x) <= 1 && b.abs_diff(y) <= 1 && c.abs_diff(z) <= 1
 }
@@ -306,7 +306,7 @@ impl Game {
         }))
     }
 
-    fn held_sites(&self, slot: Slot) -> impl Iterator<Item = BlockPos> + use<> {
+    pub(super) fn held_sites(&self, slot: Slot) -> impl Iterator<Item = BlockPos> + use<> {
         let here = self.dimension() as u8;
         self.entities
             .mob(slot)
