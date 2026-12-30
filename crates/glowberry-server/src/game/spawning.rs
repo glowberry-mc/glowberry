@@ -3,6 +3,7 @@ mod jockeys;
 mod patrol;
 mod reinforcements;
 mod setup;
+mod siege;
 mod trader;
 
 use std::collections::{HashMap, HashSet};
@@ -173,6 +174,7 @@ pub(super) struct Cycle {
     density: Density,
     #[cfg(test)]
     trace: Option<Vec<String>>,
+    siege: siege::Siege,
     patrol_delay: u16,
     phantom_wait: u16,
     anchors: Vec<Anchor>,
@@ -188,6 +190,7 @@ impl Cycle {
             density: Density::default(),
             #[cfg(test)]
             trace: None,
+            siege: siege::Siege::Idle,
             patrol_delay: 0,
             phantom_wait: 0,
             anchors: Vec::new(),
@@ -292,6 +295,7 @@ pub(super) enum Origin {
     Natural,
     Spawner,
     Reinforcement,
+    Siege,
     Egg,
 }
 
@@ -448,6 +452,14 @@ impl Game {
 
     pub(super) fn spawn_natural_mobs(&mut self) {
         if self.players.is_empty() {
+            if self.spawning.siege != siege::Siege::Idle
+                && self
+                    .world
+                    .game_rules()
+                    .get_bool("minecraft:spawn_mobs", true)
+            {
+                self.try_siege();
+            }
             return;
         }
         let view_distance = u32::from(self.shared.config.view_distance.get());
@@ -485,6 +497,7 @@ impl Game {
         self.try_phantoms();
         self.try_cat();
         self.try_patrol();
+        self.try_siege();
         self.try_trader();
         // The buffers survive every pass, including ticks with no attempts.
         self.spawning.run(
