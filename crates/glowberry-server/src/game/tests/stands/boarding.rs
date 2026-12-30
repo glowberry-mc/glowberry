@@ -391,7 +391,7 @@ fn sneak_is_sampled_once_even_when_the_mount_cannot_tick() {
         if mode == "waiting" {
             replay.game.world.forced.set(ChunkPos { x: 1, z: 0 }, true);
             let area = replay.game.player_area();
-            replay.game.world.forced.refresh_players(area, &[], 0);
+            replay.game.world.forced.refresh_players(area, [], &[]);
             assert!(
                 replay
                     .game

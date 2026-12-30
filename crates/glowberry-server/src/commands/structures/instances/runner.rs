@@ -321,7 +321,8 @@ impl Request {
                 add(test, *pos, block.clone())?;
             }
         }
-        when_loaded(game, &loads, move |game, source| {
+        let edit = Edit::new(game, &areas, |_, _| Ok(0))?.with_test_neighbours(&loads);
+        let start = move |game: &mut Game, source: Sender| {
             if authorised(game, source).is_none()
                 || self
                     .existing
@@ -379,7 +380,8 @@ impl Request {
             };
             Box::new(batch).start(game);
             Ok(ControlFlow::Break(1))
-        })
+        };
+        Ok(ControlFlow::Continue(Stage::Load(edit, Box::new(start))))
     }
 }
 
@@ -1111,13 +1113,23 @@ mod tests {
 
     #[test]
     fn distant_game_test_ticks_through_unload_and_releases_its_chunks() {
+        delayed_repeaters(4096, 1, &["finish", "stop", "leave"]);
+    }
+
+    #[test]
+    fn game_test_neighbours_do_not_consume_the_edit_budget() {
+        delayed_repeaters(10000, 100, &["finish"]);
+    }
+
+    fn delayed_repeaters(x: i32, copies: usize, endings: &[&str]) {
         let (_dir, mut game, _rx) = joined_game();
         builder(&mut game);
         console(&mut game, "fill 2 -59 3 4 -59 3 stone");
         console(&mut game, "setblock 2 -58 3 test_block[mode=start]");
         console(&mut game, "setblock 3 -58 3 repeater[facing=west,delay=2]");
         console(&mut game, "setblock 4 -58 3 test_block[mode=accept]");
-        let size = [3, 2, 1];
+        load(&mut game, ChunkPos { x: 0, z: 1 });
+        let size = [3, 2, 20];
         let saved = capture(&game, area(POS, size).unwrap(), size, false, true).unwrap();
         let mut test = glowberry_data::test_info("minecraft:always_pass").unwrap();
         test.function = None;
@@ -1127,13 +1139,13 @@ mod tests {
         game.world
             .structures()
             .remember(test.structure, saved, UNKNOWN);
-        let first = BlockPos::new(4096, -60, 4096);
+        let first = BlockPos::new(x, -60, x);
         let pos = ChunkPos::of_block(first);
-        for end in ["finish", "stop", "leave"] {
+        for &end in endings {
             let request = Request {
                 target: Target::New {
                     first,
-                    copies: 1,
+                    copies,
                     columns: 1,
                     rotation: Rotation::ALL[0],
                 },
@@ -1155,9 +1167,12 @@ mod tests {
                         wait.on_world(&game.world);
                         game.tick();
                     }
-                    let instance = game.world.instance(first).unwrap();
-                    assert_eq!(instance.status, TestStatus::Finished);
-                    assert!(instance.error.is_none(), "{:?}", instance.error);
+                    for i in 0..copies {
+                        let at = first.offset([0, 0, i as i32 * 27]);
+                        let instance = game.world.instance(at).unwrap();
+                        assert_eq!(instance.status, TestStatus::Finished);
+                        assert!(instance.error.is_none(), "{:?}", instance.error);
+                    }
                 }
             }
             game.tick();

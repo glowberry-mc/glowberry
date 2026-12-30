@@ -123,10 +123,10 @@ enum Activity {
 
 struct Limits {
     area: PlayerArea,
-    players: Vec<View>,
+    players: Vec<(u64, View)>,
     other: Vec<View>,
     // Tick functions still see the previous player tickets for one turn.
-    previous: Vec<View>,
+    previous: Vec<(u64, View)>,
     // Neighbours needed only for scheduled ticks on the sent border.
     support: Vec<ChunkPos>,
 }
@@ -254,10 +254,15 @@ impl Forced {
         self.standing(pos).is_some() || self.limits.as_ref().is_some_and(|l| l.supports(pos))
     }
 
-    pub(crate) fn refresh_players(&mut self, area: PlayerArea, views: &[View], count: usize) {
-        let (players, other) = views.split_at(count);
+    pub(crate) fn refresh_players(
+        &mut self,
+        area: PlayerArea,
+        players: impl IntoIterator<Item = (u64, View)>,
+        other: &[View],
+    ) {
+        let mut players = players.into_iter().peekable();
         self.managed = true;
-        if !views.is_empty() {
+        if players.peek().is_some() || !other.is_empty() {
             let limits = self.limits.get_or_insert_with(|| {
                 Box::new(Limits {
                     area,
@@ -268,12 +273,19 @@ impl Forced {
                 })
             });
             limits.area = area;
-            if players.len() < limits.players.len() {
-                limits.previous.clear();
-            } else if !limits.players.is_empty() && limits.players != players {
-                std::mem::swap(&mut limits.previous, &mut limits.players);
-            }
-            players.clone_into(&mut limits.players);
+            std::mem::swap(&mut limits.previous, &mut limits.players);
+            limits.players.clear();
+            limits.players.extend(players);
+            // Only a connection still in this level can keep its old ticket
+            // for the next function. Joins can replace departures in one tick.
+            limits.players.sort_unstable_by_key(|&(conn, _)| conn);
+            let mut current = limits.players.iter().peekable();
+            limits.previous.retain(|&(conn, _)| {
+                while current.peek().is_some_and(|&&(id, _)| id < conn) {
+                    current.next();
+                }
+                current.peek().is_some_and(|&&(id, _)| id == conn)
+            });
             other.clone_into(&mut limits.other);
         } else {
             self.limits = None;
@@ -312,7 +324,7 @@ impl Forced {
         } else {
             &limits.players
         };
-        for &view in players {
+        for &(_, view) in players {
             let distance = view
                 .center
                 .x
@@ -412,7 +424,7 @@ impl super::World {
         }
         let edge = u32::from(limits.area.view.min(limits.area.simulation)) + 1;
         for &at in &self.ticking {
-            if !limits.players.iter().any(|&view| {
+            if !limits.players.iter().any(|&(_, view)| {
                 view.center
                     .x
                     .abs_diff(at.x)
@@ -424,7 +436,11 @@ impl super::World {
                 continue;
             }
             for pos in super::pipeline::around(at, 1) {
-                if !limits.players.iter().any(|&v| limits.area.holds(v, pos)) {
+                if !limits
+                    .players
+                    .iter()
+                    .any(|&(_, v)| limits.area.holds(v, pos))
+                {
                     support.push(pos);
                 }
             }

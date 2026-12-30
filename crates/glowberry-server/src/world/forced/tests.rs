@@ -61,13 +61,13 @@ fn player_and_forced_rings_use_the_strongest_ticket() {
     });
     let mut forced = Forced::default();
     forced.set(pos(8, 0), true);
-    forced.refresh_players(area, &players, 1);
+    forced.refresh_players(area, [(1, players[0])], &players[1..]);
     assert!(!forced.entities_wait(pos(5, 5)));
     assert!(forced.entities_wait(pos(6, 0)) && !forced.still(pos(6, 0)));
     assert!(forced.entities_wait(pos(7, 0)) && !forced.still(pos(7, 0)));
     assert!(!forced.entities_wait(pos(8, 0)));
     assert!(forced.still(pos(7, 7)));
-    forced.refresh_players(area, &players, 2);
+    forced.refresh_players(area, [(1, players[0]), (2, players[1])], &[]);
     assert!(!forced.entities_wait(pos(7, 0)));
     assert!(forced.entities_wait(pos(6, 0)));
 }
@@ -109,14 +109,12 @@ fn ticket_strength_matches_all_nearby_views() {
                     }),
                 }
             }
-            let n = views.len();
-            views.extend(&exits);
-            forced.refresh_players(area, &views, n);
+            forced.refresh_players(area, (0..).zip(views.iter().copied()), &exits);
             for x in -12..=12 {
                 for z in -12..=12 {
                     let at = pos(x, z);
                     let distance = |c: ChunkPos| c.x.abs_diff(x).max(c.z.abs_diff(z));
-                    let player = views[..n]
+                    let player = views
                         .iter()
                         .filter(|&&v| area.contains(v, at) || v.sends(at))
                         .map(|v| distance(v.center))
