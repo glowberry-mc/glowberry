@@ -1,0 +1,126 @@
+diff --git a/azalea-client/src/plugins/brand.rs b/azalea-client/src/plugins/brand.rs
+index aacd841..eec69b2 100644
+--- a/azalea-client/src/plugins/brand.rs
++++ b/azalea-client/src/plugins/brand.rs
+@@ -3,7 +3,10 @@ use bevy_app::prelude::*;
+ use bevy_ecs::prelude::*;
+ 
+ use super::packet::config::SendConfigPacketEvent;
+-use crate::{client_information::send_client_information, packet::login::InLoginState};
++use crate::{
++    client_information::send_client_information,
++    packet::login::{EnterConfig, InLoginState},
++};
+ 
+ /// Send a [`ServerboundCustomPayload`] with "vanilla" as the brand on join.
+ ///
+@@ -12,7 +15,7 @@ use crate::{client_information::send_client_information, packet::login::InLoginS
+ pub struct BrandPlugin;
+ impl Plugin for BrandPlugin {
+     fn build(&self, app: &mut App) {
+-        app.add_systems(Update, send_brand.before(send_client_information));
++        app.add_systems(EnterConfig, send_brand.before(send_client_information));
+     }
+ }
+ 
+diff --git a/azalea-client/src/plugins/client_information.rs b/azalea-client/src/plugins/client_information.rs
+index 92b4f70..925f41c 100644
+--- a/azalea-client/src/plugins/client_information.rs
++++ b/azalea-client/src/plugins/client_information.rs
+@@ -7,13 +7,16 @@ use bevy_ecs::prelude::*;
+ use tracing::{debug, warn};
+ 
+ use super::packet::config::SendConfigPacketEvent;
+-use crate::{brand::send_brand, packet::login::InLoginState};
++use crate::{
++    brand::send_brand,
++    packet::login::{EnterConfig, InLoginState},
++};
+ 
+ /// Send [`ServerboundClientInformation`] on join.
+ pub struct ClientInformationPlugin;
+ impl Plugin for ClientInformationPlugin {
+     fn build(&self, app: &mut App) {
+-        app.add_systems(Update, send_client_information.after(send_brand));
++        app.add_systems(EnterConfig, send_client_information.after(send_brand));
+     }
+ }
+ 
+diff --git a/azalea-client/src/plugins/mod_list.rs b/azalea-client/src/plugins/mod_list.rs
+index ca3550b..e27c6fe 100644
+--- a/azalea-client/src/plugins/mod_list.rs
++++ b/azalea-client/src/plugins/mod_list.rs
+@@ -4,7 +4,9 @@ use bevy_ecs::prelude::*;
+ 
+ use super::packet::config::SendConfigPacketEvent;
+ use crate::{
+-    brand::send_brand, client_information::send_client_information, packet::login::InLoginState,
++    brand::send_brand,
++    client_information::send_client_information,
++    packet::login::{EnterConfig, InLoginState},
+ };
+ 
+ /// Send [`ModListPayload`] on join.
+@@ -12,7 +14,7 @@ pub struct ModListPlugin;
+ impl Plugin for ModListPlugin {
+     fn build(&self, app: &mut App) {
+         app.add_systems(
+-            Update,
++            EnterConfig,
+             send_mod_list
+                 .after(send_brand)
+                 .before(send_client_information),
+diff --git a/azalea-client/src/plugins/packet/login/mod.rs b/azalea-client/src/plugins/packet/login/mod.rs
+index c9a6a3e..668722b 100644
+--- a/azalea-client/src/plugins/packet/login/mod.rs
++++ b/azalea-client/src/plugins/packet/login/mod.rs
+@@ -11,10 +11,15 @@ use azalea_protocol::packets::{
+         ClientboundSetupCompression, ServerboundLoginAcknowledged, ServerboundOptionsApplied,
+     },
+ };
+-use bevy_ecs::prelude::*;
++use bevy_ecs::{prelude::*, schedule::ScheduleLabel};
+ pub use events::*;
+ use tracing::{debug, error, warn};
+ 
++/// A schedule run immediately after transitioning from login to configuration,
++/// before any configuration packets from the server are processed.
++#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, ScheduleLabel)]
++pub struct EnterConfig;
++
+ use super::as_system;
+ use crate::{
+     InConfigState, account::Account, connection::RawConnection, cookies::RequestCookieEvent,
+@@ -38,6 +43,10 @@ pub fn process_packet(ecs: &mut World, player: Entity, packet: &ClientboundLogin
+             apply_options,
+         ]
+     );
++
++    if matches!(packet, ClientboundLoginPacket::LoginFinished(_)) {
++        let _ = ecs.try_run_schedule(EnterConfig);
++    }
+ }
+ 
+ /// A marker component for local players that are currently in the
+diff --git a/azalea/src/accept_resource_packs.rs b/azalea/src/accept_resource_packs.rs
+index 029247e..4f16ab3 100644
+--- a/azalea/src/accept_resource_packs.rs
++++ b/azalea/src/accept_resource_packs.rs
+@@ -1,7 +1,6 @@
+ use azalea_client::{
+     InConfigState,
+     chunks::handle_chunk_batch_finished_event,
+-    client_information::send_client_information,
+     client_inventory::InventorySystems,
+     packet::{
+         config::SendConfigPacketEvent,
+@@ -30,8 +29,7 @@ impl Plugin for AcceptResourcePacksPlugin {
+                 .before(perform_respawn)
+                 .after(death_event_on_0_health)
+                 .after(handle_chunk_batch_finished_event)
+-                .after(InventorySystems)
+-                .after(send_client_information),
++                .after(InventorySystems),
+         );
+     }
+ }
