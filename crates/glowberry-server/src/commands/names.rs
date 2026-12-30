@@ -96,7 +96,12 @@ fn item_name(stack: &ItemStack) -> Name<'_> {
     }
 }
 
-/// Stack feedback prefers a rename, then a non-empty book title on any item.
+// Vanilla counts the four ASCII separators as blank, but keeps NEXT LINE.
+fn title_whitespace(c: char) -> bool {
+    matches!(c, '\x1c'..='\x1f') || (c != '\u{85}' && c.is_whitespace())
+}
+
+/// Stack feedback prefers a rename, then a non-blank book title on any item.
 fn stack_name(stack: &ItemStack) -> Text {
     // A lone string, even an empty one, stays a string inside the extra list.
     let literal = |tag: Tag| {
@@ -113,7 +118,7 @@ fn stack_name(stack: &ItemStack) -> Text {
         crate::enchantments::component(stack, "minecraft:written_book_content")
         && let Some(V::Record(title)) = book.first()
         && let Some(V::String(raw)) = title.first()
-        && !raw.is_empty()
+        && !raw.chars().all(title_whitespace)
     {
         return literal(Tag::string(raw.as_ref()));
     }
@@ -359,4 +364,23 @@ fn hover_omits_unchanged_components_but_keeps_a_rename() {
         hover.compound("components"),
         Some(&Compound::new().with("minecraft:custom_name", "Rock"))
     );
+}
+
+#[test]
+fn blank_book_titles_fall_back_without_trimming_other_titles() {
+    for (title, expected) in [
+        (" \t\n\x1c\u{a0}\u{2007}\u{202f}", "Stone"),
+        ("\u{85}", "\u{85}"),
+        (" Story ", " Story "),
+    ] {
+        let book = Compound::new()
+            .with("title", Compound::new().with("raw", title))
+            .with("author", "Alice");
+        let stack = ItemStack::from_nbt(&Compound::new().with("id", "minecraft:stone").with(
+            "components",
+            Compound::new().with("minecraft:written_book_content", book),
+        ))
+        .unwrap();
+        assert_eq!(item_plain_name(&stack).to_nbt(), Tag::string(expected));
+    }
 }
