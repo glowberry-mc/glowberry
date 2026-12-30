@@ -1,3 +1,5 @@
+mod vehicles;
+
 use std::{fs, path::PathBuf};
 
 use glowberry_data::{ItemId, SoundEventId, block, packets::play::clientbound as ids};

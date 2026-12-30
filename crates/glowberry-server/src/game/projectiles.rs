@@ -13,11 +13,11 @@ use glowberry_protocol::{
 use smallvec::SmallVec;
 use uuid::Uuid;
 
-use super::{Game, Player, fixtures::Force, ray::Ray};
+use super::{Game, Player, boats::VehicleHit, fixtures::Force, ray::Ray};
 use crate::{
     enchantments::{self as enchanting, Context as EnchantContext},
     entity::{
-        ARROWS, Entities, ICE_BALLS, Slot, WIND_CHARGES,
+        ARROWS, BOATS, CARTS, Entities, ICE_BALLS, Slot, WIND_CHARGES,
         arrow::{self, Arrow, FLIGHT, Kind, Pickup},
         current::Immersion,
         intersects,
@@ -93,6 +93,7 @@ enum Target {
     Player(usize),
     /// With the part of its body that was hit.
     Mob(Slot, u8),
+    Vehicle(Slot),
     Crystal(Slot),
     Stand(Slot),
     /// A frame, a painting or a cushion.
@@ -535,14 +536,21 @@ impl Game {
             }),
         };
         let owner = self.arrow_owner(arrow);
-        let skip_owner =
-            !arrow.left_owner && owner.is_some_and(|(_, _, bounds, _)| intersects(&area, &bounds));
         let owner_id = owner.map_or(0, |(id, ..)| id);
+        let mount = if !arrow.left_owner && owner.is_some() && self.entities.links.any_riders() {
+            self.projectile_mount(owner_id)
+        } else {
+            None
+        };
+        let skip_owner = !arrow.left_owner
+            && (owner.is_some_and(|(_, _, bounds, _)| intersects(&area, &bounds))
+                || mount.is_some_and(|root| self.near_mount(root, &area)));
         let shooter = owner
             .filter(|(_, _, _, player)| *player)
             .and_then(|(id, ..)| self.players.iter().find(|p| p.entity_id == id));
         let margin = f64::from((f32::from(arrow.flight_ticks.saturating_sub(1)) / 20.0).min(0.3));
         let spent = matches!(arrow.kind, Kind::Trident { dealt: true, .. });
+        let trident = matches!(arrow.kind, Kind::Trident { .. });
         let mut hit = None;
         let mut consider = |target, id, position: [f64; 3], bounds: Aabb| {
             if spent
@@ -554,11 +562,14 @@ impl Game {
             {
                 return;
             }
-            // Vanilla compares the positions of the entities, even when the
-            // arrow crosses a farther entity's hitbox first.
+            // A trident meets the hull before a rider behind it. Arrows
+            // compare entity positions even when the hull is closer.
+            let hull = trident
+                && (matches!(target, Target::Vehicle(_))
+                    || matches!(hit, Some((Target::Vehicle(_), _, _))));
             let distance =
                 length_squared(std::array::from_fn(|axis| position[axis] - origin[axis]));
-            if hit.is_some_and(|(_, _, best)| distance >= best) {
+            if !hull && hit.is_some_and(|(_, _, best)| distance >= best) {
                 return;
             }
             let inflated = Aabb {
@@ -567,7 +578,6 @@ impl Game {
             };
             // An arrow has to touch the body or have a clear way to it.
             // A trident counts as soon as it is close enough.
-            let trident = matches!(arrow.kind, Kind::Trident { .. });
             let first = if trident { &inflated } else { &bounds };
             let time = path.entry(first).or_else(|| {
                 if margin == 0.0 || trident {
@@ -586,7 +596,9 @@ impl Game {
                 }
                 Some(contact)
             });
-            if let Some(time) = time {
+            if let Some(time) = time
+                && (!hull || hit.is_none_or(|(_, previous, _)| time < previous))
+            {
                 hit = Some((target, time, distance));
             }
         };
@@ -605,6 +617,10 @@ impl Game {
             }
         }
         self.entities.visit_sections(&area, |slot| {
+            // A volley can put many arrows in the same section. None can hit another.
+            if slot.pool() == ARROWS {
+                return;
+            }
             if Entities::is_mob(slot) {
                 let mob = self.entities.mob(slot);
                 if mob.health > 0.0
@@ -613,6 +629,14 @@ impl Game {
                     && !(skip_owner && mob.id == owner_id)
                 {
                     consider(Target::Mob(slot, 0), mob.id, mob.pos, mob.bbox());
+                }
+            } else if matches!(slot.pool(), BOATS | CARTS) {
+                if let Some(bounds) = self.entities.bounds(slot)
+                    && intersects(&area, &bounds)
+                    && mount.is_none_or(|root| self.entities.root(slot) != root)
+                {
+                    let (id, _, pos) = self.entities.identity(slot);
+                    consider(Target::Vehicle(slot), id, pos, bounds);
                 }
             } else if slot.pool() == crate::entity::CRYSTALS
                 && let Some(bounds) = self.entities.bounds(slot)
@@ -738,7 +762,7 @@ impl Game {
             Target::Player(index) => (self.players[index].entity_id, "minecraft:player"),
             Target::Crystal(slot) => (self.entities.crystal(slot).id, crate::entity::crystal::NAME),
             Target::Stand(slot) => (self.entities.stand(slot).id, crate::entity::stand::NAME),
-            Target::Fixture(slot) => (
+            Target::Vehicle(slot) | Target::Fixture(slot) => (
                 self.entities.identity(slot).0,
                 self.entities.saved_fields(slot).0,
             ),
@@ -772,7 +796,7 @@ impl Game {
                     .enchantment_context(self)
                     .event
             }
-            Target::Crystal(slot) | Target::Fixture(slot) => {
+            Target::Crystal(slot) | Target::Fixture(slot) | Target::Vehicle(slot) => {
                 let pos = self.entities.identity(slot).2;
                 enchanting::Event {
                     storm: self.world.storm_active(),
@@ -853,6 +877,17 @@ impl Game {
                     }
                 }
                 landed
+            }
+            Target::Vehicle(victim) => {
+                let creative = source
+                    .player(self)
+                    .is_some_and(|player| player.game_mode == GameMode::Creative);
+                let hit = if creative {
+                    VehicleHit::Creative
+                } else {
+                    VehicleHit::Normal
+                };
+                self.vehicle_shot(victim, slot, damage, hit)
             }
             Target::Crystal(victim) => self.hit_crystal(victim, owner.map(|(id, ..)| id), false),
             Target::Stand(victim) => {
@@ -941,6 +976,9 @@ impl Game {
                     Target::Stand(stand) => {
                         self.channel(slot, self.entities.stand(stand).pos, Some(context))
                     }
+                    Target::Vehicle(vehicle) => {
+                        self.channel(slot, self.entities.identity(vehicle).2, Some(context))
+                    }
                     Target::Crystal(_) | Target::Fixture(_) => {}
                 }
             }
@@ -953,7 +991,7 @@ impl Game {
                 Target::Player(index) => Some(super::effects::Living::Player(index)),
                 Target::Mob(slot, _) => Some(super::effects::Living::Mob(slot)),
                 Target::Stand(slot) => Some(super::effects::Living::Stand(slot)),
-                Target::Crystal(_) | Target::Fixture(_) => None,
+                Target::Crystal(_) | Target::Fixture(_) | Target::Vehicle(_) => None,
             };
             if let Some(living) = living {
                 if let Kind::Spectral { duration } = self.entities.arrow(slot).kind {
@@ -991,6 +1029,48 @@ impl Game {
             }
         }
         false
+    }
+
+    fn vehicle_shot(&mut self, victim: Slot, shot: Slot, damage: f32, hit: VehicleHit) -> bool {
+        let arrow = self.entities.arrow(shot);
+        let burning = arrow.fire > 0;
+        let trident = matches!(arrow.kind, Kind::Trident { .. });
+        // A burning projectile detonates a TNT cart before its damage check.
+        let tnt = burning
+            && victim.pool() == CARTS
+            && self.entities.cart(victim).kind == crate::entity::cart::Kind::Tnt;
+        let explodes = tnt
+            && self
+                .world
+                .game_rules()
+                .get_bool("minecraft:tnt_explodes", true);
+        if !explodes
+            && !hit.bypasses_invulnerability()
+            && self.entities.cargo(victim).saved.invulnerable()
+        {
+            return false;
+        }
+        if burning && !trident {
+            let saved = &mut self.entities.cargo_mut(victim).saved;
+            saved.fire = saved.fire.max(100);
+        }
+        if explodes {
+            let speed = length_squared(self.entities.arrow(shot).velocity).sqrt();
+            self.explode_cart(victim, speed, Some(shot));
+            return true;
+        }
+        self.world.game_event(
+            &self.rules,
+            glowberry_data::game_event::ENTITY_DAMAGE,
+            self.entities.identity(victim).2,
+            false,
+            None,
+        );
+        if victim.pool() == BOATS {
+            self.hurt_boat(victim, damage, hit)
+        } else {
+            self.hurt_cart(victim, damage, hit, tnt)
+        }
     }
 
     fn arrow_hit_sound(&mut self, slot: Slot) {

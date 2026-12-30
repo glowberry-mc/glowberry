@@ -338,3 +338,14 @@ reports their own movement after launch.
 The [mob probe](../mob-probe/README.md#projectile-impacts) supplies
 `mobs.txt` and the [enchantment probe](../enchantment-probe/README.md#crossbows)
 supplies `vanilla.tsv`. Keep the recordings and worlds out of Git.
+
+## Vehicle impacts
+
+Run `tools/replays.sh record "$ref" vehicle-shots` and then
+`tools/replays.sh run "$ref" vehicle-shots`. The replay compares impacts
+on each boat, raft and cart, including drops and projectile motion. The
+probe fixes the approach and removes the random critical bonus from the
+Piercing shot. The draw samples keep their launch speed and critical bonus.
+Read the sound, seat, storm, return, late viewer and reload rows beside
+the impact they describe. The TNT explosion changes the shot's velocity
+by a random amount. Compare removal and damage there instead.

@@ -49,7 +49,7 @@ public class ThrowProbe {
             initialise.setAccessible(true);
             initialise.invoke(server);
             try (var out = new PrintWriter("flight.txt")) {
-                record(server.overworld(), out, args.length > 0 && args[0].equals("projectiles"));
+                record(server.overworld(), out, args.length > 0 ? args[0] : "");
             }
             server.close();
         } catch (Exception failure) {
@@ -63,7 +63,7 @@ public class ThrowProbe {
         return BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
     }
 
-    static void record(ServerLevel world, PrintWriter out, boolean projectiles) throws Exception {
+    static void record(ServerLevel world, PrintWriter out, String scenario) throws Exception {
         world.setChunkForced(0, 0, true);
         var tasks = GameTestServer.class.getDeclaredMethod("waitUntilNextTick");
         tasks.setAccessible(true);
@@ -86,13 +86,21 @@ public class ThrowProbe {
         };
         player.connection = new ServerGamePacketListenerImpl(world.getServer(), new Connection(PacketFlow.SERVERBOUND),
                 player, CommonListenerCookie.createInitial(profile, false)) {
-            @Override public void send(Packet<?> packet) {}
+            @Override public void send(Packet<?> packet) {
+                if (scenario.equals("vehicles")
+                        && packet instanceof net.minecraft.network.protocol.game.ClientboundSoundPacket sound)
+                    out.println("sound " + sound.getSound().value().location());
+            }
         };
         player.setPos(8.5, 100, 4.5);
         world.addNewPlayer(player);
         player.connection.handleAcceptPlayerLoad(new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket());
         var area = new AABB(0, 90, 0, 16, 110, 16);
-        if (projectiles) {
+        if (scenario.equals("vehicles")) {
+            VehicleShots.record(world, player, area, out);
+            return;
+        }
+        if (scenario.equals("projectiles")) {
             projectiles(world, player, area, out);
             return;
         }

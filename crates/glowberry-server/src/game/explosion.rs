@@ -895,6 +895,18 @@ impl Explosion {
         distance_squared(pos, self.centre).sqrt() / f64::from(self.power * 2.0)
     }
 
+    // The projectile that set off the cart is still in flight during the blast.
+    pub(super) fn push_projectile(
+        &self,
+        world: &BlockView<'_>,
+        arrow: &mut crate::entity::arrow::Arrow,
+    ) {
+        if self.power >= 1.0e-5 && self.distance(arrow.pos) <= 1.0 {
+            let impact = self.impact(world, arrow.pos, 0.13, arrow.hitbox(), 0.);
+            push(&mut arrow.velocity, impact.impulse);
+        }
+    }
+
     fn impact(
         &self,
         world: &BlockView<'_>,
