@@ -1,22 +1,22 @@
 //! Linux process memory under a fixed offline workload, on flat or normal terrain.
 
 use std::{
-    env,
-    fs::{self, File},
-    io::ErrorKind,
+    env, fs,
     net::TcpListener,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
-    thread,
+    process::Command,
     time::{Duration, Instant},
 };
 
-use md5::{Digest, Md5};
-use serde_json::json;
-use uuid::Uuid;
-
-use crate::{MC_VERSION, Result, generated_data_dir, workspace_root};
+use crate::{
+    Result, generated_data_dir,
+    process::{
+        FLAT_GENERATOR_SETTINGS, Process, TrialDir, bake_glowberry, build_cargo, check_interrupt,
+        find_vanilla_jar, install_ctrlc, load_average_string, pause, read_proc_status_rss,
+        write_ops_json,
+    },
+    workspace_root,
+};
 
 const GLOWBERRY_ADDRESS: &str = "127.0.0.1:25731";
 const VANILLA_ADDRESS: &str = "127.0.0.1:25732";
@@ -28,7 +28,6 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(90);
 /// reading. Keep this window comparable with earlier runs. Each worker
 /// drops scratch before waiting and trims after ten seconds idle.
 const SETTLE: Duration = Duration::from_secs(45);
-static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let mut runs = 3;
@@ -94,48 +93,32 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         return Err("--fabric needs the Java comparison".into());
     }
 
-    ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::Relaxed))?;
+    install_ctrlc()?;
     let root = workspace_root();
     let jar = if glowberry_only {
         None
     } else {
-        let path = env::var_os("GLOWBERRY_SERVER_JAR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.join(format!("data/server-{MC_VERSION}.jar")));
-        Some(path.canonicalize().map_err(|error| {
-            format!(
-                "{}: {error}. Run cargo xtask datagen or set GLOWBERRY_SERVER_JAR",
-                path.display()
-            )
-        })?)
+        Some(find_vanilla_jar(&root, None)?)
     };
 
     let target = env::var_os("CARGO_TARGET_DIR")
         .map(std::path::absolute)
         .transpose()?
         .unwrap_or_else(|| root.join("target"));
-    build(&root, &target, &["-p", "glowberry-server"])?;
+    build_cargo(&root, &target, Some(2), &["-p", "glowberry-server"])?;
     let bot_target = if env::var_os("CARGO_TARGET_DIR").is_some() {
         target.join("azbot")
     } else {
         root.join("tools/azbot/target")
     };
     if scenarios.iter().any(|&count| count != 0) {
-        build(&root.join("tools/azbot"), &bot_target, &[])?;
+        build_cargo(&root.join("tools/azbot"), &bot_target, Some(2), &[])?;
     }
     // Content images are baked once here, so no trial counts a bake in its
     // peak RSS.
     let content = target.join("glowberry-content");
     let data = generated_data_dir()?;
-    let status = Command::new(target.join("release/glowberry"))
-        .arg("bake")
-        .env("GLOWBERRY_CACHE", &content)
-        .env("GLOWBERRY_DATA_DIR", &data)
-        .env("GLOWBERRY_EULA", "true")
-        .status()?;
-    if !status.success() {
-        return Err(format!("baking content exited with {status}").into());
-    }
+    bake_glowberry(&target.join("release/glowberry"), &content, Some(&data))?;
     let bench = Benchmark {
         glowberry: target.join("release/glowberry"),
         content,
@@ -148,41 +131,10 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         seed,
         structures,
     };
-    println!("Linux load average before: {}", load_average()?);
+    println!("Linux load average before: {}", load_average_string()?);
     let result = bench.run(&scenarios, jar.as_deref());
-    println!("Linux load average after: {}", load_average()?);
+    println!("Linux load average after: {}", load_average_string()?);
     result
-}
-
-fn load_average() -> Result<String> {
-    Ok(fs::read_to_string("/proc/loadavg")?
-        .split_whitespace()
-        .take(3)
-        .collect::<Vec<_>>()
-        .join(" "))
-}
-
-fn build(dir: &Path, target: &Path, args: &[&str]) -> Result<()> {
-    let mut cargo = Command::new("cargo");
-    // Use the toolchain selected in this directory, especially Azalea's nightly.
-    cargo
-        .env_remove("RUSTUP_TOOLCHAIN")
-        .env("CARGO_BUILD_JOBS", "2")
-        .current_dir(dir)
-        .args(["build", "--release", "--locked", "--target-dir"])
-        .arg(target)
-        .args(args);
-    let mut build = Process(cargo.spawn()?);
-    loop {
-        if let Some(status) = build.0.try_wait()? {
-            return if status.success() {
-                Ok(())
-            } else {
-                Err(format!("build in {} exited with {status}", dir.display()).into())
-            };
-        }
-        pause()?;
-    }
 }
 
 struct Benchmark {
@@ -307,19 +259,11 @@ struct Reading {
 
 impl Reading {
     fn read(pid: u32) -> Result<Self> {
-        let status = fs::read_to_string(format!("/proc/{pid}/status"))?;
-        let kib = |key: &str| -> Result<u64> {
-            let field = status
-                .lines()
-                .find_map(|line| line.strip_prefix(key))
-                .and_then(|line| line.split_whitespace().next())
-                .ok_or_else(|| format!("missing {key} for PID {pid}"))?;
-            Ok(field.parse()?)
-        };
+        let (rss_kib, peak_kib) = read_proc_status_rss(pid)?;
         Ok(Self {
-            rss_kib: kib("VmRSS:")?,
+            rss_kib,
             settled_kib: None,
-            peak_kib: kib("VmHWM:")?,
+            peak_kib,
             chunks: None,
         })
     }
@@ -478,17 +422,12 @@ impl Benchmark {
         eprintln!("{} with {count} bots", server.label());
         // Avoid connecting bots to an unrelated process already on this port.
         TcpListener::bind(server.address())?;
-        let trial = TrialDir::new()?;
+        let trial = TrialDir::new_in(Path::new("/tmp"), "glowberry-ram")?;
         let dir = &trial.0;
-        let mut operators = Vec::new();
+        let operator_names: Vec<String> =
+            (0..count).map(|index| format!("RamBot{index}")).collect();
         let mut bots = Vec::new();
-        for index in 0..count {
-            let name = format!("RamBot{index}");
-            let hash = Md5::digest(format!("OfflinePlayer:{name}"));
-            let uuid = uuid::Builder::from_md5_bytes(hash.into()).into_uuid();
-            operators.push(json!({"uuid": uuid.to_string(), "name": name, "level": 2, "bypassesPlayerLimit": false}));
-        }
-        fs::write(dir.join("ops.json"), serde_json::to_vec(&operators)?)?;
+        write_ops_json(dir, &operator_names, 2)?;
 
         // Even on flat terrain the destination chunk can arrive after the
         // teleport. Start high enough for it to load and land without damage.
@@ -537,12 +476,12 @@ impl Benchmark {
             } => {
                 fs::write(dir.join("eula.txt"), "eula=true\n")?;
                 let level = match self.level {
-                    Level::Flat => concat!(
-                        "level-type=minecraft:flat\ngenerator-settings=",
-                        r#"{"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},"#,
-                        r#"{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}"#,
-                    ),
-                    Level::Normal => "level-type=minecraft:normal",
+                    Level::Flat => {
+                        format!(
+                            "level-type=minecraft:flat\ngenerator-settings={FLAT_GENERATOR_SETTINGS}"
+                        )
+                    }
+                    Level::Normal => "level-type=minecraft:normal".into(),
                 };
                 fs::write(
                     dir.join("server.properties"),
@@ -618,16 +557,14 @@ impl Benchmark {
             }
         }
 
-        for operator in &operators {
-            let index = bots.len();
-            let name = operator["name"].as_str().expect("set above");
+        for (index, name) in operator_names.iter().enumerate() {
             // Twelve chunks between neighbours leaves part of each view unique.
             let x = (index % 3) * 192;
             let z = (index / 3) * 192;
             let log = dir.join(format!("{name}.log"));
             let mut command = Command::new("nice");
             command.args(["-n", "15"]).arg(&self.bot).args([
-                name,
+                name.as_str(),
                 server.address(),
                 "--ram",
                 &format!("{x}.5"),
@@ -675,7 +612,7 @@ impl Benchmark {
                     chunks.get_or_insert(loaded);
                 }
                 if reading.is_none() {
-                    reading = Some((Instant::now(), Reading::read(process.0.id())?));
+                    reading = Some((Instant::now(), Reading::read(process.id())?));
                 }
                 let (sampled_at, mut sample) = reading.expect("sampled above");
                 let java = matches!(server, Server::Java { .. });
@@ -684,7 +621,7 @@ impl Benchmark {
                 }
                 if (java || chunks.is_some()) && sampled_at.elapsed() >= SETTLE {
                     sample.chunks = chunks;
-                    let settled = Reading::read(process.0.id())?;
+                    let settled = Reading::read(process.id())?;
                     sample.settled_kib = Some(settled.rss_kib);
                     sample.peak_kib = settled.peak_kib;
                     eprintln!(
@@ -715,19 +652,6 @@ impl Benchmark {
             pause()?;
         }
     }
-}
-
-fn pause() -> Result<()> {
-    check_interrupt()?;
-    thread::sleep(Duration::from_millis(250));
-    Ok(())
-}
-
-fn check_interrupt() -> Result<()> {
-    if INTERRUPTED.load(Ordering::Relaxed) {
-        return Err("benchmark interrupted".into());
-    }
-    Ok(())
 }
 
 fn glowberry_status(line: &str) -> Option<(usize, u64)> {
@@ -765,7 +689,7 @@ fn a_lost_connection_cannot_raise_the_heap_floor() {
 }
 
 fn workload_error(process: &mut Process, log: &str) -> Result<Option<String>> {
-    if let Some(status) = process.0.try_wait()? {
+    if let Some(status) = process.try_wait()? {
         return Ok(Some(log_tail(
             &format!("process exited with {status}"),
             log,
@@ -853,48 +777,4 @@ fn print_row(
         per_chunk(reading.settled_kib, idle.and_then(|idle| idle.settled_kib)),
         reading.rss_kib as f64 / glowberry_rss as f64
     );
-}
-
-struct Process(Child);
-
-impl Process {
-    fn logged(mut command: Command, dir: &Path, log: &Path) -> Result<Self> {
-        let output = File::create(log)?;
-        Ok(Self(
-            command
-                .current_dir(dir)
-                .stdin(Stdio::null())
-                .stdout(output.try_clone()?)
-                .stderr(output)
-                .spawn()?,
-        ))
-    }
-}
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-struct TrialDir(PathBuf);
-
-impl TrialDir {
-    fn new() -> Result<Self> {
-        let path = Path::new("/tmp").join(format!("glowberry-ram-{}", Uuid::new_v4()));
-        match fs::create_dir(&path) {
-            Ok(()) => Ok(Self(path)),
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => Self::new(),
-            Err(error) => Err(error.into()),
-        }
-    }
-}
-
-impl Drop for TrialDir {
-    fn drop(&mut self) {
-        if let Err(error) = fs::remove_dir_all(&self.0) {
-            eprintln!("could not remove {}: {error}", self.0.display());
-        }
-    }
 }
