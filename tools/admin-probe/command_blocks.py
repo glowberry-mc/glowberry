@@ -170,6 +170,14 @@ class Probe(Server):
             self.sweep()
             ticks -= 1
 
+    def got(self, name, packet, body):
+        try:
+            what = self.seen(name, packet, body)
+        except Exception as error:  # A row that says so beats no recording.
+            what = f"{type(error).__name__} {body.hex()}"
+        if what is not None:
+            self.row("got", name, packet, json.dumps(what))
+
     def sweep(self):
         """Write down everything sent before a mark."""
         mark = f"mark{time.time_ns()}"
@@ -180,12 +188,7 @@ class Probe(Server):
                     packet, body = client._read_packet()
                     if packet == "system_chat" and mark.encode() in body:
                         break
-                    try:
-                        what = self.seen(name, packet, body)
-                    except Exception as error:  # A row that says so beats no recording.
-                        what = f"{type(error).__name__} {body.hex()}"
-                    if what is not None:
-                        self.row("got", name, packet, json.dumps(what))
+                    self.got(name, packet, body)
             except (Disconnected, EOFError, OSError) as error:
                 self.row("got", name, "disconnect", json.dumps(str(error)))
                 client.close()

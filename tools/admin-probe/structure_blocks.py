@@ -823,7 +823,10 @@ def files(p):
     def suggest(line):
         p.row("suggest", line)
         p.people["L4"].send("command_suggestion", var(1) + string(line))
-        p.row("suggested", p.people["L4"].until("command_suggestions").hex())
+        # A slow save's block data can still be on its way here.
+        while (sent := p.people["L4"]._read_packet())[0] != "command_suggestions":
+            p.got("L4", *sent)
+        p.row("suggested", sent[1].hex())
 
     def place(name):
         placed(p, name)
@@ -999,7 +1002,9 @@ def restart(work, binary, out):
         server.set("setblock 1 -60 8 redstone_block", 'setblock 2 -60 8 structure_block[mode=save]{mode:"SAVE",name:"pulse",posX:2,posZ:-4,posY:0,sizeX:3,sizeY:3,sizeZ:3}',
                    "setblock 1 -60 8 air", "setblock 1 -60 8 redstone_block", wait=0.4)
         server.files(False)
-        server.set("place template pulse 12 -60 4", "fill 12 -60 4 15 -57 8 air", 'setblock 2 -60 4 jigsaw[orientation=up_east]{pool:"a:b",joint:"aligned"}')
+        # On its own, or the tick decides whether anyone sees it before it goes.
+        server.set("place template pulse 12 -60 4", wait=0.4)
+        server.set("fill 12 -60 4 15 -57 8 air", 'setblock 2 -60 4 jigsaw[orientation=up_east]{pool:"a:b",joint:"aligned"}')
     finally:
         server.stop()
     server.files(False)

@@ -711,6 +711,7 @@ replay_one() {
     eval "set=($var_expr)"
     read -ra filters <<< "$test_spec"
     outcome="" detail=""
+    : > "$log"
     if ! detail=$(check_spec "$test_spec"); then outcome=config_fail; return 0; fi
     if ! detail=$(check_inputs "${set[@]}"); then outcome=crash_fail; return 0; fi
 
@@ -723,7 +724,6 @@ replay_one() {
     fi
 
     [ "${filters[0]}" != -p ] || { package="${filters[1]}"; filters=("${filters[@]:2}"); }
-    : > "$log"
     local -a runs=()
     local i=0 program rc bin_log
     while read -r _ program; do
@@ -837,9 +837,10 @@ if [ "$command" = nightly ]; then
                     safe_err="drive mismatch ($(count_cases "$detail" "$probe_cmd"))"
                 fi
             fi
-            if [ "$outcome" = normal_fail ] && [ "$is_drive" = 0 ]; then
+            if [ "$is_drive" = 1 ] || [ "$outcome" = normal_fail ]; then
                 echo "attempt $attempt     $name: $safe_err"
-                python3 "$repo/tools/replays_helper.py" failures "$folder/logs/$name.log" ${extra:-$detail}
+                [ "$is_drive" = 1 ] && set -- || set -- ${extra:-$detail}
+                python3 "$repo/tools/replays_helper.py" failures "$folder/logs/$name.log" "$@"
             fi
             last_err="$safe_err"
             [ -n "$unexpected_err" ] || unexpected_err="$safe_err"
