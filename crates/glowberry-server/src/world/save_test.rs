@@ -1288,6 +1288,130 @@ fn chunk_reloaded_from_pending_write_queue_is_saved_by_next_save() {
 }
 
 #[test]
+fn full_outage_reloads_the_build_and_saves_the_latest_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = flat(dir.path());
+    let mut world = World::open(&config).unwrap();
+    let other = ChunkPos { x: 32, z: 0 };
+    load_all(&mut world, &[ORIGIN, other]);
+    let lamp = here(ORIGIN);
+    let furnace = there(ORIGIN);
+    world.set_block(lamp, block::GLOWSTONE);
+    place_furnace(&mut world, furnace);
+    world.set_block(here(other), block::DIAMOND_BLOCK);
+    world.tick();
+    world.schedule_tick(Kind::Block, lamp, block::GLOWSTONE.block().0, 100, 0);
+    let blocked = Dimension::Overworld
+        .folder(dir.path())
+        .join("region/r.0.0.mca");
+    fs::create_dir_all(&blocked).unwrap();
+    world.unload_unless(|_| false);
+    world.flush_save().recv().unwrap();
+    assert!(stored_chunk(dir.path(), other).light_on);
+    load_all(&mut world, &[ORIGIN]);
+    assert_eq!(world.block(lamp), block::GLOWSTONE);
+    assert_eq!(world.block_light(lamp), 15);
+    assert!(matches!(
+        world.block_entity(furnace).map(|b| &b.data),
+        Some(BlockEntityData::Furnace(_))
+    ));
+    world.set_block(BlockPos::new(5, -50, 3), block::DIAMOND_BLOCK);
+    world.begin_save();
+    finish_save(&mut world);
+    world.flush_save().recv().unwrap();
+    world.unload_unless(|_| false);
+    fs::remove_dir(&blocked).unwrap();
+    world.flush_save().recv().unwrap();
+    world.shutdown();
+    let saved = stored_chunk(dir.path(), ORIGIN);
+    assert_eq!(saved.extra.list("block_ticks").unwrap().len(), 1);
+    let mut reopened = World::open(&config).unwrap();
+    load_all(&mut reopened, &[ORIGIN]);
+    assert_eq!(
+        reopened.block(BlockPos::new(5, -50, 3)),
+        block::DIAMOND_BLOCK
+    );
+    assert_eq!(reopened.block_light(lamp), 15);
+    assert!(reopened.block_entity(furnace).is_some());
+    reopened.shutdown();
+}
+
+#[test]
+fn full_outage_shutdown_retries_without_a_returning_player() {
+    for recover in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = flat(dir.path());
+        let mut world = World::open(&config).unwrap();
+        load_all(&mut world, &[ORIGIN]);
+        world.set_block(here(ORIGIN), block::DIAMOND_BLOCK);
+        let blocked = Dimension::Overworld
+            .folder(dir.path())
+            .join("region/r.0.0.mca");
+        fs::create_dir_all(&blocked).unwrap();
+        world.unload_unless(|_| false);
+        world.flush_save().recv().unwrap();
+        if recover {
+            fs::remove_dir(&blocked).unwrap();
+        }
+        let ok = world.shutdown_checked();
+        if recover {
+            let mut reopened = World::open(&config).unwrap();
+            load_all(&mut reopened, &[ORIGIN]);
+            assert_eq!(reopened.block(here(ORIGIN)), block::DIAMOND_BLOCK);
+            reopened.shutdown();
+        } else {
+            assert!(!ok);
+        }
+    }
+}
+
+#[test]
+fn a_failed_nether_unload_survives_until_its_own_region_recovers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut overworld = World::open(&Config {
+        seed: Some(42),
+        ..flat(dir.path())
+    })
+    .unwrap();
+    let mut nether = overworld.open_dimension(Dimension::Nether);
+    overworld.hand_over(&mut nether);
+    nether.set_views(vec![super::View {
+        center: ORIGIN,
+        radius: 4,
+    }]);
+    load_all(&mut nether, &[ORIGIN]);
+    let at = BlockPos::new(3, 80, 3);
+    nether.set_block(at, block::DIAMOND_BLOCK);
+    let blocked = Dimension::Nether
+        .folder(dir.path())
+        .join("region/r.0.0.mca");
+    fs::create_dir_all(&blocked).unwrap();
+    nether.unload_unless(|_| false);
+    nether.flush_save().recv().unwrap();
+    assert!(!nether.is_idle());
+    nether.hand_over(&mut overworld);
+    load_all(&mut overworld, &[ORIGIN]);
+    overworld.set_block(at, block::GLASS);
+    overworld.unload_unless(|_| false);
+    overworld.flush_save().recv().unwrap();
+    assert!(overworld.is_idle());
+    overworld.hand_over(&mut nether);
+    load_all(&mut nether, &[ORIGIN]);
+    assert_eq!(nether.block(at), block::DIAMOND_BLOCK);
+    nether.unload_unless(|_| false);
+    nether.set_views(Vec::new());
+    nether.flush_save().recv().unwrap();
+    fs::remove_dir(blocked).unwrap();
+    nether.flush_save().recv().unwrap();
+    assert!(nether.is_idle());
+    nether.hand_over(&mut overworld);
+    nether.shutdown();
+    load_all(&mut overworld, &[ORIGIN]);
+    assert_eq!(overworld.block(at), block::GLASS);
+    overworld.shutdown();
+}
+
+#[test]
 fn empty_nether_waits_for_partial_writes_before_reopening() {
     let dir = tempfile::tempdir().unwrap();
     let mut overworld = World::open(&Config {

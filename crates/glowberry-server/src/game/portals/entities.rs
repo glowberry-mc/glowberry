@@ -1145,10 +1145,12 @@ mod tests {
                 game.finish_dimension_tick();
             }
             assert!(game.entities.is_empty());
+            assert_eq!(game.world.loaded_chunks(), 0);
+            // The last chunk has left the game, but IO still owns its save.
+            assert!(!game.world.is_idle());
+            game.flush_dimensions();
             assert!(game.world.is_idle());
             game.enter(Dimension::Overworld);
-            // It stays open while an entity write is queued.
-            game.flush_dimensions();
             game.ticks += 601;
             game.close_idle_dimensions();
             assert!(!game.is_open(Dimension::Nether));
