@@ -805,6 +805,21 @@ fn mannequins_match_vanilla() {
 }
 
 #[test]
+fn player_kills_leave_mannequin_equipment_on_the_body() {
+    let mut replay = Replay::new();
+    replay.step("plot gear");
+    replay
+        .step(r#"cmd summon mannequin 8.5 80 8.5 {equipment:{head:{id:"minecraft:iron_helmet"}}}"#);
+    let slot = replay.mannequins()[0];
+    let game = &mut replay.game;
+    let mob = game.entities.mob_mut(slot);
+    mob.player_damage_ticks = 100;
+    assert_eq!(mob.equipped().count(), 1);
+    // Make an ordinary equipment roll certain to succeed.
+    assert!(crate::loot::mob_equipment_drops(mob, 1., &mut game.rng).is_empty());
+}
+
+#[test]
 fn a_settled_mannequin_notices_the_floor_going() {
     let mut replay = Replay::new();
     replay.step("plot rest");
