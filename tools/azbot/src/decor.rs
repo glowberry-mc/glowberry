@@ -69,6 +69,10 @@ async fn check(bot: &Client, restart: bool, wire: &Wire) -> Result<()> {
     wait_for_spawn(bot).await?;
     if !restart {
         bot.write_command_packet("tp @s 0.5 -60 0.5");
+        wait_for(bot, "West end of the wall did not load", || {
+            Ok(super::end::block(bot, BlockPos::new(-2, -60, 3))?.is_some())
+        })
+        .await?;
         bot.write_command_packet("fill -2 -60 3 1 -57 3 stone");
         bot.write_command_packet("give @s painting");
         let slot = select(bot, "minecraft:painting").await?;
