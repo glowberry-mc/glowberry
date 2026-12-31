@@ -11,10 +11,7 @@ pub struct Worldgen(pub(crate) Value);
 impl Worldgen {
     /// Parses the open terrain image once for a batch of generators.
     pub fn load() -> Self {
-        Self(
-            serde_json::from_str(crate::bake::worldgen_json())
-                .expect("the terrain image's worldgen data"),
-        )
+        Self(crate::bake::worldgen_json())
     }
 
     /// As [`Self::load`], with the overworld shaped by `shape`.

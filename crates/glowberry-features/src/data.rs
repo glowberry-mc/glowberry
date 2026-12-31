@@ -11,7 +11,7 @@ pub struct Worldgen(pub(crate) Value);
 impl Worldgen {
     /// Parses the open features image once for a batch of generators.
     pub fn load() -> Self {
-        Self(serde_json::from_str(crate::bake::worldgen_json()).expect("the features image's JSON"))
+        Self(crate::bake::worldgen_json())
     }
 
     pub(crate) fn registries(&self) -> Registries<'_> {
