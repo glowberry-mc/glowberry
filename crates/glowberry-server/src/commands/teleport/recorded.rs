@@ -358,6 +358,24 @@ fn a_teleport_beyond_two_chunks_takes_the_mob_out_of_view() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
+#[test]
+fn an_arrow_teleported_out_of_range_leaves_before_the_next_step() {
+    let wrong = replay_lines(
+        "flying",
+        "start\tminecraft:flat\n\
+         join\tAlice\n\
+         do\ttp Alice 0.5 -60 0.5\n\
+         do\tforceload add 0 0 47 15\n\
+         name\tarrow\t1\n\
+         do\tsummon arrow 4.5 -58 4.5 {UUID:[I;0,0,7,1],Tags:[arrow],NoGravity:1b}\n\
+         command\ttp @e[tag=arrow,limit=1] 40.25 -58 6.75\n\
+         saw\tAlice\tteleport_entity\tarrow\t40.25\t-58.0\t6.75\t0.0\t0.0\t0.0\t0.0\t0.0\n\
+         saw\tAlice\tremove_entities\tarrow\n\
+         step\t1",
+    );
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 fn replay_lines(mode: &str, text: &str) -> Vec<String> {
     let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
     let dir = tempfile::tempdir().unwrap();

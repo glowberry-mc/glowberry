@@ -509,7 +509,6 @@ known throws 'game::fireballs::tests::pearl_lifecycle_matches_vanilla' 'Glowberr
 known steps 'game::tests::footsteps::mounts_fall_like_vanilla' 'Glowberry regression (abbc145c): awaiting_drive skips mount travel on ticks 1-3, delaying horse/camel steering and stalling stick-steered pigs'
 known storage 'game::tests::storage::storage_matches_vanilla' 'Glowberry bug: open_storage lets spectators open their ender chest'
 known polar-bears 'game::mobs::polar_bear::tests::matches_vanilla_bear_trace' 'Glowberry bug: takes_up_chase resets 20-tick patience while airborne from knockback; test Watch::begin also never respawns dead players'
-known teleports 'game::commands::teleport::recorded::flying game::commands::teleport::recorded::others game::commands::teleport::recorded::placed' 'Glowberry regression (27322b7b): tracking delays remove_entities by 1 tick when /tp moves projectiles out of view'
 known raids 'game::raids::tests::omens_match_vanilla' 'Glowberry regression (c3fd44d9): tick_omens decrements fresh Raid Omen immediately on tick 2'
 known gameplay 'row:7 row:8' 'Glowberry regression (95fb429d): flowing water emits splash sound on stationary creative players'
 known command-targets 'order:place_template_minecraft:igloo/top_5_-57_5 order:kick_Cal' 'Glowberry bug: /place template runs asynchronously and /kick broadcasts leave synchronously before command feedback'

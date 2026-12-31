@@ -37,6 +37,14 @@ impl Tracking {
         self.cycle |= Self::CHANGED_SECTION;
     }
 
+    // A teleport crosses sections before the tracking pass. Ordinary flight
+    // delivers its last movement first and checks range on the next pass.
+    pub(super) fn teleported(&mut self) {
+        if self.changed_section() {
+            self.cycle = self.phase() | Self::CHECK_RANGE;
+        }
+    }
+
     pub fn changed_section(&self) -> bool {
         self.cycle & Self::CHANGED_SECTION != 0
     }
