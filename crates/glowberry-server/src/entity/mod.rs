@@ -1977,6 +1977,7 @@ impl Entities {
             self.set_velocity(slot, axis, 0.);
         }
         match slot.pool() {
+            _ if slot.is_projectile() => self.tracking_mut(slot).teleported(),
             CARTS => self.cart_mut(slot).sync.impulse = true,
             BOATS => self.boat_mut(slot).sync.impulse = true,
             STANDS => self.stand_mut(slot).set(stand::Flags::URGENT, true),
