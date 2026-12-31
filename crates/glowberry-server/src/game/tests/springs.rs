@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::{
     block::spring::phase,
-    entity::{STANDS, Slot},
+    entity::{ITEMS, STANDS, Slot, physics},
     game::commands::console,
 };
 use glowberry_data::{
@@ -230,9 +230,20 @@ impl Replay {
             .map(|slot| self.game.entities.identity(slot).0)
             .collect();
         let dizzy = words[0] == "dizzy";
-        (0..if dizzy { 10 } else { 1 }).for_each(|_| self.game_tick());
-        let got: Vec<_> = (all.iter())
+        // A block pushes out an item stuck in it at random, which can come to a
+        // little less than the 0.1 that counts as a lift.
+        let least: Vec<_> = (all.iter())
             .map(|&id| {
+                let entities = &self.game.entities;
+                let slot = entities.by_id(id).unwrap();
+                let stuck = slot.pool() == ITEMS
+                    && physics::is_stuck(&self.game.world, &entities.item(slot).bbox());
+                if stuck { 0.09 } else { 0.1 }
+            })
+            .collect();
+        (0..if dizzy { 10 } else { 1 }).for_each(|_| self.game_tick());
+        let got: Vec<_> = (all.iter().zip(least))
+            .map(|(&id, least)| {
                 let entities = &mut self.game.entities;
                 let slot = entities
                     .by_id(id)
@@ -242,7 +253,7 @@ impl Replay {
                     let Some(Tag::List(motion)) = nbt.get("Motion") else {
                         panic!("{nbt:?}")
                     };
-                    motion.get(1).and_then(Tag::as_double).unwrap() > 0.05
+                    motion.get(1).and_then(Tag::as_double).unwrap() > least
                 } else if slot.pool() == STANDS {
                     entities.stand(slot).effects.iter().next().is_some()
                 } else {

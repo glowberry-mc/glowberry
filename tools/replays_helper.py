@@ -69,15 +69,15 @@ def cmd_check_inputs(args: list[str]) -> int:
 
 def crash_reason(lines: list[str]) -> str:
     """What stopped a script, and where in our own tools. Never its message, which can quote a recording."""
-    tools = pathlib.Path(__file__).resolve().parent
+    scripts = {str(p) for p in pathlib.Path(__file__).resolve().parent.rglob("*.py")}
     reasons, place = [], ""
     for line in lines:
         if line == "Traceback (most recent call last):":
             place = ""
-        elif m := re.fullmatch(r'  File "([^"]+)", line (\d+), in \S+', line):
-            path = pathlib.Path(m.group(1))
-            if path.is_relative_to(tools) and path.is_file():
-                place = f" at {path.name}:{m.group(2)}"
+        elif m := re.fullmatch(r'  File "([^"\0]+)", line (\d+), in \S+', line):
+            path = os.path.realpath(m.group(1))
+            if path in scripts:
+                place = f" at {os.path.basename(path)}:{m.group(2)}"
         elif place and (m := re.match(r"(?:\w+\.)*(\w+)(?::|$)", line)) and m.group(1) in CRASHES:
             reasons.append(m.group(1) + place)
             place = ""

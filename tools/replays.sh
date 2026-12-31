@@ -291,7 +291,7 @@ script events GLOWBERRY_EVENT_TRACE
 for rate in event-rates witch-rate; do
     add "$rate" "tools/mob-probe/run.sh \$D script \"\$repo/tools/mob-probe/$rate.txt\"" "GLOWBERRY_EVENT_RATES=\$D/$rate.txt" repeated_mob_events_match_vanilla
 done
-add free-ghast 'tools/mob-probe/run.sh $D script "$repo/tools/mob-probe/free-ghast.txt"' 'GLOWBERRY_GHAST_FLIGHTS=$D/free-ghast.txt' free_ghasts_fly_as_high_as_vanillas
+add free-ghast 'tools/mob-probe/run.sh $D script "$repo/tools/mob-probe/free-ghast.txt"' 'GLOWBERRY_GHAST_FLIGHTS=$D/free-ghast.txt' game::tests::events::free_ghasts_
 script springs GLOWBERRY_SPRING_TRACE
 script displays GLOWBERRY_DISPLAY_TRACE
 script mannequins GLOWBERRY_MANNEQUIN_TRACE
@@ -541,7 +541,7 @@ declare -A weight=(
     [pearl-expiry]=232 [farm-grinders]=218 [idle-walks]=215 [redstone]=194
     [player-farms]=179 [steps]=174 [raids]=169 [dragon-flight]=164
     [farm-plants]=157 [redstone-reload]=154 [growth]=152 [pack-trades]=129
-    [game-tests]=127 [rabbit-farms]=125 [bees]=122
+    [game-tests]=127 [rabbit-farms]=125 [bees]=122 [free-ghast]=116
     [farm-livestock]=115 [polar-bears]=111 [sleep-clock]=98 [event-rates]=94
     [sleep]=86 [archaeology]=72 [throws]=70 [spawn-caps]=68 [maps]=68
     [game-rules]=67 [charged]=63 [wither-blasts]=58 [test-timelines]=58
@@ -809,6 +809,11 @@ if [ "$command" = nightly ]; then
                     done
                     set +f
                     if [ -z "$extra" ]; then
+                        if [ -n "$unexpected_err" ] && [ "$attempt" = 2 ]; then
+                            write_result "$name" unstable "$attempt" "$elapsed" "$unexpected_err, then only known failures"
+                            echo "unstable      $name (${elapsed}s, 1/$max_retries retries): $unexpected_err, then only known failures"; return 0
+                        fi
+                        # Two or more are no fluke, even if the last attempt had none.
                         if [ -n "$unexpected_err" ]; then
                             write_result "$name" failed "$attempt" "$elapsed" "$unexpected_err"
                             echo "failed        $name (${elapsed}s): $unexpected_err"; return 0

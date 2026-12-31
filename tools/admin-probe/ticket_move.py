@@ -5,6 +5,13 @@ from command_values import compare
 from monster_rules import Probe, step
 
 
+def turns(before, after):
+    """What two pigs' ages come to, and whether each gained one tick or none. Outer chunks
+    load on other threads, so the turns pass from the old pig to the new one a tick sooner
+    or later. Either way just one of them has each turn."""
+    return [sum(after), all(new - old in (0, 1) for old, new in zip(before, after, strict=True))]
+
+
 def record(work, binary):
     os.environ["GLOWBERRY_WORLD"] = "world"
     rows = []
@@ -42,9 +49,7 @@ def record(work, binary):
             step(p, 3)
             for i, commands in enumerate(samples):
                 rows.append([p.number(f"scoreboard players get r{i}_{j} n") for j in range(len(commands))])
-            # Outer chunks load on other threads, so the turns pass from the old pig to the new
-            # one a tick sooner or later. Either way just one of them has each turn.
-            rows[-1] = [sum(rows[-1])]
+            rows[-1] = turns(rows[-2][2:], rows[-1])
             ages = []
             for _ in range(2):
                 step(p, 20)

@@ -3192,7 +3192,7 @@ For a frequency check, record and replay the separate repeated plots:
 tools/mob-probe/run.sh "$ref/rates" script "$PWD/tools/mob-probe/event-rates.txt"
 GLOWBERRY_EVENT_RATES="$ref/rates/event-rates.txt" cargo test -p glowberry-server --lib repeated_mob_events_match_vanilla
 tools/mob-probe/run.sh "$ref/flight" script "$PWD/tools/mob-probe/free-ghast.txt"
-GLOWBERRY_GHAST_FLIGHTS="$ref/flight/free-ghast.txt" cargo test -p glowberry-server --lib free_ghasts_fly_as_high_as_vanillas
+GLOWBERRY_GHAST_FLIGHTS="$ref/flight/free-ghast.txt" cargo test -p glowberry-server --lib free_ghasts
 tools/mob-probe/run.sh "$ref/witch" script "$PWD/tools/mob-probe/witch-rate.txt"
 GLOWBERRY_EVENT_RATES="$ref/witch/witch-rate.txt" cargo test -p glowberry-server --lib repeated_mob_events_match_vanilla
 ```
@@ -3202,9 +3202,9 @@ within earshot per try. In 128 tries a camel can sit with an unsaddled
 rider, a bat sometimes steps in the pool and a ghast pushed downwards
 always steps. Compare the two counts within four standard deviations at their pooled rate. Require at least one
 occurrence if vanilla saw any, and match an always or never result exactly.
-That makes a rare event useless here: a free ghast steps on the floor in one
-flight of 200, so some recordings hold none. `free-ghast` compares the mean
-height after 30 ticks instead, within four standard errors.
+That can't judge a rare event: a free ghast steps on the floor in one flight
+of 200, so some recordings hold none. `free-ghast` allows for none in either
+count, and compares the mean height after 30 ticks within four standard errors.
 
 The witch in `habits` took damage from her own splash in 18 of 512 vanilla
 plots and 20 here. At the vanilla rate, 40 attempts miss that event about
