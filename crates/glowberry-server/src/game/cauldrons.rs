@@ -484,6 +484,17 @@ impl Game {
 
     /// A damaged drop sends a vibration even on its last hit. Orbs stay quiet.
     pub(crate) fn hurt_item(&mut self, slot: Slot, kind: &str, amount: f32, bypass: bool) -> bool {
+        self.hurt_item_at(slot, kind, amount, bypass, self.entities.item(slot).pos)
+    }
+
+    fn hurt_item_at(
+        &mut self,
+        slot: Slot,
+        kind: &str,
+        amount: f32,
+        bypass: bool,
+        at: [f64; 3],
+    ) -> bool {
         let item = self.entities.item_mut(slot);
         if item.removed || item_resists(&item.stack, kind) {
             return false;
@@ -495,7 +506,7 @@ impl Game {
         self.world.caused_event(
             &self.rules,
             glowberry_data::game_event::ENTITY_DAMAGE,
-            item.pos,
+            at,
             false,
             Default::default(),
         );
@@ -504,7 +515,8 @@ impl Game {
 
     /// Items and orbs have no hurt cooldown. A burning tick precedes
     /// movement contact, so a drop can take both hits on the same turn.
-    pub(super) fn tick_drop_contact(&mut self, slot: Slot, before: [f64; 3]) {
+    /// Returns whether it lived long enough to land, even if contact killed it.
+    pub(super) fn tick_drop_contact(&mut self, slot: Slot, before: [f64; 3]) -> bool {
         let item = slot.pool() == ITEMS;
         let (id, pos, bounds, saved) = if item {
             let drop = self.entities.item(slot);
@@ -513,13 +525,13 @@ impl Game {
                     .world
                     .has_entity_chunk(ChunkPos::containing(drop.pos[0], drop.pos[2]))
             {
-                return;
+                return true;
             }
             (drop.id, drop.pos, drop.bbox(), &drop.saved)
         } else {
             let orb = self.entities.orb(slot);
             if orb.count <= 0 {
-                return;
+                return true;
             }
             (orb.id, orb.pos, orb.hitbox(), &orb.saved)
         };
@@ -529,14 +541,21 @@ impl Game {
         let contact = self.world.swept_block_contact(kind, bounds, before, pos);
         self.entity_portal(slot, contact.portal);
         if old == 0 && !visible && contact.lava_hits == 0 && contact.damage.is_empty() {
-            return;
+            return true;
         }
         let mut fire = old;
         if old > 0 {
             if old % 20 == 0
                 && (contact.lava_hits == 0 || physics::fluid_over(&self.world, pos) != Some(false))
             {
-                self.hurt_drop(slot, DamageKind::OnFire, 1., false);
+                if item {
+                    self.hurt_item_at(slot, DamageKind::OnFire.registry_name(), 1., false, before);
+                    if self.entities.item(slot).removed {
+                        return false;
+                    }
+                } else {
+                    self.hurt_drop(slot, DamageKind::OnFire, 1., false);
+                }
             }
             fire -= 1;
         }
@@ -565,7 +584,7 @@ impl Game {
             }
         }
         if self.entities.removed(slot) {
-            return;
+            return true;
         }
         fire = self.douse_body(contact, pos, fire, 8);
         let saved = if item {
@@ -578,6 +597,7 @@ impl Game {
         if visible != burning {
             self.sync_contact_fire(id, burning);
         }
+        true
     }
 
     pub(super) fn hurt_drop(

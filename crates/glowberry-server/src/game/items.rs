@@ -16,7 +16,7 @@ use crate::{
     entity::{
         ARROWS, BOBBERS, CLOUDS, CRYSTALS, EYES, Entities, FALLING_BLOCKS, FIREBALLS, ICE_BALLS,
         ITEMS, LARGE_FIREBALLS, ORBS, PROPS, Slot, TNT, WIND_CHARGES,
-        item::{DroppedItem, THROWN_DELAY},
+        item::{DroppedItem, HALF_WIDTH, THROWN_DELAY},
         mob::Mob,
         riding::Vehicle,
     },
@@ -53,13 +53,20 @@ impl Game {
             if drift.splashed {
                 self.body_splashes(slot);
             }
-            if drift.landed {
-                self.body_lands(slot, before);
-            }
             self.bubble_particles(drift.bubbles);
             self.item_inside_hopper(slot);
             self.entities.finish_item_tick(slot, drift.moved);
-            self.tick_drop_contact(slot, before);
+            if self.tick_drop_contact(slot, before) && drift.landed && self.world.listening() {
+                // Even a lethal contact lands. A removed item no longer has live bounds.
+                self.world.foot_event(
+                    &self.rules,
+                    glowberry_data::game_event::HIT_GROUND,
+                    self.entities.item(slot).pos,
+                    before,
+                    HALF_WIDTH,
+                    false,
+                );
+            }
         }
     }
 
