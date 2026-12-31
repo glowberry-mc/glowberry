@@ -200,10 +200,7 @@ impl Replay {
                             .contains(&f[1])
                             .then(|| format!("event {} {at:?}", f[1]))
                     }
-                    // A player entering water sends a splash packet even at zero volume.
-                    "sound"
-                        if is_noise(f[2]) && (f[7] != "0.0" || f[2] == "entity.player.splash") =>
-                    {
+                    "sound" if is_noise(f[2]) => {
                         let tone = [f[7], f[8]].map(|n| n.parse().unwrap());
                         let name = format!("minecraft:{}", f[2]);
                         Some(noise(f[1], &name, f[3], numbers(&f[4..]), tone))
@@ -534,6 +531,7 @@ impl Replay {
             for all in [&mut heard_all, &mut expected_all] {
                 all.retain(|line| line.contains("splash"));
             }
+            tail = 0;
         }
         // The last row can end before its sounds are in.
         if heard_all.len() == expected_all.len() + tail {
@@ -857,6 +855,15 @@ fn a_piloted_pig_starts_steering_without_a_key() {
     );
 }
 
+#[test]
+fn boarding_a_submerged_pig_splashes_once_even_when_thrown_off() {
+    check_mounts(
+        "\ncase submerged_pig 8\nt 2\nheard minecraft:splash\n\
+         see 1 sound minecraft:entity.player.splash player 0 0 0 0 1\nt 8",
+        "",
+    );
+}
+
 fn check_mounts(trace: &str, only: &str) {
     use crate::game::trials::tests::{clear_plot, due, open_replay, plots};
     use glowberry_protocol::packets::{block::PlayerInput, play::VehiclePosition};
@@ -891,9 +898,8 @@ fn check_mounts(trace: &str, only: &str) {
                         want.push((now, format!("event {event}"), 1.));
                     }
                 }
-                // Glowberry leaves out what nobody could hear.
                 ["see", "1", "sound", sound, source, _, _, _, volume, _]
-                    if now > 0 && is_noise(sound) && volume != "0.0" =>
+                    if now > 0 && is_noise(sound) =>
                 {
                     want.push((now, format!("{sound} {source}"), volume.parse().unwrap()));
                 }
@@ -1032,7 +1038,7 @@ fn every_mob_names_real_sounds() {
 
 #[test]
 fn an_owed_stride_in_water_swims_before_stepping() {
-    let mut replay = Replay::new(&[("walker", [0.5, 100., 0.5])]);
+    let mut replay = Replay::new(&[("walker", [0.5, 100., 0.5]), ("near", [3.5, 100., 0.5])]);
     console(&mut replay.game, "setblock 0 100 0 water");
     replay.walker(&["0.5", "0", "0.5", "survival"]);
     replay.listen();
@@ -1044,6 +1050,13 @@ fn an_owed_stride_in_water_swims_before_stepping() {
             .game
             .player_tread(0, [0.3, 100., 0.5], grounded, true, None);
         let heard = replay.listen();
+        assert_eq!(
+            heard
+                .iter()
+                .filter(|s| s.contains(".swim "))
+                .collect::<Vec<_>>(),
+            ["near minecraft:entity.player.swim player [0.5, 100.0, 0.5] 0 varies"]
+        );
         assert!(
             heard
                 .iter()
@@ -1449,15 +1462,12 @@ fn simultaneous_impacts_match_vanilla() {
             for row in frame.lines() {
                 let f: Vec<_> = row.split_whitespace().collect();
                 match f[..] {
-                    // Glowberry omits zero-volume mob sounds.
-                    ["sound", "near", name, source, _, y, _, volume, _] if volume != "0.0" => {
-                        sounds.push((
-                            name,
-                            source,
-                            y.parse::<f64>().unwrap(),
-                            volume.parse::<f32>().unwrap(),
-                        ))
-                    }
+                    ["sound", "near", name, source, _, y, _, volume, _] => sounds.push((
+                        name,
+                        source,
+                        y.parse::<f64>().unwrap(),
+                        volume.parse::<f32>().unwrap(),
+                    )),
                     ["damage", "Near", kind] => damage.push_back(kind),
                     ["event", name, _, y, ..] => events.push((name, y.parse::<f64>().unwrap())),
                     _ => {}

@@ -51,7 +51,7 @@ impl Game {
                 Some(speed) => speed * 0.4,
                 None => speed * 0.35,
             });
-            if !silent && volume > 0. && self.overheard(pos, volume) {
+            if !silent && !noises.swim.is_empty() && self.overheard(pos, volume) {
                 let name = noises.swim;
                 let pitch = self.wet_pitch();
                 self.entity_sound_from(name, pos, volume, pitch, from);
@@ -204,7 +204,7 @@ impl Game {
             None => speed * 0.2,
         }
         .min(1.);
-        if !mob.flags.silent() && volume > 0. && self.overheard(pos, volume) {
+        if !mob.flags.silent() && self.overheard(pos, volume) {
             let name = (mob.ty.sounds.noises)(mob).splash;
             let from = mob.sound_source();
             let pitch = self.wet_pitch();
@@ -365,10 +365,7 @@ impl Game {
         }
         if in_water {
             let speed = drift.unwrap_or_else(|| self.players[index].motion.velocity());
-            let volume = stroke(speed) * 0.35;
-            if volume > 0. {
-                self.player_noise(index, "minecraft:entity.player.swim", volume);
-            }
+            self.player_noise(index, "minecraft:entity.player.swim", stroke(speed) * 0.35);
         }
         // Water can take a stride owed from the air before the first grounded step.
         if climbs || on_ground && (!in_water || entering || was_on_ground) {
@@ -460,7 +457,7 @@ impl Game {
         self.player_noise(index, name, volume);
     }
 
-    fn player_noise(&mut self, index: usize, name: &str, volume: f32) {
+    pub(super) fn player_noise(&mut self, index: usize, name: &str, volume: f32) {
         if self.others_near(index, volume) {
             let pos = self.players[index].position;
             let pitch = self.wet_pitch();
