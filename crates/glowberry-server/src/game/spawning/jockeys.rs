@@ -88,7 +88,13 @@ impl SpawnWorld<'_> {
         if let Some(equip) = group.equip {
             equip(self.entities.mob_mut(rider));
         }
-        self.entities.mob_mut(rider).flags.set_breaks_doors(false);
+        let mob = self.entities.mob_mut(rider);
+        mob.flags.set_breaks_doors(false);
+        // A baby may already be riding a chicken when the group forms.
+        if mob.vehicle != 0 {
+            let id = mob.id;
+            self.entities.unlink_rider(id);
+        }
         self.entities.mount(mount, rider);
         if let Some(passenger) = passenger {
             self.entities.mount(mount, passenger);
@@ -196,6 +202,50 @@ mod tests {
             .ty
             .riding
             .jockey
+    }
+
+    #[test]
+    fn a_husk_changes_from_its_chicken_to_the_group_mount() {
+        use crate::game::entity_chunks::tests::{TestWorld, open_game};
+        let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let mut game = open_game(&dir.0);
+        let pos = [8.5, -60., 8.5];
+        let husk = game
+            .summon(
+                "minecraft:husk",
+                pos,
+                glowberry_nbt::Compound::new().with("IsBaby", true),
+            )
+            .unwrap();
+        let chicken = game
+            .summon("minecraft:chicken", pos, Default::default())
+            .unwrap();
+        game.entities.mount(chicken, husk);
+        let Some(Jockey::Group(group)) = jockey("minecraft:husk") else {
+            unreachable!()
+        };
+        let mut world = SpawnWorld {
+            terrain: &game.world,
+            entities: &mut game.entities,
+            next_id: &mut game.next_entity_id,
+            entity_chunks: &game.entity_chunks,
+        };
+        world.mounted_group(
+            husk,
+            0,
+            &mut FeatureRandom::new(1),
+            group,
+            &mut CarverRandom::new(1),
+        );
+        let entities = &game.entities;
+        let camel = entities.mob(entities.root(husk));
+        assert_eq!(camel.type_id.name(), "minecraft:camel_husk");
+        assert_eq!(entities.links.riders(entities.mob(chicken).id).count(), 0);
+        assert_eq!(
+            entities.links.riders(camel.id).next(),
+            Some(entities.mob(husk).id)
+        );
+        assert_eq!(entities.links.riders(camel.id).count(), 2);
     }
 
     #[test]
