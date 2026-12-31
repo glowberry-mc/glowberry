@@ -2035,6 +2035,7 @@ impl Worker {
     }
 
     fn promote_chunk(&mut self, pos: ChunkPos, mut chunk: Box<Chunk>) {
+        chunk.compact_biomes();
         chunk.dirty = true;
         let entities = timing::READS.measure(|| self.entities.load(pos, None));
         self.failed |= entities.is_err();
@@ -2216,7 +2217,8 @@ impl Worker {
         }
     }
 
-    fn saved_chunk(&mut self, pos: ChunkPos, chunk: Box<Chunk>) -> Loaded {
+    fn saved_chunk(&mut self, pos: ChunkPos, mut chunk: Box<Chunk>) -> Loaded {
+        chunk.compact_biomes();
         Loaded::Chunk {
             pos,
             chunk,

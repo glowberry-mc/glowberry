@@ -898,7 +898,7 @@ pub(super) fn replace_biomes(chunk: &mut Chunk, section: usize, biomes: Biomes) 
             saved.remove("data");
         }
     }
-    chunk.sections[section].biomes = biomes;
+    chunk.sections[section].biomes = biomes.into();
     chunk.dirty = true;
 }
 
@@ -2040,7 +2040,8 @@ fn load_inner(
             chunk.sections[index].biomes = match zoomed {
                 glowberry_terrain::BlockBiomes::Uniform(biome) => Biomes::Uniform(biome),
                 glowberry_terrain::BlockBiomes::Mixed(blocks) => Biomes::from_entries(&blocks),
-            };
+            }
+            .into();
         }
         if keep_noise_biomes {
             retained.noise_biomes = Some(self_cells);
@@ -2158,7 +2159,7 @@ pub fn save(pos: ChunkPos, chunk: &Chunk, time: i64) -> ChunkData {
             }
         });
         let biomes = section.filter(|_| extra.get("biomes").is_none()).map(|s| {
-            let disk = s.biomes.to_disk();
+            let disk = s.biomes.expanded().to_disk();
             Paletted {
                 palette: biome_names(disk.palette),
                 data: longs(disk.data),
@@ -2355,7 +2356,7 @@ pub fn save_bytes(
 
             // biomes
             if !extra.is_some_and(|(_, fields)| fields.get("biomes").is_some()) {
-                s.biomes.for_disk(|palette, data| {
+                s.biomes.expanded().for_disk(|palette, data| {
                     write_biome_container(out, "biomes", palette, data, biome_names);
                 });
             }
@@ -2850,6 +2851,7 @@ mod tests {
             let restored = load(read_data(&bytes).unwrap(), Height::OVERWORLD).unwrap();
             assert_eq!(restored.biome(0, 0, 0), id("minecraft:desert"));
             assert_eq!(restored.biome(1, 0, 0), id("test:gone"));
+            assert_eq!(restored.biome(2, 0, 0), id("minecraft:forest"));
             return;
         }
         let server = Server::new("fill-missing");
@@ -2858,10 +2860,13 @@ mod tests {
             let mut data = save(pos, &Chunk::empty(), 0);
             let section = data.sections.iter_mut().find(|s| s.y == 0).unwrap();
             section.biomes = Some(Paletted {
-                palette: vec![name.into()],
-                data: None,
+                palette: vec![name.into(), "minecraft:forest".into()],
+                data: Some(vec![4; 64].into_boxed_slice()),
             });
-            let chunk = load(data, Height::OVERWORLD).unwrap();
+            let mut chunk = load(data, Height::OVERWORLD).unwrap();
+            let before = chunk.heap_bytes();
+            chunk.compact_biomes();
+            assert!(chunk.heap_bytes() < before);
             assert!(!chunk.dirty);
             world.chunks.insert(pos, Box::new(chunk));
             let at = BlockPos::new(0, 0, 0);
@@ -3109,7 +3114,7 @@ mod tests {
                     }
                 }
             }
-            section.biomes = Biomes::from_entries(&entries);
+            section.biomes = Biomes::from_entries(&entries).into();
         }
         let west_bytes = save(ChunkPos { x: -1, z: 0 }, &west_chunk, 0)
             .to_bytes()

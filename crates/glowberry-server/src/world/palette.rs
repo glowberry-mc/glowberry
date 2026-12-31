@@ -531,6 +531,8 @@ impl<T: Entry> Container<T> {
 pub type Blocks = Container<BlockState>;
 /// A section's biomes, one per block, as vanilla 26.4 keeps them.
 pub type Biomes = Container<u16>;
+mod biomes;
+pub(super) use biomes::StoredBiomes;
 
 /// For each width, how many entries share a word and a multiplier that
 /// divides an entry's index by that count: reading a block is the hottest
@@ -572,6 +574,28 @@ impl<T: Entry> Packed<T> {
             tick_groups,
             palette,
             words: vec![0; ENTRIES.div_ceil(per_word)].into_boxed_slice(),
+        }
+    }
+
+    fn header_len(&self) -> usize {
+        if self.is_global() {
+            return 1;
+        }
+        1 + varint_len(self.palette.len() as i32)
+            + self
+                .palette
+                .iter()
+                .map(|entry| varint_len(i32::from(entry.id())))
+                .sum::<usize>()
+    }
+
+    fn write_header(&self, out: &mut BytesMut) {
+        out.put_u8(self.bits);
+        if !self.is_global() {
+            out.put_varint(self.palette.len() as i32);
+            for entry in &self.palette {
+                out.put_varint(i32::from(entry.id()));
+            }
         }
     }
 
@@ -1386,18 +1410,7 @@ impl<T: Entry> Container<T> {
     pub(super) fn wire_len(&self) -> usize {
         match self {
             Self::Uniform(entry) => 1 + varint_len(i32::from(entry.id())),
-            Self::Packed(packed) => {
-                let len = 1 + size_of_val(&packed.words[..]);
-                if packed.is_global() {
-                    return len;
-                }
-                len + varint_len(packed.palette.len() as i32)
-                    + packed
-                        .palette
-                        .iter()
-                        .map(|entry| varint_len(i32::from(entry.id())))
-                        .sum::<usize>()
-            }
+            Self::Packed(packed) => packed.header_len() + size_of_val(&packed.words[..]),
         }
     }
 
@@ -1409,14 +1422,7 @@ impl<T: Entry> Container<T> {
                 out.put_varint(i32::from(entry.id()));
             }
             Self::Packed(packed) => {
-                out.put_u8(packed.bits);
-                if !packed.is_global() {
-                    out.put_varint(packed.palette.len() as i32);
-                    packed
-                        .palette
-                        .iter()
-                        .for_each(|entry| out.put_varint(i32::from(entry.id())));
-                }
+                packed.write_header(out);
                 packed.words.iter().for_each(|&w| out.put_u64(w));
             }
         }
@@ -1908,14 +1914,61 @@ mod tests {
             let disk = biomes.to_disk();
             assert_eq!(disk.palette.len(), distinct);
             assert_eq!(disk.data.as_ref().map_or(0, |d| d.len()), longs);
-            let back = Biomes::from_disk(disk).unwrap();
+            let mut back = StoredBiomes::from(Biomes::from_disk(disk).unwrap());
+            back.compact();
+            if matches!(distinct, 2 | 3) {
+                assert!(back.heap_bytes() < biomes.heap_bytes());
+            }
+            let saved = back.expanded().to_disk();
+            assert_eq!(saved.data, biomes.to_disk().data);
             let mut again = BytesMut::new();
             back.write(&mut again);
             assert_eq!(again, out, "{distinct} biomes copied from disk");
-            for i in [0, 1, 777, ENTRIES - 1] {
-                assert_eq!(back.get(i), entries[i]);
+            for (i, &entry) in entries.iter().enumerate() {
+                assert_eq!(back.get(i), entry);
             }
         }
+    }
+
+    #[test]
+    fn biome_dictionary_checks_collisions_and_saves_space() {
+        for (words, limit, palette_len) in [(64, 54, 2), (128, 110, 4)] {
+            for nonzero in [limit, limit + 1] {
+                // These three words all hash to slot 158. Zero has its own entry.
+                let mut data = vec![1, 234, 611];
+                data.extend(2..nonzero - 1);
+                data.resize(words, 0);
+                let plain = Biomes::from_disk(DiskContainer {
+                    palette: (0..palette_len).collect(),
+                    data: Some(data.into_boxed_slice()),
+                })
+                .unwrap();
+                let mut stored = StoredBiomes::from(plain.clone());
+                stored.compact();
+                let indexed = matches!(stored, StoredBiomes::Indexed(_));
+                assert_eq!(indexed, nonzero == limit);
+                for i in 0..ENTRIES {
+                    assert_eq!(stored.get(i), plain.get(i));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_biome_word_is_rejected_before_compaction() {
+        let mut words = vec![0; 128];
+        words[127] = 3 << 62;
+        assert!(matches!(
+            Biomes::from_disk(DiskContainer {
+                palette: vec![0, 1, 2],
+                data: Some(words.into_boxed_slice()),
+            }),
+            Err(DiskError::PaletteIndex {
+                index: 3,
+                len: 3,
+                ..
+            })
+        ));
     }
 
     #[test]

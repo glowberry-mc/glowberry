@@ -120,7 +120,7 @@ pub struct Chunk {
 
 pub struct Section {                       // 32 B
     blocks: Blocks,
-    biomes: Biomes,
+    biomes: StoredBiomes,
     non_air: u16,
     random_ticking: u16,
     fluids: u16,
@@ -134,7 +134,12 @@ enum Blocks {                              // 16 B
 
 struct Paletted { bits: u8, palette: Vec<BlockState>, words: Box<[u64]> }
 
-type Biomes = Container<BiomeId>;          // Uniform inline, or Packed from 1 bit
+type Biomes = Container<u16>;
+
+enum StoredBiomes {
+    Plain(Biomes),                         // Uniform inline, or packed from 1 bit
+    Indexed(Box<Packed<u16>>),             // Word indices and dictionary share one allocation
+}
 ```
 
 `Paletted` uses vanilla's bit widths and vanilla's packing exactly. That makes encoding a chunk packet a copy with a byte swap, makes Anvil save and load equally direct, and costs nothing against vanilla's own data size. The saving here is the 11 KB of objects per chunk, replaced by about 1 KB of inline structs.
@@ -147,9 +152,11 @@ The world's chunk map holds `Box<Chunk>`. A chunk is 1,680 B inline, and a hash 
 
 ### Biomes and heightmaps
 
-Since 26.4 the server sends and saves a biome for every block, picked from the 64 noise cells of the section and its neighbours by the zoom the client used to do. Biomes use the same container as blocks, generic over its entry: a section with one biome is inline and costs nothing, and the rest are packed at vanilla's widths from one bit, so encoding and saving stay a copy. The terrain crate zooms each section as it generates, so nothing zooms at run time.
+Since 26.4 the server sends and saves a biome for every block. The terrain crate zooms the noise cells of each section and its neighbours during generation. A section with one biome stays inline.
 
-Measured on seed 42's 441 chunks round 0,0, in Glowberry's own world and in vanilla's: 8.84 mixed sections per chunk and 5.82 KB of biomes per chunk on the heap (the words, the palette and the 48 B `Packed`), where 64 cells per section held about 0.8 KB: about 15% on the 34 KB per chunk of the scenario estimate below, or 2 MiB for one player's 441 chunks. Flat worlds are unchanged. The wire grows the same way for vanilla. Keeping 216 one-byte cells per mixed section and zooming each chunk packet would hold about 2.1 KB, at about 0.33 ms more per packet on the game thread; that is left until the RAM benchmark argues for it.
+When a finished chunk loads or leaves generation, the IO thread checks sections with one or two bits per block. If it saves space, it replaces the 64 or 128 packed words with a byte per word and a dictionary of 64-bit values. Packet encoding writes the original words straight from the dictionary. Saving expands one section at a time into a temporary buffer.
+
+Across 441 chunks around (0, 0) on seed 42, biome heap usage fell from 5.82 KB to 3.20 KB per chunk on average, saving 1.10 MiB (45%). Flat worlds are unchanged.
 
 A chunk still generating also keeps its 64 cells per section beside its worldgen heightmaps (3 KB), because a saved `terrain` or `features` chunk must carry `noise_biomes`: vanilla zooms the edge of a neighbour it generates later from them. A finished chunk drops them. All four heightmaps stay inline in wire layout: the two the client needs are copied straight into the packet, and deriving the other two lazily would save 600 B per chunk, which is not worth a code path.
 
