@@ -903,11 +903,12 @@ fn celebrations_release_combat_poses_and_end_with_the_raid() {
     let witch = volunteer(&mut game, "minecraft:witch");
     game.entities.mob_mut(witch).health = 4.;
     let mut drank = false;
-    for _ in 0..220 {
+    for _ in 0..600 {
         game.tick_mob(witch, 0);
         let mob = game.entities.mob(witch);
         drank |= !mob.equipment("mainhand").is_empty();
-        if mob.health > 4. {
+        // A walk may still be in progress when the potion runs out.
+        if mob.health > 4. && illager::celebrating(mob) && mob.equipment("mainhand").is_empty() {
             break;
         }
     }
@@ -941,6 +942,10 @@ fn raiders_celebrate_a_loss_until_the_bar_goes() {
     let Some(trace) = recording() else { return };
     let (_dir, mut game, mut packets) = plot(2);
     game.world.set_block(HOME, block::AIR);
+    const SAMPLES: i32 = 4;
+    let mut seed = 42;
+    let mut jumps = [0, 0];
+    let mut celebrations = 0;
     for kind in ["pillager", "vindicator", "evoker", "ravager", "witch"] {
         let name = format!("minecraft:entity.{kind}.celebrate");
         let prefix = format!("loss {kind} ");
@@ -950,7 +955,14 @@ fn raiders_celebrate_a_loss_until_the_bar_goes() {
         let mut aid = [0, 0];
         for row in trace.lines().filter_map(|r| r.strip_prefix(&prefix)) {
             let counts: Vec<i32> = row.split_whitespace().map(|v| v.parse().unwrap()).collect();
-            game.rng = Rng::seeded(1009 * trials + 42);
+            expected[0] += counts[2] * SAMPLES;
+            expected[1] += counts[3] * SAMPLES;
+            trials += SAMPLES;
+        }
+        assert_eq!(trials, 40 * SAMPLES);
+        for _ in 0..trials {
+            game.rng = Rng::seeded(seed);
+            seed += 1009;
             game.entities.remove_where(|_, _| true);
             let mut raid = Raid::new(2, HOME, 5);
             raid.status = Status::Loss;
@@ -991,34 +1003,74 @@ fn raiders_celebrate_a_loss_until_the_bar_goes() {
                 actual[0] += i32::from(illager::celebrating(mob) && mob.vel[1] > 0.3);
                 actual[1] += sounds(&mut packets, &name) as i32;
             }
-            expected[0] += counts[2];
-            expected[1] += counts[3];
-            trials += 1;
         }
-        assert_eq!(trials, 40);
         if kind == "witch" {
             let mut expected_aid = [0, 0];
             for row in trace.lines().filter_map(|s| s.strip_prefix("lost-aid ")) {
                 for (sum, value) in expected_aid.iter_mut().zip(row.split_whitespace().skip(1)) {
-                    *sum += value.parse::<i32>().unwrap();
+                    *sum += value.parse::<i32>().unwrap() * SAMPLES;
                 }
             }
             assert!(
-                (aid[0] - expected_aid[0]).abs() < 75 * trials as i32,
+                (aid[0] - expected_aid[0]).abs() < 75 * trials,
                 "{aid:?} {expected_aid:?}"
             );
             assert!(
-                (aid[1] - expected_aid[1]).abs() < trials as i32,
+                (aid[1] - expected_aid[1]).abs() < trials,
                 "{aid:?} {expected_aid:?}"
             );
             assert!(actual[1] > 0);
+        } else {
+            jumps[0] += actual[0];
+            jumps[1] += expected[0];
+            celebrations += trials;
         }
         assert!(trace.contains(&format!("flag {kind} 16 true")));
         for i in 0..2 {
             assert!(
-                (actual[i] - expected[i]).abs() < 3 * trials as i32,
+                (actual[i] - expected[i]).abs() < 2 * trials,
                 "{kind} {actual:?} {expected:?}"
             );
         }
     }
+    // Pool the four uninterrupted celebrations. Witches spend part of a
+    // loss helping other raiders and have fewer chances to jump.
+    assert!(
+        (jumps[0] - jumps[1]).abs() * 4 < 3 * celebrations,
+        "{jumps:?} jumps over {celebrations} celebrations"
+    );
+}
+
+#[test]
+fn a_celebrating_witch_finishes_its_walk_before_helping_again() {
+    let (_dir, mut game, _packets) = plot(2);
+    game.world.set_block(HOME, block::AIR);
+    game.entities.remove_where(|_, _| true);
+    game.rng = Rng::seeded(42);
+    let mut raid = Raid::new(2, HOME, 5);
+    raid.status = Status::Loss;
+    game.world.raids.list.push(raid);
+    let witch = game
+        .summon("minecraft:witch", [6.5, -60., 8.5], Default::default())
+        .unwrap();
+    illager::join_raid(game.entities.mob_mut(witch), 2, 1);
+    game.summon("minecraft:ravager", [10.5, -60., 8.5], Default::default())
+        .unwrap();
+
+    let mut celebrated = false;
+    let mut walked = false;
+    for _ in 0..600 {
+        let before = game.entities.len();
+        game.tick_mob(witch, 0);
+        let mob = game.entities.mob(witch);
+        celebrated |= illager::celebrating(mob);
+        if celebrated && mob.strolling() && mob.goal_target != 0 {
+            assert!(!illager::celebrating(mob));
+            assert_eq!(game.entities.len(), before);
+            walked = true;
+        } else if walked && game.entities.len() > before {
+            return;
+        }
+    }
+    panic!("the witch never finished a walk and threw a potion");
 }

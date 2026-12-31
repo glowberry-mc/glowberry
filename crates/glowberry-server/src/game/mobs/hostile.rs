@@ -200,7 +200,13 @@ impl Game {
                 state.attack_cooldown = 0;
                 state.unseen = 0;
                 mob.goals.set_hostile(state);
-                mob.reset_navigation();
+                if !mob.strolling() {
+                    mob.reset_navigation();
+                }
+            }
+            // Choosing a patient doesn't interrupt an idle walk.
+            if mob.strolling() {
+                return self.witch_goal(slot, None);
             }
             return self.raider_goal(slot, Some(Living::Mob(patient)), hostile, false);
         }
