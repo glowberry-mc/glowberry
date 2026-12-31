@@ -893,6 +893,13 @@ fn idle_allays_drift_like_vanilla() {
 #[test]
 fn idle_allays_fly_as_fast_and_as_straight_as_vanillas() {
     idle_allays(|name, ours, vanillas| {
+        // Ours rests too little, so it should never move half as much.
+        let ([moving, _, far], [vanilla_moving, _, vanilla_far]) =
+            (wanderings(ours), wanderings(vanillas));
+        println!("{name}: moves {moving:.3} against {vanilla_moving:.3}");
+        println!("{name}: gets {far:.2} blocks away against {vanilla_far:.2}");
+        assert!(moving * 2. > vanilla_moving, "{name}: rests too long");
+        assert!(far * 2. > vanilla_far, "{name}: stays too near");
         // How far 30 ticks of flight take one for each block it flies.
         let [actual, wanted] = [ours, vanillas].map(|tracks| {
             let gone = |a: [f64; 3], b: [f64; 3]| distance_squared(a, b).sqrt();

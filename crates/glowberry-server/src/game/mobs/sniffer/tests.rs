@@ -700,11 +700,12 @@ fn egg_lines(packets: &mut OutboundReceiver) -> Vec<String> {
 const HABITS: [&str; 4] = ["scents", "sniffs", "strolls", "found"];
 
 /// What ours do more or less often than vanilla's, so these have a test apart.
-const OUT_OF_STEP: [(&str, &str); 4] = [
-    ("love", "sniffs"),
-    ("water", "strolls"),
-    ("cool", "strolls"),
-    ("babies", "strolls"),
+/// Last comes the least share of vanilla's rate that still counts as known.
+const OUT_OF_STEP: [(&str, &str, f64); 4] = [
+    ("love", "sniffs", 0.5),
+    ("water", "strolls", 0.),
+    ("cool", "strolls", 0.3),
+    ("babies", "strolls", 0.3),
 ];
 
 #[test]
@@ -732,7 +733,7 @@ fn keep_habits(out_of_step: bool) {
         let kind = plot
             .name
             .trim_end_matches(|end: char| end == '_' || end.is_ascii_digit());
-        let known = OUT_OF_STEP.iter().any(|(crowd, _)| *crowd == kind);
+        let known = OUT_OF_STEP.iter().any(|(crowd, ..)| *crowd == kind);
         if !only.iter().any(|only| kind.starts_with(only)) || out_of_step && !known {
             continue;
         }
@@ -817,7 +818,10 @@ fn keep_habits(out_of_step: bool) {
     let mut wrong = Vec::new();
     for (kind, crowds) in &crowds {
         for (index, (habit, slack)) in HABITS.into_iter().zip([1.5, 2., 0.8, 1.]).enumerate() {
-            if out_of_step != OUT_OF_STEP.contains(&(kind, habit)) {
+            let known = OUT_OF_STEP
+                .iter()
+                .find(|(crowd, what, _)| crowd == kind && *what == habit);
+            if out_of_step && known.is_none() {
                 continue;
             }
             let [actual, wanted] = [0, 1].map(|side| {
@@ -831,7 +835,11 @@ fn keep_habits(out_of_step: bool) {
                 slack + wanted * 0.15
             };
             println!("{kind} {habit}: {actual:.2} against {wanted:.2}, {limit:.2} allowed");
-            if (actual - wanted).abs() > limit {
+            let differs = match known {
+                Some((.., least)) if !out_of_step => actual < wanted * least,
+                _ => (actual - wanted).abs() > limit,
+            };
+            if differs {
                 wrong.push(format!("{kind} {habit}: {actual:.2} against {wanted:.2}"));
             }
         }
