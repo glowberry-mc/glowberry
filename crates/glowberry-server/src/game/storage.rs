@@ -178,6 +178,9 @@ impl Game {
         };
         let halves = || std::iter::once(primary).chain(secondary);
         let spectator = self.players[index].game_mode == GameMode::Spectator;
+        if spectator && kind == StorageKind::EnderChest {
+            return;
+        }
         if (kind.is_chest() || kind == StorageKind::EnderChest)
             && halves().any(|at| is_chest_blocked_by(self.world.block(relative(at, Direction::Up))))
         {
