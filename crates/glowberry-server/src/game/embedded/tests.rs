@@ -23,7 +23,10 @@ fn client_chunk_ring_is_sent_and_released_in_the_embedded_host() {
     let player = host.join("Builder", true).unwrap();
     let mut wait = crate::world::wait::Wait::new("embedded chunk batches");
     let mut received = std::collections::HashSet::new();
-    while !host.game.players[0].chunks.pending.is_empty() || host.game.world.waiting_chunks() != 0 {
+    while host.game.players.is_empty()
+        || !host.game.players[0].chunks.pending.is_empty()
+        || host.game.world.waiting_chunks() != 0
+    {
         wait.on_world(&host.game.world);
         assert!(host.tick());
         for body in host.drain(player).unwrap() {
@@ -109,15 +112,19 @@ fn rejoining_reads_the_last_player_save_without_loading_the_whole_view() {
     let mut host = Embedded::open(Content(()), settings).unwrap();
     let player = host.join("Builder", true).unwrap();
     host.command(player, "gamemode survival").unwrap();
+    let mut wait = crate::world::wait::Wait::new("first login");
+    while host.game.players.is_empty() {
+        wait.on_world(&host.game.world);
+        assert!(host.tick());
+    }
+    let requested = host.game.world.waiting_chunks() + host.game.world.loaded_chunks();
     host.tick();
-    let requested = host.game.world.waiting_chunks();
     assert!(requested > 64);
     host.leave(player);
     host.join("Builder", false).unwrap();
     assert_eq!(host.game.players[0].game_mode, GameMode::Survival);
     host.tick();
     assert!(host.game.world.loaded_chunks() < requested);
-    let mut wait = crate::world::wait::Wait::new("the rest of the player's terrain");
     while host.game.world.waiting_chunks() != 0 {
         wait.on_world(&host.game.world);
         host.tick();
@@ -138,12 +145,15 @@ fn nether_checkpoint_restores_the_player_and_closes_after_idle() {
     for _ in 0..100 {
         host.tick();
         host.drain(player).unwrap();
-        assert!(host.game.is_open(Dimension::Nether));
+        if !host.game.is_open(Dimension::Nether) {
+            continue;
+        }
         host.game.enter(Dimension::Nether);
         if host.game.world.loaded(ChunkPos::of_block(pos)).is_some() {
             break;
         }
     }
+    assert!(host.game.is_open(Dimension::Nether));
     assert!(host.game.world.loaded(ChunkPos::of_block(pos)).is_some());
     host.command(player, "setblock 1 130 1 glass").unwrap();
     host.tick();
@@ -274,6 +284,30 @@ fn request_square(server: &mut Embedded, radius: i32) {
         }
         world.tick();
     });
+}
+
+#[test]
+fn first_login_can_wait_for_a_worldgen_worker() {
+    let mut settings = flat();
+    settings.generate_structures = true;
+    let mut server = scheduled(settings);
+    let mut worker = WorldgenWorker::new(Content(()));
+    let player = server.join("Builder", true).unwrap();
+    server.command(player, "gamemode survival").unwrap();
+    let mut wait = crate::world::wait::Wait::new("worker login");
+    while server
+        .game
+        .players
+        .first()
+        .is_none_or(|p| p.game_mode != GameMode::Survival)
+    {
+        wait.on_world(&server.game.world);
+        assert!(server.tick());
+        if let Some(job) = server.take_worldgen_job() {
+            server.complete_worldgen_job(&worker.run(job)).unwrap();
+        }
+    }
+    server.finish().unwrap();
 }
 
 #[test]

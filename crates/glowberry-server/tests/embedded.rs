@@ -18,7 +18,8 @@ use glowberry_protocol::{
     packets::play::SystemChat,
 };
 use glowberry_server::embedded::{
-    Bytes, Content, Embedded, GameMode, LevelType, MemorySource, RuleValue, Settings, Source,
+    Bytes, Content, Embedded, GameMode, LevelType, MemorySource, PlayerId, RuleValue, Settings,
+    Source,
 };
 
 fn content() -> Content {
@@ -65,15 +66,30 @@ fn settings() -> Settings {
     settings
 }
 
+fn login(host: &mut Embedded, player: PlayerId) -> (Vec<Bytes>, i64) {
+    // Allow the usual 30 second login window at 20 ticks per second.
+    for ticks in 0..=600 {
+        let batch = host.drain(player).unwrap();
+        if packets(&batch, clientbound::LOGIN).next().is_some() {
+            return (batch, ticks);
+        }
+        assert!(host.tick());
+    }
+    panic!("login did not finish");
+}
+
 #[test]
 fn play_packets_commands_and_anvil_round_trip() {
     let content = content();
-    // A bare flat chunk reaches the client on tick two. Villages need more generation steps.
+    // Keep the builder within reach of the test block.
     let mut config = settings();
     config.generate_structures = false;
+    config
+        .game_rules
+        .push(("respawn_radius".into(), RuleValue::Int(0)));
     let mut host = Embedded::open(content, config).unwrap();
     let player = host.join("Builder", true).unwrap();
-    let login = host.drain(player).unwrap();
+    let (mut login, elapsed) = login(&mut host, player);
     assert_eq!(packets(&login, clientbound::LOGIN).count(), 1);
     let mut position = packets(&login, clientbound::PLAYER_POSITION)
         .next()
@@ -111,9 +127,10 @@ fn play_packets_commands_and_anvil_round_trip() {
     })));
 
     host.tick();
-    let chunks = host.drain(player).unwrap();
+    login.extend(responses);
+    login.extend(host.drain(player).unwrap());
     assert!(
-        packets(&chunks, clientbound::LEVEL_CHUNK_WITH_LIGHT)
+        packets(&login, clientbound::LEVEL_CHUNK_WITH_LIGHT)
             .any(|mut r| r.bytes(8).unwrap() == [0; 8])
     );
     let pos = BlockPos::new(1, -60, 0);
@@ -165,7 +182,7 @@ fn play_packets_commands_and_anvil_round_trip() {
     let files = host.finish().unwrap();
     let (_, level) = read_disk_gzip(files["level.dat"].as_slice(), Limits::level_data()).unwrap();
     let data = level.as_compound().unwrap().compound("Data").unwrap();
-    assert_eq!(data.long("Time"), Some(104));
+    assert_eq!(data.long("Time"), Some(104 + elapsed));
     assert_eq!(data.long("LastPlayed"), Some(100_000));
     assert!(files.contains_key("dimensions/minecraft/overworld/region/r.0.0.mca"));
     assert!(files.contains_key("dimensions/minecraft/overworld/entities/r.0.0.mca"));
@@ -205,8 +222,10 @@ fn play_packets_commands_and_anvil_round_trip() {
 fn admission_uses_the_role_for_this_login() {
     let mut host = Embedded::open(content(), settings()).unwrap();
     let admin = host.join("Admin", true).unwrap();
+    login(&mut host, admin);
     host.command(admin, "whitelist on").unwrap();
     let guest = host.join("Guest", true).unwrap();
+    login(&mut host, guest);
     host.leave(guest);
     assert!(
         host.join("Guest", false)
@@ -215,6 +234,7 @@ fn admission_uses_the_role_for_this_login() {
     );
     host.command(admin, "whitelist add Guest").unwrap();
     let guest = host.join("Guest", false).unwrap();
+    login(&mut host, guest);
     host.command(guest, "stop").unwrap();
     assert!(host.tick(), "the visitor retained operator privileges");
     host.command(admin, "ban Guest").unwrap();
@@ -246,6 +266,8 @@ fn local_packets_share_the_inbound_budget_and_closed_players_expire() {
     let admin = host.join("Admin", true).unwrap();
     let guest = host.join("Guest", false).unwrap();
     assert!(host.join("Full", true).unwrap_err().contains("server_full"));
+    login(&mut host, admin);
+    login(&mut host, guest);
     assert!(host.packet(guest, &[]).is_err());
     assert_eq!(
         host.packet(guest, &vec![0; MAX_UNCOMPRESSED_LEN + 1])
@@ -282,6 +304,7 @@ fn a_stalled_local_receiver_gets_five_seconds_on_the_host_clock() {
     config.clock = Box::new(move || now.get());
     let mut host = Embedded::open(content(), config).unwrap();
     let admin = host.join("Admin", true).unwrap();
+    login(&mut host, admin);
     for seconds in [4, 5] {
         // One system chat reply per query. Cross the soft limit of 2,048
         // packets without hitting the hard limit of 8,192.
