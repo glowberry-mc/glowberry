@@ -201,6 +201,8 @@ struct State {
     seats: BTreeMap<usize, String>,
     /// The metadata a client has been sent, by mob and field.
     shown: BTreeMap<(String, String), bool>,
+    /// Whether ours and vanilla's have dropped anything so far.
+    dropped: [bool; 2],
 }
 
 impl State {
@@ -339,6 +341,7 @@ impl Stage {
                     }
                 }
             }
+            "cmd" if rest == "kill P0" => self.watch.replay.game.kill(0),
             "pilot" => self.pilots[index()] = true,
             "keys" => {
                 let keys = f.get(1).copied().unwrap_or("");
@@ -489,7 +492,7 @@ impl Stage {
         game.tick_dimension();
     }
 
-    fn compare(&mut self, state: &State, tick: i64, rows: &[&str]) -> Vec<String> {
+    fn compare(&mut self, state: &mut State, tick: i64, rows: &[&str]) -> Vec<String> {
         let mut wrong = Vec::new();
         let mut compare = |what: &str, actual: String, expected: String| {
             if actual != expected {
@@ -597,14 +600,14 @@ impl Stage {
             compare("saved", actual.join(", "), wanted.join(", "));
         }
         let game = &self.watch.replay.game;
-        let lying = game.entities.all_slots();
-        let lying = lying.filter(|slot| slot.pool() == crate::entity::ITEMS);
-        let dropped = state.places.values().filter(|row| row.contains(" item "));
-        // Whoever stands near picks some up again.
+        let lying = |slot: Slot| slot.pool() == crate::entity::ITEMS;
+        // Whoever stands near may pick some up again, sooner or later.
+        state.dropped[0] |= game.entities.all_slots().any(lying);
+        state.dropped[1] |= state.places.values().any(|row| row.contains(" item "));
         compare(
             "items",
-            (lying.count() > 0).to_string(),
-            (dropped.count() > 0).to_string(),
+            state.dropped[0].to_string(),
+            state.dropped[1].to_string(),
         );
         for (name, slot) in self.ghasts() {
             let mob = game.entities.mob(slot);
@@ -764,12 +767,18 @@ fn show(nbt: &Compound) -> Vec<String> {
     keys
 }
 
-fn replay(script: &str, trace: &str) -> (usize, usize) {
-    let only = std::env::var("GLOWBERRY_HAPPY_GHAST_CASE").unwrap_or_default();
+/// Our rider falls off on dying, so this has a test of its own.
+const DIES_ABOARD: &str = "dies_aboard";
+
+fn replay(script: &str, trace: &str, only: &str) -> (usize, usize) {
     let (_dir, mut stage) = Stage::open();
+    stage.watch.replay.game.players[0].spawn_protection = 0;
     let (mut cases, mut failures) = (0, 0);
-    for (plot, start, ticks) in recorded_plots(&plots(script), &format!("\n{trace}"), &only) {
+    for (plot, start, ticks) in recorded_plots(&plots(script), &format!("\n{trace}"), only) {
         let name = plot.name.as_str();
+        if name == DIES_ABOARD && only != name {
+            continue;
+        }
         stage.begin(plot, start);
         PLACES.with_borrow_mut(HashMap::clear);
         let mut state = State::default();
@@ -787,7 +796,7 @@ fn replay(script: &str, trace: &str) -> (usize, usize) {
                 stage.follow(&state, false);
                 stage.tick(start, tick);
                 stage.watch.name();
-                let wrong = stage.compare(&state, tick, rows);
+                let wrong = stage.compare(&mut state, tick, rows);
                 // One under water throws its rider within the tick. Vanilla's
                 // clients still see them aboard until the next.
                 let thrown = name == "ride_pool_water" && (1..3).contains(&tick);
@@ -812,7 +821,8 @@ fn matches_vanilla_happy_ghast_trace() {
     };
     let trace = std::fs::read_to_string(path).unwrap();
     let script = include_str!("../../../../../../tools/mob-probe/happy-ghasts.txt");
-    let (cases, failures) = replay(script, &trace);
+    let only = std::env::var("GLOWBERRY_HAPPY_GHAST_CASE").unwrap_or_default();
+    let (cases, failures) = replay(script, &trace, &only);
     let mut by_course = BTreeMap::<Course, Vec<f64>>::new();
     for (course, miss) in MISSES.take() {
         by_course.entry(course).or_default().push(miss);
@@ -841,6 +851,16 @@ fn matches_vanilla_happy_ghast_trace() {
         // Many ways through open air are as short, but all at the same pace.
         assert!(within(&by_course[&Course::Errand], 0.0125) > 0.995);
     }
+}
+
+#[test]
+fn a_rider_who_dies_stays_aboard_like_vanillas() {
+    let Some(path) = std::env::var_os("GLOWBERRY_HAPPY_GHAST_TRACE") else {
+        return;
+    };
+    let trace = std::fs::read_to_string(path).unwrap();
+    let script = include_str!("../../../../../../tools/mob-probe/happy-ghasts.txt");
+    assert_eq!(replay(script, &trace, DIES_ABOARD), (1, 0));
 }
 
 const SOAKED_FEAT: &str = "minecraft:husbandry/place_dried_ghast_in_water";

@@ -117,6 +117,9 @@ class Probe(Server):
                 continue
             if b"probe end" in body:
                 return said
+            # The tick may announce one between a command and its reply.
+            if b"chat.type.advancement." in body:
+                continue
             said.append(body[:-1])
 
     def run(self, command):

@@ -185,6 +185,8 @@ def record_matrix(harness, out_path):
             for how, ua, forgive in cases:
                 key = f"{mob}/{how}/ua={ua}/forgive={forgive}#{rep}"
                 y = "-59.5" if mob == "bee" else "-60"
+                # The last case's mob could kill Op2 again after the respawn.
+                harness.sync("kill @e[type=!player]")
                 c2.send("client_command", g.var(0))
                 c3.send("client_command", g.var(0))
                 harness.sync(wait=0.5)
@@ -270,6 +272,9 @@ def record_matrix(harness, out_path):
                         f"tp @e[type={mob}] 3.5 -60 2.5",
                         "tp Op2 2.5 -60 2.5",
                         "effect give Op2 instant_health 1 10",
+                        # Dying took the last lot. Without it a golem can kill in one
+                        # hit, before anyone is counting.
+                        "effect give Op2 resistance 60 2 true",
                     )
                     harness.sync(wait=0.3)
                     c2.health.clear()

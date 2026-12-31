@@ -122,9 +122,15 @@ class Server:
         self.client.socket.settimeout(600)
         self.row("join", "Alice")
         self.console("op Alice")
-        self.console("say ready")
-        self.client.until("disguised_chat", b"ready")
-        return self.client
+        # A build that reaches into a chunk still loading fails without a word.
+        near = " ".join(f"if loaded ~{x} ~ ~{z}" for x in (-16, 16) for z in (-16, 16))
+        while True:
+            self.console(f"execute at Alice {near} run say near")
+            self.console("say ready")
+            if b"near" in self.client.until("disguised_chat"):
+                self.client.until("disguised_chat", b"ready")
+                return self.client
+            time.sleep(0.05)
 
     def leave(self):
         self.row("leave", "Alice")
@@ -191,13 +197,13 @@ class Server:
                 self.row("test", test, found)
                 return found
 
-    def stop(self):
+    def stop(self, patience=60):
         if self.client:
             self.leave()
         if self.process.poll() is None:
             self.console("stop")
             try:
-                self.process.wait(timeout=60)
+                self.process.wait(timeout=patience)
             except subprocess.TimeoutExpired:
                 # A world with chunks at its very edge never finishes saving.
                 self.process.kill()
@@ -379,7 +385,8 @@ def force(work, binary, out):
         trial("empty later", (62, 62))
         trial("nether empty", (10, 10), "minecraft:the_nether", 100)
         plot(server, 62, 62, "minecraft:overworld", -61)
-        server.stop()
+        # The Nether's tickets come last.
+        server.stop(600)
         for path in sorted((work / "server/world").rglob("*.dat")):
             if "ticket" in path.name or "chunks" in path.name or "forced" in path.name:
                 files[str(path.relative_to(work / "server/world"))] = saved(path)
@@ -712,6 +719,8 @@ def edges(server, place, pigs, others):
     settled("far corner", f"spreadplayers {HUGE} {HUGE} 0 {HUGE} false Alice", alice)
     # A mob has no client to correct it.
     server.do("tp Alice 29999990.5 -60 0.5")
+    while b"conditional.pass" not in b"".join(server.run("execute if loaded 29999985 -60 0")):
+        time.sleep(0.05)
     server.do("summon pig 29999985.5 -60 0.5 {NoAI:1b,Tags:[a,p0]}")
     settled("mob", "spreadplayers 30000010 0 0 5 false @e[tag=p0]", ["@e[tag=p0,limit=1]"])
     server.row("join", "Bob")

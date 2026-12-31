@@ -2062,6 +2062,7 @@ fn first_bees_match_vanilla() {
         "awake",
         ["target", "sting"],
         [observed, recorded],
+        4.,
         &mut wrong,
     );
     assert!(wrong.is_empty(), "{wrong:?}");

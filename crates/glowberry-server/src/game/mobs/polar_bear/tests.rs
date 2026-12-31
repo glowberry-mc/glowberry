@@ -144,12 +144,18 @@ fn bears_keep_vanilla_habits() {
             }
             None => {
                 let crowds = crowds.map(|crowd| crowd.iter().map(|bear| [bear.1]).collect());
-                compare(&case.plot.name, ["ticks walking"], crowds, &mut wrong);
+                compare(&case.plot.name, ["ticks walking"], crowds, 4., &mut wrong);
             }
         }
     }
     for (name, crowds) in sooner {
-        compare(&name, ["ticks before it goes for one"], crowds, &mut wrong);
+        compare(
+            &name,
+            ["ticks before it goes for one"],
+            crowds,
+            4.,
+            &mut wrong,
+        );
     }
     watch.replay.game.world.shutdown();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

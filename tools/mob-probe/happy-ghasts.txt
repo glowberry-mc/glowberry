@@ -743,7 +743,7 @@ case stand_ridden 60
 0 aim 0 0 0
 0 pilot 0
 0 cmd summon happy_ghast 8.5 160 8.5 {equipment:{body:{id:"minecraft:white_harness"}}}
-0 cmd summon cow 8.5 164.1 7.2
+0 cmd summon chicken 8.5 164.1 7.8
 1 cmd ride P0 mount @e[type=happy_ghast,limit=1]
 5 keys 0 f
 6 solid
@@ -1015,7 +1015,7 @@ case ride_unharnessed 60
 10 keys 0 f
 
 each water lava
-case ride_pool_% 80
+case ride_pool_% 48
 0 fresh
 0 tie
 0 mode 0 survival
@@ -1026,6 +1026,15 @@ case ride_pool_% 80
 0 cmd summon happy_ghast 8.5 163 8.5 {equipment:{body:{id:"minecraft:white_harness"}}}
 1 cmd ride P0 mount @e[type=happy_ghast,limit=1]
 5 keys 0 f
+
+case dies_aboard 20
+0 fresh
+0 tie
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b,equipment:{body:{id:"minecraft:white_harness"}}}
+1 cmd ride P0 mount @e[type=happy_ghast,limit=1]
+5 cmd kill P0
 
 case ride_killed_ridden 60
 0 fresh

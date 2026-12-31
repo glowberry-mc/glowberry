@@ -539,8 +539,10 @@ fn replay(mode: &str, chance: impl Fn(&str) -> Chance) -> Option<[Vec<String>; 2
                 }
                 let kinds: BTreeSet<_> = ours.keys().chain(theirs.keys()).collect();
                 for kind in kinds {
-                    // Now and then a ruin's drowned rides a nautilus.
-                    if kind.1 == "entity" && row[1].contains("ocean_ruin") {
+                    // Now and then a ruin's drowned rides a nautilus, or a
+                    // second bonus chest replaces the first and spills it.
+                    let varies = feature == Chance::Chest || row[1].contains("ocean_ruin");
+                    if kind.1 == "entity" && varies {
                         continue;
                     }
                     let none = Vec::new();

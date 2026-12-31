@@ -315,6 +315,10 @@ fn boarding_matches_vanilla() {
                     changes.push((tick, id));
                     expected.push(row.to_string());
                 }
+                // Vanilla's mobs may glance at a bystander on any tick. Only
+                // these two turn with their riders.
+                [_, _, "move", .., "false", "true", "false"]
+                    if !scene.starts_with("nautilus") && !scene.starts_with("happy_ghast") => {}
                 [who, tick, action @ ("sync" | "motion" | "move"), id, ..]
                     if id.starts_with('e') =>
                 {

@@ -778,12 +778,19 @@ pub fn crowds<S: Default>(
     [ours, theirs].map(|crowd| crowd.into_values().collect())
 }
 
-/// Tells how each habit of two crowds compares. One that is more than four
+/// How often ours plays a plot of habits, and how many standard errors apart
+/// the two may then be. That is as wide a gap as four with a single play each,
+/// but one that chance reaches far less often.
+pub const PLAYS: usize = 3;
+pub const PLAYS_APART: f64 = 4.9;
+
+/// Tells how each habit of two crowds compares. One that is more than `limit`
 /// standard errors apart goes in `wrong`.
 pub fn compare<const N: usize>(
     plot: &str,
     names: [&str; N],
     crowds: [Vec<[f64; N]>; 2],
+    limit: f64,
     wrong: &mut Vec<String>,
 ) {
     for (index, name) in names.into_iter().enumerate() {
@@ -795,7 +802,7 @@ pub fn compare<const N: usize>(
             ours.0, theirs.0
         );
         println!("{line}");
-        if apart > 4. {
+        if apart > limit {
             wrong.push(line);
         }
     }

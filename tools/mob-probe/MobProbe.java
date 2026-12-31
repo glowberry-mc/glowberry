@@ -10291,13 +10291,11 @@ public final class MobProbe {
         }
     }
 
-    /** The attribute bases a mob saves, in the order it saves them. */
+    /** The attribute bases a mob saves, by name. The order it saves them in changes from run to run. */
     static String bases(CompoundTag tag) {
-        var bases = new StringBuilder();
-        for (var entry : tag.getListOrEmpty("attributes"))
-            bases.append(((CompoundTag) entry).getStringOr("id", "").replace("minecraft:", "")).append('=')
-                .append(((CompoundTag) entry).getDoubleOr("base", 0)).append(';');
-        return bases.toString();
+        return tag.getListOrEmpty("attributes").stream().map(entry -> (CompoundTag) entry)
+            .map(entry -> entry.getStringOr("id", "").replace("minecraft:", "") + "=" + entry.getDoubleOr("base", 0) + ";")
+            .sorted().collect(java.util.stream.Collectors.joining());
     }
 
     /** Where a mob may spawn, its packs in every biome and 32 of its largest groups in each. */
@@ -10716,6 +10714,8 @@ public final class MobProbe {
         world.updateSkyBrightness();
         for (var type : List.of(EntityTypes.ZOMBIE, EntityTypes.WITCH, EntityTypes.PILLAGER, EntityTypes.BLAZE)) {
             var mob = placeMob(world, type.create(world, EntitySpawnReason.COMMAND), 8.5, 80, 8.5);
+            // A zombie that catches fire in the sun starts its clock again.
+            mob.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
             for (int t = 0; t < 4; t++) world.tickNonPassenger(mob);
             dump.printf("noon %s %d%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), mob.getNoActionTime());
             mob.discard();
@@ -12916,7 +12916,7 @@ public final class MobProbe {
                 world.addFreshEntity(mob);
                 double x0 = mob.getX();
                 int first = -1;
-                for (int t = 1; t <= 60; t++) {
+                for (int t = 1; t <= 100; t++) {
                     world.tickNonPassenger(mob);
                     if (first < 0 && mob.getTarget() != null) first = t;
                 }
@@ -12963,7 +12963,8 @@ public final class MobProbe {
             server.setDifficulty(difficulty, true);
             for (var type : List.of(EntityTypes.HUSK, EntityTypes.ZOMBIE, EntityTypes.DROWNED)) {
                 var counts = new java.util.TreeMap<String, Integer>();
-                for (int i = 0; i < 4096; i++) {
+                // Fewer can miss a rare weapon altogether.
+                for (int i = 0; i < 16384; i++) {
                     var mob = type.create(world, EntitySpawnReason.NATURAL);
                     mob.setPos(8.5, 50, 8.5);
                     mob.finalizeSpawn(world, world.getCurrentDifficultyAt(mob.blockPosition()), EntitySpawnReason.NATURAL, null);

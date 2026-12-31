@@ -190,6 +190,7 @@ fn chases_match_vanilla() {
             plot,
             ["target", "movement", "first hit", "repeat"],
             [ours, theirs],
+            4.,
             &mut wrong,
         );
     }
@@ -369,6 +370,14 @@ fn idle_walks_match_vanilla_idle() {
     idle_walks("idle");
 }
 
+/// These set off sooner or later than vanilla's, so they have a test apart.
+const OUT_OF_STEP: [&str; 5] = ["armadillo", "breeze", "camel", "camel_husk", "warden"];
+
+#[test]
+fn idle_walks_match_vanilla_out_of_step() {
+    idle_walks("out of step");
+}
+
 fn idle_walks(condition: &str) {
     let Some(path) = std::env::var_os("GLOWBERRY_IDLE_WALKS") else {
         return;
@@ -393,7 +402,12 @@ fn idle_walks(condition: &str) {
             }
             continue;
         };
-        if mode != condition {
+        let test = if OUT_OF_STEP.contains(&kind) {
+            "out of step"
+        } else {
+            mode
+        };
+        if test != condition {
             continue;
         }
         let depth = depth.parse::<i32>().unwrap();
@@ -419,11 +433,11 @@ fn idle_walks(condition: &str) {
         // A stopped clock is deterministic. Sample more when comparing two rates.
         let repeats = if expected == 0 {
             8
-        } else if kind == "creaking" {
+        } else if kind == "creaking" || condition == "out of step" {
             // A small sample can miss the second rest before tick 100.
-            count * 2
+            count * 4
         } else {
-            count / 2
+            count
         };
         let mut moved = 0;
         let mut quick = 0;
@@ -463,9 +477,14 @@ fn idle_walks(condition: &str) {
         }
         let result = format!("{row} got {quick} early, {moved}/{repeats} total");
         eprintln!("{result}");
-        if !rate_matches(expected, count, moved, repeats)
-            || (repeats >= 96 && !rate_matches(early, count, quick, repeats))
-        {
+        // The limit is that of half the sample, which chance alone broke in one
+        // run of 70. The whole sample stays inside it. A real difference should
+        // always show, so those get no such room.
+        let share = if condition == "out of step" { 1 } else { 2 };
+        let matches = |vanilla, ours: usize| {
+            rate_matches(vanilla, count, ours.div_ceil(share), repeats / share)
+        };
+        if !matches(expected, moved) || (repeats >= 96 && !matches(early, quick)) {
             differences.push(result);
         }
     }

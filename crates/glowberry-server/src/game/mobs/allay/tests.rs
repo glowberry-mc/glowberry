@@ -848,8 +848,53 @@ fn wanderings(tracks: &[Vec<[f64; 3]>]) -> [f64; 3] {
     ]
 }
 
+/// Each unbroken flight of the idle, from where it set off to where it stopped.
+fn strolls(tracks: &[Vec<[f64; 3]>]) -> impl Iterator<Item = &[[f64; 3]]> {
+    let moves = |a: &[f64; 3], b: &[f64; 3]| distance_squared(*a, *b).sqrt() > 0.05;
+    let flights = tracks.iter().flat_map(move |track| track.chunk_by(moves));
+    flights.filter(|flight| flight.len() > 1)
+}
+
+/// How many strolls end over 15 blocks away, and how many there are. A single
+/// one rarely goes that far.
+fn run_on(tracks: &[Vec<[f64; 3]>]) -> (usize, usize) {
+    let far = |flight: &&[[f64; 3]]| distance_squared(flight[0], flight[flight.len() - 1]) > 225.;
+    (strolls(tracks).filter(far).count(), strolls(tracks).count())
+}
+
 #[test]
 fn idle_allays_drift_like_vanilla() {
+    idle_allays(|name, ours, vanillas| {
+        let (actual, wanted) = (wanderings(ours), wanderings(vanillas));
+        let (far, count) = run_on(ours);
+        let (vanilla_far, vanilla_count) = run_on(vanillas);
+        println!("{name}: {actual:.3?} against {wanted:.3?}");
+        println!("{far} of {count} strolls run on against {vanilla_far} of {vanilla_count}");
+        for (actual, wanted) in actual.into_iter().zip(wanted) {
+            assert!((actual / wanted - 1.).abs() < 0.3, "{name}");
+        }
+        assert!(
+            crate::game::mobs::chase::rate_matches(vanilla_far, vanilla_count, far, count),
+            "{name}: strolls run on"
+        );
+    });
+}
+
+#[test]
+fn idle_allays_fly_as_fast_as_vanillas() {
+    idle_allays(|name, ours, vanillas| {
+        let [actual, wanted] = [ours, vanillas].map(|tracks| {
+            let steps = strolls(tracks).flat_map(|flight| flight.windows(2));
+            let steps = steps.map(|step| distance_squared(step[0], step[1]).sqrt());
+            let (count, sum) = steps.fold((0., 0.), |(count, sum), step| (count + 1., sum + step));
+            sum / count
+        });
+        println!("{name}: {actual:.4} against {wanted:.4}");
+        assert!((actual / wanted - 1.).abs() < 0.3, "{name}");
+    });
+}
+
+fn idle_allays(compare: impl Fn(&str, &[Vec<[f64; 3]>], &[Vec<[f64; 3]>])) {
     let Some(path) = std::env::var_os("GLOWBERRY_ALLAY_IDLE_TRACE") else {
         return;
     };
@@ -883,12 +928,8 @@ fn idle_allays_drift_like_vanilla() {
                 actual.entry(name).or_default().push(pos);
             }
         });
-        let tracks = |of: BTreeMap<_, Vec<_>>| wanderings(&of.into_values().collect::<Vec<_>>());
-        let (actual, wanted) = (tracks(actual), tracks(wanted));
-        println!("{}: {actual:.3?} against {wanted:.3?}", plot.name);
-        for (actual, wanted) in actual.into_iter().zip(wanted) {
-            assert!((actual / wanted - 1.).abs() < 0.3, "{}", plot.name);
-        }
+        let [actual, wanted] = [actual, wanted].map(|of| of.into_values().collect::<Vec<_>>());
+        compare(&plot.name, &actual, &wanted);
     }
 }
 

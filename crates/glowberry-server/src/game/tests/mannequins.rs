@@ -754,6 +754,16 @@ const APART: [&str; 9] = [
 /// `GLOWBERRY_MANNEQUIN_TRACE` is a directory of recordings, or one of them.
 #[test]
 fn mannequins_match_vanilla() {
+    replay(false);
+}
+
+/// Glowberry rolls for what a player's victim wore, as it does for a mob.
+#[test]
+fn mannequins_take_their_gear_with_them() {
+    replay(true);
+}
+
+fn replay(kept: bool) {
     let Some(path) = std::env::var_os("GLOWBERRY_MANNEQUIN_TRACE").map(std::path::PathBuf::from)
     else {
         return;
@@ -770,7 +780,7 @@ fn mannequins_match_vanilla() {
     for path in files {
         let text = std::fs::read_to_string(&path).unwrap();
         let file = path.file_stem().unwrap().to_str().unwrap();
-        if !text.starts_with("> ") {
+        if !text.starts_with("> ") || kept != (file == "kept") {
             continue;
         }
         let mut replay = Replay::new();

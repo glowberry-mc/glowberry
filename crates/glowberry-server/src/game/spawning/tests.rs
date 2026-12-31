@@ -1296,9 +1296,12 @@ fn variant_spawns_equipment_and_mount_rates() {
                 continue;
             }
             let got = observed.get(&key).copied().unwrap_or(0);
-            // Independent spawn samples. Compare each hand and mounted group separately.
+            // Independent spawn samples, with four times as many of vanilla's so
+            // it never misses a rare weapon. Compare each hand and mounted
+            // group separately.
+            let off = (f64::from(count) / 4. - f64::from(got)).abs();
             assert!(
-                got > 0 && f64::from((count - got).abs()) < 4. * f64::from(count + got).sqrt(),
+                got > 0 && off < 4. * (f64::from(count + got) / 4.).sqrt(),
                 "{line} {key} got {got}"
             );
         }
@@ -2749,14 +2752,14 @@ fn wildlife_spawns_match_vanilla() {
 /// The attributes whose base isn't what every panda has.
 fn panda_bases(mob: &Mob) -> String {
     let own = [("max_health", 20.), ("movement_speed", f64::from(0.15_f32))];
-    let mut bases = String::new();
+    let mut bases = String::from("follow_range=16.0;");
     for (name, usual) in own {
         let base = mob.attribute(&format!("minecraft:{name}"), usual);
         if base != usual {
             bases += &format!("{name}={base:?};");
         }
     }
-    bases + "follow_range=16.0;"
+    bases
 }
 
 /// Checks where a mob may spawn, its packs in every biome and what each member

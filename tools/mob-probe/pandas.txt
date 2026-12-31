@@ -742,7 +742,7 @@ case roll_tempted 400
 
 # Sneezes, and who starts at one
 
-case sneeze 1500
+case sneeze 6000
 0 fresh
 0 cmd gamerule spawn_mobs false
 0 at 0 8.5 163 -3.5

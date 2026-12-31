@@ -615,11 +615,14 @@ mod tests {
         assert_eq!(actual.2, (0.45, 100));
         if let Some(root) = std::env::var_os("GLOWBERRY_ENTITY_PATH_TRACE") {
             let rows = fs::read_to_string(std::path::Path::new(&root).join("values.tsv")).unwrap();
-            let first = rows
+            // Some start with a stroll.
+            let chase = rows
                 .lines()
-                .find_map(|line| line.split_once("\tdebug/entity_value\t"))
-                .unwrap();
-            assert_eq!(actual, route(&hex(first.1)).1);
+                .filter_map(|line| line.split_once("\tdebug/entity_value\t"))
+                .map(|(_, body)| route(&hex(body)).1)
+                .find(|(header, nodes, _)| (header, &nodes[0]) == (&actual.0, &actual.1[0]))
+                .expect("vanilla's route to the player");
+            assert_eq!(actual, chase);
         }
         replay.game.shutdown();
     }

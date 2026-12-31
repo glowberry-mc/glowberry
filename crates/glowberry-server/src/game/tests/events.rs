@@ -1549,8 +1549,11 @@ fn ghast_flights(to_the_end: bool) -> Option<Vec<Flight>> {
         bad("too few flights");
     }
     let whole = |plot: &Vec<Step>| {
-        let ticks = plot.iter().filter(|step| step.line.starts_with("tick "));
-        ticks.map(|step| step.line).eq(["tick 30", "tick 270"])
+        let steps = plot.iter().filter_map(|step| match step.line {
+            line if line.starts_with("cmd data get entity ") => Some("measure"),
+            line => line.starts_with("tick ").then_some(line),
+        });
+        steps.eq(["tick 30", "measure", "tick 270", "measure"])
     };
     if !plots.iter().all(whole) {
         bad("a flight cut short");
@@ -1608,8 +1611,11 @@ fn free_ghasts_fly_as_high_as_vanillas() {
         let variance = heights.iter().map(|y| (y - mean).powi(2)).sum::<f64>() / (n - 1.);
         (mean, variance / n)
     };
-    // The next test fails if one of ours is missing.
-    let ours = flights.iter().filter_map(|flight| flight.heights.1);
+    // A plain failure here would pass for the known one.
+    let ours = flights.iter().map(|flight| {
+        let missing = || crate::checks::incomplete_recording("one of our ghasts vanished");
+        flight.heights.1.unwrap_or_else(missing)
+    });
     let (ours, a) = summary(ours.collect());
     let (theirs, b) = summary(flights.iter().map(|flight| flight.heights.0).collect());
     eprintln!("mean height: vanilla {theirs:.2}, ours {ours:.2}");

@@ -964,6 +964,10 @@ def diagnostics(p):
         for kinds in ([0], [1], list(range(16)), []):
             p.row("subscribe", op, json.dumps(kinds))
             p.client.send("debug_subscription_request", var(len(kinds)) + b"".join(map(var, kinds)))
+            # Samples already on their way belong to the subscription before.
+            p.client.send("command_suggestion", var(0) + string("/"))
+            p.client.until("command_suggestions")
+            p.seen = [row for row in p.seen if row[1] != "debug_sample"]
             began = time.time()
             p.idle(3)
             counts = {}

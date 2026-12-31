@@ -110,13 +110,18 @@ def plot(connect, sync):
     sync(c, "setblock 2 -60 0 air", "kill @e[type=!player]")
     check("attack", None, "entity @e[type=cow,nbt={Health:10.0f}]")
     sync(c)
+    # Vanilla checks chat on another thread, so a command can land either side of
+    # the message before it. Keep every order it gives.
     for kind in ("chat_command", "chat_command_signed"):
-        sync(c)
-        messages = observe(message("chat", "first") + message(kind, 'tellraw @s "observed"')
-                           + message("chat", "second") + end)
-        while len(messages) < 3:
-            messages.append(chat(c.until("player_chat")))
-        trace["chat " + kind] = messages
+        orders = set()
+        for _ in range(20):
+            sync(c)
+            messages = observe(message("chat", "first") + message(kind, 'tellraw @s "observed"')
+                               + message("chat", "second") + end)
+            while len(messages) < 3:
+                messages.append(chat(c.until("player_chat")))
+            orders.add(tuple(messages))
+        trace["chat " + kind] = sorted(map(list, orders))
     sync(c)
     trace["completion"] = observe(frame("command_suggestion", var(1) + string("/gamem")))
     c.close()
@@ -134,7 +139,8 @@ if __name__ == "__main__":
         if replay:
             expected = json.loads(path.read_text())
             assert actual.keys() == expected.keys()
-            wrong = [name for name in expected if actual[name] != expected[name]]
+            wrong = [name for name in expected if actual[name] != expected[name]
+                     and not (name.startswith("chat ") and all(order in expected[name] for order in actual[name]))]
             for name in wrong:
                 print(f"{name}: {actual[name]}, vanilla {expected[name]}")
                 print(f"FAIL_CASE {name.replace(' ', '_')}")
