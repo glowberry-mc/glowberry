@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Helper for tools/replays.sh: sharding, input checks, result parsing and summary."""
+import itertools
 import json
 import os
 import pathlib
@@ -141,6 +142,22 @@ def cmd_parse_tests(args: list[str]) -> int:
     return 0
 
 
+def cmd_failures(args: list[str]) -> int:
+    """What the named tests said as they failed: a few cut lines each, since a message can quote a recording."""
+    lines = pathlib.Path(args[0]).read_text(errors="replace").splitlines()
+    out = []
+    for name in args[1:4]:
+        start = next((i for i, l in enumerate(lines) if l.startswith(f"thread '{name}' ") and " panicked at " in l), None)
+        if start is None:
+            continue
+        said = itertools.takewhile(lambda l: not l.startswith(("note: run with", "test ", "thread '")), lines[start + 1:])
+        for line in [lines[start], *itertools.islice(said, 8)]:
+            # The bar keeps a line from being taken for a workflow command.
+            out.append("  | " + "".join(c if c.isprintable() else " " for c in line)[:200] + "\n")
+    sys.stdout.write("".join(out))
+    return 0
+
+
 def cmd_summary(args: list[str]) -> int:
     label, wall, rdir = args[0], int(args[1]), pathlib.Path(args[2])
     chosen = args[3:]
@@ -211,6 +228,7 @@ COMMANDS = {
     "check-inputs": cmd_check_inputs,
     "parse-drive": cmd_parse_drive,
     "parse-tests": cmd_parse_tests,
+    "failures": cmd_failures,
     "summary": cmd_summary,
 }
 

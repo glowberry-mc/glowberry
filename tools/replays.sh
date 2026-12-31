@@ -806,10 +806,10 @@ if [ "$command" = nightly ]; then
                 write_result "$name" failed "$attempt" "$elapsed" "$err"
                 echo "failed        $name (${elapsed}s): $err"; return 0
             fi
-            local safe_err="$detail"
+            local safe_err="$detail" extra=""
             if [ "$outcome" = normal_fail ]; then
                 if [ -n "$k_tests" ]; then
-                    local extra="" recovered="" item
+                    local recovered="" item
                     set -f
                     for item in $detail; do
                         [[ " $k_tests " == *" ""$item"" "* ]] || extra+="${extra:+ }$item"
@@ -840,6 +840,10 @@ if [ "$command" = nightly ]; then
                 elif [ "$is_drive" = 1 ]; then
                     safe_err="drive mismatch ($(count_cases "$detail" "$probe_cmd"))"
                 fi
+            fi
+            if [ "$outcome" = normal_fail ] && [ "$is_drive" = 0 ]; then
+                echo "attempt $attempt     $name: $safe_err"
+                python3 "$repo/tools/replays_helper.py" failures "$folder/logs/$name.log" ${extra:-$detail}
             fi
             last_err="$safe_err"
             [ -n "$unexpected_err" ] || unexpected_err="$safe_err"
