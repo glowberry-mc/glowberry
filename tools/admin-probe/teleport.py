@@ -19,7 +19,7 @@ import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from locations import FLAT, Server, field, flatten, text  # noqa: E402
+from locations import FLAT, Server, flatten, text  # noqa: E402
 from tick_end import Client, number, string  # noqa: E402
 
 KEYS = ("Pos", "Rotation", "Motion", "OnGround", "fall_distance", "PortalCooldown")
@@ -263,7 +263,9 @@ class Probe:
                              f"store result storage probe:out n int 1 run {command}")
         for body in replies:
             self.row("reply", body.hex(), json.dumps(text(body)))
-        got = [field(server, "storage probe:out", key) for key in ("ok", "n")]
+        # What a cart that Bob rides is told can turn up among these replies.
+        told = [text(body) for key in ("ok", "n") for body in server.run(f"data get storage probe:out {key}")]
+        got = [flatten(reply["with"][-1]) for reply in told if reply.get("translate") == "commands.data.storage.query"]
         self.row("outcome", *got)
         self.see()
         self.state(*names, keys=keys)
