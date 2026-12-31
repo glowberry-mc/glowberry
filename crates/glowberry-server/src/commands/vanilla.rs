@@ -621,6 +621,7 @@ fn kick(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, C
         return Err(CommandError::new("argument.entity.notfound.player"));
     }
     let home = game.dimension();
+    let queued = source.conn(game).is_some();
     for &conn in &targets {
         let Some(i) = game.locate(conn) else {
             continue;
@@ -629,15 +630,24 @@ fn kick(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, C
         let name = display_name(game.world.board(), player);
         player.send(&play::Disconnect(&reason));
         player.out.finish();
+        // Other commands in this batch still see the player in the list.
+        if queued && !player.kicked {
+            game.players[i].kicked = true;
+            game.pending_input
+                .push_back(crate::game::Event::Leave { conn });
+        }
         let text = Text::translate(
             "commands.kick.success",
             [name.into(), reason.clone().into()],
         );
         feedback_from(game, source, &sender, text);
     }
-    for conn in targets {
-        game.leave(conn, None);
-        game.enter(home);
+    game.enter(home);
+    if !queued {
+        for conn in targets {
+            game.leave(conn, None);
+            game.enter(home);
+        }
     }
     Ok(count)
 }

@@ -1089,18 +1089,53 @@ fn operator_can_stop_tests_in_survival() {
 }
 
 #[test]
-fn kick_confirms_before_departure() {
+fn command_feedback_precedes_the_next_list() {
     let mut replay = Replay::open(tempfile::tempdir().unwrap(), "minecraft:flat");
     replay.join("Alice");
     replay.join("Bob");
     replay.arrive();
-    let replies = replay.run("kick Bob");
+    replay.run("tp @a 0 -60 0");
+    replay.chat();
+    for line in [
+        "place template igloo/top 5 -57 5",
+        "list",
+        "kick Bob",
+        "list",
+    ] {
+        replay.game.receive(crate::game::Event::Packet {
+            conn: 1,
+            packet: play::Serverbound::ChatCommand(line.into()),
+            permit: replay.players[0].1.try_admit(64).unwrap(),
+        });
+    }
+    replay.game.finish_input();
+    let wait = Wait::new("template feedback");
+    while !replay.game.later.is_empty() {
+        wait.on_thread();
+        replay.tick();
+        replay.game.finish_input();
+    }
+    let replies = replay.chat();
     let keys: Vec<_> = replies
         .iter()
         .filter_map(translation_key)
         .map(|(key, _)| key)
         .collect();
-    assert_eq!(keys, ["commands.kick.success", "multiplayer.player.left"]);
+    assert_eq!(
+        keys,
+        [
+            "commands.place.template.success",
+            "commands.list.players",
+            "commands.kick.success",
+            "commands.list.players",
+            "multiplayer.player.left",
+        ]
+    );
+    assert_eq!(
+        translation_key(&replies[3]).unwrap().1[0],
+        translation_key(&replies[1]).unwrap().1[0]
+    );
+    assert_eq!(replay.game.online(), 1);
 }
 
 #[test]
@@ -1166,7 +1201,9 @@ fn kick_all_confirms_together_and_disconnects_last() {
     replay.run("op Bob");
     replay.chat_seen = true;
     replay.seen = Some(Vec::new());
-    let replies = replay.run("kick @a[name=!Alice]");
+    let mut replies = replay.run("kick @a[name=!Alice]");
+    replay.game.finish_input();
+    replies.extend(replay.chat());
     let keys: Vec<_> = replies
         .iter()
         .filter_map(translation_key)
@@ -1182,6 +1219,8 @@ fn kick_all_confirms_together_and_disconnects_last() {
         ]
     );
     replay.run("kick Alice");
+    replay.game.finish_input();
+    replay.receive();
     for who in ["Alice", "Bob", "Cal"] {
         let (_, packet) = replay
             .seen
