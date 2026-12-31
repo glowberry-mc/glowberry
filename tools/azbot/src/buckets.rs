@@ -1,6 +1,6 @@
 use azalea::{
     BlockPos, Vec3,
-    core::direction::Direction,
+    core::{direction::Direction, position::ChunkPos},
     prelude::*,
     protocol::packets::game::{
         s_interact::InteractionHand,
@@ -282,8 +282,22 @@ pub(super) async fn visit_plot(bot: &Client, x: i32, z: i32) -> eyre::Result<()>
 /// Call from Init. Under load the spawn chunk can already be loaded by the
 /// time Azalea attaches the event receiver, so there may be no Spawn event.
 pub(super) async fn wait_for_spawn(bot: &Client) -> eyre::Result<()> {
-    wait_for(bot, "Spawn chunk did not load", || {
-        Ok(bot.component::<azalea::entity::InLoadedChunk>().is_ok())
+    // Setup commands can cross a chunk boundary as soon as the bot joins.
+    wait_for(bot, "Spawn chunks did not load", || {
+        if bot.component::<azalea::entity::InLoadedChunk>().is_err() {
+            return Ok(false);
+        }
+        let centre = ChunkPos::from(bot.position()?);
+        let world = bot.world()?;
+        let world = world.read();
+        for x in -1..=1 {
+            for z in -1..=1 {
+                if world.chunks.get(&(centre + ChunkPos::new(x, z))).is_none() {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     })
     .await
 }
