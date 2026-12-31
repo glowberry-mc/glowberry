@@ -263,15 +263,20 @@ class Probe:
                              f"store result storage probe:out n int 1 run {command}")
         for body in replies:
             self.row("reply", body.hex(), json.dumps(text(body)))
-        # What a cart that Bob rides is told can turn up among these replies.
-        told = [text(body) for key in ("ok", "n") for body in server.run(f"data get storage probe:out {key}")]
-        got = [flatten(reply["with"][-1]) for reply in told if reply.get("translate") == "commands.data.storage.query"]
+        got = [self.stored(key) for key in ("ok", "n")]
         self.row("outcome", *got)
         self.see()
         self.state(*names, keys=keys)
         if ticks:
             self.step(ticks)
             self.state(*names, keys=keys)
+
+    def stored(self, key):
+        """A value the command left in storage. What the cart Bob rides is told can turn up beside the answer."""
+        replies = map(text, self.server.run(f"data get storage probe:out {key}"))
+        answers = [reply for reply in replies if reply.get("translate") == "commands.data.storage.query"]
+        assert len(answers) == 1, f"{len(answers)} answers for {key}"
+        return flatten(answers[0]["with"][-1])
 
     def stop(self):
         self.server.stop()
