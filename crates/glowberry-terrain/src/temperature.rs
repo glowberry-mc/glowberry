@@ -96,7 +96,7 @@ mod tests {
         let Some(text) = reference("temperature.txt") else {
             return;
         };
-        let blob: serde_json::Value = serde_json::from_str(crate::bake::worldgen_json()).unwrap();
+        let blob: serde_json::Value = crate::bake::worldgen_json();
         let temperature = Temperature::new();
         let mut checked = 0;
         for line in text.lines() {

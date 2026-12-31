@@ -58,4 +58,13 @@ fn tick_groups_cover_terrain_saves_and_worker_imports() {
     saved.write_job(&mut bytes, true);
     let worker = Section::read_job(&mut bytes.as_slice(), true, true).unwrap();
     check(&worker.blocks);
+
+    let mut sparse = saved;
+    sparse.blocks.compact();
+    assert!(matches!(sparse.blocks, Blocks::Sparse(_)));
+    check(&sparse.blocks);
+    let mut sparse_bytes = Vec::new();
+    sparse.write_job(&mut sparse_bytes, true);
+    let sparse_worker = Section::read_job(&mut sparse_bytes.as_slice(), true, true).unwrap();
+    check(&sparse_worker.blocks);
 }

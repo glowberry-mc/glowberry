@@ -421,6 +421,29 @@ impl RegionStorage {
         }
     }
 
+    pub(in crate::world) fn read_into(
+        &mut self,
+        x: i32,
+        z: i32,
+        scratch: &mut glowberry_anvil::ReadScratch,
+    ) -> glowberry_anvil::Result<bool> {
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Disk(disk) => disk.read_into(x, z, scratch),
+            Self::Memory {
+                files,
+                dimension,
+                entities,
+            } => match files.read_chunk(*dimension, *entities, x, z)? {
+                Some(bytes) => {
+                    scratch.set_bytes(&bytes);
+                    Ok(true)
+                }
+                None => Ok(false),
+            },
+        }
+    }
+
     pub(in crate::world) fn write(
         &mut self,
         x: i32,

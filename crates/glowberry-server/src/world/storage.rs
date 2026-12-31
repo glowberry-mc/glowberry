@@ -663,6 +663,7 @@ pub fn finish_generating(chunk: &mut Chunk) {
         retained.drop_known_heightmaps();
     }
     chunk.generation = None;
+    chunk.compact_sections();
     chunk.dirty = true;
 }
 
@@ -1082,6 +1083,11 @@ impl<'a> NbtCursor<'a> {
     fn read_i32(&mut self) -> Option<i32> {
         let bytes: [u8; 4] = self.read_bytes(4)?.try_into().ok()?;
         Some(i32::from_be_bytes(bytes))
+    }
+
+    fn read_i64(&mut self) -> Option<i64> {
+        let bytes: [u8; 8] = self.read_bytes(8)?.try_into().ok()?;
+        Some(i64::from_be_bytes(bytes))
     }
 
     fn read_str_bytes(&mut self) -> Option<&'a [u8]> {
@@ -1831,6 +1837,571 @@ pub(super) fn normalise_starts(extra: &mut Compound) -> bool {
     changed
 }
 
+/// Fast streaming loader for ordinary `minecraft:full` chunks directly from
+/// uncompressed disk NBT bytes, avoiding intermediate `Compound` / `ChunkData`
+/// allocations that would otherwise interleave with permanent chunk data and
+/// pin allocator pages.
+///
+/// Returns `None` on any non-default shape, retrogen, unknown extra keys,
+/// missing biomes or malformed input so the caller falls back seamlessly to
+/// [`read_data`] + [`load`] / [`load_converting`] with identical diagnostics
+/// and retention guarantees.
+pub fn try_load_bytes(bytes: &[u8], height: Height) -> Option<Chunk> {
+    let light_sections = height.light_sections();
+    if light_sections > 64 {
+        return None;
+    }
+    let mut cursor = NbtCursor::open_root_compound(bytes)?;
+
+    let mut light_on = false;
+    let mut inhabited_time = 0i64;
+    let mut heightmap_raws: [Option<&[u8]>; 4] = [None; 4];
+    let mut sections_slice: Option<&[u8]> = None;
+    let mut be_slice: Option<&[u8]> = None;
+    let mut block_ticks_slice: Option<&[u8]> = None;
+    let mut fluid_ticks_slice: Option<&[u8]> = None;
+
+    let mut has_version = false;
+    let mut x_pos: Option<i32> = None;
+    let mut y_pos: Option<i32> = None;
+    let mut z_pos: Option<i32> = None;
+    let mut has_status = false;
+    let mut seen_post = false;
+    let mut seen_structures = false;
+    let mut seen_last_update = false;
+    let mut seen_inhabited = false;
+    let mut seen_light_on = false;
+    let mut seen_heightmaps = false;
+
+    // Pass 1: validate all top-level tags without allocating so chunks that
+    // need the `read_data` fallback (non-full status, structures, extra keys)
+    // bail out before parsing any sections or allocating a `Chunk`.
+    loop {
+        let t = cursor.read_u8()?;
+        if t == TAG_END {
+            break;
+        }
+        let key = cursor.read_str_bytes()?;
+        match (t, key) {
+            (TAG_INT, b"DataVersion") => {
+                if has_version || cursor.read_i32()? != WORLD_VERSION {
+                    return None;
+                }
+                has_version = true;
+            }
+            (TAG_INT, b"xPos") => {
+                if x_pos.is_some() {
+                    return None;
+                }
+                x_pos = Some(cursor.read_i32()?);
+            }
+            (TAG_INT, b"yPos") => {
+                if y_pos.is_some() {
+                    return None;
+                }
+                y_pos = Some(cursor.read_i32()?);
+            }
+            (TAG_INT, b"zPos") => {
+                if z_pos.is_some() {
+                    return None;
+                }
+                z_pos = Some(cursor.read_i32()?);
+            }
+            (TAG_STRING, b"status") => {
+                if has_status || cursor.read_str_bytes()? != FULL.as_bytes() {
+                    return None;
+                }
+                has_status = true;
+            }
+            (TAG_LONG, b"LastUpdate") => {
+                if seen_last_update {
+                    return None;
+                }
+                let _ = cursor.read_i64()?;
+                seen_last_update = true;
+            }
+            (TAG_LONG, b"InhabitedTime") => {
+                if seen_inhabited {
+                    return None;
+                }
+                inhabited_time = cursor.read_i64()?;
+                seen_inhabited = true;
+            }
+            (TAG_BYTE, b"isLightOn") => {
+                if seen_light_on {
+                    return None;
+                }
+                light_on = cursor.read_u8()? != 0;
+                seen_light_on = true;
+            }
+            (TAG_COMPOUND, b"Heightmaps") => {
+                if seen_heightmaps {
+                    return None;
+                }
+                seen_heightmaps = true;
+                loop {
+                    let ht = cursor.read_u8()?;
+                    if ht == TAG_END {
+                        break;
+                    }
+                    if ht != TAG_LONG_ARRAY {
+                        return None;
+                    }
+                    let hname = cursor.read_str_bytes()?;
+                    let count = usize::try_from(cursor.read_i32()?).ok()?;
+                    let raw = cursor.read_bytes(count.checked_mul(8)?)?;
+                    let kind = HEIGHTMAPS.iter().position(|(n, _)| n.as_bytes() == hname)?;
+                    heightmap_raws[kind] = Some(raw);
+                }
+            }
+            (TAG_LIST, b"sections") => {
+                if sections_slice.is_some() {
+                    return None;
+                }
+                let start = cursor.rest();
+                cursor.skip_payload(TAG_LIST)?;
+                sections_slice = Some(start);
+            }
+            (TAG_LIST, b"PostProcessing") => {
+                // `Retained::is_default` requires PostProcessing before structures,
+                // with `height.sections` empty lists.
+                if seen_post || seen_structures {
+                    return None;
+                }
+                if !skip_default_post_processing(&mut cursor, height.sections)? {
+                    return None;
+                }
+                seen_post = true;
+            }
+            (TAG_COMPOUND, b"structures") => {
+                if seen_structures || !seen_post {
+                    return None;
+                }
+                if !skip_default_structures(&mut cursor)? {
+                    return None;
+                }
+                seen_structures = true;
+            }
+            (TAG_LIST, b"block_entities") => {
+                if be_slice.is_some() {
+                    return None;
+                }
+                let start = cursor.rest();
+                cursor.skip_payload(TAG_LIST)?;
+                be_slice = Some(start);
+            }
+            (TAG_LIST, b"block_ticks") => {
+                if block_ticks_slice.is_some() {
+                    return None;
+                }
+                let start = cursor.rest();
+                cursor.skip_payload(TAG_LIST)?;
+                block_ticks_slice = Some(start);
+            }
+            (TAG_LIST, b"fluid_ticks") => {
+                if fluid_ticks_slice.is_some() {
+                    return None;
+                }
+                let start = cursor.rest();
+                cursor.skip_payload(TAG_LIST)?;
+                fluid_ticks_slice = Some(start);
+            }
+            (_, k)
+                if k == SETTLED_LIGHT_FACES.as_bytes()
+                    || k == LEGACY_SETTLED_LIGHT_FACES.as_bytes() =>
+            {
+                cursor.skip_payload(t)?;
+            }
+            _ => return None,
+        }
+    }
+
+    let (x, z) = (x_pos?, z_pos?);
+    if !(has_version && has_status && seen_post && seen_structures && y_pos.is_some()) {
+        return None;
+    }
+
+    // Pass 2: parse optional extra lists before sections so unrecognised tick
+    // entries bail out before section work too.
+    let mut extra_lists = Compound::new();
+    for (slice, key) in [
+        (be_slice, "block_entities"),
+        (block_ticks_slice, "block_ticks"),
+        (fluid_ticks_slice, "fluid_ticks"),
+    ] {
+        if let Some(raw) = slice {
+            let mut lc = NbtCursor(raw);
+            read_optional_list_into(&mut lc, key, &mut extra_lists)?;
+        }
+    }
+
+    let mut block_entities = Vec::new();
+    let mut ticks = None;
+    if !extra_lists.is_empty() {
+        crate::block_entity::load_from_extra(&mut extra_lists, &mut block_entities);
+        ticks = ChunkTicks::load(ChunkPos { x, z }, &mut extra_lists);
+        // Unrecognised tick entries must be kept in `retained.extra`.
+        if !extra_lists.is_empty() {
+            return None;
+        }
+    }
+
+    let mut chunk = Chunk::empty_in(height);
+    let plains = biomes().id_of("minecraft:plains").expect("plains") as u16;
+    chunk.fill_biome(plains);
+    chunk.inhabited_time = inhabited_time;
+    chunk.block_entities = block_entities;
+    chunk.ticks = ticks;
+
+    let mut missing_heightmaps = [true; 4];
+    for (kind, raw) in heightmap_raws.into_iter().enumerate() {
+        if let Some(raw) = raw
+            && let Some(map) = Heightmap::unpack_be(height.sections, raw)
+        {
+            chunk.heightmaps[kind] = map;
+            missing_heightmaps[kind] = false;
+        }
+    }
+
+    let mut sky_light: [Option<&[u8; 2048]>; 64] = [None; 64];
+    let mut block_light: [Option<&[u8; 2048]>; 64] = [None; 64];
+
+    if let Some(raw_sections) = sections_slice {
+        let mut sc = NbtCursor(raw_sections);
+        let elem = sc.read_u8()?;
+        let count = usize::try_from(sc.read_i32()?).ok()?;
+        if count > 0 {
+            if elem != TAG_COMPOUND {
+                return None;
+            }
+            let mut seen_y_mask = 0u64;
+            for _ in 0..count {
+                let mut sec_y: Option<i8> = None;
+                let mut blocks_body: Option<&[u8]> = None;
+                let mut biomes_body: Option<&[u8]> = None;
+                let mut sec_sky: Option<&[u8; 2048]> = None;
+                let mut sec_block: Option<&[u8; 2048]> = None;
+                loop {
+                    let st = sc.read_u8()?;
+                    if st == TAG_END {
+                        break;
+                    }
+                    let skey = sc.read_str_bytes()?;
+                    match (st, skey) {
+                        (TAG_BYTE, b"Y") => {
+                            if sec_y.is_some() {
+                                return None;
+                            }
+                            sec_y = Some(sc.read_i8()?);
+                        }
+                        (TAG_COMPOUND, b"block_states") => {
+                            if blocks_body.is_some() {
+                                return None;
+                            }
+                            let start = sc.rest();
+                            sc.skip_compound_body()?;
+                            blocks_body = Some(start);
+                        }
+                        (TAG_COMPOUND, b"biomes") => {
+                            if biomes_body.is_some() {
+                                return None;
+                            }
+                            let start = sc.rest();
+                            sc.skip_compound_body()?;
+                            biomes_body = Some(start);
+                        }
+                        (TAG_BYTE_ARRAY, b"SkyLight") => {
+                            if sec_sky.is_some() {
+                                return None;
+                            }
+                            if sc.read_i32()? != 2048 {
+                                return None;
+                            }
+                            sec_sky = Some(sc.read_bytes(2048)?.try_into().ok()?);
+                        }
+                        (TAG_BYTE_ARRAY, b"BlockLight") => {
+                            if sec_block.is_some() {
+                                return None;
+                            }
+                            if sc.read_i32()? != 2048 {
+                                return None;
+                            }
+                            sec_block = Some(sc.read_bytes(2048)?.try_into().ok()?);
+                        }
+                        _ => return None,
+                    }
+                }
+                let y = sec_y?;
+                let light_index = i32::from(y) - lowest_light_y(height);
+                let index = light_index - 1;
+                let in_world = (0..height.sections as i32).contains(&index);
+                let has_blocks = blocks_body.is_some() || biomes_body.is_some();
+                if !(0..light_sections as i32).contains(&light_index) || (has_blocks && !in_world) {
+                    return None;
+                }
+                let li = light_index as usize;
+                if seen_y_mask & (1u64 << li) != 0 {
+                    return None;
+                }
+                seen_y_mask |= 1u64 << li;
+                sky_light[li] = sec_sky;
+                block_light[li] = sec_block;
+                if !in_world {
+                    continue;
+                }
+                let blocks = match blocks_body {
+                    None => Blocks::Uniform(BlockState::AIR),
+                    Some(body) => parse_block_states_be(body)?,
+                };
+                let sec_biomes = match biomes_body {
+                    None => Biomes::Uniform(plains),
+                    Some(body) => parse_biomes_be(body)?,
+                };
+                let mut section = Section::new(blocks, sec_biomes);
+                section.blocks.compact();
+                section.biomes.compact();
+                chunk.sections[index as usize] = section;
+            }
+        }
+    }
+
+    if missing_heightmaps.contains(&true) {
+        chunk.prime_heightmaps(missing_heightmaps);
+    }
+    chunk.light = ChunkLight::from_saved_slices(
+        height,
+        light_on,
+        &sky_light[..light_sections],
+        &block_light[..light_sections],
+    );
+    chunk.dirty = false;
+    Some(chunk)
+}
+
+fn skip_default_post_processing(cursor: &mut NbtCursor<'_>, sections: usize) -> Option<bool> {
+    let elem = cursor.read_u8()?;
+    let count = usize::try_from(cursor.read_i32()?).ok()?;
+    if count != sections {
+        return Some(false);
+    }
+    if count == 0 {
+        return Some(true);
+    }
+    if elem != TAG_LIST {
+        return Some(false);
+    }
+    for _ in 0..count {
+        let _sub_elem = cursor.read_u8()?;
+        let sub_count = cursor.read_i32()?;
+        if sub_count != 0 {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+fn skip_default_structures(cursor: &mut NbtCursor<'_>) -> Option<bool> {
+    let t1 = cursor.read_u8()?;
+    if t1 != TAG_COMPOUND || cursor.read_str_bytes()? != b"starts" {
+        return Some(false);
+    }
+    if cursor.read_u8()? != TAG_END {
+        return Some(false);
+    }
+    let t2 = cursor.read_u8()?;
+    if t2 != TAG_COMPOUND || cursor.read_str_bytes()? != b"References" {
+        return Some(false);
+    }
+    if cursor.read_u8()? != TAG_END {
+        return Some(false);
+    }
+    if cursor.read_u8()? != TAG_END {
+        return Some(false);
+    }
+    Some(true)
+}
+
+fn read_optional_list_into(
+    cursor: &mut NbtCursor<'_>,
+    key: &'static str,
+    extra: &mut Compound,
+) -> Option<()> {
+    let list_start = cursor.rest();
+    let _elem = cursor.read_u8()?;
+    let count = usize::try_from(cursor.read_i32()?).ok()?;
+    if count == 0 {
+        return Some(());
+    }
+    let mut slice = list_start;
+    let tag = glowberry_nbt::read_payload_slice(
+        &mut slice,
+        glowberry_nbt::TagKind::List,
+        glowberry_nbt::Limits::unlimited(),
+    )
+    .ok()?;
+    cursor.0 = slice;
+    extra.insert(key, tag);
+    Some(())
+}
+
+fn parse_block_states_be(body: &[u8]) -> Option<Blocks> {
+    let mut cursor = NbtCursor(body);
+    let mut palette: Option<Vec<BlockState>> = None;
+    let mut data_be: Option<&[u8]> = None;
+    loop {
+        let t = cursor.read_u8()?;
+        if t == TAG_END {
+            break;
+        }
+        let key = cursor.read_str_bytes()?;
+        match (t, key) {
+            (TAG_LIST, b"palette") => {
+                if palette.is_some() {
+                    return None;
+                }
+                let elem = cursor.read_u8()?;
+                let count = usize::try_from(cursor.read_i32()?).ok()?;
+                if count == 0 || count > 4096 {
+                    return None;
+                }
+                let mut entries = Vec::with_capacity(count);
+                match elem {
+                    TAG_STRING => {
+                        for _ in 0..count {
+                            let raw = cursor.read_str_bytes()?;
+                            let name = decode_nbt_str(raw)?;
+                            let block = BlockId::from_name(&name)?;
+                            entries.push(block.default_state());
+                        }
+                    }
+                    TAG_COMPOUND => {
+                        for _ in 0..count {
+                            entries.push(parse_block_state_compound(&mut cursor)?);
+                        }
+                    }
+                    _ => return None,
+                }
+                palette = Some(entries);
+            }
+            (TAG_LONG_ARRAY, b"data") => {
+                if data_be.is_some() {
+                    return None;
+                }
+                let count = usize::try_from(cursor.read_i32()?).ok()?;
+                data_be = Some(cursor.read_bytes(count.checked_mul(8)?)?);
+            }
+            _ => return None,
+        }
+    }
+    let palette = palette?;
+    Blocks::from_be_disk(palette, data_be).ok()
+}
+
+fn parse_block_state_compound(cursor: &mut NbtCursor<'_>) -> Option<BlockState> {
+    let mut bare: Option<&[u8]> = None;
+    let mut id: Option<&[u8]> = None;
+    let mut props_body: Option<&[u8]> = None;
+    let mut entries = 0usize;
+    loop {
+        let t = cursor.read_u8()?;
+        if t == TAG_END {
+            break;
+        }
+        entries += 1;
+        let key = cursor.read_str_bytes()?;
+        match (t, key) {
+            // Heterogeneous string wrapped inside a compound list as `{"": name}`.
+            (TAG_STRING, b"") if entries == 1 => {
+                bare = Some(cursor.read_str_bytes()?);
+            }
+            (TAG_STRING, b"id") => {
+                if id.is_some() {
+                    return None;
+                }
+                id = Some(cursor.read_str_bytes()?);
+            }
+            (TAG_COMPOUND, b"properties") => {
+                if props_body.is_some() {
+                    return None;
+                }
+                let start = cursor.rest();
+                cursor.skip_compound_body()?;
+                props_body = Some(start);
+            }
+            _ => return None,
+        }
+    }
+    if let Some(raw) = bare {
+        if entries != 1 {
+            return None;
+        }
+        let name = decode_nbt_str(raw)?;
+        return Some(BlockId::from_name(&name)?.default_state());
+    }
+    let name = decode_nbt_str(id?)?;
+    let mut state = BlockId::from_name(&name)?.default_state();
+    if let Some(body) = props_body {
+        let mut pc = NbtCursor(body);
+        loop {
+            let pt = pc.read_u8()?;
+            if pt == TAG_END {
+                break;
+            }
+            if pt != TAG_STRING {
+                return None;
+            }
+            let pk = decode_nbt_str(pc.read_str_bytes()?)?;
+            let pv = decode_nbt_str(pc.read_str_bytes()?)?;
+            state = state.with_str(&pk, &pv)?;
+        }
+    }
+    Some(state)
+}
+
+fn parse_biomes_be(body: &[u8]) -> Option<Biomes> {
+    let mut cursor = NbtCursor(body);
+    let registry = biomes();
+    let mut palette: Option<Vec<u16>> = None;
+    let mut data_be: Option<&[u8]> = None;
+    loop {
+        let t = cursor.read_u8()?;
+        if t == TAG_END {
+            break;
+        }
+        let key = cursor.read_str_bytes()?;
+        match (t, key) {
+            (TAG_LIST, b"palette") => {
+                if palette.is_some() {
+                    return None;
+                }
+                let elem = cursor.read_u8()?;
+                let count = usize::try_from(cursor.read_i32()?).ok()?;
+                if count == 0 || count > 4096 || elem != TAG_STRING {
+                    return None;
+                }
+                let mut ids = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let raw = cursor.read_str_bytes()?;
+                    let name = decode_nbt_str(raw)?;
+                    let id = registry.id_of(&with_namespace(&name))?;
+                    ids.push(u16::try_from(id).ok()?);
+                }
+                palette = Some(ids);
+            }
+            (TAG_LONG_ARRAY, b"data") => {
+                if data_be.is_some() {
+                    return None;
+                }
+                let count = usize::try_from(cursor.read_i32()?).ok()?;
+                data_be = Some(cursor.read_bytes(count.checked_mul(8)?)?);
+            }
+            _ => return None,
+        }
+    }
+    let palette = palette?;
+    Biomes::from_be_disk(palette, data_be).ok()
+}
+
 /// Builds a chunk from its stored form. Anything Glowberry can't represent
 /// exactly is an error, so the chunk is never saved in a damaged form.
 /// Refuses retrogen chunks without a zoom seed and neighbour lookup; use
@@ -1971,7 +2542,9 @@ fn load_inner(
             });
             chunk.sections[index].biomes = match zoomed {
                 glowberry_terrain::BlockBiomes::Uniform(biome) => Biomes::Uniform(biome),
-                glowberry_terrain::BlockBiomes::Mixed(blocks) => Biomes::from_entries(&blocks),
+                glowberry_terrain::BlockBiomes::Mixed(blocks) => {
+                    Biomes::from_entries_compact(&blocks)
+                }
             };
         }
         if keep_noise_biomes {
@@ -2026,6 +2599,9 @@ fn load_inner(
     // start's boxes or dropped a redundant id; a converted retrogen chunk is
     // always dirty so autosave, unload and shutdown write its 26.4 form back.
     chunk.dirty = is_retrogen || starts_changed;
+    if full {
+        chunk.compact_sections();
+    }
     Ok(chunk)
 }
 
@@ -2917,6 +3493,69 @@ mod tests {
                 ChunkData::from_bytes(&expected).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn direct_load_bytes_matches_model_load() {
+        let mut chunk = FlatGenerator::classic().generate();
+        chunk.set_block(
+            3,
+            10,
+            4,
+            "minecraft:oak_stairs[facing=east,half=top]"
+                .parse()
+                .unwrap(),
+        );
+        chunk.set_block(1, 10, 2, block::CHEST);
+        chunk.set_block_entity(
+            LocalPos::from_block(BlockPos::new(1, 10, 2)).unwrap(),
+            BlockEntityData::Storage(crate::block_entity::StorageBlockEntity::new(
+                crate::block_entity::StorageKind::Chest,
+            )),
+        );
+        ChunkTicks::generated(
+            &mut chunk.ticks,
+            super::super::scheduled::Kind::Fluid,
+            LocalPos::from_block(BlockPos::new(2, 10, 2)).unwrap(),
+            glowberry_data::FluidId::from_name("minecraft:water")
+                .unwrap()
+                .0,
+        );
+        let pos = ChunkPos { x: -3, z: 7 };
+
+        let mut direct = Vec::new();
+        save_bytes(pos, &chunk, None, 99, &mut direct).unwrap();
+        let fast = try_load_bytes(&direct, Height::OVERWORLD)
+            .expect("ordinary full chunk takes streaming load path");
+        let slow = load(read_data(&direct).unwrap(), Height::OVERWORLD).unwrap();
+        assert_eq!(
+            save(pos, &fast, 99).to_bytes().unwrap(),
+            save(pos, &slow, 99).to_bytes().unwrap()
+        );
+        assert!(fast.retained.is_none());
+        assert_eq!(fast.block_entities.len(), slow.block_entities.len());
+        assert_eq!(fast.ticks.is_some(), slow.ticks.is_some());
+
+        // Near-default chunks with non-default order or extra keys must fall back cleanly.
+        let mut extra = save(pos, &Chunk::empty(), 99);
+        extra.extra = with_chunk_defaults(Compound::new(), SECTIONS);
+        extra.extra.insert("mod:chunk", 1);
+        assert!(try_load_bytes(&extra.to_bytes().unwrap(), Height::OVERWORLD).is_none());
+
+        let mut reordered = save(pos, &Chunk::empty(), 99);
+        reordered.extra = with_chunk_defaults(Compound::new(), SECTIONS);
+        let post = reordered.extra.remove("PostProcessing").unwrap();
+        reordered.extra.insert("PostProcessing", post);
+        assert!(try_load_bytes(&reordered.to_bytes().unwrap(), Height::OVERWORLD).is_none());
+
+        let mut with_refs = save(pos, &chunk, 99);
+        with_refs.extra = with_chunk_defaults(Compound::new(), SECTIONS);
+        if let Some(glowberry_nbt::Tag::Compound(structures)) = with_refs.extra.get_mut("structures")
+            && let Some(glowberry_nbt::Tag::Compound(refs)) = structures.get_mut("References")
+        {
+            refs.insert("minecraft:village", glowberry_nbt::Tag::LongArray(vec![1].into()));
+        }
+        assert!(try_load_bytes(&with_refs.to_bytes().unwrap(), Height::OVERWORLD).is_none());
     }
 
     #[test]

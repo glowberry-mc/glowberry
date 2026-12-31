@@ -96,7 +96,7 @@ fn horn(stack: &ItemStack) -> Option<Horn> {
         _ => return None,
     };
     registry.entries.get(id)?;
-    let tag = read_network(registry.entry_nbt(id), Limits::network()).ok()?;
+    let tag = read_network(&*registry.entry_nbt(id), Limits::network()).ok()?;
     let fields = tag.as_compound()?;
     // A pack can name a sound that only its resource pack has.
     let named = fields.compound("sound_event");

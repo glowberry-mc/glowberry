@@ -475,9 +475,15 @@ pub trait TickStorage {
     /// Takes this game tick's block ticks. [`Self::next_block_tick`] hands
     /// them out one at a time.
     fn begin_block_ticks(&mut self) {
+        const RETAIN_CAP: usize = 256;
         let mut due = std::mem::take(&mut self.run_mut().due);
         due.clear();
         self.collect_due(Kind::Block, &mut due);
+        if due.is_empty() && due.capacity() > RETAIN_CAP {
+            due = Vec::new();
+        } else if due.len() <= 64 && due.capacity() > RETAIN_CAP {
+            due.shrink_to(64);
+        }
         let mut sorted = std::mem::take(&mut self.run_mut().sorted);
         sorted.clear();
         if due.len() >= TickRun::SORT_FROM {
@@ -487,6 +493,8 @@ pub trait TickStorage {
                     .map(|(turn, &(pos, block))| (pos.x, pos.y, pos.z, block, turn as u32)),
             );
             sorted.sort_unstable();
+        } else if sorted.capacity() > RETAIN_CAP {
+            sorted = Vec::new();
         }
         *self.run_mut() = TickRun {
             due,
@@ -537,6 +545,9 @@ pub trait TickStorage {
     fn finish_block_events(&mut self) {
         let events = self.events();
         events.queue.truncate(events.deferred);
+        if events.queue.is_empty() && events.queue.capacity() > 256 {
+            events.queue = Vec::new();
+        }
         events.run = 0;
         events.deferred = 0;
     }

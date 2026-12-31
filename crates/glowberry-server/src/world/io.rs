@@ -39,7 +39,9 @@ use std::{
 };
 
 use crate::player_data::Statistics;
-use glowberry_anvil::{ChunkData, GameRules, LevelData, PlayerData, WeatherData, WorldClocks};
+use glowberry_anvil::{
+    ChunkData, GameRules, LevelData, PlayerData, ReadScratch, WeatherData, WorldClocks,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use glowberry_anvil::{Compression, Compressor};
 #[cfg(any(test, feature = "embedded"))]
@@ -599,6 +601,17 @@ impl Io {
         }
     }
 
+    pub(in crate::world) fn is_benchmark(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            matches!(self.driver, Driver::Benchmark)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
     pub fn send(&self, request: Request) {
         #[cfg(not(target_arch = "wasm32"))]
         debug_assert!(!matches!(
@@ -768,16 +781,24 @@ struct Worker {
     /// Requests received while waiting for in-flight saves during a flush.
     #[cfg(not(target_arch = "wasm32"))]
     deferred: VecDeque<Request>,
-    /// Reusable buffer and compressor for inline chunk writes.
+    /// Reusable decompression scratch for chunk reads, released when idle.
+    read_scratch: ReadScratch,
+    /// Reusable buffer and compressor for inline chunk writes, allocated lazily
+    /// and released when the IO thread goes idle.
     #[cfg(not(target_arch = "wasm32"))]
     encode_buf: Vec<u8>,
     #[cfg(not(target_arch = "wasm32"))]
-    compressor: Compressor,
+    compression: Compression,
+    #[cfg(not(target_arch = "wasm32"))]
+    compressor: Option<Compressor>,
     /// The copies of loaded chunks the game thread is waiting to see
     /// written, here and in the request channel.
     copies: Copies,
     /// Chunks written since the heap was last trimmed.
     written: usize,
+    /// Whether idle partial eviction freed chunks that should be trimmed once quiet.
+    #[cfg(not(target_arch = "wasm32"))]
+    needs_trim: bool,
     /// At most one failed border snapshot per dimension, retried on the next save.
     #[cfg(not(target_arch = "wasm32"))]
     retry_borders: Vec<LevelFile>,
@@ -832,12 +853,17 @@ impl Worker {
             relighter: None,
             #[cfg(not(target_arch = "wasm32"))]
             deferred: VecDeque::new(),
+            read_scratch: ReadScratch::new(),
             #[cfg(not(target_arch = "wasm32"))]
             encode_buf: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
-            compressor: Compressor::new(compression),
+            compression,
+            #[cfg(not(target_arch = "wasm32"))]
+            compressor: None,
             copies,
             written: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            needs_trim: false,
             #[cfg(not(target_arch = "wasm32"))]
             retry_borders: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -884,20 +910,47 @@ impl Worker {
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
-            } else if self.written >= TRIM_AFTER_WRITES {
-                // Building a chunk's NBT churns through small allocations,
-                // and a run of saves leaves the allocator holding the pages.
-                // Hand them back once the run is over.
+            } else if self.has_idle_partials() {
+                // Wake until idle cached partial chunks age out and are evicted.
+                match requests.recv_timeout(IDLE_PARTIAL_WAKE) {
+                    Ok(request) => request,
+                    Err(RecvTimeoutError::Timeout) => {
+                        let had_partials = self.has_idle_partials();
+                        self.advance();
+                        if had_partials && !self.has_idle_partials() {
+                            self.needs_trim = true;
+                        }
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            } else if self.written > 0 || self.needs_trim {
+                // Building a chunk's NBT or evicting idle partials churns
+                // through allocations, and a run of saves leaves the allocator
+                // holding pages. Hand them back once the IO thread is quiet.
                 match requests.recv_timeout(SAVE_SETTLE) {
                     Ok(request) => request,
                     Err(RecvTimeoutError::Timeout) => {
                         self.written = 0;
+                        self.needs_trim = false;
+                        self.compressor = None;
+                        self.encode_buf = Vec::new();
+                        self.read_scratch.clear();
+                        if self.pending.is_empty() && self.pending.capacity() > 64 {
+                            self.pending = HashMap::new();
+                        }
+                        if self.order.is_empty() && self.order.capacity() > 64 {
+                            self.order = VecDeque::new();
+                        }
                         crate::memory::trim();
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
             } else {
+                self.compressor = None;
+                self.encode_buf = Vec::new();
+                self.read_scratch.clear();
                 match requests.recv() {
                     Ok(request) => request,
                     Err(_) => break,
@@ -1112,6 +1165,12 @@ impl Worker {
         matches!(&self.generation, Generation::Staged(pipeline) if pipeline.is_busy())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn has_idle_partials(&self) -> bool {
+        self.in_flight_prelights == 0
+            && matches!(&self.generation, Generation::Staged(pipeline) if pipeline.has_idle_partials())
+    }
+
     /// Whether the copies are over their limit with one next in line to be
     /// written. That write goes ahead of the requests: the copies are
     /// memory the world wouldn't otherwise hold, a `save-all flush` keeps
@@ -1277,6 +1336,7 @@ impl Worker {
                 };
                 let found = read(
                     &mut self.storage,
+                    &mut self.read_scratch,
                     &self.pending,
                     partials,
                     self.zoom_seed,
@@ -1301,6 +1361,7 @@ impl Worker {
                 batch.run(|pos| {
                     read(
                         &mut self.storage,
+                        &mut self.read_scratch,
                         &self.pending,
                         partials,
                         self.zoom_seed,
@@ -1331,6 +1392,10 @@ impl Worker {
                 }
             }
             Request::Unloaded(positions) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if !positions.is_empty() {
+                    self.needs_trim = true;
+                }
                 if let Generation::Staged(pipeline) = &mut self.generation {
                     for pos in positions {
                         pipeline.released(pos);
@@ -1652,8 +1717,9 @@ impl Worker {
             let Generation::Staged(pipeline) = &mut self.generation else {
                 return;
             };
-            let (storage, pending, zoom_seed, height) = (
+            let (storage, read_scratch, pending, zoom_seed, height) = (
                 &mut self.storage,
+                &mut self.read_scratch,
                 &self.pending,
                 self.zoom_seed,
                 self.height,
@@ -1663,10 +1729,12 @@ impl Worker {
                     if self.failed_full.contains(&pos) {
                         return Stored::Full;
                     }
-                    stored(storage, pending, zoom_seed, pos, height).unwrap_or_else(|()| {
-                        self.failed = true;
-                        Stored::Full
-                    })
+                    stored(storage, read_scratch, pending, zoom_seed, pos, height).unwrap_or_else(
+                        |()| {
+                            self.failed = true;
+                            Stored::Full
+                        },
+                    )
                 })
             });
             for (pos, region, borders) in &mut finished {
@@ -1868,6 +1936,7 @@ impl Worker {
         };
         let mut result = read(
             &mut self.storage,
+            &mut self.read_scratch,
             &self.pending,
             partials,
             self.zoom_seed,
@@ -2017,7 +2086,10 @@ impl Worker {
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     {
-                        write_region_with(&mut self.storage, &mut self.compressor, pos, &bytes)
+                        let compressor = self
+                            .compressor
+                            .get_or_insert_with(|| Compressor::new(self.compression));
+                        write_region_with(&mut self.storage, compressor, pos, &bytes)
                     }
                 })
                 .map_err(|e| e.to_string())
@@ -2045,12 +2117,10 @@ impl Worker {
                         )
                     })
                     .and_then(|()| {
-                        write_region_with(
-                            &mut self.storage,
-                            &mut self.compressor,
-                            pos,
-                            &self.encode_buf,
-                        )
+                        let compressor = self
+                            .compressor
+                            .get_or_insert_with(|| Compressor::new(self.compression));
+                        write_region_with(&mut self.storage, compressor, pos, &self.encode_buf)
                     })
                     .map_err(|e| e.to_string())
             }
@@ -2240,11 +2310,11 @@ impl<'a> SavedRoomChunks<'a> {
 /// How often the IO thread wakes while generating with nothing to do.
 #[cfg(not(target_arch = "wasm32"))]
 const SWEEP_WAKE: Duration = Duration::from_millis(500);
-
-/// A run of at least this many chunk writes ends with a heap trim, once
-/// nothing has been asked of the IO thread for `SAVE_SETTLE`.
 #[cfg(not(target_arch = "wasm32"))]
-const TRIM_AFTER_WRITES: usize = 64;
+const IDLE_PARTIAL_WAKE: Duration = Duration::from_secs(1);
+
+/// Hand freed heap back to the OS once writes or partial evictions settle and
+/// nothing has been asked of the IO thread for `SAVE_SETTLE`.
 #[cfg(not(target_arch = "wasm32"))]
 const SAVE_SETTLE: Duration = Duration::from_secs(2);
 
@@ -2290,6 +2360,7 @@ fn log_load_failure(pos: ChunkPos, error: &str) {
 /// reported here, and then left untouched.
 fn read(
     storage: &mut RegionStorage,
+    scratch: &mut ReadScratch,
     pending: &HashMap<ChunkPos, Pending>,
     partials: Option<&Pipeline>,
     zoom_seed: i64,
@@ -2322,10 +2393,16 @@ fn read(
         return Ok(Some(chunk));
     }
     let result: Result<Option<Chunk>, String> = reads.measure(|| {
-        let Some(bytes) = storage.read(pos.x, pos.z).map_err(|e| e.to_string())? else {
+        if !storage
+            .read_into(pos.x, pos.z, scratch)
+            .map_err(|e| e.to_string())?
+        {
             return Ok(None);
-        };
-        let data = storage::read_data(&bytes)?;
+        }
+        if let Some(chunk) = storage::try_load_bytes(scratch.bytes(), height) {
+            return Ok(Some(chunk));
+        }
+        let data = storage::read_data(scratch.bytes())?;
         let chunk = if data.retrogen.is_some() {
             let borders = read_borders(storage, pending, partials, pos, height);
             storage::load_converting(data, height, zoom_seed, &borders)?
@@ -2431,6 +2508,7 @@ fn remember_saved_wall(
 /// fails to load counts as finished, so generation never overwrites it.
 fn stored(
     storage: &mut RegionStorage,
+    scratch: &mut ReadScratch,
     pending: &HashMap<ChunkPos, Pending>,
     zoom_seed: i64,
     pos: ChunkPos,
@@ -2442,6 +2520,7 @@ fn stored(
         }
         let Some(chunk) = read(
             storage,
+            scratch,
             pending,
             None,
             zoom_seed,
@@ -2456,13 +2535,16 @@ fn stored(
         return Ok(for_generation(chunk, status));
     }
     let result: Result<Stored, String> = timing::DEPENDENCY_READS.measure(|| {
-        let Some(bytes) = storage.read(pos.x, pos.z).map_err(|e| e.to_string())? else {
+        if !storage
+            .read_into(pos.x, pos.z, scratch)
+            .map_err(|e| e.to_string())?
+        {
             return Ok(Stored::Absent);
-        };
-        if matches!(storage::read_status(&bytes)?, Status::Full) {
+        }
+        if matches!(storage::read_status(scratch.bytes())?, Status::Full) {
             return Ok(Stored::Full);
         }
-        let data = storage::read_data(&bytes)?;
+        let data = storage::read_data(scratch.bytes())?;
         let chunk = if data.retrogen.is_some() {
             let borders = read_borders(storage, pending, None, pos, height);
             storage::load_converting(data, height, zoom_seed, &borders)?
@@ -2682,6 +2764,7 @@ mod tests {
         let completed = |worker: &mut Worker| {
             let root_chunk = read(
                 &mut worker.storage,
+                &mut worker.read_scratch,
                 &worker.pending,
                 None,
                 worker.zoom_seed,
@@ -3456,6 +3539,7 @@ mod tests {
         let load = |worker: &mut Worker| {
             let Ok(Stored::Partial(chunk, Stage::Terrain)) = stored(
                 &mut worker.storage,
+                &mut worker.read_scratch,
                 &worker.pending,
                 worker.zoom_seed,
                 ORIGIN,
@@ -3498,6 +3582,7 @@ mod tests {
         let (mut reopened, _, _) = world.worker();
         let Ok(Stored::Partial(saved, Stage::Terrain)) = stored(
             &mut reopened.storage,
+            &mut reopened.read_scratch,
             &reopened.pending,
             reopened.zoom_seed,
             pos,
@@ -3538,6 +3623,7 @@ mod tests {
         assert!(matches!(
             stored(
                 &mut worker.storage,
+                &mut worker.read_scratch,
                 &worker.pending,
                 worker.zoom_seed,
                 ORIGIN,
@@ -3565,6 +3651,7 @@ mod tests {
         assert!(matches!(
             stored(
                 &mut worker.storage,
+                &mut worker.read_scratch,
                 &worker.pending,
                 worker.zoom_seed,
                 pos,

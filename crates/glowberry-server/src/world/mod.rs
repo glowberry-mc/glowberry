@@ -3413,7 +3413,7 @@ impl World {
             self.path_changes.push(change, self.time);
             self.surface_changes.push(change, self.time);
         }
-        if !unload.is_empty() && self.staged.is_some() {
+        if !unload.is_empty() && !self.io.is_benchmark() {
             self.io.send(Request::Unloaded(unload));
         }
         self.inventory_tickers

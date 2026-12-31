@@ -81,7 +81,7 @@ pub fn song(stack: &ItemStack) -> Option<Song> {
             .collect()
     });
     *songs[id as usize].get_or_init(|| {
-        let tag = read_network(registry.entry_nbt(id as usize), Limits::network()).ok()?;
+        let tag = read_network(&*registry.entry_nbt(id as usize), Limits::network()).ok()?;
         let fields = tag.as_compound()?;
         Some(Song {
             id: id as i32,

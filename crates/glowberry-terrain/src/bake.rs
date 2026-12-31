@@ -20,7 +20,7 @@ use crate::Shape;
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct TerrainRoot {
-    pub worldgen: Str,
+    pub worldgen: Section<Str>,
     amplified: Section<Str>,
     large_biomes: Section<Str>,
 }
@@ -38,10 +38,12 @@ pub const IMAGE: Spec = Spec {
 
 static CONTENT: Content<TerrainRoot> = Content::new(IMAGE);
 
-/// The worldgen definitions, as one JSON object.
-pub(crate) fn worldgen_json() -> &'static str {
-    let content = CONTENT.get();
-    content.str(content.worldgen)
+/// The worldgen definitions, parsed from their deferred section and dropped
+/// once the generator has compiled its rules.
+pub(crate) fn worldgen_json() -> Value {
+    let section = CONTENT.section_data(|root| root.worldgen);
+    let text = section.slice(section.root().bytes());
+    serde_json::from_slice(text).expect("the terrain image's worldgen data")
 }
 
 /// What `shape` adds to [`worldgen_json`] and replaces in it: its
@@ -105,7 +107,8 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
     let (amplified, large_biomes) = (shape("amplified")?, shape("large_biomes")?);
     let amplified = out.section(|out| out.str(&amplified.to_string()));
     let large_biomes = out.section(|out| out.str(&large_biomes.to_string()));
-    let worldgen = out.str(&Value::Object(blob).to_string());
+    let worldgen = out.section(|out| out.str(&Value::Object(blob).to_string()));
+    out.begin_index();
     out.root(&TerrainRoot {
         worldgen,
         amplified,

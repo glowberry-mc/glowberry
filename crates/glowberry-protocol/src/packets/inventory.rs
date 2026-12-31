@@ -358,7 +358,7 @@ impl Clientbound for UpdateRecipes {
     const ID: i32 = clientbound::UPDATE_RECIPES;
 
     fn write(&self, out: &mut BytesMut) {
-        out.extend_from_slice(glowberry_data::recipes::workstation_update());
+        out.extend_from_slice(&glowberry_data::recipes::workstation_update());
     }
 }
 

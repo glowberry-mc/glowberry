@@ -2062,13 +2062,16 @@ mod tests {
                 let mut r = Reader::new(&payload);
                 assert_eq!(r.string(32767).unwrap(), registry.name);
                 assert_eq!(r.varint().unwrap() as usize, registry.entries.len());
+                let nbt_section = (!known_pack
+                    || (custom_transformers && registry.name == "minecraft:block_transformer"))
+                    .then(|| registry.nbt_section());
                 for (index, entry) in registry.entries.iter().enumerate() {
                     assert_eq!(r.string(32767).unwrap(), *entry);
                     let contents = !known_pack
                         || (custom_transformers && registry.name == "minecraft:block_transformer");
                     assert_eq!(r.bool().unwrap(), contents);
                     if contents {
-                        let nbt = registry.entry_nbt(index);
+                        let nbt = nbt_section.as_ref().unwrap().entry(index);
                         assert!(!nbt.is_empty());
                         assert_eq!(r.bytes(nbt.len()).unwrap(), nbt);
                     }

@@ -72,6 +72,9 @@ use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use memory::set_trim_hook;
+
 /// State the network tasks and the game thread both read.
 pub(crate) struct Shared {
     pub config: Config,

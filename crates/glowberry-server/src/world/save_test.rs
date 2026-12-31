@@ -267,7 +267,7 @@ fn embedded_flush_pumps_copies_past_the_byte_limit() {
 fn a_flush_never_holds_much_more_than_the_limit_in_copies() {
     let dir = temp_world("save-flush-bound");
     let mut world = World::open(&flat(&dir)).unwrap();
-    let positions = row(96);
+    let positions = row(160);
     load_all(&mut world, &positions);
     let chunk = world.chunks[&ORIGIN].heap_bytes();
     assert!(chunk * positions.len() > 2 * COPY_BYTES);

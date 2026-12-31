@@ -81,8 +81,9 @@ struct Registry {
 
 static ACTIONS: LazyLock<Registry> = LazyLock::new(|| {
     let names = SyncedRegistry::get(KEY).unwrap();
+    let nbt = names.nbt_section();
     let lists = (0..names.entries.len())
-        .map(|id| read_network(names.entry_nbt(id), Limits::network()).unwrap())
+        .map(|id| read_network(nbt.entry(id), Limits::network()).unwrap())
         .collect();
     let by_item = std::array::from_fn(|i| {
         let behaviour = ItemId(i as u16).default_component(KEY);

@@ -1966,6 +1966,9 @@ fn work(generator: &dyn Staged, mut worker: WorkerGuard, done: &Sender<Request>)
             }
             Job::Prelight(pos, seq, mut region, borders) => {
                 let centre_borders = prelight_region(&mut region, &borders, &mut relighter);
+                if let Some(centre) = &mut region[4] {
+                    centre.compact_sections();
+                }
                 if done
                     .send(Request::Prelit(
                         pos,

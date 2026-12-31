@@ -14,7 +14,9 @@
 //! Vanilla uses the default 64 KiB block size, so the level is 6. A block that
 //! doesn't shrink is stored raw. The stream ends with an empty raw block.
 
-use lz4_flex::block::{compress_into, decompress_into, get_maximum_output_size};
+use lz4_flex::block::{
+    compress_into, decompress_into as block_decompress_into, get_maximum_output_size,
+};
 use xxhash_rust::xxh32::xxh32;
 
 use crate::{Error, Result};
@@ -60,9 +62,16 @@ pub fn compress(input: &[u8]) -> Vec<u8> {
 
 /// Decodes one stream, applying the same checks as lz4-java's
 /// `LZ4BlockInputStream`, which stops at the first empty block.
-pub fn decompress(mut input: &[u8]) -> Result<Vec<u8>> {
-    let corrupt = |what: &str| Error::corrupt(format!("LZ4 stream: {what}"));
+pub fn decompress(input: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
+    decompress_into(input, &mut out)?;
+    Ok(out)
+}
+
+/// Decodes one stream into `out`, clearing any previous contents first.
+pub fn decompress_into(mut input: &[u8], out: &mut Vec<u8>) -> Result<()> {
+    let corrupt = |what: &str| Error::corrupt(format!("LZ4 stream: {what}"));
+    out.clear();
     loop {
         let Some((header, rest)) = input.split_first_chunk::<HEADER_LEN>() else {
             return Err(corrupt("ended without its end block"));
@@ -89,7 +98,7 @@ pub fn decompress(mut input: &[u8]) -> Result<Vec<u8>> {
             if check != 0 {
                 return Err(corrupt("end block has a checksum"));
             }
-            return Ok(out);
+            return Ok(());
         }
         let Some((body, rest)) = rest.split_at_checked(body_len) else {
             return Err(corrupt("block is truncated"));
@@ -99,7 +108,7 @@ pub fn decompress(mut input: &[u8]) -> Result<Vec<u8>> {
             out.extend_from_slice(body);
         } else {
             out.resize(start + len, 0);
-            match decompress_into(body, &mut out[start..]) {
+            match block_decompress_into(body, &mut out[start..]) {
                 Ok(written) if written == len => {}
                 _ => return Err(corrupt("block doesn't decompress")),
             }

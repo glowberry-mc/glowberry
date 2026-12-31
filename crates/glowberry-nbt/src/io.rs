@@ -66,6 +66,13 @@ pub fn read_disk_compound_slice(input: &mut &[u8], limits: Limits) -> Result<Com
     read_disk_compound_inner(&mut SliceInput(input), &mut accounter)
 }
 
+/// Reads a single tag payload of known [`TagKind`] from a byte slice, advancing
+/// `input`.
+pub fn read_payload_slice(input: &mut &[u8], kind: TagKind, limits: Limits) -> Result<Tag, Error> {
+    let mut accounter = Accounter::new(limits);
+    read_payload(&mut SliceInput(input), kind, &mut accounter)
+}
+
 /// Reads a nameless network root tag (`type`, `payload`, as since 1.20.2).
 /// Returns [`Error::UnexpectedEndTag`] if the root type byte is `0`.
 pub fn read_network(reader: impl Read, limits: Limits) -> Result<Tag, Error> {
