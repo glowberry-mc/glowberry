@@ -23,7 +23,7 @@ pub mod templates;
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct FeaturesRoot {
-    pub worldgen: Str,
+    worldgen: Section<Str>,
     templates: Span<TemplateRecord>,
     /// Every configured feature's id, sorted, for commands to name.
     features: Span<Str>,
@@ -143,9 +143,10 @@ pub const IMAGE: Spec = Spec {
 static CONTENT: Content<FeaturesRoot> = Content::new(IMAGE);
 
 /// The definitions, as one JSON object.
-pub(crate) fn worldgen_json() -> &'static str {
-    let content = CONTENT.get();
-    content.str(content.worldgen)
+pub(crate) fn worldgen_json() -> Value {
+    let section = CONTENT.section_data(|root| root.worldgen);
+    serde_json::from_slice(section.slice(section.root().bytes()))
+        .expect("the features image's worldgen data")
 }
 
 pub(crate) fn feature_ids() -> impl Iterator<Item = &'static str> {
@@ -201,6 +202,8 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         let order = names.iter().map(|&name| Value::from(name)).collect();
         root.insert(format!("{dimension}_biomes"), Value::Array(order));
     }
+    let root = Value::Object(root);
+    let worldgen = out.section(|out| out.str(&root.to_string()));
     let templates = bake_templates(source, out)?;
     let ids: Vec<Str> = root["feature"]
         .as_object()
@@ -209,7 +212,6 @@ fn bake(source: &dyn Source, out: &mut Writer) -> Result<(), Error> {
         .map(|id| out.str(id))
         .collect();
     let features = out.slice(&ids);
-    let worldgen = out.str(&Value::Object(root).to_string());
     out.root(&FeaturesRoot {
         worldgen,
         templates,
