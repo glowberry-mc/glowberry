@@ -10,7 +10,7 @@ use glowberry_protocol::{
 use crate::block_entity::{self, BlockEntity, BlockEntityData, LocalPos, TickerKind};
 
 use super::{
-    palette::{Biomes, Blocks, section_index},
+    palette::{Biomes, Blocks, StoredBiomes, section_index},
     scheduled::ChunkTicks,
     storage::Retained,
 };
@@ -25,7 +25,7 @@ pub use glowberry_block_updates::scheduled::ChunkPos;
 #[derive(Clone)]
 pub struct Section {
     pub blocks: Blocks,
-    pub biomes: Biomes,
+    pub biomes: StoredBiomes,
     non_air: u16,
     fluids: u16,
     random_blocks: u16,
@@ -48,7 +48,7 @@ impl Section {
     pub fn new(blocks: Blocks, biomes: Biomes) -> Self {
         let mut section = Self {
             blocks,
-            biomes,
+            biomes: biomes.into(),
             non_air: 0,
             fluids: 0,
             random_blocks: 0,
@@ -92,7 +92,7 @@ impl Section {
         blocks.index_random_ticks(random_blocks != 0 || portals != 0);
         Self {
             blocks,
-            biomes,
+            biomes: biomes.into(),
             non_air,
             fluids,
             random_blocks,
@@ -107,7 +107,7 @@ impl Section {
         if biomes {
             out.put_u16(self.fluids);
             out.put_u16(self.random_blocks);
-            self.biomes.write_job(out);
+            self.biomes.expanded().write_job(out);
         }
     }
 
@@ -142,7 +142,7 @@ impl Section {
             blocks,
             fluids,
             random_blocks,
-            biomes,
+            biomes: biomes.into(),
             portals,
         })
     }
@@ -352,7 +352,7 @@ impl Chunk {
     pub fn empty_in(height: Height) -> Self {
         let section = || Section {
             blocks: Blocks::Uniform(BlockState::AIR),
-            biomes: Biomes::Uniform(0),
+            biomes: Biomes::Uniform(0).into(),
             non_air: 0,
             fluids: 0,
             random_blocks: 0,
@@ -548,11 +548,17 @@ impl Chunk {
         matches!(self.save_state, SaveState::Pending { .. })
     }
 
+    pub(super) fn compact_biomes(&mut self) {
+        for section in &mut self.sections {
+            section.biomes.compact();
+        }
+    }
+
     /// Sets the biome of every section.
     pub fn fill_biome(&mut self, biome: u16) {
         self.sections
             .iter_mut()
-            .for_each(|s| s.biomes = Biomes::Uniform(biome));
+            .for_each(|s| s.biomes = Biomes::Uniform(biome).into());
     }
 
     pub(super) fn take_generation_updates(&mut self) -> Vec<LocalPos> {
@@ -1325,7 +1331,7 @@ mod tests {
     #[test]
     fn chunk_packet_matches_buffered_sections() {
         // One, two and three byte section lengths, including a global palette.
-        for sizes in [&[1usize][..], &[17], &[1, 2, 128, 256, 257]] {
+        for sizes in [&[1usize][..], &[17], &[1, 2, 3, 128, 256, 257]] {
             let mut chunk = Chunk::empty_in(Height::new(0, sizes.len()));
             if sizes.len() > 1 {
                 let pos = LocalPos::from_block(BlockPos::new(0, 0, 0)).unwrap();
@@ -1348,6 +1354,7 @@ mod tests {
             block_entity::write_chunk_block_entities(&chunk.block_entities, &mut expected);
             expected.put_bytes(0, 6);
 
+            chunk.compact_biomes();
             let packet = ChunkPacket {
                 pos: ChunkPos { x: 0, z: 0 },
                 chunk: &chunk,
