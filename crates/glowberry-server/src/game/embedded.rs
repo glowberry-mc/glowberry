@@ -304,8 +304,10 @@ impl Embedded {
                 packet,
                 permit,
             };
-            // Keep the inbound permit until the new player can receive the packet.
-            if self.game.joining.iter().any(|j| j.request.conn == player.0) {
+            // Another join can finish this login before the next tick drains the queue.
+            if self.game.joining.iter().any(|j| j.request.conn == player.0)
+                || self.before_login.iter().any(|(id, _)| *id == player)
+            {
                 self.before_login.push((player, event));
             } else {
                 self.send.send(event).expect("owns receiver");

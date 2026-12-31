@@ -106,6 +106,20 @@ fn save_all_captures_the_block_before_a_later_command_in_the_same_tick() {
 }
 
 #[test]
+fn another_join_preserves_the_order_of_queued_commands() {
+    let mut host = Embedded::open(Content(()), flat()).unwrap();
+    let alice = host.join("Alice", true).unwrap();
+    host.command(alice, "gamemode survival").unwrap();
+    // Make the spawn chunk available so Bob's join completes Alice's login.
+    host.host.run(|| host.game.world.stand_still());
+    host.join("Bob", false).unwrap();
+    host.command(alice, "gamemode adventure").unwrap();
+    host.tick();
+    host.tick();
+    assert_eq!(host.game.players[0].game_mode, GameMode::Adventure);
+}
+
+#[test]
 fn rejoining_reads_the_last_player_save_without_loading_the_whole_view() {
     let mut settings = flat();
     settings.view_distance = 5;

@@ -74,6 +74,9 @@ compression or encryption.
 Drain regularly and acknowledge teleports, chunk batches and keep-alives
 as a client would. Use `leave(player)` to disconnect.
 
+Keep ticking after `join` because login can take several ticks and calling
+`finish` before it completes discards commands queued during login.
+
 Call `server.snapshot()?` between ticks for a checkpoint without disconnecting
 players. It saves the current state of all open dimensions, leaving queued
 packets for the next tick. Budget time and memory for a synchronous flush
