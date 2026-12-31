@@ -215,6 +215,12 @@ pub enum Event {
     Wake,
 }
 
+struct PendingJoin {
+    request: Joining,
+    spawn: Option<(respawn::Search, ChunkPos, [i32; 3])>,
+    requested: Vec<ChunkPos>,
+}
+
 pub struct Joining {
     pub conn: ConnId,
     pub ip: IpAddr,
@@ -482,7 +488,7 @@ pub(crate) struct Game {
     /// The advancements checked every tick, looked up again after a reload.
     tick_listeners: Option<&'static [glowberry_data::advancements::Listener]>,
     /// Connections waiting for their player file from the IO thread.
-    joining: Vec<Joining>,
+    joining: Vec<PendingJoin>,
     next_entity_id: i32,
     ticks: u64,
     /// The player list footer, when `GLOWBERRY_TAB_STATS` is on.
@@ -1261,7 +1267,7 @@ impl Game {
             Event::ConfigurationFailed { uuid, visit } => self.failed_visit(uuid, *visit),
             Event::Join(joining) => self.begin_join(joining),
             Event::Leave { conn } => {
-                self.joining.retain(|j| j.conn != conn);
+                self.joining.retain(|j| j.request.conn != conn);
                 self.leave(conn, None);
             }
             Event::Packet {
@@ -1370,7 +1376,7 @@ impl Game {
         #[cfg(not(target_arch = "wasm32"))]
         if joining.out.returning.is_some()
             && (self.all_players().any(|p| p.uuid == joining.uuid)
-                || self.joining.iter().any(|j| j.uuid == joining.uuid))
+                || self.joining.iter().any(|j| j.request.uuid == joining.uuid))
         {
             joining.out.send(encode(&play::Disconnect(&kick(
                 "multiplayer.disconnect.duplicate_login",
@@ -1387,21 +1393,74 @@ impl Game {
             self.leave(old, Some(kick("multiplayer.disconnect.duplicate_login")));
         }
         // Dropping a waiting connection's queue closes it.
-        self.joining.retain(|j| j.uuid != joining.uuid);
+        self.joining.retain(|j| j.request.uuid != joining.uuid);
         self.world.load_player(joining.conn, joining.uuid.as_u128());
-        self.joining.push(joining);
+        self.joining.push(PendingJoin {
+            request: joining,
+            spawn: None,
+            requested: Vec::new(),
+        });
+    }
+
+    fn joining_views(&self) -> impl Iterator<Item = View> {
+        self.sleeping_joins()
+            .chain(self.joining.iter().filter_map(|join| {
+                let (_, center, _) = join.spawn.as_ref()?;
+                (self.dimension() == Dimension::Overworld).then_some(View {
+                    center: *center,
+                    radius: 1,
+                })
+            }))
+    }
+
+    /// Resume at the same column when its chunk arrives. Only that chunk and
+    /// its neighbours need an IO view, even for a large spawn radius.
+    fn first_spawn(&mut self, index: usize) -> Option<[f64; 3]> {
+        self.enter(Dimension::Overworld);
+        let join = &mut self.joining[index];
+        let pending = &mut join.spawn;
+        let origin = self.world.spawn().pos;
+        let previous = pending.as_ref().map(|(_, chunk, old)| {
+            if *old != origin {
+                join.requested.clear();
+            }
+            *chunk
+        });
+        let mut search = match self.world.default_game_mode() {
+            GameMode::Spectator => return Some(self.spawn),
+            GameMode::Adventure => respawn::Search::centre(),
+            _ => pending
+                .take()
+                .map(|(search, _, _)| search)
+                .unwrap_or_else(|| respawn::Search::new(&self.world, &mut self.rng)),
+        };
+        let mut held = [ChunkPos::containing(self.spawn[0], self.spawn[2]); 2];
+        let pos = search.next_position(&mut self.world, &mut held);
+        if pos.is_none() {
+            self.views_changed |= previous != Some(held[0]);
+            *pending = Some((search, held[0], origin));
+            // The stride can revisit this chunk after several unload passes.
+            if !join.requested.contains(&held[0]) {
+                join.requested.push(held[0]);
+            }
+        }
+        pos
     }
 
     /// Finishes the joins whose player files have arrived.
     fn finish_joins(&mut self) {
         for mut read in self.world.players_read() {
-            let Some(index) = self.joining.iter().position(|j| j.conn == read.conn) else {
-                self.views_changed |= read.waiting_for_bed;
+            let Some(index) = self
+                .joining
+                .iter()
+                .position(|j| j.request.conn == read.conn)
+            else {
+                self.views_changed |= read.waiting_for_bed || matches!(read.data, Ok(None));
                 continue;
             };
             // Admission can change while the file or exit chunks load.
-            if !self.admits(&self.joining[index]) {
-                self.views_changed |= read.waiting_for_bed;
+            if !self.admits(&self.joining[index].request) {
+                self.views_changed |= read.waiting_for_bed || matches!(read.data, Ok(None));
                 self.joining.swap_remove(index);
                 continue;
             }
@@ -1417,8 +1476,22 @@ impl Game {
                 self.world.defer_join(read);
                 continue;
             }
-            let joining = self.joining.swap_remove(index);
-            self.join_with_stats(joining, read.data, read.statistics, *read.advancements);
+            let mut spawn = self.spawn;
+            if matches!(read.data, Ok(None)) {
+                let Some(pos) = self.first_spawn(index) else {
+                    self.world.defer_join(read);
+                    continue;
+                };
+                spawn = pos;
+            }
+            let joining = self.joining.swap_remove(index).request;
+            self.join_with_stats(
+                joining,
+                read.data,
+                read.statistics,
+                *read.advancements,
+                spawn,
+            );
         }
     }
 
@@ -1457,7 +1530,13 @@ impl Game {
     #[cfg(test)]
     fn join(&mut self, joining: Joining, read: Result<Option<PlayerData>, String>) {
         if self.admits(&joining) {
-            self.join_with_stats(joining, read, Default::default(), Default::default());
+            self.join_with_stats(
+                joining,
+                read,
+                Default::default(),
+                Default::default(),
+                self.spawn,
+            );
         }
     }
 
@@ -1467,16 +1546,14 @@ impl Game {
         read: Result<Option<PlayerData>, String>,
         statistics: player_data::Statistics,
         advancements: crate::advancements::Saved,
+        spawn: [f64; 3],
     ) {
         let first_join = matches!(read, Ok(None));
         let data = Self::player_data(&joining.name, joining.uuid, read);
         let mut restored = data
             .as_ref()
             .map(|data| player_data::restore(data, &joining.name));
-        let position = restored
-            .as_ref()
-            .and_then(|r| r.position)
-            .unwrap_or(self.spawn);
+        let position = restored.as_ref().and_then(|r| r.position).unwrap_or(spawn);
         // The player appears in the dimension they were saved in.
         self.enter(
             restored
@@ -3923,7 +4000,7 @@ impl Game {
             // IO-only views protect pending reads without promoting a waiting ring.
             let other = maps
                 .chain(self.later.iter().flat_map(|c| c.views(self.dimension())))
-                .chain(self.sleeping_joins())
+                .chain(self.joining_views())
                 .chain(guide)
                 .chain(self.world.chest_views());
             views.extend(other);
@@ -4636,7 +4713,7 @@ pub(crate) mod tests {
     fn finish_join(game: &mut Game, conn: ConnId) {
         let mut wait = crate::world::wait::Wait::new("queued join");
         while game.locate(conn).is_none() {
-            assert!(game.joining.iter().any(|j| j.conn == conn));
+            assert!(game.joining.iter().any(|j| j.request.conn == conn));
             wait.on_world(&game.world);
             game.world.tick();
             game.finish_joins();

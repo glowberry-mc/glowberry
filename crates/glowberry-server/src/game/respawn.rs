@@ -15,8 +15,8 @@ use crate::{
     world::{Dimension, World, chunk::ChunkPos},
 };
 
-/// Walk the spawn square from a random column. A step of width + 2 visits
-/// every cell once since the width is odd. Wait for just one chunk at a time.
+/// Start at a random column in the first 1,024 positions, counting east
+/// from the north-west corner. The cap does not change the row width.
 pub(super) struct Search {
     width: i64,
     cursor: i64,
@@ -24,6 +24,19 @@ pub(super) struct Search {
 }
 
 impl Search {
+    fn columns(width: i64) -> i64 {
+        (width * width).min(1024)
+    }
+
+    /// Adventure starts on the surface at the centre regardless of the radius.
+    pub(super) fn centre() -> Self {
+        Self {
+            width: 1,
+            cursor: 0,
+            left: 0,
+        }
+    }
+
     pub(super) fn new(world: &World, rng: &mut Rng) -> Self {
         let [x, _, z] = world.spawn().pos;
         let border = world.border().distance(f64::from(x), f64::from(z)).floor() as i64;
@@ -31,7 +44,7 @@ impl Search {
             .min(border)
             .max(0);
         let width = 2 * radius + 1;
-        let cells = width * width;
+        let cells = Self::columns(width);
         Self {
             width,
             cursor: (rng.next_u64() % cells as u64) as i64,
@@ -86,7 +99,8 @@ impl Search {
                 return Some(pos);
             }
             self.left -= 1;
-            self.cursor = (self.cursor + self.width + 2) % (self.width * self.width);
+            // At radius eight this deliberately stays on the same x coordinate.
+            self.cursor = (self.cursor + 17) % Self::columns(self.width);
         }
         None
     }

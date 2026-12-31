@@ -517,7 +517,42 @@ def ranges(work, binary):
         return trace
 
 
-PARTS = {"experiments": experiments, "lists": lists, "idle": idle, "pause": pause, "updates": updates, "files": files, "packs": packs,
+def joins(work, binary):
+    """Compare the bounds and spread, since the chosen columns vary."""
+    def sample(server, name):
+        player = Player(server.port, name)
+        player.close()
+        return player.position
+
+    with Server(work / "joins", binary) as server:
+        console = rcon(server)
+        console.run("forceload add -16 -16 16 16")
+        console.run("setworldspawn 0 -50 0")
+        trace = {}
+        for mode in ("survival", "creative", "adventure", "spectator"):
+            console.run("defaultgamemode " + mode)
+            positions = {sample(server, mode + str(i)) for i in range(6)}
+            trace[mode] = {
+                "spread": len(positions) > 1,
+                "centre": all(x == z == .5 for x, _, z in positions),
+                "heights": sorted({y for _, y, _ in positions}),
+                "within radius": all(-10 <= v - .5 <= 10 and v % 1 == .5
+                                     for x, _, z in positions for v in (x, z)),
+            }
+        console.run("defaultgamemode survival")
+        console.run("gamerule respawn_radius 0")
+        player = Player(server.port, "Zero")
+        trace["zero"] = player.position
+        console.run("tp Zero 12.5 -60 12.5")
+        player.close()
+        console.run("gamerule respawn_radius 3")
+        console.run("fill -5 -60 -5 5 -59 5 water")
+        trace["water"] = sample(server, "Water")
+        trace["return"] = sample(server, "Zero")
+        return trace
+
+
+PARTS = {"joins": joins, "experiments": experiments, "lists": lists, "idle": idle, "pause": pause, "updates": updates, "files": files, "packs": packs,
          "ranges": ranges, "ids": lambda work, binary: admission(Server, work, binary)}
 
 
