@@ -337,6 +337,12 @@ public final class RiverProbe {
         mob.removeAllGoals(goal -> !(goal instanceof FloatGoal));
     }
 
+    static boolean hasGoals(Mob mob) {
+        var found = new boolean[1];
+        mob.removeAllGoals(goal -> { found[0] = true; return false; });
+        return found[0];
+    }
+
     /** Mobs on their way over, tick by tick. Those that sink don't paddle, so their crossing repeats. */
     static void crossings() {
         StreamProbe.minded = true;
@@ -386,8 +392,10 @@ public final class RiverProbe {
             for (String name : everyone) {
                 boolean young = name.startsWith("young ");
                 String kind = young ? name.substring(6) : name;
-                for (int seed = 0; seed < 6; seed++) {
+                for (int seed = 0, seeds = 6; seed < seeds; seed++) {
                     var mob = spawn(kind, young, 20.5, Y - depth, 9.5);
+                    // A mob without goals has a brain, with chances of its own that no seed reaches.
+                    if (seed == 0 && !hasGoals(mob)) seeds = 24;
                     mob.getRandom().setSeed(seed);
                     var line = new StringBuilder();
                     for (int tick = 0; tick < 100 && !mob.isRemoved(); tick++) {

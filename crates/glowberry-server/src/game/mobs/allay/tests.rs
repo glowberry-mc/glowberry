@@ -2,7 +2,10 @@
 //! own business, so each allay takes the recorded place after its turn. How
 //! it gets there on an errand is checked a tick at a time.
 
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+};
 
 use glowberry_data::{StaticRegistry, property::Direction};
 use glowberry_nbt::{Compound, Tag};
@@ -21,6 +24,7 @@ use crate::{
     game::{
         commands::{console, probe_item, probe_tag},
         entity_chunks::tests::TestWorld,
+        tests::streams,
         trials::tests::{Plot, Replay, canonical, clear_plot, due, open_replay, plots},
     },
     net::OutboundReceiver,
@@ -800,9 +804,16 @@ fn matches_vanilla_allay_trace() {
     let Some(path) = std::env::var_os("GLOWBERRY_ALLAY_TRACE") else {
         return;
     };
-    let trace = std::fs::read_to_string(path).unwrap();
     let script = include_str!("../../../../../../tools/mob-probe/allays.txt");
-    let (cases, failures) = replay(script, &trace);
+    // Where an allay drifts between errands is chance and moves the share of
+    // exact turns by a few points, so that comes from several recordings.
+    let (mut cases, mut failures) = (0, 0);
+    for trace in streams::files(Path::new(&path), "allays.txt") {
+        let (played, apart) = replay(script, &std::fs::read_to_string(trace).unwrap());
+        cases += played;
+        failures += apart;
+    }
+    assert!(cases > 0, "no recordings");
     let misses = MISSES.take();
     // Vanilla reads its sines from a table.
     let near = misses.iter().filter(|&&miss| miss < 1e-4).count();

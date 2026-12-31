@@ -423,7 +423,7 @@ Run `tools/azbot/run-e2e.sh tick <server> <bot>` as an operator in survival. The
 
 ## Input order
 
-Run `tools/replays.sh record "$ref" input-order` and `tools/replays.sh run "$ref" input-order`. The offline operator sends an action and a state query in one write, then repeats the query after a console barrier. A slower tick gives the batch room to arrive together. Each pair in `order.json` records which queries saw the condition. The snowball and cow start with the condition true. The other actions make it true.
+Run `tools/replays.sh record "$ref" input-order` and `tools/replays.sh run "$ref" input-order`. The offline operator sends an action and a state query in one write, then repeats the query after a console barrier. A slower tick gives the batch room to arrive together. The game time is asked for on both sides, and a batch that a tick ran through is set up and sent again, up to 20 times. Each pair in `order.json` records which queries saw the condition. The snowball and cow start with the condition true. The other actions make it true.
 
 Both command packets see the state before movement, a held slot change, a container swap, digging, emptying a composter, throwing a snowball and hitting a cow. Neither a client tick boundary nor a separate write after a list reply makes the server apply the slot change early. Between two messages the unsigned command answers first. The signed command answers between the messages once chat is active. A cold first chat can arrive after either command. The signed command packet carries no argument signatures on this offline server. The chat probe covers signed arguments.
 
@@ -434,6 +434,11 @@ The completion case sends a tab request immediately before a list command. Stock
 Run `python3 tools/admin-probe/gameplay.py /tmp/gameplay`, then
 `GLOWBERRY_GAMEPLAY_TRACE=/tmp/gameplay python3 tools/admin-probe/gameplay.py target/debug/glowberry`.
 Alice clicks lights in all four game modes while Bob listens for placement.
+Alice leaves Spectator for Creative by the ground and high up, to see whether
+she still flies. Water then flows one stepped tick at a time onto both players,
+standing and flying in Creative. The recording fails unless they are. It has
+the tick each hears the other splash, and whether Alice hears Bob push against
+the current.
 Bob moves 200 blocks away for the Wither charge, once with global sounds
 and once without. The TNT cases check saved numbers and blast packets,
 leaving the capped charge unexploded. A stick with death protection orders

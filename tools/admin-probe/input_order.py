@@ -35,7 +35,7 @@ def plot(connect, sync):
     def chat(body):
         return next(word for word in ("first", "second") if word.encode() in body)
 
-    def observe(batch):
+    def observe(batch, times=None):
         c.socket.sendall(batch + message("chat_command", "list"))
         seen = []
         while True:
@@ -43,6 +43,8 @@ def plot(connect, sync):
             if name == "system_chat":
                 if b"commands.list.players" in body:
                     return seen
+                if b"commands.time.query" in body:
+                    times.append(body)
                 if b"observed" in body:
                     seen.append("command")
             if name == "command_suggestions":
@@ -50,20 +52,33 @@ def plot(connect, sync):
             if name == "player_chat":
                 seen.append(chat(body))
 
+    clock = "time query gametime"
+
     def check(label, action, condition, *setup):
         for kind, boundary in (("chat_command", False), ("chat_command_signed", False),
                                ("chat_command", True)):
-            sync(c, "clear Alice", "tp Alice 0.5 -60 0.5", *setup)
-            c.send("set_carried_item", bytes(2))
-            c.send_tick_end()
-            sync(c)
-            query = f'execute if {condition} run tellraw @s "observed"'
-            if label == "attack":
-                c.send("chat_command", string("summon cow 2 -60 0.5 {NoAI:1b}"))
-                entity = number(io.BytesIO(c.until("add_entity")))
-                action = frame("attack", var(entity))
+            for _ in range(20):
+                sync(c, "clear Alice", "tp Alice 0.5 -60 0.5", *setup)
+                c.send("set_carried_item", bytes(2))
+                c.send_tick_end()
                 sync(c)
-            before = observe(action + (end if boundary else b"") + message(kind, query) + end)
+                query = f'execute if {condition} run tellraw @s "observed"'
+                if label == "attack":
+                    c.send("chat_command", string("summon cow 2 -60 0.5 {NoAI:1b}"))
+                    entity = number(io.BytesIO(c.until("add_entity")))
+                    action = frame("attack", var(entity))
+                    sync(c)
+                times = []
+                before = observe(message("chat_command", clock) + action + (end if boundary else b"")
+                                 + message(kind, query) + message(kind, clock) + end, times)
+                # A command vanilla has never run can take longer than a tick to
+                # load. That splits the batch, so it has to be set up again.
+                if times[0] == times[1]:
+                    break
+                if label == "attack":
+                    sync(c, "kill @e[type=cow]")
+            else:
+                raise TimeoutError(f"{label}: a tick ran through all 20 batches, so this machine is too slow to record on")
             sync(c)
             after = observe(message("chat_command", query))
             trace[label + " " + ("next" if boundary else kind)] = [before, after]
@@ -118,8 +133,13 @@ if __name__ == "__main__":
         path = Path(replay or folder) / "order.json"
         if replay:
             expected = json.loads(path.read_text())
-            if actual != expected:
-                raise AssertionError((expected, actual))
+            assert actual.keys() == expected.keys()
+            wrong = [name for name in expected if actual[name] != expected[name]]
+            for name in wrong:
+                print(f"{name}: {actual[name]}, vanilla {expected[name]}")
+                print(f"FAIL_CASE {name.replace(' ', '_')}")
+            print(f"DRIVE_RESULT {len(expected) - len(wrong)} {len(wrong)}")
+            sys.exit(bool(wrong))
         else:
             path.write_text(json.dumps(actual, indent=2) + "\n")
             print(path)

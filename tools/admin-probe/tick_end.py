@@ -93,10 +93,11 @@ class Client:
                 return n
         raise ValueError("invalid VarInt")
 
-    def send(self, name, body=b""):
+    def send(self, name, *bodies):
+        """One packet, or one for each body in a single write."""
         packet = packets[self.phase]["serverbound"]["minecraft:" + name]
-        frame = var(packet["protocol_id"]) + body
-        self.socket.sendall(var(len(frame)) + frame)
+        frames = [var(packet["protocol_id"]) + body for body in bodies or (b"",)]
+        self.socket.sendall(b"".join(var(len(frame)) + frame for frame in frames))
 
     def send_pos(self, x, y, z, flags=1):
         self.send("move_player_pos", struct.pack(">dddB", x, y, z, flags))

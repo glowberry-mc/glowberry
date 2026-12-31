@@ -367,10 +367,27 @@ fn world_edit_replay_respects_the_recorded_chunk_border() {
     assert_eq!(replay.value("setblock 128 -60 4 stone").1, ["0", "0"]);
 }
 
-fn replay(mode: &str, chance: impl Fn(&str) -> Chance) {
-    let Some(trace) = trace(mode) else {
-        return;
+/// Glowberry digs this well two layers deeper than vanilla, through the bedrock.
+const DEEP_WELL: &str = "place jigsaw village/plains/town_centers bottom 1 127 -60 127";
+
+/// Takes out what a client saw of the two layers under that well.
+fn under_the_well(seen: &mut Seen) -> Vec<String> {
+    let Some(rows) = seen.get_mut(&("Alice".into(), "blocks".into())) else {
+        return Vec::new();
     };
+    let under = |row: &mut String| {
+        let mut at = row.split([',', '=']).map(|n| n.parse::<i32>().unwrap());
+        let [x, y, z] = std::array::from_fn(|_| at.next().unwrap());
+        (131..=134).contains(&x) && (-64..=-63).contains(&y) && (126..=129).contains(&z)
+    };
+    rows.extract_if(.., under).collect()
+}
+
+/// Checks everything but the blocks under the deep well, and gives those back,
+/// ours then vanilla's, for a test of their own.
+fn replay(mode: &str, chance: impl Fn(&str) -> Chance) -> Option<[Vec<String>; 2]> {
+    let trace = trace(mode)?;
+    let mut under = None;
     let rows: Vec<Vec<&str>> = trace.lines().map(|row| row.split('\t').collect()).collect();
     let mut rows = rows.iter().peekable();
     let start = rows.next().unwrap();
@@ -517,6 +534,9 @@ fn replay(mode: &str, chance: impl Fn(&str) -> Chance) {
                     }
                     continue;
                 }
+                if row[1] == DEEP_WELL {
+                    under = Some([&mut ours, &mut theirs].map(under_the_well));
+                }
                 let kinds: BTreeSet<_> = ours.keys().chain(theirs.keys()).collect();
                 for kind in kinds {
                     // Now and then a ruin's drowned rides a nautilus.
@@ -526,7 +546,7 @@ fn replay(mode: &str, chance: impl Fn(&str) -> Chance) {
                     let none = Vec::new();
                     let [ours, theirs] =
                         [&ours, &theirs].map(|seen| seen.get(kind).unwrap_or(&none));
-                    // Vanilla sends chunks one further out than Glowberry.
+                    // A viewer only hears about the chunks it was sent.
                     let mut players = replay.game.players.iter();
                     let view = players.find(|player| player.name == kind.0).unwrap().view;
                     let near = |row: &&String| {
@@ -536,7 +556,7 @@ fn replay(mode: &str, chance: impl Fn(&str) -> Chance) {
                         else {
                             return true;
                         };
-                        view.contains(match kind.1.as_str() {
+                        view.sends(match kind.1.as_str() {
                             "blocks" | "data" => ChunkPos {
                                 x: x >> 4,
                                 z: z >> 4,
@@ -589,6 +609,15 @@ fn replay(mode: &str, chance: impl Fn(&str) -> Chance) {
         wrong.len(),
         wrong.join("\n")
     );
+    under
+}
+
+#[test]
+fn jigsaw_wells_stop_above_the_bedrock() {
+    if trace("jigsaw").is_some() {
+        let [ours, theirs] = replay("jigsaw", unseeded).expect("the well wasn't recorded");
+        assert_eq!(ours, theirs);
+    }
 }
 
 macro_rules! replays {

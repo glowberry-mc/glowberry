@@ -1693,6 +1693,10 @@ tools/mob-probe/run.sh "$ref/allays" allays
 GLOWBERRY_ALLAY_TRACE="$ref/allays/allays.txt" cargo test -p glowberry-server --lib matches_vanilla_allay_trace -- --nocapture
 ```
 
+The trace can also be a folder with a recording in each subfolder. The share of
+flight turns that must match exactly then covers them all, since where an allay
+drifts between errands moves it by a few points a run.
+
 `allays.txt` holds the plots. They run on the spawn probe's plot runner, which
 adds `interact` for a click on a mob and writes what each click left in the
 hand. The plots cover giving and taking, which items match, the search box and

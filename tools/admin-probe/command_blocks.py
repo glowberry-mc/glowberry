@@ -157,8 +157,21 @@ class Probe(Server):
         return None
 
     def gather(self, wait=0.15):
-        """Write down what the last step sent everyone."""
-        time.sleep(wait)
+        """Write down what the last step sent everyone, over this many seconds
+        and two ticks more. A mark comes ahead of the block changes its tick
+        ends with, and Glowberry answers a save a tick or two after vanilla."""
+        end = time.time() + wait
+        ticks = round(wait * 20) + 2
+        while ticks > 0 or time.time() < end:
+            if not self.people:
+                time.sleep(max(0, end - time.time()))
+                return
+            # The console is read once a tick.
+            self.sweep()
+            ticks -= 1
+
+    def sweep(self):
+        """Write down everything sent before a mark."""
         mark = f"mark{time.time_ns()}"
         self.console(f'tellraw @a "{mark}"')
         for name, client in list(self.people.items()):

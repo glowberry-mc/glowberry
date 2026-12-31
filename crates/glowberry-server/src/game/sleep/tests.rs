@@ -1066,12 +1066,30 @@ fn skipping_the_night_matches_vanilla_clock() {
     game.world.tick_at(start.next().unwrap().parse().unwrap());
     game.ticks = start.next().unwrap().parse().unwrap();
     let mut packets = join(&mut game);
+    // The game time and each clock's bytes. Vanilla writes the clocks in the
+    // order of a hash map, which changes from one run to the next.
+    let clocks = |body: &[u8]| {
+        let mut r = glowberry_protocol::Reader::new(body);
+        let game_time = r.i64().unwrap();
+        let mut clocks: Vec<_> = (0..r.varint().unwrap())
+            .map(|_| {
+                let start = body.len() - r.remaining();
+                r.varint().unwrap();
+                while r.u8().unwrap() & 128 != 0 {}
+                r.bytes(8).unwrap();
+                body[start..body.len() - r.remaining()].to_vec()
+            })
+            .collect();
+        assert_eq!(r.remaining(), 0);
+        clocks.sort();
+        (game_time, clocks)
+    };
     let clock_packets = |packets: &mut OutboundReceiver| {
         std::iter::from_fn(|| packets.try_recv().ok())
             .filter_map(|body| {
                 let mut r = glowberry_protocol::Reader::new(&body);
                 (r.varint().unwrap() == glowberry_data::packets::play::clientbound::SET_TIME)
-                    .then(|| r.bytes(r.remaining()).unwrap().to_vec())
+                    .then(|| clocks(r.bytes(r.remaining()).unwrap()))
             })
             .collect::<Vec<_>>()
     };
@@ -1111,7 +1129,7 @@ fn skipping_the_night_matches_vanilla_clock() {
             }
             "tick" => game.tick(),
             "alice" if fields[1] == "clientbound/minecraft:set_time" => {
-                expected.push(decode(fields[2]));
+                expected.push(clocks(&decode(fields[2])));
             }
             "state" => {
                 let tick = fields[1];

@@ -157,6 +157,18 @@ class Server:
         self.row("wait", seconds)
         self.idle(seconds)
 
+    def wait_ticks(self, count):
+        """Wait on the world's clock, however slowly it runs."""
+        def now():
+            return int(flatten(text(self.run("time query gametime")[0])["with"][-1]))
+
+        self.row("wait", count / 20)
+        start, limit = now(), time.time() + count / 20 + 120
+        while (ran := now() - start) < count:
+            if time.time() > limit:
+                raise TimeoutError(f"only {ran} of {count} ticks ran in {count / 20 + 120:.0f} seconds")
+            self.idle(0.05)
+
     def idle(self, seconds):
         """Keep answering the server while its world runs on."""
         end = time.time() + seconds
@@ -720,13 +732,14 @@ def dead(server, place, pigs, others):
 
     def seen(label):
         """What Bob's client was told to do about its position."""
-        bob.send("chat_command", string("list"))
+        # A ping doesn't count towards the limit on how much he can say.
+        bob.send("ping_request", bytes(8))
         names = []
         while True:
             name, body = bob._read_packet()
             if name in ("player_position", "respawn", "player_combat_kill"):
                 names.append(name)
-            if name == "system_chat" and b"commands.list.players" in body:
+            if name == "pong_response":
                 break
         server.row("seen", label, " ".join(names) or "-")
         print("   ", label, names)
@@ -738,14 +751,16 @@ def dead(server, place, pigs, others):
         seen(label)
 
     def die(label):
+        # Vanilla ignores a client that has loaded before it has arrived, and
+        # then nothing can hurt the player for a few seconds.
+        seen(f"{label} arrives")
         server.row("loaded", "Bob")
         bob.send("player_loaded")
-        server.wait(1)
+        server.wait_ticks(20)
         server.do("tp Bob 5.5 -60 5.5")
         seen(f"{label} waits")
-        # The first list can precede the acknowledgement of the latest position.
-        bob.send("ping_request", bytes(8))
-        bob.until("pong_response")
+        # The answer to that position has to land before the death does.
+        seen(f"{label} settles")
         server.row("confirmed", "Bob")
         server.do("kill Bob")
 
@@ -761,11 +776,11 @@ def dead(server, place, pigs, others):
             for place_label, command in (("here", here), ("nether", nether)):
                 die(f"{age} {label} {place_label}")
                 if age == "gone":
-                    server.wait(2)
+                    server.wait_ticks(40)
                 ask(f"{age} {label} {place_label}", f"{command} {tail}")
                 bob.send("client_command", var(0))
                 server.row("respawn", "Bob")
-                server.wait(0.5)
+                server.wait_ticks(10)
                 seen(f"{age} {label} {place_label} respawns")
                 server.do("execute in minecraft:overworld run tp Alice 0.5 -60 0.5")
 

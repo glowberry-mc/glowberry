@@ -1104,7 +1104,8 @@ final class WildlifeProbe {
         deepSea();
         world.getServer().setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
         for (int t = 0; t < 80; t++) { tick(); player.doTick(); }
-        for (String how : List.of("still", "swim", "pod-swim", "pod-still", "bystander", "far20", "creative", "peaceful")) for (int seed = 0; seed < (how.endsWith("still") ? 48 : 12); seed++) {
+        // How long a grudge lasts varies most near a bystander, too much for a dozen to settle its mean.
+        for (String how : List.of("still", "swim", "pod-swim", "pod-still", "bystander", "far20", "creative", "peaceful")) for (int seed = 0; seed < (how.equals("bystander") ? 96 : how.endsWith("still") ? 48 : 12); seed++) {
             settle(8950 + seed);
             var other = new Listener().join(world, "Bystander");
             other.setNoGravity(true);

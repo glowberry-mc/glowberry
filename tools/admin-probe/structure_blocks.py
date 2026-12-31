@@ -64,6 +64,12 @@ def signed(value, bits):
     return value - (1 << bits) if value >> (bits - 1) & 1 else value
 
 
+def scratch():
+    """A folder for Glowberry's world. It answers a save once the file is on
+    disk, so this one is in memory, where a busy disk can't hold that up."""
+    return tempfile.TemporaryDirectory(dir="/dev/shm" if Path("/dev/shm").is_dir() else None)
+
+
 class Probe(Players):
     def __init__(self, *args, **properties):
         self.blocks = {}
@@ -1106,15 +1112,18 @@ if __name__ == "__main__":
         binary = str(Path(sys.argv[1]).resolve())
         recorded = [mode for mode in MODES if mode not in UNLIKE and (Path(replay) / mode / f"{mode}.tsv").exists()]
         assert recorded, f"no recordings in {replay}"
-        with tempfile.TemporaryDirectory() as temp:
+        with scratch() as temp:
             def drive(mode):
                 run = [sys.executable, __file__, f"{temp}/{mode}", mode, binary]
                 subprocess.run(run, check=True, env={key: value for key, value in os.environ.items() if key != "GLOWBERRY_STRUCTURE_BLOCK_TRACE"})
                 return Path(temp) / mode / f"{mode}.tsv"
             with ThreadPoolExecutor(4) as pool:
                 different = {mode: compare(Path(replay) / mode / f"{mode}.tsv", ours) for mode, ours in zip(recorded, pool.map(drive, recorded))}
-        print(different)
-        sys.exit(any(different.values()))
+        for mode in filter(different.get, different):
+            print(f"FAIL_CASE {mode}")
+        failed = sum(map(bool, different.values()))
+        print(f"DRIVE_RESULT {len(different) - failed} {failed}")
+        sys.exit(bool(failed))
     target = Path(sys.argv[1]).resolve()
     target.mkdir(parents=True, exist_ok=True)
     with (target / f"{sys.argv[2]}.tsv").open("x") as trace:

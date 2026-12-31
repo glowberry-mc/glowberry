@@ -3,10 +3,9 @@ import io
 import json
 import os
 import sys
-import tempfile
 from pathlib import Path
 
-from structure_blocks import HERE, SPOT, Probe, at, compare, data, number, payload, standing, string, var
+from structure_blocks import HERE, SPOT, Probe, at, compare, data, number, payload, scratch, standing, string, var
 
 READ = f"data get block {SPOT}"
 
@@ -213,7 +212,7 @@ if __name__ == "__main__":
             return [json.loads(line.split("\t", 3)[3]) for line in path.read_text().splitlines()
                     if line.startswith("got\tL2\ttest_instance_block_status\t")]
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with scratch() as tmp:
             work = Path(tmp)
             actual = work / "actual.tsv"
             with actual.open("w") as out:
@@ -226,7 +225,7 @@ if __name__ == "__main__":
             assert len(expected) == 4 and expected == received, (expected, received)
             sys.exit(0)
     if replay := os.getenv("GLOWBERRY_TEST_INSTANCE_TRACE"):
-        with tempfile.TemporaryDirectory() as tmp:
+        with scratch() as tmp:
             work = Path(tmp)
             actual = work / "actual.tsv"
             with actual.open("w") as out:
