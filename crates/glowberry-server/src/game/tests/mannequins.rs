@@ -754,25 +754,6 @@ const APART: [&str; 9] = [
 /// `GLOWBERRY_MANNEQUIN_TRACE` is a directory of recordings, or one of them.
 #[test]
 fn mannequins_match_vanilla() {
-    replay(false);
-}
-
-/// Whether all a fault comes to is something worn that dropped as its wearer
-/// died: it lies about, or is missing from the save.
-fn dropped(fault: &str) -> bool {
-    let (_, what) = fault.split_once(": ").unwrap();
-    let missing = |part: &str| part.starts_with("equipment.") && part.contains(" None, not ");
-    fault.contains(" cmd execute if entity @e[type=item]: ")
-        || fault.contains(" Alice hit last @0 ") && what.split("; ").all(missing)
-}
-
-/// Glowberry rolls for what a player's victim wore, as it does for a mob.
-#[test]
-fn mannequins_take_their_gear_with_them() {
-    replay(true);
-}
-
-fn replay(drops: bool) {
     let Some(path) = std::env::var_os("GLOWBERRY_MANNEQUIN_TRACE").map(std::path::PathBuf::from)
     else {
         return;
@@ -789,7 +770,7 @@ fn replay(drops: bool) {
     for path in files {
         let text = std::fs::read_to_string(&path).unwrap();
         let file = path.file_stem().unwrap().to_str().unwrap();
-        if !text.starts_with("> ") || drops && file != "kept" {
+        if !text.starts_with("> ") {
             continue;
         }
         let mut replay = Replay::new();
@@ -814,10 +795,6 @@ fn replay(drops: bool) {
             replay.states.clear();
             steps += 1;
         }
-        let known = |fault: &String| file == "kept" && dropped(fault);
-        // An 8.5% chance never takes a quarter of the 120 things worn.
-        let few = replay.faults.iter().filter(|&fault| known(fault)).count() < 30;
-        replay.faults.retain(|fault| drops == (few && known(fault)));
         faults.append(&mut replay.faults);
     }
     assert!(steps > 0);

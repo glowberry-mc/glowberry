@@ -295,7 +295,6 @@ add free-ghast 'tools/mob-probe/run.sh $D script "$repo/tools/mob-probe/free-gha
 script springs GLOWBERRY_SPRING_TRACE
 script displays GLOWBERRY_DISPLAY_TRACE
 script mannequins GLOWBERRY_MANNEQUIN_TRACE
-tests[mannequins]='mannequins_match_vanilla mannequins_take_their_gear_with_them'
 script selectors GLOWBERRY_SELECTOR_TRACE
 vars[selectors]='GLOWBERRY_SELECTOR_TRACE=$D/selectors.txt'
 script decor GLOWBERRY_DECOR_TRACE
@@ -507,18 +506,16 @@ known() {
     known_tests[$1]=$2
     known_reason[$1]=$3
 }
-known raid-life 'game::raids::tests::raid_life::celebrating_raiders_jump_as_often_as_vanillas' 'Glowberry bug: a celebrating raider jumps on 1 chance in 20 where vanilla has 1 in 25, and a witch among the same raiders jumps about twice as often as vanilla'
 known world-edits 'game::commands::edit::recorded::jigsaw_wells_stop_above_the_bedrock' 'Glowberry bug: /place jigsaw can write the bottom of a village well over the last layer of dirt and the bedrock, which vanilla leaves alone'
-known gameplay 'flight:near current:standing splashes:flying' 'Glowberry bugs: leaving Spectator for Creative just above the ground keeps a player flying, a current pushing a standing player who stays still makes no swimming or step sounds, and water reaching a flying player makes no splash'
+known gameplay 'current:standing' 'Glowberry bug: a current pushing a standing player who stays still makes no swimming or step sounds'
 known free-ghast 'game::tests::events::free_ghasts_fly_as_high_as_vanillas' 'Glowberry bug: wherever there is ground below, a wild ghast only ever flies downwards, where most of vanilla'\''s set off upwards'
 known allay-idle 'game::mobs::allay::tests::idle_allays_drift_like_vanilla' 'Glowberry bug: an allay with nothing to do starts its next stroll without a rest about one time in three, where vanilla'\''s does about one time in 25'
 known happy-ghasts 'game::mobs::happy_ghast::tests::a_rider_who_dies_stays_aboard_like_vanillas' 'Glowberry bug: a rider who dies leaves the happy ghast at once, where vanilla'\''s stays aboard'
-known mannequins 'game::tests::mannequins::mannequins_take_their_gear_with_them' 'Glowberry bug: each thing worn by a mannequin a player kills has an 8.5% chance to drop, where vanilla'\''s drop nothing'
 known fox-habits 'game::mobs::fox::tests::foxes_seek_shelter_as_often_as_vanillas' 'Glowberry bug: in a storm a fox sets off for shelter about 15% more often and sits down a third as often as vanilla'\''s'
 known idle-walks 'game::mobs::chase::idle_walks_match_vanilla_out_of_step' 'Glowberry bug: fewer breezes on a deep floor and camels set off within 100 ticks than in vanilla and more wardens, and on a thin floor one armadillo in 13 stays put for 400 ticks where one in 23 of vanilla'\''s does'
 known sniffer-habits 'game::mobs::sniffer::tests::sniffers_keep_vanilla_habits_out_of_step' 'Glowberry bug: a sniffer in love sniffs about 1.7 times as often as vanilla'\''s, one that cannot sniff yet (a baby, or one still resting) strolls about two thirds as often, and one standing in water never strolls'
 known breezes 'game::mobs::breeze::tests::breezes_match_vanilla_out_of_step' 'Glowberry bug: idle breezes slide 6.4 blocks on average where vanilla'\''s slide 6.7, and a breeze never gives up a leap to slide instead, which vanilla'\''s does about once in ten fights'
-known events 'game::tests::events::game_events_match_vanilla' 'test/probe bugs (daylight detector time mismatch and single-run chance plots) plus cactus item fire event'
+known events 'game::tests::events::game_events_match_vanilla' 'test/probe bugs (daylight detector time mismatch and single-run chance plots)'
 known structures 'places_match_vanilla' 'test bug: Layered::min_y hardcodes 0 for flat depth instead of -64 used by StructureProbe'
 known trials 'game::trials::tests::trials_match_vanilla' 'test bug: stale filter strips vanilla 600-tick trial_omen resends now matched by Glowberry (b77e0a77)'
 known effects 'game::effects::tests::reaction_timing_and_counts_match_vanilla' 'test bug: joins player without acknowledge_spawn so spawn_protection (ab6aa507) blocks /kill'
