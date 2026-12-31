@@ -72,6 +72,7 @@ pub fn run(
     let id = requested.as_deref().unwrap_or(Dimension::Overworld.id());
     let dimension = Dimension::from_id(id).ok_or_else(|| format!("unknown dimension {id}"))?;
     let shutdown = select_dimension(&mut world, dimension);
+    world.io.send(io::Request::Offline);
     // Chunks made whole, with nothing to decorate, have no order to follow.
     if let Some(order) = order.filter(|_| world.staged.is_some()) {
         generate_in_order(&mut world, positions, order)?;
@@ -561,6 +562,7 @@ impl Square {
     /// Generate in a bounded row window, retaining the latest completed row
     /// until the next row finishes so lighting settles across every shared edge.
     fn generate(self, world: &mut World, schedule: Schedule) -> Result<(), String> {
+        world.io.send(io::Request::Offline);
         const STRIP_ROWS: i32 = 8;
         let Self {
             min_x,

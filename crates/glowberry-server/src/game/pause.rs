@@ -89,17 +89,21 @@ impl Game {
             return None;
         }
         // The last players' chunks go now rather than on the next pass.
+        let mut partials = Duration::MAX;
         let here = self.dimension();
         for &dimension in self.levels {
             if self.is_open(dimension) {
                 self.enter(dimension);
                 self.unload_chunks();
                 self.world.release_idle_light();
+                if let Some(wake) = self.world.partial_wake() {
+                    partials = partials.min(wake);
+                }
             }
         }
         self.enter(here);
         self.close_dimensions_empty_for(0);
-        if self.is_busy() {
+        if partials.is_zero() || self.is_busy() {
             return None;
         }
         let save = self.pause.unsaved.filter(|_| self.autosave);
@@ -107,7 +111,7 @@ impl Game {
         let wake = save
             .into_iter()
             .chain(super::commands::remote::wanted_report(self));
-        Some(wake.min().unwrap_or(Duration::MAX))
+        Some(wake.min().unwrap_or(Duration::MAX).min(partials))
     }
 
     /// Whether something was started that only ticks can finish. Each of

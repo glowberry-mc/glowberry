@@ -3387,6 +3387,20 @@ impl World {
         self.arrived
     }
 
+    /// Let the last views release their generation margins before sleeping.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn partial_wake(&self) -> Option<Duration> {
+        if !self.chunks.is_empty() || !self.forced.chunks().is_empty() || !self.io.owns_partials() {
+            return None;
+        }
+        self.set_views(Vec::new());
+        Some(if self.io.retrying() {
+            Duration::from_secs(10)
+        } else {
+            Duration::ZERO
+        })
+    }
+
     /// A large fill can leave megabytes of scratch until the next restart.
     /// Only release it on pause, after the tick sent light updates. Queued
     /// edits and loads are separate from the changed masks on live chunks.
@@ -3629,7 +3643,10 @@ impl World {
         if self.io.has_loans() {
             return false;
         }
-        self.chunks.is_empty() && self.loading.is_empty() && self.forced.chunks().is_empty()
+        self.chunks.is_empty()
+            && self.loading.is_empty()
+            && self.forced.chunks().is_empty()
+            && !self.io.owns_partials()
     }
 
     /// Saves everything and waits for it to reach the disk.

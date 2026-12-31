@@ -1287,6 +1287,47 @@ fn chunk_reloaded_from_pending_write_queue_is_saved_by_next_save() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn empty_nether_waits_for_partial_writes_before_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut overworld = World::open(&Config {
+        seed: Some(42),
+        ..flat(dir.path())
+    })
+    .unwrap();
+    let mut nether = overworld.open_dimension(Dimension::Nether);
+    overworld.hand_over(&mut nether);
+    nether.set_views(vec![super::View {
+        center: ORIGIN,
+        radius: 4,
+    }]);
+    load_all(&mut nether, &[ORIGIN]);
+    let region = Dimension::Nether.folder(dir.path()).join("region");
+    let blocked = region.join("r.-1.-1.mca");
+    fs::create_dir_all(&blocked).unwrap();
+    nether.set_views(Vec::new());
+    nether.unload_unless(|_| false);
+    assert!(!nether.is_idle());
+    nether.flush_save().recv().unwrap();
+    assert!(!nether.is_idle());
+    fs::remove_dir(blocked).unwrap();
+    nether.flush_save().recv().unwrap();
+    assert!(nether.is_idle());
+    nether.hand_over(&mut overworld);
+    nether.shutdown();
+    let mut regions = RegionStorage::new(region, Compression::default(), 1);
+    let saved = ChunkData::from_bytes(&regions.read(-1, -1).unwrap().unwrap()).unwrap();
+    assert_eq!(&*saved.status, "minecraft:features");
+    drop(regions);
+    let mut nether = overworld.open_dimension(Dimension::Nether);
+    overworld.hand_over(&mut nether);
+    load_all(&mut nether, &[ChunkPos { x: -1, z: -1 }]);
+    assert_eq!(nether.chunks.failed(), 0);
+    nether.hand_over(&mut overworld);
+    nether.shutdown();
+    overworld.shutdown();
+}
+
 /// An unlit Nether chunk with no light sources still saves `isLightOn: true`
 /// once the light engine finishes lighting it.
 #[test]

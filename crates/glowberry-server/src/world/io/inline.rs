@@ -381,6 +381,7 @@ impl Inline {
         while !self.worker.order.is_empty() {
             self.worker.write_next();
         }
+        self.worker.retry_shutdown_writes();
         !self.worker.failed
     }
 }

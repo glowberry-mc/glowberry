@@ -229,6 +229,19 @@ impl Pipeline {
         self.pool.submit(Job::MapWork(search), 0);
     }
 
+    /// Return unclaimed loans without forgetting current view priorities.
+    pub fn pause(&mut self, waiting: &mut Vec<ChunkPos>) {
+        let views = std::mem::take(&mut self.views);
+        self.set_views(Vec::new(), |pos| waiting.push(pos));
+        self.views = views;
+    }
+
+    // Sweeps normally release these, but generation can be paused for many views.
+    pub fn trim_borders(&mut self, views: &[View]) {
+        self.borders
+            .retain(|&pos, _| views.iter().any(|v| v.distance(pos, 1).is_some()));
+    }
+
     pub fn abandon(&mut self) {
         self.set_views(Vec::new(), |_| {});
     }
@@ -300,7 +313,6 @@ impl Pipeline {
         self.pool.metrics()
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn slots_len(&self) -> usize {
         self.slots.len()
     }
