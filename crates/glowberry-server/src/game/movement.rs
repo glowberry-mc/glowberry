@@ -687,6 +687,9 @@ impl Game {
             self.leave(conn, Some(kick(INVALID_MOVEMENT)));
             return;
         }
+        if player.vitals.is_dead() {
+            return;
+        }
         if player.controls.vehicle != 0 {
             if let Some([yaw, pitch]) = movement.rotation {
                 player.turn(yaw, pitch);
@@ -727,7 +730,7 @@ impl Game {
         }
         player.on_ground = movement.on_ground;
         player.moved |= position != from;
-        if !player.vitals.is_dead() && player.game_mode != GameMode::Spectator {
+        if player.game_mode != GameMode::Spectator {
             let dy = position[1] - from[1];
             if was_on_ground && !player.on_ground && dy > 0. {
                 // A lower rise is a jump stopped by a ceiling or honey.

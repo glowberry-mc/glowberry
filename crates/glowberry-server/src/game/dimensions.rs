@@ -635,6 +635,7 @@ impl Game {
 
     /// The connection still owns the death screen and can respawn.
     pub(super) fn remove_body(&mut self, index: usize) {
+        self.unseat_body(index);
         let entity_id = self.players[index].entity_id;
         let puff = encode(&play::EntityEvent {
             entity_id,

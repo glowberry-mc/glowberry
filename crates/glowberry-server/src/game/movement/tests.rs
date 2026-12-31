@@ -2563,3 +2563,21 @@ fn leaving_spectator_keeps_flight_on_contact_with_a_solid_entity() {
         }
     }
 }
+
+#[test]
+fn respawning_clears_held_movement_after_release_on_the_death_screen() {
+    use glowberry_protocol::packets::block::PlayerInput;
+    use play::{PlayerCommand, Serverbound};
+    let (_dir, mut game) = fixture();
+    game.handle_packet(0, Serverbound::PlayerInput(PlayerInput(32)));
+    game.handle_packet(0, Serverbound::PlayerCommand(PlayerCommand::StartSprinting));
+    assert!(game.players[0].sneaking && game.players[0].sprinting);
+    game.kill(0);
+    game.handle_packet(0, Serverbound::PlayerInput(PlayerInput(0)));
+    game.handle_packet(0, Serverbound::PlayerCommand(PlayerCommand::StopSprinting));
+    assert!(game.players[0].sneaking && game.players[0].sprinting);
+    game.finish_respawn(0, game.dimension(), START, [0.; 2]);
+    game.tick_movement(0);
+    assert!(!game.players[0].sneaking && !game.players[0].sprinting);
+    assert_eq!(game.players[0].pose(), EntityPose::Standing);
+}

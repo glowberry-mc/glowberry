@@ -2030,6 +2030,7 @@ impl Game {
         weapon: Option<&ItemStack>,
         shot: bool,
     ) -> Option<usize> {
+        self.players[index].controls.stop_driving();
         self.release_camera(index);
         self.world.caused_event(
             &self.rules,
@@ -2041,7 +2042,6 @@ impl Game {
         let fed = self.feed_catalyst(self.players[index].position, |game| {
             game.dropped_experience(index)
         });
-        self.dismount(index);
         let stats = &mut self.players[index].statistics;
         stats.custom(glowberry_data::custom_stat::DEATHS);
         stats.reset(glowberry_data::custom_stat::TIME_SINCE_DEATH);
@@ -2238,7 +2238,10 @@ impl Game {
         // A fast respawn can remove the old body before its twentieth tick.
         let hardcore_death = self.world.hardcore() && self.players[index].vitals.is_dead();
         if self.players[index].vitals.is_dead() {
+            self.unseat_body(index);
             self.release_effects(Living::Player(index));
+            self.players[index].sneaking = false;
+            self.players[index].sprinting = false;
             self.players[index].motion.reset_for_respawn();
             self.players[index].projectile_fire = Player::FRESH_FIRE;
             self.players[index].age = 0;
