@@ -916,6 +916,7 @@ pub(in crate::game) fn clear_plot(replay: &mut Replay, site: BlockPos) {
             .inventory
             .set_slot(crate::inventory::HOTBAR.start, ItemStack::EMPTY);
         player.vitals.health = 20.;
+        player.death_ticks = 0;
         player.game_mode = GameMode::Spectator;
         player.position = [8.5, 300., 8.5];
     }
