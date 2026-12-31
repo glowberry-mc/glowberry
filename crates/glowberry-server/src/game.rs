@@ -2942,6 +2942,16 @@ impl Game {
             play::Serverbound::PickItemFromBlock(packet) => self.pick_block(index, packet),
             // Only players are entities so far, and nothing picks a player.
             play::Serverbound::PickItemFromEntity(_) => {}
+            // A dead player keeps their seat and pose until the body is removed.
+            play::Serverbound::MoveVehicle(..)
+            | play::Serverbound::PaddleBoat(_)
+            | play::Serverbound::PlayerInput(_)
+            | play::Serverbound::PlayerCommand(
+                play::PlayerCommand::Jump(_)
+                | play::PlayerCommand::OpenInventory
+                | play::PlayerCommand::StartSprinting
+                | play::PlayerCommand::StopSprinting,
+            ) if player.vitals.is_dead() => {}
             play::Serverbound::MoveVehicle(report, ground) => {
                 self.move_vehicle(index, report, ground)
             }

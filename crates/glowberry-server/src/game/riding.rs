@@ -37,6 +37,16 @@ pub(super) struct Controls {
     pub reported: bool,
 }
 
+impl Controls {
+    pub(super) fn stop_driving(&mut self) {
+        *self = Self {
+            vehicle: self.vehicle,
+            awaiting_drive: true,
+            ..Self::default()
+        };
+    }
+}
+
 impl Entities {
     /// Seat keys are local to a level. Only the original id belongs on the wire.
     pub(super) fn passenger_packet<'a>(
@@ -1039,6 +1049,7 @@ impl Game {
     pub(super) fn player_goes_under(&self, index: usize, mount: Slot) -> bool {
         mount.is_mob()
             && tags::entity_type::DISMOUNTS_UNDERWATER.contains(self.entities.mob(mount).type_id.0)
+            && !self.players[index].vitals.is_dead()
             && physics::eyes_in_water(&self.world, self.players[index].actor().eye_position())
     }
 
@@ -1198,6 +1209,22 @@ impl Game {
         Some(parent)
     }
 
+    fn step_off(&mut self, vehicle: Vehicle) {
+        // It would otherwise drift out from under them before its next turn.
+        if let Vehicle::Mob(slot) = vehicle
+            && let Some(stepped_on) = self.entities.mob(slot).ty.hooks.stepped_on
+        {
+            stepped_on(self.entities.mob_mut(slot));
+        }
+    }
+
+    pub(super) fn unseat_body(&mut self, index: usize) {
+        if let Some(vehicle) = self.vehicle(index) {
+            self.step_off(vehicle);
+        }
+        self.unseat_player(index);
+    }
+
     pub(super) fn dismount(&mut self, index: usize) {
         let Some(vehicle) = self
             .entities
@@ -1218,12 +1245,7 @@ impl Game {
             self.players[index].stance =
                 [Stance::Standing, Stance::Crouching, Stance::Crawling][stance];
         }
-        // It would otherwise drift out from under them before its next turn.
-        if let Vehicle::Mob(slot) = vehicle
-            && let Some(stepped_on) = self.entities.mob(slot).ty.hooks.stepped_on
-        {
-            stepped_on(self.entities.mob_mut(slot));
-        }
+        self.step_off(vehicle);
         // Its client goes on looking and moving the way it was.
         let facing = [self.players[index].yaw, self.players[index].pitch];
         self.teleport_player_with(

@@ -2422,3 +2422,71 @@ fn mount_clicks(rows: &str) {
     }
     game.shutdown();
 }
+
+#[test]
+fn a_dead_rider_cannot_drive_open_or_leave_the_mount() {
+    for kind in ["horse", "oak_chest_boat"] {
+        let dir = world();
+        let mut game = open_game(&dir.0);
+        load(&mut game, WEST);
+        let _rx = join_probe(&mut game, [8.5, -60., 4.5]);
+        let uuid = game.players[0].uuid;
+        let id = saddled(&mut game, kind, uuid);
+        take_reins(&mut game, 0, id);
+        game.players[0].awaiting_teleport = None;
+        game.players[0].spawn_protection = 0;
+        let at = motion(&game, id).0;
+        let yaw = game.players[0].yaw;
+        game.kill(0);
+        use play::{PlayerCommand, Serverbound};
+        for packet in [
+            Serverbound::MovePlayer(play::MovePlayer {
+                position: None,
+                rotation: Some([yaw + 90., 30.]),
+                on_ground: false,
+            }),
+            Serverbound::PlayerInput(PlayerInput(1 | 16)),
+            Serverbound::PaddleBoat([true, true]),
+            Serverbound::PlayerCommand(PlayerCommand::Jump(90)),
+            Serverbound::PlayerCommand(PlayerCommand::OpenInventory),
+            Serverbound::MoveVehicle(
+                play::VehiclePosition {
+                    position: [at[0] + 1., at[1], at[2]],
+                    rotation: [0.; 2],
+                },
+                true,
+            ),
+        ] {
+            game.handle_packet(0, packet);
+        }
+        game.tick_entities();
+        assert_eq!(game.players[0].yaw, yaw, "{kind}");
+        assert_eq!(motion(&game, id).0, at, "{kind}");
+        assert!(game.players[0].open_container.is_none());
+        game.handle_packet(0, Serverbound::PlayerInput(PlayerInput(32)));
+        game.tick_entities();
+        assert_eq!(game.players[0].controls.vehicle, id, "{kind}");
+    }
+}
+
+#[test]
+fn deep_water_only_dismounts_a_living_rider() {
+    for dead in [false, true] {
+        let dir = world();
+        let mut game = open_game(&dir.0);
+        load(&mut game, WEST);
+        let _rx = join_probe(&mut game, [8.5, -60., 4.5]);
+        let uuid = game.players[0].uuid;
+        let id = saddled(&mut game, "horse", uuid);
+        take_reins(&mut game, 0, id);
+        game.players[0].spawn_protection = 0;
+        if dead {
+            game.kill(0);
+        }
+        for y in -60..=-55 {
+            game.world.set_block(BlockPos::new(8, y, 4), block::WATER);
+        }
+        game.tick_entities();
+        assert_eq!(game.players[0].controls.vehicle == id, dead);
+    }
+}

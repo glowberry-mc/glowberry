@@ -1164,6 +1164,49 @@ fn a_dried_ghast_soaks_through_and_hatches() {
 }
 
 #[test]
+fn a_dead_rider_keeps_the_seat_until_the_body_disappears() {
+    for removal in [9, 24] {
+        let (_dir, mut stage) = Stage::open();
+        let script = "case death 72
+0 mode 0 survival
+0 at 0 8.5 160 14.5
+0 at 1 8.5 160 4.5
+0 cmd summon happy_ghast 8.5 160 8.5 {NoAI:1b,equipment:{body:{id:\"minecraft:white_harness\"}}}
+1 cmd ride P0 mount @e[type=happy_ghast,limit=1]
+";
+        let mut empty = 0;
+        play(&mut stage, script, 72, |stage, tick| {
+            let slot = stage.watch.find("E0");
+            let game = &mut stage.watch.replay.game;
+            if tick == 4 {
+                game.players[0].spawn_protection = 0;
+                game.kill(0);
+            }
+            if tick == 9 && tick == removal {
+                game.finish_respawn(0, game.dimension(), [8.5, 160., 14.5], [0.; 2]);
+            }
+            let rider = &game.players[0];
+            let aboard = (1..removal).contains(&tick);
+            assert_eq!(rider.controls.vehicle != 0, aboard, "tick {tick}");
+            assert_eq!(
+                game.entities.links.vehicle(rider.entity_id).is_some(),
+                aboard
+            );
+            assert_eq!(
+                still(game.entities.mob(slot)),
+                (removal..69).contains(&tick),
+                "tick {tick}"
+            );
+            empty += seen(game, &mut stage.watch.replay.packets[1], &stage.watch.ids)
+                .iter()
+                .filter(|line| *line == "aboard E0")
+                .count();
+        });
+        assert_eq!(empty, 1);
+    }
+}
+
+#[test]
 fn riders_sit_round_the_edge_and_step_off_on_top() {
     let (_dir, mut stage) = Stage::open();
     let script = "case seats 40
