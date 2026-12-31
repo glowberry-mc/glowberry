@@ -473,6 +473,9 @@ impl Game {
     }
 
     pub(super) fn tick_tree(&mut self, slot: Slot, shade: u8, parent: Option<(Vehicle, i32)>) {
+        if slot.is_projectile() && self.entities.tracking(slot).check_range() {
+            self.check_projectile_viewers(slot);
+        }
         // A player pearl prepares its own ticket, even outside loaded terrain.
         // Gate the whole turn, including portal contacts and guided rotation.
         if slot.is_projectile()
