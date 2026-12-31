@@ -1119,6 +1119,34 @@ fn events_keep_their_order_and_their_cause() {
 }
 
 #[test]
+fn an_item_landing_on_cactus_takes_damage_before_the_thud() {
+    let mut replay = Replay::new();
+    for step in [
+        "Bob at 0.5 80 0.5",
+        "Alice at 0.5 80 0.5",
+        "cmd setblock 8 79 8 sand",
+        "cmd setblock 8 80 8 cactus",
+        "put item{Item:{id:stone},Health:2s} 8.5 81 8.5",
+        "tick 2",
+    ] {
+        replay.step(step);
+    }
+    let events: Vec<_> = replay
+        .said
+        .iter()
+        .map(|(tick, row)| (*tick, row.as_str()))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            (1, "entity_damage 8.5000,80.9600,8.5000 - -"),
+            (2, "entity_damage 8.5000,80.9375,8.5000 - -"),
+            (2, "hit_ground 8.5000,80.9375,8.5000 item -"),
+        ]
+    );
+}
+
+#[test]
 fn a_burn_and_a_harder_landing_can_both_hurt_on_the_same_tick() {
     let mut replay = Replay::new();
     for step in [
