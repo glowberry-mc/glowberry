@@ -838,19 +838,33 @@ const MOUNTS: &str = include_str!("../../../../../tools/mob-probe/steps/mounts.t
 /// Falls and dives of mounts and their passengers, a whole tick at a time.
 #[test]
 fn mounts_fall_like_vanilla() {
-    use crate::game::trials::tests::{clear_plot, due, open_replay, plots};
-    use glowberry_protocol::packets::{block::PlayerInput, play::VehiclePosition};
     let Some(trace) = traces("mounts.trial") else {
         return;
     };
     let only = std::env::var("GLOWBERRY_STEP_CASE").unwrap_or_default();
+    check_mounts(&trace, &only);
+}
+
+#[test]
+fn a_piloted_pig_starts_steering_without_a_key() {
+    // The pilot has the stick from tick 1. Forward is first pressed on tick 4.
+    check_mounts(
+        "\ncase spill_163_pig 16\nt 16\nheard minecraft:step\n\
+         see 1 sound minecraft:entity.pig.step neutral 0 0 0 0.15 1",
+        "",
+    );
+}
+
+fn check_mounts(trace: &str, only: &str) {
+    use crate::game::trials::tests::{clear_plot, due, open_replay, plots};
+    use glowberry_protocol::packets::{block::PlayerInput, play::VehiclePosition};
     let plots = plots(MOUNTS);
     let (_dir, mut stage) = open_replay();
     let (mut cases, mut wrong) = (0, Vec::new());
     for case in trace.split("\ncase ").skip(1) {
         let (head, body) = case.split_once('\n').unwrap();
         let name = head.split(' ').next().unwrap();
-        if !name.contains(&*only) {
+        if !name.contains(only) {
             continue;
         }
         let plot = plots.iter().find(|plot| plot.name == name).unwrap();
@@ -884,11 +898,13 @@ fn mounts_fall_like_vanilla() {
                 _ => {}
             }
         }
+        let mut pilot = None;
         for tick in 0..=ticks.max(now) {
             for (_, verb, rest) in plot.actions.iter().filter(|(when, ..)| due(when, tick)) {
                 let f: Vec<_> = rest.split(' ').collect();
                 match &**verb {
-                    "fresh" | "hear" | "pilot" => {}
+                    "fresh" | "hear" => {}
+                    "pilot" => pilot = Some(rest.parse::<usize>().unwrap()),
                     "keys" => {
                         let held = PlayerInput(u8::from(f.get(1) == Some(&"f")));
                         stage.game.players[0].controls.input = held;
@@ -911,6 +927,10 @@ fn mounts_fall_like_vanilla() {
             for player in &mut game.players {
                 player.keep_alive_pending = None;
                 player.awaiting_teleport = None;
+            }
+            // A probe pilot simulates travel even before the first key press.
+            if let Some(index) = pilot {
+                game.players[index].controls.awaiting_drive = false;
             }
             game.ticks += 1;
             game.world.tick_at(1 + tick);
