@@ -804,8 +804,17 @@ impl Game {
                 p.motion.velocity = [0., p.motion.velocity[1], 0.];
             }
         }
-        let wet = touches_water(&terrain, p.hitbox());
-        let entry_speed = p.motion.velocity;
+        // A floating hull keeps its passengers dry even when their feet are below the surface.
+        let afloat = p.controls.vehicle != 0
+            && self.entities.by_id(p.controls.vehicle).is_some_and(|slot| {
+                slot.pool() == crate::entity::BOATS && self.entities.boat(slot).submerged == 0
+            });
+        let wet = !afloat && touches_water(&terrain, p.hitbox());
+        let entry_speed = if p.controls.vehicle == 0 {
+            p.motion.velocity
+        } else {
+            [0.; 3]
+        };
         let mut drift = None;
         if p.gliding() {
             glide = p.motion.wing.is_multiple_of(10);
@@ -956,8 +965,7 @@ impl Game {
             && !p.motion.wet()
             && p.motion.flags & SPLASHED == 0
             && p.age > 1
-            && p.game_mode != GameMode::Spectator
-            && p.controls.vehicle == 0;
+            && p.game_mode != GameMode::Spectator;
         let swimming = p.sprinting
             && !p.gliding()
             && !p.flying

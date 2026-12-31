@@ -352,7 +352,7 @@ impl Game {
             self.body_came_down(slot, before, self.entities.cart(slot).on_ground);
         }
         if path.splashed {
-            self.body_splashes(slot);
+            self.vehicle_splash(slot, pos, self.entities.cart(slot).velocity, None);
         }
         if self.vehicle_contact(slot) {
             return;

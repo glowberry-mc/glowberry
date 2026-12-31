@@ -4,7 +4,7 @@ use super::{Game, GameMode, Hand, Player, play, riding::PositionUpdate};
 use crate::{
     entity::{
         BOATS, CARTS, Slot,
-        boat::{Boat, Kind, Pilot, WIDTH},
+        boat::{Boat, Kind, Pilot, WIDTH, WaterContact},
         intersects,
         mob::block_at,
         physics,
@@ -280,6 +280,10 @@ impl Game {
             }
             None => Pilot::Free,
         };
+        let reported = driver
+            .as_deref()
+            .filter(|_| boat.water == WaterContact::Dry)
+            .map(|p| p.controls.reported);
         let driver = driver.as_deref().map_or_else(Cause::default, Player::cause);
         let obstacles = self.boat_obstacles(slot, boat.velocity);
         let boat = self.entities.boat_mut(slot);
@@ -290,14 +294,19 @@ impl Game {
         if boat.hurt > 0. {
             boat.hurt -= 1.;
         }
+        let velocity = boat.velocity;
         let path = boat.advance(&self.world, pilot, &obstacles);
         // One that starts in water makes no splash.
-        let splashed = boat.soaked.enters(path.wet) && boat.age != 1;
+        let splashed = path.wet && boat.water != WaterContact::Wet && boat.age != 1;
+        boat.water = if path.wet {
+            WaterContact::Wet
+        } else {
+            WaterContact::Dry
+        };
         let gone = boat.pos[1] < f64::from(self.world.min_y()) - 64.;
         boat.removed = gone;
-        if splashed && self.world.listening() {
-            self.world
-                .game_event(&self.rules, game_event::SPLASH, before, false, None);
+        if splashed {
+            self.vehicle_splash(slot, before, velocity, reported);
         }
         self.entities.refile(slot, before);
         if !gone && self.vehicle_contact(slot) {

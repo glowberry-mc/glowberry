@@ -1979,7 +1979,13 @@ impl Entities {
         match slot.pool() {
             _ if slot.is_projectile() => self.tracking_mut(slot).teleported(),
             CARTS => self.cart_mut(slot).sync.impulse = true,
-            BOATS => self.boat_mut(slot).sync.impulse = true,
+            BOATS => {
+                let boat = self.boat_mut(slot);
+                boat.sync.impulse = true;
+                if boat.water == boat::WaterContact::Dry {
+                    boat.water = boat::WaterContact::Teleported;
+                }
+            }
             STANDS => self.stand_mut(slot).set(stand::Flags::URGENT, true),
             FRAMES => self.frame_mut(slot).velocity = [0.; 3],
             PAINTINGS => self.painting_mut(slot).velocity = [0.; 3],
