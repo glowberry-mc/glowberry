@@ -307,20 +307,21 @@ fn layers(feet: BlockState) -> Layers {
 /// Others hear a player's own noises from the server. Their own client has
 /// already played them.
 impl Game {
-    /// What a reported move sounds like, and the events that go with it.
+    /// A current can move the feet without a change in reported position.
     pub(super) fn player_tread(
         &mut self,
         index: usize,
         before: [f64; 3],
         was_on_ground: bool,
         in_water: bool,
+        drift: Option<[f64; 3]>,
     ) {
         let player = &mut self.players[index];
         if player.flying || player.game_mode == GameMode::Spectator {
             return;
         }
         let (pos, sneaking, on_ground) = (player.position, player.sneaking, player.on_ground);
-        let [x, y, z] = std::array::from_fn(|i| pos[i] - before[i]);
+        let [x, y, z] = drift.unwrap_or_else(|| std::array::from_fn(|i| pos[i] - before[i]));
         let climbs = y != 0. && has_footholds(&self.world, pos);
         // Strides add up in the air too, for a single step on landing. Careful
         // feet make no steps at all.
@@ -335,13 +336,19 @@ impl Game {
             player.step_distance = player.step_distance.fract();
         }
         let entering = in_water
+            && drift.is_none()
             && !crate::entity::physics::in_water(
                 &self.world,
                 [before[0], before[1] + 0.001, before[2]],
             );
         if entering {
             player.motion.splashed();
-            self.player_splash(index);
+            // A reported fall goes on for a tick before the water stops it.
+            let mut speed = player.motion.velocity();
+            if speed[1] < 0. {
+                speed[1] = (speed[1] - 0.08) * 0.98;
+            }
+            self.player_splash(index, speed);
         }
         if landing && !in_water {
             self.world.foot_event(
@@ -357,7 +364,11 @@ impl Game {
             return;
         }
         if in_water {
-            self.player_swim(index);
+            let speed = drift.unwrap_or_else(|| self.players[index].motion.velocity());
+            let volume = stroke(speed) * 0.35;
+            if volume > 0. {
+                self.player_noise(index, "minecraft:entity.player.swim", volume);
+            }
         }
         // Water can take a stride owed from the air before the first grounded step.
         if climbs || on_ground && (!in_water || entering || was_on_ground) {
@@ -392,13 +403,6 @@ impl Game {
             Layers::Upper => self.floor_step(feet, pos, STEP, 1., PLAYER, except),
             Layers::Floor => self.floor_step(floor, pos, STEP, 1., PLAYER, except),
         }
-    }
-
-    /// The server only knows how fast a player goes when they fall or it pushed
-    /// them, so most strokes come out at no volume and aren't sent.
-    fn player_swim(&mut self, index: usize) {
-        let volume = stroke(self.players[index].motion.velocity()) * 0.35;
-        self.player_noise(index, "minecraft:entity.player.swim", volume);
     }
 
     /// Anything but a living body goes into water.
@@ -443,15 +447,10 @@ impl Game {
         }
     }
 
-    pub(super) fn player_splash(&mut self, index: usize) {
+    pub(super) fn player_splash(&mut self, index: usize, speed: [f64; 3]) {
         let pos = self.players[index].position;
         self.world
             .game_event(&self.rules, game_event::SPLASH, pos, false, None);
-        // The fall goes on for a tick before the water stops it.
-        let mut speed = self.players[index].motion.velocity();
-        if speed[1] < 0. {
-            speed[1] = (speed[1] - 0.08) * 0.98;
-        }
         let volume = (stroke(speed) * 0.2).min(1.);
         let name = if volume < 0.25 {
             "minecraft:entity.player.splash"
@@ -462,7 +461,7 @@ impl Game {
     }
 
     fn player_noise(&mut self, index: usize, name: &str, volume: f32) {
-        if volume > 0. && self.others_near(index, volume) {
+        if self.others_near(index, volume) {
             let pos = self.players[index].position;
             let pitch = self.wet_pitch();
             self.body_sound(name, pos, volume, pitch, PLAYER, Some(index));

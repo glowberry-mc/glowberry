@@ -14,6 +14,7 @@ use super::{Game, Player, kick, survival::Stance};
 use crate::{
     block,
     entity::{
+        current::Immersion,
         intersects,
         mob::block_at,
         physics::{self, Terrain},
@@ -285,6 +286,27 @@ impl Player {
     pub(super) fn in_rain(&self, world: &World) -> bool {
         world.rains_at(block_at(self.position))
             || world.rains_at(block_at(self.actor().eye_position()))
+    }
+
+    fn water_drag(&self) -> f32 {
+        const EFFICIENCY: &str = "minecraft:water_movement_efficiency";
+        let efficiency = self
+            .combat_attribute(EFFICIENCY, || {
+                crate::enchantments::attribute_value(
+                    self.inventory.slot(8),
+                    crate::enchantments::FEET,
+                    EFFICIENCY,
+                    0.,
+                )
+            })
+            .clamp(0., 1.) as f32;
+        let water = if self.sprinting { 0.9 } else { 0.8 };
+        let blend = if self.on_ground {
+            efficiency
+        } else {
+            efficiency * 0.5
+        };
+        water + (0.546_000_06 - water) * blend
     }
 
     fn fit_stance(&mut self, terrain: &Nearby<'_>) {
@@ -737,6 +759,9 @@ impl Game {
                 p.motion.velocity = [0., p.motion.velocity[1], 0.];
             }
         }
+        let wet = touches_water(&terrain, p.hitbox());
+        let entry_speed = p.motion.velocity;
+        let mut drift = None;
         if p.gliding() {
             glide = p.motion.wing.is_multiple_of(10);
             wear = p.motion.wing == 20 && !p.may_fly();
@@ -764,14 +789,36 @@ impl Game {
             }
         } else {
             let bounds = p.hitbox();
+            // Currents add to the stride independently of reported moves.
+            // Only the client changes the player's position.
+            if wet
+                && !p.flying
+                && p.controls.vehicle == 0
+                && let water = Immersion::of(&terrain, bounds)
+                && water.flowing()
+            {
+                let mut push = entry_speed.map(f64::from);
+                water.carry(&mut push);
+                let travel = physics::sweep(&terrain, &bounds, push);
+                p.motion.velocity = std::array::from_fn(|axis| {
+                    if travel.collided[axis] {
+                        0.
+                    } else {
+                        push[axis] as f32
+                    }
+                });
+                drift = Some(travel.delta);
+            }
             // A launch must not grant a permanent horizontal speed allowance.
-            let [vx, _, vz] = &mut p.motion.velocity;
-            if *vx != 0. || *vz != 0. {
+            let [vx, _, vz] = p.motion.velocity;
+            if vx != 0. || vz != 0. {
                 let [x, y, z] = p.position;
                 let drag = if p.effects.level("minecraft:dolphins_grace") > 0
                     && physics::in_water(&terrain, p.position)
                 {
                     0.96
+                } else if drift.is_some() {
+                    p.water_drag()
                 } else if p.on_ground {
                     0.91 * terrain
                         .block(block_at([x, y - 0.01, z]))
@@ -782,13 +829,13 @@ impl Game {
                     0.91
                 };
                 // A small component survives while the combined speed is high enough.
-                let factor = if *vx * *vx + *vz * *vz < 0.003 * 0.003 {
+                let factor = if vx * vx + vz * vz < 0.003 * 0.003 {
                     0.
                 } else {
                     drag
                 };
-                *vx *= factor;
-                *vz *= factor;
+                p.motion.velocity[0] *= factor;
+                p.motion.velocity[2] *= factor;
             }
             let vy = &mut p.motion.velocity[1];
             let climbing = terrain.climbing(block_at(p.position));
@@ -806,7 +853,10 @@ impl Game {
                 p.vitals.fall_distance = 0.;
                 p.on_ground = false;
                 *vy = (-0.05 - 0.08) * 0.98;
+            } else if drift.is_some() {
+                *vy = *vy * 0.8 - if p.sprinting { 0. } else { 0.005 };
             } else if climbing
+                || wet
                 || touches_fluid(&terrain, bounds, false)
                 || in_slow_block(&terrain, bounds)
                 || p.effects.level("minecraft:levitation") > 0
@@ -857,12 +907,10 @@ impl Game {
             }
         }
         let submerged = physics::eyes_in_water(&terrain, p.actor().eye_position());
-        let wet = touches_water(&terrain, p.hitbox());
         let splash = wet
             && !p.motion.wet()
             && p.motion.flags & SPLASHED == 0
             && p.age > 1
-            && !p.flying
             && p.game_mode != GameMode::Spectator
             && p.controls.vehicle == 0;
         let swimming = p.sprinting
@@ -894,7 +942,11 @@ impl Game {
             self.sync_player_use(index);
         }
         if splash {
-            self.player_splash(index);
+            self.player_splash(index, entry_speed.map(f64::from));
+        }
+        if let Some(delta) = drift {
+            let p = &self.players[index];
+            self.player_tread(index, p.position, p.on_ground, true, Some(delta));
         }
         if wear {
             // Reservoir sampling picks one usable glider without allocating.
