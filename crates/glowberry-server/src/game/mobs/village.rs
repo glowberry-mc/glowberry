@@ -3,7 +3,7 @@ use crate::{
     block::flags,
     effects::{Effect, EffectId},
     entity::mob::{
-        block_at,
+        GolemTarget, block_at,
         vanilla::zombie,
         villager::{self, GossipKind},
     },
@@ -468,7 +468,12 @@ impl Game {
                     }
                 }
             }
-            if prey.ty.hostile.is_none() || (!snow && prey.type_id.name() == "minecraft:creeper") {
+            let eligible = match prey.ty.hooks.golem_target {
+                GolemTarget::IfHostile => prey.ty.hostile.is_some(),
+                GolemTarget::SnowOnly => snow,
+                GolemTarget::Never => false,
+            };
+            if !eligible {
                 return;
             }
             let d = distance_squared(mob.pos, prey.pos);
@@ -981,6 +986,33 @@ pub(super) mod tests {
                     trace.lines().any(|line| line == expected)
                 }));
             }
+        }
+    }
+
+    #[test]
+    fn golems_pass_over_ghasts_and_undead_mounts_to_attack_the_husk() {
+        for kind in [IRON, SNOW] {
+            let (_dir, mut game) = setup();
+            let _rx = join_probe(&mut game, [8.5, -60., 2.5]);
+            let golem = game
+                .summon(kind, [4.5, -60., 8.5], Compound::new())
+                .unwrap();
+            let mut prey = |name, x, z| {
+                game.summon(name, [x, -60., z], Compound::new().with("NoAI", 1i8))
+                    .unwrap()
+            };
+            prey("minecraft:ghast", 4.5, 3.5);
+            prey("minecraft:camel_husk", 8.5, 5.5);
+            prey("minecraft:zombie_nautilus", 8.5, 11.5);
+            let husk = prey("minecraft:husk", 12.5, 8.5);
+            for _ in 0..20 {
+                game.tick_entities();
+            }
+            assert_eq!(
+                game.entities.mob(golem).goal_target,
+                game.entities.mob(husk).id,
+                "{kind}"
+            );
         }
     }
 

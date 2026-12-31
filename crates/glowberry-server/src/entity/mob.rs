@@ -853,6 +853,14 @@ pub enum MonsterRules {
     Exempt,
 }
 
+/// Which golems pick this type as a target without provocation.
+#[derive(Clone, Copy)]
+pub enum GolemTarget {
+    IfHostile,
+    SnowOnly,
+    Never,
+}
+
 pub struct MobHooks {
     /// Living, but with no will of its own: nothing to steer, lead, age or
     /// despawn, and none of the data only a mob has.
@@ -926,6 +934,7 @@ pub struct MobHooks {
     /// Checks for a new walk independently of the alternating goal turns.
     pub stroll_every_tick: bool,
     pub monster_rules: MonsterRules,
+    pub golem_target: GolemTarget,
     /// The speed modifier for an idle stroll, 1 unless the type says.
     pub stroll_speed: Option<f64>,
     /// Continue a visit beyond the follow range in several short paths.
@@ -1368,6 +1377,7 @@ impl MobHooks {
         stroll_requires_no_target: false,
         stroll_every_tick: false,
         monster_rules: MonsterRules::Standard,
+        golem_target: GolemTarget::IfHostile,
         stroll_speed: None,
         partial_visits: false,
         // Animal navigation requires at least 16 blocks of path length even

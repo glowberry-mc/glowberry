@@ -369,6 +369,7 @@ const MOUNT: MobType = MobType {
     }),
     hooks: MobHooks {
         monster_rules: MonsterRules::Exempt,
+        golem_target: GolemTarget::Never,
         experience: Some(|_, rng| 1 + rng.below(3) as i32),
         ..MobHooks::DEFAULT
     },
