@@ -3,6 +3,7 @@ use crate::entity::{
     Fangs,
     mob::{
         hostile::Hostile,
+        navigation::Errand,
         vanilla::illager::{self, Role},
     },
 };
@@ -95,6 +96,21 @@ impl Game {
         {
             return self.evoker_goal(slot, None);
         }
+        // An idle walk takes priority over a witch's celebration between patients.
+        if won && attack == AttackGoal::Witch {
+            let mob = self.entities.mob(slot);
+            if mob.strolling() {
+                return self.witch_goal(slot, None);
+            }
+            if mob.goal_update()
+                && let Some(to) = self.whim_to_stroll(slot)
+            {
+                illager::celebrate(self.entities.mob_mut(slot), false);
+                if self.sets_off(slot, to, Errand::Stroll) {
+                    return self.witch_goal(slot, None);
+                }
+            }
+        }
         let mob = self.entities.mob_mut(slot);
         if won || illager::celebrating(mob) {
             if won {
@@ -145,7 +161,7 @@ impl Game {
         let mob = self.entities.mob_mut(slot);
         let feet = mob.pos;
         if mob.goal_update() {
-            if mob.on_ground && mob.vehicle == 0 && self.rng.below(20) == 0 {
+            if mob.on_ground && mob.vehicle == 0 && self.rng.below(25) == 0 {
                 mob.vel[1] = 0.42_f32 as f64;
             }
             if !mob.flags.silent() && self.rng.below(50) == 0 {
