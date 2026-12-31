@@ -1,2 +1,2 @@
 affected
-repeat 512 | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd effect give Alice resistance 1000 4 ; cmd effect give Bob resistance 1000 4 ; put ghast 8.5 85 8.5 ; tick 30 ; cmd data get entity @e[type=ghast,limit=1] Pos[1] 1000 ; tick 270
+repeat 512 | plot ; Bob at 0.5 80 0.5 ; Alice at 0.5 80 0.5 ; cmd effect give Alice resistance 1000 4 ; cmd effect give Bob resistance 1000 4 ; put ghast 8.5 85 8.5 ; tick 30 ; cmd data get entity @e[type=ghast,limit=1] Pos[1] 1000 ; tick 270 ; cmd data get entity @e[type=ghast,limit=1] Pos[1] 1000

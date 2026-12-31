@@ -1509,6 +1509,8 @@ fn repeated_mob_events_match_vanilla() {
 struct Flight {
     /// How high the ghast was after 30 ticks. Ours is missing if the ghast is.
     heights: (f64, Option<f64>),
+    /// Whether it was gone by the end.
+    gone: (bool, bool),
     /// Whether it was heard to step on the floor.
     stepped: (bool, bool),
 }
@@ -1520,18 +1522,24 @@ fn ghast_flights(to_the_end: bool) -> Option<Vec<Flight>> {
     let path = std::env::var_os("GLOWBERRY_GHAST_FLIGHTS")?;
     let text = crate::checks::read_recording(path.as_ref());
     let bad = |what: &str| -> ! { crate::checks::incomplete_recording(what) };
-    let theirs: Vec<f64> = text
+    let theirs: Vec<(f64, bool)> = text
         .split("> plot\n")
         .skip(1)
         .map(|plot| {
-            let (_, said) = plot
-                .split_once("> cmd data get entity ")
-                .unwrap_or_else(|| bad("a plot without a flight"));
-            said.lines()
-                .take_while(|line| !line.starts_with("> "))
-                .find_map(|line| line.strip_prefix("R true ")?.parse::<f64>().ok())
-                .unwrap_or_else(|| bad("a ghast without a height"))
-                / 1000.
+            // Measured after 30 ticks and at the end.
+            let heights = plot.split("> cmd data get entity ").skip(1).map(|said| {
+                said.lines()
+                    .take_while(|line| !line.starts_with("> "))
+                    .find_map(|line| match line.strip_prefix("R ")? {
+                        "false 0" => Some(None),
+                        found => Some(Some(found.strip_prefix("true ")?.parse::<i32>().ok()?)),
+                    })
+                    .unwrap_or_else(|| bad("a ghast without an answer"))
+            });
+            match heights.collect::<Vec<_>>()[..] {
+                [Some(height), end] => (f64::from(height) / 1000., end.is_none()),
+                _ => bad("a ghast that wasn't measured"),
+            }
         })
         .collect();
     let plots = recorded(&text);
@@ -1540,16 +1548,24 @@ fn ghast_flights(to_the_end: bool) -> Option<Vec<Flight>> {
     if plots.len() < 128 {
         bad("too few flights");
     }
+    let whole = |plot: &Vec<Step>| {
+        let ticks = plot.iter().filter(|step| step.line.starts_with("tick "));
+        ticks.map(|step| step.line).eq(["tick 30", "tick 270"])
+    };
+    if !plots.iter().all(whole) {
+        bad("a flight cut short");
+    }
     let mut replay = Replay::new();
     replay.game.rng = crate::rng::Rng::seeded(47281);
     let stepped = |rows: &[(usize, String)]| {
         rows.iter()
             .any(|(_, row)| in_earshot(row) && gist(row) == "step ghast -")
     };
-    let fly = |(plot, theirs): (&Vec<Step>, f64)| {
+    let fly = |(plot, (theirs, gone)): (&Vec<Step>, (f64, bool))| {
         let mut ghast = None;
         let mut flight = Flight {
             heights: (theirs, None),
+            gone: (gone, false),
             stepped: (false, false),
         };
         for step in plot {
@@ -1560,7 +1576,8 @@ fn ghast_flights(to_the_end: bool) -> Option<Vec<Flight>> {
                 let alive = slot
                     .map(|slot| entities.mob(slot))
                     .filter(|mob| mob.health > 0.);
-                flight.heights.1 = alive.map(|mob| mob.pos[1]);
+                flight.gone.1 = alive.is_none();
+                flight.heights.1 = flight.heights.1.or(alive.map(|mob| mob.pos[1]));
                 if !to_the_end {
                     break;
                 }
@@ -1606,17 +1623,21 @@ fn free_ghasts_step_on_the_floor_as_rarely_as_vanillas() {
     let Some(flights) = ghast_flights(true) else {
         return;
     };
-    let gone = (flights.iter())
-        .filter(|flight| flight.heights.1.is_none())
-        .count();
-    assert_eq!(gone, 0, "ghasts vanished before they were measured");
-    let theirs = flights.iter().filter(|flight| flight.stepped.0).count();
-    let ours = flights.iter().filter(|flight| flight.stepped.1).count();
+    let missing = flights.iter().filter(|flight| flight.heights.1.is_none());
+    assert_eq!(missing.count(), 0, "ghasts vanished before 30 ticks");
     let n = flights.len();
-    eprintln!("steps: vanilla {theirs}/{n}, ours {ours}/{n}");
-    let pooled = (theirs + ours) as f64 / (2 * n) as f64;
-    let variance = (2 * n) as f64 * pooled * (1. - pooled);
-    assert!(ours.abs_diff(theirs) as f64 <= 4. * variance.sqrt());
+    let compare = |what: &str, seen: fn(&Flight) -> (bool, bool)| {
+        let theirs = flights.iter().filter(|flight| seen(flight).0).count();
+        let ours = flights.iter().filter(|flight| seen(flight).1).count();
+        eprintln!("{what}: vanilla {theirs}/{n}, ours {ours}/{n}");
+        let pooled = (theirs + ours) as f64 / (2 * n) as f64;
+        let variance = (2 * n) as f64 * pooled * (1. - pooled);
+        let close = ours.abs_diff(theirs) as f64 <= 4. * variance.sqrt();
+        assert!(close, "{what}: vanilla {theirs}/{n}, ours {ours}/{n}");
+    };
+    // A ghast can die or despawn on its way, though few do.
+    compare("gone", |flight| flight.gone);
+    compare("steps", |flight| flight.stepped);
 }
 
 #[test]

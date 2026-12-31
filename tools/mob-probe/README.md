@@ -3204,7 +3204,8 @@ always steps. Compare the two counts within four standard deviations at their po
 occurrence if vanilla saw any, and match an always or never result exactly.
 That can't judge a rare event: a free ghast steps on the floor in one flight
 of 200, so some recordings hold none. `free-ghast` allows for none in either
-count, and compares the mean height after 30 ticks within four standard errors.
+count, and compares how many are gone after 300 ticks the same way. Its mean
+heights after 30 ticks must be within four standard errors.
 
 The witch in `habits` took damage from her own splash in 18 of 512 vanilla
 plots and 20 here. At the vanilla rate, 40 attempts miss that event about
