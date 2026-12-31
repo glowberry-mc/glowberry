@@ -537,7 +537,7 @@ case steer_% 34
 34 keys 0
 
 # A rider can be thrown off on the same tick as the splash.
-each pig
+each pig minecart oak_boat
 case submerged_% 8
 0 fresh
 0 mode 0 survival
@@ -549,7 +549,7 @@ case submerged_% 8
 0 cmd summon % -4.5 161 8.5 {NoAI:1b,NoGravity:1b}
 2 cmd ride P0 mount @e[type=%,limit=1]
 
-each pig
+each pig minecart oak_boat
 case plunge_rider_% 8
 0 fresh
 0 mode 0 survival
@@ -561,3 +561,102 @@ case plunge_rider_% 8
 0 cmd summon % -8.5 161 8.5 {NoAI:1b,NoGravity:1b}
 1 cmd ride P0 mount @e[type=%,limit=1]
 3 cmd teleport @e[type=%,limit=1] -4.5 161 8.5
+
+# Boarding, floating above the water and then getting out into it.
+each oak_boat bamboo_raft
+case afloat_% 12
+0 fresh
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 -8.5 160 14.5
+0 at 1 0.5 160 14.5
+0 hear
+0 cmd fill -6 160 6 7 163 11 water
+0 cmd summon % -4.5 163.6 8.5
+4 cmd ride P0 mount @e[type=%,limit=1]
+9 cmd ride P0 dismount
+9 at 0 -4.5 163.5 8.5
+
+case row_from_bank 12
+0 fresh
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 -8.5 160 14.5
+0 at 1 0.5 160 14.5
+0 hear
+0 cmd fill -10 160 6 -7 163 11 stone
+0 cmd fill -6 160 6 7 163 11 water
+0 cmd summon oak_boat -7.5 164 8.5
+1 cmd ride P0 mount @e[type=oak_boat,limit=1]
+3 drive 0 -7.0 164 8.5 -90 0 ground forward
+4 drive 0 -6.5 164 8.5 -90 0 ground forward
+5 drive 0 -6.0 164 8.5 -90 0 ground forward
+6 drive 0 -5.5 164 8.5 -90 0 ground forward
+7 drive 0 -5.0 164 8.5 -90 0
+8 drive 0 -4.8 163.85 8.5 -90 0
+9 drive 0 -4.6 163.7 8.5 -90 0
+10 drive 0 -4.4 163.6 8.5 -90 0
+
+each oak_boat minecart
+case bottom_% 8
+0 fresh
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 -8.5 160 14.5
+0 at 1 0.5 160 14.5
+0 hear
+0 cmd fill -6 160 6 7 160 11 stone
+0 cmd fill -6 161 6 7 165 11 water
+0 cmd summon % -4.5 161 8.5 {NoGravity:1b}
+2 cmd ride P0 mount @e[type=%,limit=1]
+
+each oak_boat minecart pig
+case flood_% 10
+0 fresh
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 -8.5 160 14.5
+0 at 1 0.5 160 14.5
+0 hear
+0 cmd fill -6 160 6 7 160 11 stone
+0 cmd summon % -4.5 161 8.5 {NoAI:1b}
+2 cmd ride P0 mount @e[type=%,limit=1]
+5 cmd fill -6 161 6 7 161 11 water
+
+each oak_boat minecart
+case silent_% 12
+0 fresh
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 -8.5 160 14.5
+0 at 1 0.5 160 14.5
+0 hear
+0 cmd fill -6 160 6 7 163 11 water
+0 cmd summon % -4.5 166 8.5 {Silent:1b}
+
+each oak_boat minecart
+case onto_bottom_% 8
+0 fresh
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 -8.5 160 14.5
+0 at 1 0.5 160 14.5
+0 hear
+0 cmd fill -10 160 6 7 160 11 stone
+0 cmd fill -6 161 6 7 165 11 water
+0 cmd summon % -8.5 161 8.5
+1 cmd ride P0 mount @e[type=%,limit=1]
+3 cmd teleport @e[type=%,limit=1] -4.5 161 8.5
+
+each oak_boat
+case deep_flood_% 10
+0 fresh
+0 mode 0 survival
+0 mode 1 survival
+0 at 0 -8.5 160 14.5
+0 at 1 0.5 160 14.5
+0 hear
+0 cmd fill -6 160 6 7 160 11 stone
+0 cmd summon % -4.5 161 8.5 {NoAI:1b}
+2 cmd ride P0 mount @e[type=%,limit=1]
+5 cmd fill -6 161 6 7 166 11 water

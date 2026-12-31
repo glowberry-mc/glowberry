@@ -4,7 +4,7 @@ use glowberry_data::{Aabb, EntityTypeId, ItemId, tags};
 use glowberry_protocol::packets::block::{BlockPos, PlayerInput};
 
 use super::{
-    current::{Immersion, Soaked},
+    current::Immersion,
     physics::{self, BlockContact, Terrain},
     riding::{Cargo, MotionSync, Stride},
 };
@@ -47,6 +47,14 @@ impl Kind {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WaterContact {
+    Dry,
+    Wet,
+    /// Moved from dry land without carrying the driver's speed into the water.
+    Teleported,
+}
+
 #[derive(Clone)]
 pub struct Boat {
     pub id: i32,
@@ -69,7 +77,7 @@ pub struct Boat {
     pub paddles: [bool; 2],
     pub bubbles: u8,
     pub submerged: u8,
-    pub soaked: Soaked,
+    pub water: WaterContact,
     stride: Stride,
     airborne: bool,
     turn: f32,
@@ -121,7 +129,7 @@ impl Boat {
             paddles: [false; 2],
             bubbles: 0,
             submerged: 0,
-            soaked: Soaked::default(),
+            water: WaterContact::Dry,
             stride: Stride::default(),
             airborne: false,
             turn: 0.,

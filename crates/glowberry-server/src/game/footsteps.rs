@@ -184,17 +184,24 @@ impl Game {
         if !controls(driver, mob) {
             return None;
         }
-        let sinks = if in_water(&self.world, driver.last_tick_position) {
+        Some(Self::driver_speed(
+            driver.controls.reported,
+            in_water(&self.world, driver.last_tick_position),
+        ))
+    }
+
+    fn driver_speed(reported: bool, wet: bool) -> f32 {
+        let sinks = if wet {
             |speed: f32| speed * 0.8 + 0.005
         } else {
             |speed: f32| (speed + 0.08) * 0.98
         };
         // A client moves its mount after the driver's own turn.
-        Some(if driver.controls.reported {
+        if reported {
             sinks(sinks(0.))
         } else {
             sinks(0.)
-        })
+        }
     }
 
     pub(super) fn mob_splash(&mut self, slot: Slot, pos: [f64; 3], speed: f32) {
@@ -402,6 +409,34 @@ impl Game {
         }
     }
 
+    pub(super) fn vehicle_splash(
+        &mut self,
+        slot: Slot,
+        pos: [f64; 3],
+        velocity: [f64; 3],
+        driver: Option<bool>,
+    ) {
+        self.world
+            .game_event(&self.rules, game_event::SPLASH, pos, false, None);
+        if self
+            .entities
+            .saved_fields(slot)
+            .1
+            .and_then(|nbt| nbt.bool("Silent"))
+            == Some(true)
+        {
+            return;
+        }
+        let volume = match driver {
+            Some(reported) => Self::driver_speed(reported, false) * 0.9,
+            None => (stroke(velocity) * 0.2).min(1.),
+        };
+        if self.overheard(pos, volume) {
+            let pitch = self.wet_pitch();
+            self.entity_sound_from("minecraft:entity.generic.splash", pos, volume, pitch, 6);
+        }
+    }
+
     /// Anything but a living body goes into water.
     pub(super) fn body_splashes(&mut self, slot: Slot) {
         if self.world.listening() {
@@ -457,7 +492,7 @@ impl Game {
         self.player_noise(index, name, volume);
     }
 
-    pub(super) fn player_noise(&mut self, index: usize, name: &str, volume: f32) {
+    fn player_noise(&mut self, index: usize, name: &str, volume: f32) {
         if self.others_near(index, volume) {
             let pos = self.players[index].position;
             let pitch = self.wet_pitch();

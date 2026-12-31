@@ -864,6 +864,16 @@ fn boarding_a_submerged_pig_splashes_once_even_when_thrown_off() {
     );
 }
 
+#[test]
+fn flooding_a_stationary_boat_splashes_both_hull_and_rider() {
+    check_mounts(
+        "\ncase flood_oak_boat 10\nt 5\nheard minecraft:splash\nheard minecraft:splash\n\
+         see 1 sound minecraft:entity.generic.splash neutral 0 0 0 0.07056 1\n\
+         see 1 sound minecraft:entity.player.splash player 0 0 0 0 1\nt 10",
+        "",
+    );
+}
+
 fn check_mounts(trace: &str, only: &str) {
     use crate::game::trials::tests::{clear_plot, due, open_replay, plots};
     use glowberry_protocol::packets::{block::PlayerInput, play::VehiclePosition};
