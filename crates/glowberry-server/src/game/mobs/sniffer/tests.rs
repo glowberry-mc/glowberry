@@ -695,31 +695,48 @@ fn egg_lines(packets: &mut OutboundReceiver) -> Vec<String> {
     lines
 }
 
-/// How often a crowd did each thing, per sniffer and thousand ticks.
-#[derive(Default, Debug)]
-struct Habits {
-    scents: f64,
-    sniffs: f64,
-    strolls: f64,
-    /// The share of sniffs that found somewhere to dig.
-    found: f64,
-}
+/// How often a crowd did each thing, per sniffer and thousand ticks, and how
+/// many sniffs in ten found somewhere to dig.
+const HABITS: [&str; 4] = ["scents", "sniffs", "strolls", "found"];
+
+/// What ours do more or less often than vanilla's, so these have a test apart.
+const OUT_OF_STEP: [(&str, &str); 4] = [
+    ("love", "sniffs"),
+    ("water", "strolls"),
+    ("cool", "strolls"),
+    ("babies", "strolls"),
+];
 
 #[test]
 fn sniffers_keep_vanilla_habits() {
+    keep_habits(false);
+}
+
+#[test]
+fn sniffers_keep_vanilla_habits_out_of_step() {
+    keep_habits(true);
+}
+
+fn keep_habits(out_of_step: bool) {
     let Some(path) = std::env::var_os("GLOWBERRY_SNIFFER_HABITS") else {
         return;
     };
     let trace = std::fs::read_to_string(path).unwrap();
     let script = include_str!("../../../../../../tools/mob-probe/sniffer-habits.txt");
     let (_dir, mut watch) = Watch::open();
-    let mut wrong = Vec::new();
+    let mut crowds = BTreeMap::<String, Vec<[[f64; 4]; 2]>>::new();
     let only = std::env::var("GLOWBERRY_SNIFFER_CASE").unwrap_or_default();
     let only = only.split(',').collect::<Vec<_>>();
     for plot in plots(script) {
-        if !only.iter().any(|only| plot.name.starts_with(only)) {
+        // Several crowds of a kind count as one.
+        let kind = plot
+            .name
+            .trim_end_matches(|end: char| end == '_' || end.is_ascii_digit());
+        let known = OUT_OF_STEP.iter().any(|(crowd, _)| *crowd == kind);
+        if !only.iter().any(|only| kind.starts_with(only)) || out_of_step && !known {
             continue;
         }
+        let kind = kind.to_owned();
         let head = format!("{} ", plot.name);
         let case = trace.split("\ncase ").find(|case| case.starts_with(&head));
         let rows = ticks(case.unwrap().split_once('\n').unwrap().1);
@@ -744,12 +761,12 @@ fn sniffers_keep_vanilla_habits() {
         let strolls = count(&|row| {
             row.starts_with("thinks ") && row.contains(" walk_target ") && row.contains(",1.0,0")
         });
-        let wanted = Habits {
-            scents: per(count(&|row| begun("SCENTING", row))),
-            sniffs: per(sniffs),
-            strolls: per(strolls),
-            found: found / sniffs.max(1.),
-        };
+        let wanted = [
+            per(count(&|row| begun("SCENTING", row))),
+            per(sniffs),
+            per(strolls),
+            found / sniffs.max(1.) * 10.,
+        ];
 
         let mut acts = HashMap::<Slot, (Act, bool)>::new();
         let mut counts = [0.; 4];
@@ -779,29 +796,46 @@ fn sniffers_keep_vanilla_habits() {
                 }
             }
         });
-        let actual = Habits {
-            scents: per(counts[0]),
-            sniffs: per(counts[1]),
-            strolls: per(counts[2]),
-            found: counts[3] / counts[1].max(1.),
-        };
-        println!("{}: {actual:.2?} against {wanted:.2?}", whole.name);
-        let pairs = [
-            (actual.scents, wanted.scents, 1.5),
-            (actual.sniffs, wanted.sniffs, 2.),
-            (actual.strolls, wanted.strolls, 1.5),
-            (actual.found * 10., wanted.found * 10., 1.),
+        let [scents, sniffs, strolls, dug] = counts;
+        let actual = [
+            per(scents),
+            per(sniffs),
+            per(strolls),
+            dug / sniffs.max(1.) * 10.,
         ];
+        println!("{}: {actual:.2?} against {wanted:.2?}", whole.name);
         // A crowd in love or on leads sets off for other reasons too.
-        let drawn = ["love", "leash"].contains(&whole.name.as_str());
-        let skipped = if forgetful || drawn { 2..3 } else { 3..4 };
-        for (index, (actual, wanted, slack)) in pairs.into_iter().enumerate() {
-            if !skipped.contains(&index) && (actual - wanted).abs() > slack + wanted * 0.15 {
-                wrong.push(format!("{}: {actual:.2} against {wanted:.2}", whole.name));
+        let drawn = ["love", "leash"].contains(&kind.as_str());
+        let skipped = if forgetful || drawn { 2 } else { 3 };
+        let both = [actual, wanted].map(|mut habits| {
+            habits[skipped] = 0.;
+            habits
+        });
+        crowds.entry(kind).or_default().push(both);
+    }
+    watch.replay.game.world.shutdown();
+    let mut wrong = Vec::new();
+    for (kind, crowds) in &crowds {
+        for (index, (habit, slack)) in HABITS.into_iter().zip([1.5, 2., 0.8, 1.]).enumerate() {
+            if out_of_step != OUT_OF_STEP.contains(&(kind, habit)) {
+                continue;
+            }
+            let [actual, wanted] = [0, 1].map(|side| {
+                let each = crowds.iter().map(|both| both[side][index]);
+                each.sum::<f64>() / crowds.len() as f64
+            });
+            // A real difference should always show, so those get less room.
+            let limit = if out_of_step {
+                0.5
+            } else {
+                slack + wanted * 0.15
+            };
+            println!("{kind} {habit}: {actual:.2} against {wanted:.2}, {limit:.2} allowed");
+            if (actual - wanted).abs() > limit {
+                wrong.push(format!("{kind} {habit}: {actual:.2} against {wanted:.2}"));
             }
         }
     }
-    watch.replay.game.world.shutdown();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 

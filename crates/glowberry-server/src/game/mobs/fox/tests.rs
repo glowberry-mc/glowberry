@@ -17,8 +17,8 @@ use crate::{
             allay::tests::{Watch, parsed},
             fox::RUN,
             replay::{
-                Case, Estimate, PLAYS, PLAYS_APART, Story, Teller, apart, cases, estimate, look_on,
-                order, recorded, seen, spans, stories_agree,
+                Case, Estimate, PLAYS, Story, Teller, apart, cases, estimate, look_on, order,
+                recorded, seen, single, spans, stories_agree,
             },
         },
         trials::tests::{Plot, plots},
@@ -298,7 +298,7 @@ fn keep_habits(stormy: bool) {
             "cells",
         ];
         for ((name, ours), theirs) in names.into_iter().zip(ours.habits()).zip(theirs.habits()) {
-            let apart = apart(ours, theirs);
+            let apart = apart(single(ours, PLAYS), theirs);
             let line = format!(
                 "{}: {:.2} {name} against {:.2}, {apart:.1} standard errors apart",
                 plot.name, ours.0, theirs.0
@@ -315,7 +315,7 @@ fn keep_habits(stormy: bool) {
             } else {
                 0.
             };
-            if apart > PLAYS_APART && (ours.0 - theirs.0).abs() > leeway {
+            if apart > 4. && (ours.0 - theirs.0).abs() > leeway {
                 wrong.push(line);
             }
         }

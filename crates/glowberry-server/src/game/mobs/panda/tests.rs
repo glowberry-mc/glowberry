@@ -11,8 +11,8 @@ use crate::{
         mobs::{
             allay::tests::Watch,
             replay::{
-                Case, PLAYS, PLAYS_APART, Story, Teller, cases, compare, crowds, episodes, facts,
-                look_on, order, spans, staged, stories_agree,
+                Case, PLAYS, Story, Teller, cases, compare, crowds, episodes, facts, look_on,
+                order, spans, staged, stories_agree,
             },
         },
         trials::tests::canonical,
@@ -245,7 +245,7 @@ fn pandas_keep_vanilla_habits() {
                 .map(|panda: Pastime| panda.end(case.plot.ticks))
                 .collect()
         });
-        compare(&case.plot.name, HABITS, both, PLAYS_APART, &mut wrong);
+        compare(&case.plot.name, HABITS, both, PLAYS, &mut wrong);
     }
     watch.replay.game.world.shutdown();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

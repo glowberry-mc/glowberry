@@ -2,7 +2,7 @@
 //! is its own business, so each takes the recorded place after its turn. What
 //! it was up to at the time decides how close it should have come by itself.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use glowberry_data::stat_type::CUSTOM;
 use glowberry_nbt::Compound;
@@ -201,8 +201,11 @@ struct State {
     seats: BTreeMap<usize, String>,
     /// The metadata a client has been sent, by mob and field.
     shown: BTreeMap<(String, String), bool>,
-    /// Whether ours and vanilla's have dropped anything so far.
-    dropped: [bool; 2],
+    /// Everything ours and vanilla's have dropped so far.
+    dropped: [BTreeSet<u128>; 2],
+    stacks: BTreeMap<String, i32>,
+    /// For how many ticks the two have had a different number lying about.
+    uneven: u32,
 }
 
 impl State {
@@ -212,6 +215,11 @@ impl State {
         match key {
             "at" => drop(self.places.insert(f[0].into(), rest.into())),
             "seat" => drop(self.seats.insert(f[0].parse().unwrap(), rest[2..].into())),
+            "stack" => {
+                let count = f[1].strip_prefix("{count:").unwrap();
+                let count = count.split([',', '}']).next().unwrap();
+                self.stacks.insert(f[0].into(), count.parse().unwrap());
+            }
             "gone" | "removed" => drop(self.places.remove(rest)),
             "see" if f[0] == "0" && f[1] == "metadata" => {
                 for value in f[3].split(' ') {
@@ -601,14 +609,29 @@ impl Stage {
         }
         let game = &self.watch.replay.game;
         let lying = |slot: Slot| slot.pool() == crate::entity::ITEMS;
-        // Whoever stands near may pick some up again, sooner or later.
-        state.dropped[0] |= game.entities.all_slots().any(lying);
-        state.dropped[1] |= state.places.values().any(|row| row.contains(" item "));
-        compare(
-            "items",
-            state.dropped[0].to_string(),
-            state.dropped[1].to_string(),
-        );
+        let ours = game.entities.all_slots().filter(|&slot| lying(slot));
+        let ours = ours.map(|slot| {
+            let count = game.entities.item(slot).stack.count();
+            (game.entities.identity(slot).1, count)
+        });
+        let theirs = state
+            .places
+            .iter()
+            .filter(|(_, row)| row.contains(" item "));
+        let theirs = theirs.map(|(name, _)| (name[1..].parse().unwrap(), state.stacks[name]));
+        let lying: [BTreeMap<u128, i32>; 2] = [ours.collect(), theirs.collect()];
+        for (dropped, lying) in state.dropped.iter_mut().zip(&lying) {
+            dropped.extend(lying.keys());
+        }
+        let [ours, theirs] = state.dropped.each_ref().map(BTreeSet::len);
+        compare("dropped", ours.to_string(), theirs.to_string());
+        // One lands a little nearer or further off, so it's picked up a little
+        // sooner or later. Two that land together become one stack.
+        let [ours, theirs] = lying.map(|lying| lying.values().sum::<i32>());
+        state.uneven = if ours == theirs { 0 } else { state.uneven + 1 };
+        if state.uneven > 10 {
+            compare("lying about", ours.to_string(), theirs.to_string());
+        }
         for (name, slot) in self.ghasts() {
             let mob = game.entities.mob(slot);
             let Some(place) = state.places.get(&name).filter(|_| mob.death_ticks == 0) else {

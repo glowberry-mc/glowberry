@@ -864,6 +864,8 @@ fn run_on(tracks: &[Vec<[f64; 3]>]) -> (usize, usize) {
 
 #[test]
 fn idle_allays_drift_like_vanilla() {
+    // Too few set off in one plot to tell, so all of them count together.
+    let mut strolls = [0; 4];
     idle_allays(|name, ours, vanillas| {
         let (actual, wanted) = (wanderings(ours), wanderings(vanillas));
         let (far, count) = run_on(ours);
@@ -873,16 +875,36 @@ fn idle_allays_drift_like_vanilla() {
         for (actual, wanted) in actual.into_iter().zip(wanted) {
             assert!((actual / wanted - 1.).abs() < 0.3, "{name}");
         }
-        assert!(
-            crate::game::mobs::chase::rate_matches(vanilla_far, vanilla_count, far, count),
-            "{name}: strolls run on"
-        );
+        for (sum, more) in strolls
+            .iter_mut()
+            .zip([vanilla_far, vanilla_count, far, count])
+        {
+            *sum += more;
+        }
     });
+    let [vanilla_far, vanilla_count, far, count] = strolls;
+    assert!(
+        count == 0
+            || crate::game::mobs::chase::rate_matches(vanilla_far, vanilla_count, far, count),
+        "{strolls:?} strolls run on"
+    );
 }
 
 #[test]
-fn idle_allays_fly_as_fast_as_vanillas() {
+fn idle_allays_fly_as_fast_and_as_straight_as_vanillas() {
     idle_allays(|name, ours, vanillas| {
+        // How far 30 ticks of flight take one for each block it flies.
+        let [actual, wanted] = [ours, vanillas].map(|tracks| {
+            let gone = |a: [f64; 3], b: [f64; 3]| distance_squared(a, b).sqrt();
+            let legs = strolls(tracks).flat_map(|flight| flight.windows(31));
+            let (far, flown) = legs.fold((0., 0.), |(far, flown), leg| {
+                let steps = leg.windows(2).map(|step| gone(step[0], step[1]));
+                (far + gone(leg[0], leg[30]), flown + steps.sum::<f64>())
+            });
+            far / flown
+        });
+        println!("{name}: {actual:.3} as straight against {wanted:.3}");
+        assert!((actual - wanted).abs() < 0.03, "{name}");
         let [actual, wanted] = [ours, vanillas].map(|tracks| {
             let steps = strolls(tracks).flat_map(|flight| flight.windows(2));
             let steps = steps.map(|step| distance_squared(step[0], step[1]).sqrt());
@@ -894,7 +916,7 @@ fn idle_allays_fly_as_fast_as_vanillas() {
     });
 }
 
-fn idle_allays(compare: impl Fn(&str, &[Vec<[f64; 3]>], &[Vec<[f64; 3]>])) {
+fn idle_allays(mut compare: impl FnMut(&str, &[Vec<[f64; 3]>], &[Vec<[f64; 3]>])) {
     let Some(path) = std::env::var_os("GLOWBERRY_ALLAY_IDLE_TRACE") else {
         return;
     };

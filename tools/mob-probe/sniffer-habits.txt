@@ -279,7 +279,9 @@ case water 450
 0 cmd fill -24 160 -24 40 160 40 water
 0 herd sniffer 6 3 160 {}
 
-case love 450
+# Several crowds, as one alone varies as much as ours and vanilla's differ.
+each 1 2 3 4 5 6 7 8
+case love_% 450
 0 fresh
 0 cmd gamerule spawn_mobs false
 0 lean
@@ -306,7 +308,8 @@ case leash 450
 0 cmd setblock 8 160 8 oak_fence
 0 herd sniffer 6 3 160 {leash:[I;8,160,8]}
 
-case cool 450
+each 1 2 3 4
+case cool_% 450
 0 fresh
 0 cmd gamerule spawn_mobs false
 0 lean
@@ -319,7 +322,8 @@ case cool 450
 0 cmd fill -24 159 -24 40 159 40 stone
 0 herd sniffer 6 3 160 {Brain:{memories:{"minecraft:sniff_cooldown":{ttl:9000L,value:{}}}}}
 
-case babies 450
+each 1 2 3 4
+case babies_% 450
 0 fresh
 0 cmd gamerule spawn_mobs false
 0 lean

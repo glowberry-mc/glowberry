@@ -61,6 +61,15 @@ def saved(path):
     return payload(stream, kind)
 
 
+def waiting(what, patience=120):
+    """Comes round again for as long as it is worth waiting for something."""
+    end = time.monotonic() + patience
+    while time.monotonic() < end:
+        yield
+        time.sleep(0.05)
+    raise TimeoutError(f"gave up on {what} after {patience} seconds")
+
+
 class Server:
     """A dedicated server with an operator named Alice."""
 
@@ -124,13 +133,12 @@ class Server:
         self.console("op Alice")
         # A build that reaches into a chunk still loading fails without a word.
         near = " ".join(f"if loaded ~{x} ~ ~{z}" for x in (-16, 16) for z in (-16, 16))
-        while True:
+        for _ in waiting("the chunks around Alice"):
             self.console(f"execute at Alice {near} run say near")
             self.console("say ready")
             if b"near" in self.client.until("disguised_chat"):
                 self.client.until("disguised_chat", b"ready")
                 return self.client
-            time.sleep(0.05)
 
     def leave(self):
         self.row("leave", "Alice")
@@ -719,8 +727,9 @@ def edges(server, place, pigs, others):
     settled("far corner", f"spreadplayers {HUGE} {HUGE} 0 {HUGE} false Alice", alice)
     # A mob has no client to correct it.
     server.do("tp Alice 29999990.5 -60 0.5")
-    while b"conditional.pass" not in b"".join(server.run("execute if loaded 29999985 -60 0")):
-        time.sleep(0.05)
+    for _ in waiting("the chunk at the edge"):
+        if b"conditional.pass" in b"".join(server.run("execute if loaded 29999985 -60 0")):
+            break
     server.do("summon pig 29999985.5 -60 0.5 {NoAI:1b,Tags:[a,p0]}")
     settled("mob", "spreadplayers 30000010 0 0 5 false @e[tag=p0]", ["@e[tag=p0,limit=1]"])
     server.row("join", "Bob")

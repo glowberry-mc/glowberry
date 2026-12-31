@@ -612,7 +612,7 @@ case emergedie 150
 0 at 0 8.5 160 12.5
 0 cmd effect give P0 resistance infinite 255
 0 cmd attribute P0 minecraft:knockback_resistance base set 1
-0 cmd summon warden 8.5 160 8.5 {Health:5f,Brain:{memories:{"minecraft:is_emerging":{value:{},ttl:134L}}}}
+0 cmd summon warden 8.5 160 8.5 {Health:5f,Brain:{memories:{"minecraft:is_emerging":{value:{},ttl:134L},"minecraft:sniff_cooldown":{value:{},ttl:100000L}}}}
 20 kill
 60 cmd summon warden 8.5 160 8.5 {Health:5f,Brain:{memories:{"minecraft:sniff_cooldown":{value:{},ttl:100000L}}}}
 70 cmd kill @e[type=warden]

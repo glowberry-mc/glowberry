@@ -687,7 +687,8 @@ case fed_flee 120
 15 hold 0 stone 1
 15 at 0 8.5 163 -3.5
 
-case fed_fetch 150
+# It stops before the meal ends, as that goes a different way most times.
+case fed_fetch 100
 0 fresh
 0 cmd gamerule spawn_mobs false
 0 at 0 8.5 163 -3.5

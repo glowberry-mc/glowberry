@@ -283,6 +283,8 @@ case adult_killed 60
 0 at 1 8.5 160 3.5
 0 cmd summon happy_ghast 8.5 160 8.5 {equipment:{body:{id:"minecraft:white_harness"}},drop_chances:{body:2f},Health:1f}
 5 punch 0 happy_ghast
+6 at 0 8.5 166 11.2
+6 at 1 8.5 166 3.5
 
 each on_fire lava in_fire freeze drown cactus magic hot_floor
 case adult_hurt_% 40
@@ -362,6 +364,7 @@ case taken_off 60
 30 save
 31 interact 0 E0
 31 save
+32 at 0 8.5 166 12.5
 32 save
 33 save
 
@@ -485,6 +488,7 @@ case gear_sheared 40
 3 interact 1 E0
 4 sneak 1 false
 5 interact 1 E0
+6 at 1 11.5 166 8.5
 10 save
 12 pockets 1
 
@@ -749,7 +753,7 @@ case stand_ridden 60
 6 solid
 20 solid
 30 save
-40 at 1 20.5 160 20.5
+40 at 1 14.5 160 14.5
 45 solid
 50 save
 
@@ -1064,8 +1068,11 @@ case lead_tie_% 90
 22 sneak 0 false
 30 hold 0 shears
 31 interact 0 E1
+32 at 0 8.5 166 14.5
 40 pockets 0
 
+# The player leaves before a drop can be picked up by chance, as in all of these,
+# and comes back here for the cow's.
 case lead_many 80
 0 fresh
 0 tie
@@ -1085,7 +1092,9 @@ case lead_many 80
 12 interact 0 E3
 20 hold 0 shears
 21 interact 0 E3
+22 at 0 8.5 166 14.5
 30 save
+50 at 0 14.5 160 14.5
 
 case lead_led 200
 0 fresh

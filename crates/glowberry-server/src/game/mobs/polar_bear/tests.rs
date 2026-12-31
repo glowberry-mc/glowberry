@@ -144,7 +144,7 @@ fn bears_keep_vanilla_habits() {
             }
             None => {
                 let crowds = crowds.map(|crowd| crowd.iter().map(|bear| [bear.1]).collect());
-                compare(&case.plot.name, ["ticks walking"], crowds, 4., &mut wrong);
+                compare(&case.plot.name, ["ticks walking"], crowds, 1, &mut wrong);
             }
         }
     }
@@ -153,7 +153,7 @@ fn bears_keep_vanilla_habits() {
             &name,
             ["ticks before it goes for one"],
             crowds,
-            4.,
+            1,
             &mut wrong,
         );
     }

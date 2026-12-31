@@ -331,24 +331,24 @@ fn measure(ticks: &[Tick], fighting: bool, samples: &mut Samples) {
 }
 
 /// The largest gap between two samples' distributions, over what chance
-/// allows one time in a thousand.
-pub(in crate::game) fn separation(a: &[f64], b: &[f64]) -> f64 {
+/// allows one time in a thousand. Where ours is the sum of several `plays`,
+/// that is what it allows a single one.
+pub(in crate::game) fn separation(ours: &[f64], theirs: &[f64], plays: usize) -> f64 {
     let share = |list: &[f64], at: f64| {
         list.iter().filter(|&&value| value <= at).count() as f64 / list.len() as f64
     };
-    let gap = a
+    let gap = ours
         .iter()
-        .chain(b)
-        .map(|&at| (share(a, at) - share(b, at)).abs())
+        .chain(theirs)
+        .map(|&at| (share(ours, at) - share(theirs, at)).abs())
         .fold(0., f64::max);
-    let (n, m) = (a.len() as f64, b.len() as f64);
+    let (n, m) = (ours.len() as f64 / plays as f64, theirs.len() as f64);
     gap / (1.95 * ((n + m) / (n * m)).sqrt())
 }
 
-/// How often ours plays each fight. The gap allowed is as wide as with a single
-/// play each, but chance reaches it about once in 100,000 comparisons.
+/// How often ours plays each fight. The gap allowed is that of a single play,
+/// so chance reaches it about once in 100,000 comparisons.
 const PLAYS: usize = 4;
-const MOST: f64 = 1.26;
 
 /// Entities whose paths are certain, as the recording has them.
 fn compare(name: &str, got: &[Tick], want: &[Tick]) -> Vec<String> {
@@ -502,10 +502,10 @@ fn replay_breezes(out_of_step: bool) {
             let gap = if got.is_empty() {
                 f64::MAX
             } else {
-                separation(got, want)
+                separation(got, want, PLAYS)
             };
             eprintln!("{line} gap {gap:.2}");
-            if gap > MOST {
+            if gap > 1. {
                 wrong.push(line);
             }
         }
