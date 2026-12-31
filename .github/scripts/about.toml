@@ -22,6 +22,12 @@ license = "BSD-3-Clause"
 path = "LICENSE"
 checksum = "282a21b0710441c364025461a447362daf18f5798a7b72ae2f801a2aa536da51"
 
+[curve25519-dalek.clarify]
+license = "BSD-3-Clause"
+[[curve25519-dalek.clarify.files]]
+path = "LICENSE"
+checksum = "cca0bd3c4fcdba74145ef9d49c62337e2c9fbf9368288f11d0547f1b0273219f"
+
 [libm.clarify]
 license = "MIT"
 [[libm.clarify.files]]
