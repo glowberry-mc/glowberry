@@ -200,8 +200,10 @@ impl Replay {
                             .contains(&f[1])
                             .then(|| format!("event {} {at:?}", f[1]))
                     }
-                    // Glowberry leaves out what nobody could hear.
-                    "sound" if is_noise(f[2]) && f[7] != "0.0" => {
+                    // A player entering water sends a splash packet even at zero volume.
+                    "sound"
+                        if is_noise(f[2]) && (f[7] != "0.0" || f[2] == "entity.player.splash") =>
+                    {
                         let tone = [f[7], f[8]].map(|n| n.parse().unwrap());
                         let name = format!("minecraft:{}", f[2]);
                         Some(noise(f[1], &name, f[3], numbers(&f[4..]), tone))
@@ -1447,7 +1449,7 @@ fn simultaneous_impacts_match_vanilla() {
             for row in frame.lines() {
                 let f: Vec<_> = row.split_whitespace().collect();
                 match f[..] {
-                    // As in the step replay, zero-volume splashes have no listener.
+                    // Glowberry omits zero-volume mob sounds.
                     ["sound", "near", name, source, _, y, _, volume, _] if volume != "0.0" => {
                         sounds.push((
                             name,
@@ -1750,5 +1752,30 @@ fn water_reaching_a_stationary_player_splashes_then_carries_their_stride() {
             ]);
         }
         assert_eq!(heard, expected, "flying={flying} boots={boots}");
+    }
+}
+
+#[test]
+fn diving_and_wading_each_send_one_splash_without_server_velocity() {
+    for (from, ground) in [([0.5, 101.25, 0.5], false), ([-0.5, 100., 0.5], true)] {
+        let mut replay = Replay::new(&[("walker", from), ("near", [3.5, 100., 0.5])]);
+        console(&mut replay.game, "setblock 0 100 0 water strict");
+        replay.listen();
+        let player = &mut replay.game.players[0];
+        player.game_mode = GameMode::Survival;
+        player.age = 10;
+        player.position = [0.5, 100., 0.5];
+        player.on_ground = ground;
+        replay.game.moved(0, from, ground);
+        replay.game.tick_movement(0);
+        let heard = replay.listen();
+        assert_eq!(heard.len(), 2, "{heard:?}");
+        assert_eq!(
+            heard,
+            Replay::expected(&[
+                "event splash 0.5 100.0 0.5 -",
+                "sound near entity.player.splash player 0.5 100.0 0.5 0.0 1.0",
+            ])
+        );
     }
 }
