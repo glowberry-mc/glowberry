@@ -149,7 +149,7 @@ footstep sounds. `interact_sculk_strip` checks a real axe stripping a log.
 
 The calibration plot reloads the block entity during travel. Run the full
 server restart separately in a fresh directory. The second visit checks
-that a closer step on the load tick leaves the saved flight intact, then
+that a closer step on the first tick back leaves the saved flight intact, then
 sends a new vibration after cooldown.
 
 ```sh

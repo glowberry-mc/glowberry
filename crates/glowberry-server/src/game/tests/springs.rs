@@ -242,7 +242,7 @@ impl Replay {
                     let Some(Tag::List(motion)) = nbt.get("Motion") else {
                         panic!("{nbt:?}")
                     };
-                    motion.get(1).and_then(Tag::as_double).unwrap() > 0.1
+                    motion.get(1).and_then(Tag::as_double).unwrap() > 0.05
                 } else if slot.pool() == STANDS {
                     entities.stand(slot).effects.iter().next().is_some()
                 } else {
@@ -312,7 +312,9 @@ impl Replay {
                     // A broken block pops out with a random hop.
                     || (at.contains("[broken]")
                         && key.starts_with("K ")
-                        && pair.0.is_some() == pair.1.is_some());
+                        && pair.0.is_some() == pair.1.is_some())
+                    // One egg in eight hatches.
+                    || (at.contains("[air_egg]") && key.starts_with("K ") && key != "K 1");
                 if !alike && !wrong.contains(key) {
                     self.faults.push(format!(
                         "{at} @{}: {key} {:?}, not {:?}",

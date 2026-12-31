@@ -288,9 +288,10 @@ add flight-edge 'tools/mob-probe/run.sh "$D" script "$repo/tools/mob-probe/fligh
 add placed-data 'tools/mob-probe/run.sh $D script "$repo/tools/mob-probe/placed.txt" "$repo/tools/mob-probe/gaps.txt" "$repo/tools/mob-probe/placing.txt"' 'GLOWBERRY_PLACED_TRACE=$D' tests::stands::placement
 script cubes GLOWBERRY_CUBE_TRACE
 script events GLOWBERRY_EVENT_TRACE
-for rate in event-rates free-ghast witch-rate; do
+for rate in event-rates witch-rate; do
     add "$rate" "tools/mob-probe/run.sh \$D script \"\$repo/tools/mob-probe/$rate.txt\"" "GLOWBERRY_EVENT_RATES=\$D/$rate.txt" repeated_mob_events_match_vanilla
 done
+add free-ghast 'tools/mob-probe/run.sh $D script "$repo/tools/mob-probe/free-ghast.txt"' 'GLOWBERRY_GHAST_FLIGHTS=$D/free-ghast.txt' free_ghasts_fly_as_high_as_vanillas
 script springs GLOWBERRY_SPRING_TRACE
 script displays GLOWBERRY_DISPLAY_TRACE
 script mannequins GLOWBERRY_MANNEQUIN_TRACE
@@ -508,6 +509,7 @@ known() {
 known raid-life 'game::raids::tests::raid_life::celebrating_raiders_jump_as_often_as_vanillas' 'Glowberry bug: a celebrating raider jumps on 1 chance in 20 where vanilla has 1 in 25, and a witch among the same raiders jumps about twice as often as vanilla'
 known world-edits 'game::commands::edit::recorded::jigsaw_wells_stop_above_the_bedrock' 'Glowberry bug: /place jigsaw can write the bottom of a village well over the last layer of dirt and the bedrock, which vanilla leaves alone'
 known gameplay 'flight:near current:standing splashes:flying' 'Glowberry bugs: leaving Spectator for Creative just above the ground keeps a player flying, a current pushing a standing player who stays still makes no swimming or step sounds, and water reaching a flying player makes no splash'
+known free-ghast 'game::tests::events::free_ghasts_fly_as_high_as_vanillas' 'Glowberry bug: wherever there is ground below, a wild ghast only ever flies downwards, where most of vanilla'\''s set off upwards'
 known events 'game::tests::events::game_events_match_vanilla' 'test/probe bugs (daylight detector time mismatch and single-run chance plots) plus cactus item fire event'
 known structures 'places_match_vanilla' 'test bug: Layered::min_y hardcodes 0 for flat depth instead of -64 used by StructureProbe'
 known trials 'game::trials::tests::trials_match_vanilla' 'test bug: stale filter strips vanilla 600-tick trial_omen resends now matched by Glowberry (b77e0a77)'
@@ -539,7 +541,7 @@ declare -A weight=(
     [pearl-expiry]=232 [farm-grinders]=218 [idle-walks]=215 [redstone]=194
     [player-farms]=179 [steps]=174 [raids]=169 [dragon-flight]=164
     [farm-plants]=157 [redstone-reload]=154 [growth]=152 [pack-trades]=129
-    [game-tests]=127 [rabbit-farms]=125 [bees]=122 [free-ghast]=116
+    [game-tests]=127 [rabbit-farms]=125 [bees]=122
     [farm-livestock]=115 [polar-bears]=111 [sleep-clock]=98 [event-rates]=94
     [sleep]=86 [archaeology]=72 [throws]=70 [spawn-caps]=68 [maps]=68
     [game-rules]=67 [charged]=63 [wither-blasts]=58 [test-timelines]=58
@@ -731,12 +733,25 @@ replay_one() {
     for spec in "${runs[@]}"; do rm -f "${spec#*:}"; done
 }
 
+# Counts a drive's failing cases and names those its probe command spells out. The rest
+# may quote a recording, so they are only counted. Usage: count_cases <cases> <probe command>
+count_cases() {
+    local item named="" n=0
+    set -f
+    for item in $1; do
+        n=$((n + 1))
+        [[ " ${2//[\"\';]/ } " != *" ""$item"" "* ]] || named+=" $item"
+    done
+    set +f
+    echo "$n cases${named:+:$named}"
+}
+
 write_result() {
     local tmp="$folder/results/$1.tsv.tmp.$$"
     printf '%s\t%s\t%d\t%d\t%s\n' "$1" "$2" "$3" "$4" "$5" > "$tmp"
     mv -f "$tmp" "$folder/results/$1.tsv"
 }
-export -f check_inputs check_spec replay_one write_result
+export -f check_inputs check_spec count_cases replay_one write_result
 
 if [ "$command" = nightly ]; then
     nightly_start=$SECONDS
@@ -808,10 +823,10 @@ if [ "$command" = nightly ]; then
                         write_result "$name" known "$attempt" "$elapsed" "$note"
                         echo "known failure $name (${elapsed}s): $note"; return 0
                     fi
-                    if [ "$is_drive" = 1 ]; then safe_err="unexpected drive mismatch ($(wc -w <<< "$extra" | tr -d ' ') extra)"
+                    if [ "$is_drive" = 1 ]; then safe_err="unexpected drive mismatch ($(count_cases "$extra" "$probe_cmd"))"
                     else safe_err="unexpected failing tests: $extra"; fi
                 elif [ "$is_drive" = 1 ]; then
-                    safe_err="drive mismatch ($(wc -w <<< "$detail" | tr -d ' ') cases)"
+                    safe_err="drive mismatch ($(count_cases "$detail" "$probe_cmd"))"
                 fi
             fi
             last_err="$safe_err"
@@ -841,7 +856,7 @@ run() {
     replay_one "$1" "$3" "$4"
     if [ "$outcome" = pass ]; then echo "passed        $1 (${SECONDS}s)"; return; fi
     local why="$detail"
-    [[ $4 != drive\ * || $outcome != normal_fail ]] || why="drive mismatch ($(wc -w <<< "$detail" | tr -d ' ') cases)"
+    [[ $4 != drive\ * || $outcome != normal_fail ]] || why="drive mismatch ($(count_cases "$detail" "$2"))"
     local recorded changed
     recorded=$(stat -L -c %Y "$folder/$1")
     changed=$(git log -1 --format=%ct -- $(grep -oE 'tools/[a-z-]+' <<< "$2" | sort -u))

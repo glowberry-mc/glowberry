@@ -1505,6 +1505,51 @@ fn repeated_mob_events_match_vanilla() {
     }
 }
 
+/// Over open ground, a ghast that sees nobody is as likely to climb here as in vanilla.
+#[test]
+fn free_ghasts_fly_as_high_as_vanillas() {
+    let Some(path) = std::env::var_os("GLOWBERRY_GHAST_FLIGHTS") else {
+        return;
+    };
+    let text = std::fs::read_to_string(path).unwrap();
+    let vanilla: Vec<f64> = text
+        .split("> cmd data get entity ")
+        .skip(1)
+        .map(|said| {
+            let height = said.lines().find_map(|line| line.strip_prefix("R true "));
+            height.unwrap().parse::<f64>().unwrap() / 1000.
+        })
+        .collect();
+    let mut replay = Replay::new();
+    replay.game.rng = crate::rng::Rng::seeded(47281);
+    let mut ours = Vec::new();
+    for plot in recorded(&text) {
+        let mut ghast = None;
+        for step in plot {
+            if step.line.starts_with("cmd data get entity ") {
+                let slot = replay.game.entities.by_id(ghast.unwrap()).unwrap();
+                ours.push(replay.game.entities.mob(slot).pos[1]);
+                continue;
+            }
+            replay.step(step.line);
+            if step.line.starts_with("put ghast ") {
+                ghast = replay.newest();
+            }
+        }
+    }
+    assert_eq!(ours.len(), vanilla.len());
+    assert!(ours.len() >= 128);
+    let summary = |heights: &[f64]| {
+        let n = heights.len() as f64;
+        let mean = heights.iter().sum::<f64>() / n;
+        let variance = heights.iter().map(|y| (y - mean).powi(2)).sum::<f64>() / (n - 1.);
+        (mean, variance / n)
+    };
+    let ((theirs, a), (ours, b)) = (summary(&vanilla), summary(&ours));
+    eprintln!("mean height: vanilla {theirs:.2}, ours {ours:.2}");
+    assert!((ours - theirs).abs() <= 4. * (a + b).sqrt());
+}
+
 #[test]
 fn powder_snow_cushions_a_vertical_fall_even_on_the_landing_tick() {
     let mut replay = Replay::new();

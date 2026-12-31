@@ -163,9 +163,9 @@ def run(folder, binary):
                 # Keep the two commands per query inside the server packet budget.
                 send = server.client.send
 
-                def paced(packet, body=b""):
-                    time.sleep(.007)
-                    send(packet, body)
+                def paced(packet, *bodies):
+                    time.sleep(.007 * max(1, len(bodies)))
+                    send(packet, *bodies)
 
                 server.client.send = paced
             for command in ("tick freeze", "gamemode creative", "tp @s 0 30 0", "time set midnight",

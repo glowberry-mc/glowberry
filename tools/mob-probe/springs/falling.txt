@@ -4,7 +4,8 @@ each experience_orb tnt | plot wet_$ ; watch 8 77 8 8 90 8 ; Alice at 0.5 80 0.5
 plot item
 watch 8 77 8 8 90 8
 cmd summon item 8.5 82.5 8.5 {Item:{id:"minecraft:stick",count:1},Motion:[0d,-0.3d,0d],fall_distance:5d}
-trace 7
+# It lands on the sixth tick. An item at rest only moves every fourth, by its id.
+trace 6
 plot enters_water
 watch 8 77 8 8 90 8
 cmd fill 7 80 7 9 81 9 water

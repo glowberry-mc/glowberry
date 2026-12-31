@@ -134,8 +134,8 @@ pig ages, furnace timers, falling sand and leaf decay across three rings.
 
 The `ticket-move` replay teleports Alice inside a tick function. It checks
 both loaded conditions in the function and the next one, then which pigs
-aged on each turn. After that the outer chunks can change on
-different ticks, so only pig ages are sampled again.
+aged on each turn. After that the outer chunks can change a tick sooner or
+later, so it only checks that one pig has each turn, and which one in the end.
 
 The `peaceful-biomes` replay checks summon replies and results, custom
 light limits on spawners, sulphur caves and a crimson forest plot above

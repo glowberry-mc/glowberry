@@ -60,7 +60,9 @@ final class RaidLife extends RaidProbe {
 
     static void wandering() throws Exception {
         for (String plot : List.of("alarm", "warn", "raid")) {
-            for (int trial = 0; trial < 24; trial++) {
+            // Most villagers stay put once raiders come, so it takes many to average out.
+            int trials = plot.equals("raid") ? 192 : 24;
+            for (int trial = 0; trial < trials; trial++) {
                 world.getRandom().setSeed(4001L * trial);
                 if (plot.equals("alarm")) {
                     reset();

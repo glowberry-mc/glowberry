@@ -7,6 +7,12 @@ import re
 import sys
 
 INCOMPLETE_MARKER = "GLOWBERRY_INCOMPLETE_RECORDING"
+# The only words of a script's last error that a public log may show.
+CRASHES = {
+    "AssertionError", "AttributeError", "BrokenPipeError", "CalledProcessError", "ConnectionRefusedError",
+    "ConnectionResetError", "Disconnected", "EOFError", "FileNotFoundError", "IndexError", "KeyError", "OSError",
+    "RuntimeError", "StopIteration", "TimeoutError", "TimeoutExpired", "TypeError", "ValueError", "error",
+}
 
 
 def has_nonempty_file(root: pathlib.Path) -> bool:
@@ -61,6 +67,24 @@ def cmd_check_inputs(args: list[str]) -> int:
     return 0
 
 
+def crash_reason(lines: list[str]) -> str:
+    """What stopped a script, and where in our own tools. Never its message, which can quote a recording."""
+    tools = pathlib.Path(__file__).resolve().parent
+    reasons, place = [], ""
+    for line in lines:
+        if line == "Traceback (most recent call last):":
+            place = ""
+        elif m := re.fullmatch(r'  File "([^"]+)", line (\d+), in \S+', line):
+            path = pathlib.Path(m.group(1))
+            if path.is_relative_to(tools) and path.is_file():
+                place = f" at {path.name}:{m.group(2)}"
+        elif place and (m := re.match(r"(?:\w+\.)*(\w+)(?::|$)", line)) and m.group(1) in CRASHES:
+            reasons.append(m.group(1) + place)
+            place = ""
+    # A script that runs others only says that one of them failed.
+    return next((r for r in reversed(reasons) if not r.startswith("CalledProcessError")), "".join(reasons[-1:]))
+
+
 def cmd_parse_drive(args: list[str]) -> int:
     rc, log_path = int(args[0]), pathlib.Path(args[1])
     lines = [l.rstrip("\r") for l in log_path.read_text(errors="replace").splitlines() if l.strip()]
@@ -69,7 +93,8 @@ def cmd_parse_drive(args: list[str]) -> int:
     if rc == 1 and m and int(m.group(2)) > 0 and len(cases) == int(m.group(2)):
         print("normal_fail\t" + " ".join(cases))
     else:
-        print(f"crash_fail\tdrive failed (exit {rc})")
+        reason = crash_reason(lines)
+        print(f"crash_fail\tdrive failed (exit {rc}{', ' if reason else ''}{reason})")
     return 0
 
 

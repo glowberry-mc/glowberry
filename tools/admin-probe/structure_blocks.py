@@ -73,6 +73,7 @@ def scratch():
 class Probe(Players):
     def __init__(self, *args, **properties):
         self.blocks = {}
+        self.chunks = {}
         super().__init__(*args, **properties)
 
     def enter(self, name):
@@ -124,7 +125,11 @@ class Probe(Players):
         if packet == "level_event":
             event, packed, value = struct.unpack(">iqi", stream.read(16))
             return [event, *where(io.BytesIO(struct.pack(">q", packed))), value]
+        if packet == "respawn":
+            self.chunks[name] = set()
+            return None
         if packet == "level_chunk_with_light":
+            self.chunks.setdefault(name, set()).add(struct.unpack(">ii", stream.read(8)))
             return "chunk with the hidden name" if b"hidden" in body else None
         if packet in ("container_set_slot", "set_player_inventory", "set_held_slot"):
             return None
@@ -135,6 +140,16 @@ class Probe(Players):
         for name in self.people:
             if blocks := self.blocks.pop(name, None):
                 self.row("blocks", name, " ".join(f"{x},{y},{z}={state}" for (x, y, z), state in sorted(blocks.items())))
+
+    def arrive(self, name, line, wanted):
+        """Send someone to another dimension and wait until they have these chunks of it."""
+        self.chunks[name] = set()
+        self.set(line)
+        end = time.monotonic() + 300
+        while not wanted <= self.chunks[name]:
+            if time.monotonic() > end:
+                raise TimeoutError("chunks never arrived")
+            self.gather()
 
     def set(self, *lines, wait=0.1):
         for line in lines:
@@ -946,7 +961,8 @@ def dimensions(work, binary, out):
         for dimension in ("the_end", "the_nether"):
             run = f"execute in {dimension} run"
             p.row("case", dimension, "floor")
-            p.set(f"{run} forceload add 288 288 367 367", f"{run} tp L4 328 160 328", wait=6)
+            p.set(f"{run} forceload add 288 288 367 367")
+            p.arrive("L4", f"{run} tp L4 328 160 328", {(x, z) for x in range(18, 23) for z in range(18, 23)})
             p.set(f"{run} fill 296 159 296 359 159 359 grass_block strict", wait=1)
             p.row("case", dimension, "structure")
             p.act("L4", "chat_command", string("place structure swamp_hut 304 190 304"), 2)

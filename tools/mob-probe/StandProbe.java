@@ -388,7 +388,7 @@ final class StandProbe {
                 out.println("G " + world.getGameTime());
             }
             // grid 5 12 0.5 80 84 0.5 5 12 0.5 item {..}: which of many still entities a tick sets moving,
-            // or for dizzy, which have an effect after ten
+            // or for dizzy, which have an effect after ten. A block pushes out what is stuck in it at 0.1 or more.
             case "grid", "dizzy" -> {
                 var nbt = String.join(" ", List.of(words).subList(11, words.length));
                 var all = new HashMap<Vec3, Entity>();
@@ -407,7 +407,7 @@ final class StandProbe {
                 map(words, 1, (x, y, z) -> {
                     var entity = all.get(new Vec3(x, y, z));
                     return (dizzy ? !((net.minecraft.world.entity.LivingEntity) entity).getActiveEffects().isEmpty()
-                        : entity.getDeltaMovement().y > 0.1) ? '#' : '.';
+                        : entity.getDeltaMovement().y > 0.05) ? '#' : '.';
                 });
                 for (var entity : all.values()) entity.discard();
             }

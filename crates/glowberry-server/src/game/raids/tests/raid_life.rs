@@ -653,7 +653,7 @@ fn a_broken_or_foreign_bed_is_no_longer_a_hiding_place() {
 fn villagers_without_shelter_follow_the_recorded_walks() {
     let Some(trace) = recording() else { return };
     let (_dir, mut game, _packets) = plot(4);
-    for (scene, tolerance) in [("warn", 6.), ("raid", 2.), ("alarm", 0.01)] {
+    for (scene, trials, tolerance) in [("warn", 24, 6.), ("raid", 192, 2.), ("alarm", 24, 0.01)] {
         let prefix = format!("wander {scene} ");
         let mut total = 0.;
         let mut observed = 0.;
@@ -689,7 +689,7 @@ fn villagers_without_shelter_follow_the_recorded_walks() {
                 .unwrap();
             n += 1;
         }
-        assert_eq!(n, 24);
+        assert_eq!(n, trials);
         assert!(
             (observed - total).abs() < tolerance * n as f64,
             "{scene}: {observed} vs {total}"
