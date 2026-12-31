@@ -82,7 +82,7 @@ impl Section {
         let (mut blocks, non_air, fluids, random_blocks) = Blocks::from_states_counted(states);
         let biomes = match biomes {
             glowberry_terrain::BlockBiomes::Uniform(biome) => Biomes::Uniform(*biome),
-            glowberry_terrain::BlockBiomes::Mixed(biomes) => Biomes::from_entries(biomes),
+            glowberry_terrain::BlockBiomes::Mixed(biomes) => Biomes::from_entries_compact(biomes),
         };
         let portals = if blocks.any_state(is_portal) {
             states.iter().filter(|&&s| is_portal(BlockState(s))).count() as u16
@@ -443,7 +443,7 @@ impl Chunk {
                                 }
                             }
                         }
-                        Blocks::Packed(_) => {
+                        Blocks::Packed(_) | Blocks::Sparse(_) => {
                             let blocks = &generated.sections[section_idx].blocks;
                             for ly in (0..16).rev() {
                                 let raw = blocks[(ly << 8) | col_xz];
@@ -503,6 +503,15 @@ impl Chunk {
     /// One above the highest block y of the chunk's dimension.
     pub fn max_y(&self) -> i32 {
         self.light.height().max_y()
+    }
+
+    /// Compacts settled block and biome sections into their smallest in-memory
+    /// form (`Uniform` or `Sparse` when smaller than `Packed`).
+    pub fn compact_sections(&mut self) {
+        for section in &mut self.sections {
+            section.blocks.compact();
+            section.biomes.compact();
+        }
     }
 
     /// Roughly the heap a boxed copy of this chunk takes: the chunk, its
@@ -1218,9 +1227,9 @@ impl Chunk {
                                 }
                             }
                         }
-                        Blocks::Packed(packed) => {
+                        Blocks::Packed(_) | Blocks::Sparse(_) => {
                             for ly in (0..16).rev() {
-                                let state = packed.get((ly << 8) | col_xz);
+                                let state = section.blocks.get((ly << 8) | col_xz);
                                 let mask = mask_of(state) & !found;
                                 if mask != 0 {
                                     let h = base_y + ly as u16 + 1;
@@ -1269,7 +1278,7 @@ impl LitChunk for Chunk {
     fn uniform_block(&self, section: usize) -> Option<BlockState> {
         match self.sections[section].blocks {
             Blocks::Uniform(state) => Some(state),
-            Blocks::Packed(_) => None,
+            Blocks::Packed(_) | Blocks::Sparse(_) => None,
         }
     }
 

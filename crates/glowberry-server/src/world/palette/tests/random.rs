@@ -43,6 +43,7 @@ enum Step {
         choice: Choice,
         seed: u64,
     },
+    Compact,
     Reload,
 }
 
@@ -111,6 +112,7 @@ fn draw(rng: &mut Rng, ids: u16) -> Vec<Step> {
                 choice: choice(rng),
                 seed: rng.next_u64(),
             },
+            14 => Step::Compact,
             _ => Step::Reload,
         })
         .collect()
@@ -206,6 +208,13 @@ fn stored(plain: &[u16], least: u8) -> (Vec<u16>, Option<Vec<u64>>) {
 fn sent<T: Entry>(container: &Container<T>) -> Result<Vec<u16>, String> {
     let mut out = BytesMut::new();
     container.write(&mut out);
+    if out.len() != container.wire_len() {
+        return Err(format!(
+            "wire_len {} did not match written {} bytes",
+            container.wire_len(),
+            out.len()
+        ));
+    }
     let mut reader = Reader::new(&out);
     let varint = |reader: &mut Reader| reader.varint().unwrap() as u16;
     let bits = reader.u8().unwrap();
@@ -391,6 +400,7 @@ fn run<T: Entry + Debug>(steps: &[Step], pack: PackArray<T>) -> Checked {
                 }
                 container = pack(&plain)?;
             }
+            Step::Compact => container.compact(),
             Step::Reload => {
                 container =
                     Container::from_disk(container.to_disk()).map_err(|error| error.to_string())?;

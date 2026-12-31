@@ -382,6 +382,7 @@ impl FlatGenerator {
         }
         chunk.fill_biome(self.biome);
         chunk.prime_heightmaps([true; 4]);
+        chunk.compact_sections();
         chunk
     }
 }

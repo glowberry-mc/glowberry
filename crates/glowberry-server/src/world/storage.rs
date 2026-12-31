@@ -663,6 +663,7 @@ pub fn finish_generating(chunk: &mut Chunk) {
         retained.drop_known_heightmaps();
     }
     chunk.generation = None;
+    chunk.compact_sections();
     chunk.dirty = true;
 }
 
@@ -2156,7 +2157,10 @@ pub fn try_load_bytes(bytes: &[u8], height: Height) -> Option<Chunk> {
                     None => Biomes::Uniform(plains),
                     Some(body) => parse_biomes_be(body)?,
                 };
-                chunk.sections[index as usize] = Section::new(blocks, sec_biomes);
+                let mut section = Section::new(blocks, sec_biomes);
+                section.blocks.compact();
+                section.biomes.compact();
+                chunk.sections[index as usize] = section;
             }
         }
     }
@@ -2539,7 +2543,7 @@ fn load_inner(
             chunk.sections[index].biomes = match zoomed {
                 glowberry_terrain::BlockBiomes::Uniform(biome) => Biomes::Uniform(biome),
                 glowberry_terrain::BlockBiomes::Mixed(blocks) => {
-                    Biomes::from_entries(&blocks)
+                    Biomes::from_entries_compact(&blocks)
                 }
             };
         }
@@ -2596,7 +2600,8 @@ fn load_inner(
     // always dirty so autosave, unload and shutdown write its 26.4 form back.
     chunk.dirty = is_retrogen || starts_changed;
     if full {
-        }
+        chunk.compact_sections();
+    }
     Ok(chunk)
 }
 

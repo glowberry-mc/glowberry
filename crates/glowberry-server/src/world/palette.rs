@@ -361,6 +361,9 @@ fn compact<T: Copy + PartialEq>(entries: impl Iterator<Item = T>) -> (Vec<T>, Ve
 pub enum Container<T> {
     Uniform(T),
     Packed(Box<Packed<T>>),
+    /// Settled 16x16x16 section encoded as 64 4x4x4 sub-cubes in a single flat
+    /// buffer. Unpacks to [`Packed`] on the first real write.
+    Sparse(Box<[u8]>),
 }
 
 struct Swar<const B: u32>;
@@ -466,6 +469,7 @@ impl<T: Entry> Container<T> {
                     out.put_u64(word);
                 }
             }
+            Self::Sparse(buf) => sparse_write_job::<T>(buf, out),
         }
     }
 
@@ -697,6 +701,7 @@ impl<T: Entry> Container<T> {
                     + size_of_val(&packed.palette[..])
                     + size_of_val(&packed.words[..])
             }
+            Self::Sparse(buf) => buf.len(),
         }
     }
 
@@ -705,6 +710,7 @@ impl<T: Entry> Container<T> {
         match self {
             Self::Uniform(entry) => *entry,
             Self::Packed(packed) => packed.get(index),
+            Self::Sparse(buf) => sparse_get(buf, index),
         }
     }
 
@@ -714,6 +720,17 @@ impl<T: Entry> Container<T> {
             Self::Uniform(old) if *old == entry => return entry,
             Self::Uniform(old) => {
                 *self = Self::Packed(Box::new(Packed::from_uniform(vec![*old])));
+                let Self::Packed(packed) = self else {
+                    unreachable!()
+                };
+                packed
+            }
+            Self::Sparse(buf) => {
+                let old = sparse_get::<T>(buf, index);
+                if old == entry {
+                    return old;
+                }
+                *self = Self::Packed(Box::new(sparse_unpack_packed(buf)));
                 let Self::Packed(packed) = self else {
                     unreachable!()
                 };
@@ -782,6 +799,13 @@ impl<T: Entry> Container<T> {
                     }
                 }
             }
+            Self::Sparse(buf) => {
+                while sec_mask != 0 {
+                    let ly = sec_mask.trailing_zeros() as usize;
+                    sec_mask &= sec_mask - 1;
+                    visit(ly, sparse_get(buf, (ly << 8) | col_xz));
+                }
+            }
         }
     }
 
@@ -830,6 +854,43 @@ impl<T: Entry> Container<T> {
                 let mut packed = Box::new(Packed::from_uniform(vec![old, next]));
                 packed.set_raw((ly << 8) | col_xz, 1);
                 packed.note_write((ly << 8) | col_xz, next);
+                on_change(ly, old, next);
+                *self = Self::Packed(packed);
+                if sec_mask != 0 {
+                    self.replace_column_bits(col_xz, sec_base_y, sec_mask, false, pick, on_change);
+                }
+                return true;
+            }
+            return matched;
+        }
+
+        if matches!(self, Self::Sparse(_)) {
+            let mut matched = false;
+            while sec_mask != 0 {
+                let ly = sec_mask.trailing_zeros() as usize;
+                sec_mask &= sec_mask - 1;
+                let idx = (ly << 8) | col_xz;
+                let old = {
+                    let Self::Sparse(buf) = self else {
+                        unreachable!()
+                    };
+                    sparse_get::<T>(buf, idx)
+                };
+                let Some(next) = pick(old, sec_base_y + ly as i32) else {
+                    continue;
+                };
+                matched = true;
+                if next == old {
+                    continue;
+                }
+                let Self::Sparse(buf) = self else {
+                    unreachable!()
+                };
+                let mut packed = Box::new(sparse_unpack_packed::<T>(buf));
+                packed.compacted = false;
+                packed.note_write(idx, next);
+                let value = packed.value_for(next);
+                packed.set_raw(idx, value);
                 on_change(ly, old, next);
                 *self = Self::Packed(packed);
                 if sec_mask != 0 {
@@ -897,6 +958,9 @@ impl<T: Entry> Container<T> {
             Self::Uniform(entry) => f(*entry),
             Self::Packed(packed) if packed.is_global() => (0..ENTRIES).any(|i| f(packed.get(i))),
             Self::Packed(packed) => packed.palette.iter().any(|&entry| f(entry)),
+            Self::Sparse(buf) => {
+                (0..sparse_palette_len(buf)).any(|i| f(T::from_id(sparse_palette_id(buf, i))))
+            }
         }
     }
 
@@ -948,6 +1012,7 @@ impl<T: Entry> Container<T> {
                     }
                 }
             }
+            Self::Sparse(buf) => sparse_for_each_nonzero(buf, f, visit),
         }
     }
 
@@ -1016,7 +1081,182 @@ impl<T: Entry> Container<T> {
                     }
                 }
             }
+            Self::Sparse(buf) => sparse_count(buf, f),
         }
+    }
+
+    /// Re-encodes a settled `Packed` container as 4x4x4 sparse cubes when that
+    /// takes fewer heap bytes, or collapses it to `Uniform` if one entry remains.
+    pub fn compact(&mut self) {
+        let Self::Packed(packed) = self else {
+            return;
+        };
+        if packed.is_global() {
+            return;
+        }
+        let current_bytes = size_of::<Packed<T>>()
+            + packed.palette.capacity() * size_of::<T>()
+            + size_of_val(&packed.words[..]);
+        let mut palette_ids = [0u16; SPARSE_MAX_PALETTE];
+        let mut indices = [0u16; ENTRIES];
+        let p_len: usize;
+        if packed.compacted {
+            p_len = packed.palette.len();
+            if p_len == 1 {
+                *self = Self::Uniform(packed.palette[0]);
+                return;
+            }
+            if p_len > SPARSE_MAX_PALETTE {
+                return;
+            }
+            for (i, &entry) in packed.palette.iter().enumerate() {
+                palette_ids[i] = entry.id();
+            }
+            let bits = usize::from(packed.bits);
+            let mask = (1u64 << bits) - 1;
+            let per_word = 64 / bits;
+            let mut pos = 0usize;
+            for &word in &packed.words {
+                let mut w = word;
+                let end = (pos + per_word).min(ENTRIES);
+                while pos < end {
+                    indices[pos] = (w & mask) as u16;
+                    w >>= bits;
+                    pos += 1;
+                }
+            }
+        } else {
+            let mut remap = [u16::MAX; 1 << MAX_LOCAL_BITS];
+            let mut count = 0usize;
+            let bits = usize::from(packed.bits);
+            let mask = (1u64 << bits) - 1;
+            let per_word = 64 / bits;
+            let mut pos = 0usize;
+            for &word in &packed.words {
+                let mut w = word;
+                let end = (pos + per_word).min(ENTRIES);
+                while pos < end {
+                    let raw = (w & mask) as usize;
+                    let mapped = remap[raw];
+                    let idx = if mapped != u16::MAX {
+                        mapped
+                    } else {
+                        let id = packed.palette[raw].id();
+                        let next = match palette_ids[..count].iter().position(|&p| p == id) {
+                            Some(i) => i as u16,
+                            None => {
+                                if count >= SPARSE_MAX_PALETTE {
+                                    return;
+                                }
+                                let i = count as u16;
+                                palette_ids[count] = id;
+                                count += 1;
+                                i
+                            }
+                        };
+                        remap[raw] = next;
+                        next
+                    };
+                    indices[pos] = idx;
+                    w >>= bits;
+                    pos += 1;
+                }
+            }
+            p_len = count;
+            if p_len == 1 {
+                *self = Self::Uniform(T::from_id(palette_ids[0]));
+                return;
+            }
+        }
+        if let Some(buf) = encode_sparse(
+            &palette_ids[..p_len],
+            &indices,
+            packed.tick_groups,
+            current_bytes,
+        ) {
+            *self = Self::Sparse(buf);
+        }
+    }
+
+    /// Packs a whole section, storing the 4x4x4 sparse-cube form directly when
+    /// it takes fewer heap bytes than `Packed`.
+    pub fn from_entries_compact(entries: &[T; ENTRIES]) -> Self {
+        let first = entries[0];
+        if entries[1..].iter().all(|&entry| entry == first) {
+            return Self::Uniform(first);
+        }
+        let mut palette = smallvec::SmallVec::<[T; 16]>::new();
+        let mut indices = [0u16; ENTRIES];
+        let mut lut = [u16::MAX; 256];
+        let mut last = (first, 0u16);
+        palette.push(first);
+        let first_id = usize::from(first.id());
+        if first_id < lut.len() {
+            lut[first_id] = 0;
+        }
+        for (slot, &entry) in indices.iter_mut().zip(entries.iter()) {
+            if entry == last.0 {
+                *slot = last.1;
+                continue;
+            }
+            let id = usize::from(entry.id());
+            let index = if id < lut.len() {
+                let existing = lut[id];
+                if existing != u16::MAX {
+                    existing
+                } else {
+                    let next = palette.len() as u16;
+                    palette.push(entry);
+                    lut[id] = next;
+                    next
+                }
+            } else if let Some(pos) = palette.iter().position(|&p| p == entry) {
+                pos as u16
+            } else {
+                let next = palette.len() as u16;
+                palette.push(entry);
+                next
+            };
+            last = (entry, index);
+            *slot = index;
+        }
+        let bits = bits_for::<T>(palette.len());
+        if palette.len() <= SPARSE_MAX_PALETTE {
+            let mut palette_ids = [0u16; SPARSE_MAX_PALETTE];
+            for (i, &entry) in palette.iter().enumerate() {
+                palette_ids[i] = entry.id();
+            }
+            let per_word = 64 / usize::from(bits);
+            let packed_bytes = size_of::<Packed<T>>()
+                + palette.len() * size_of::<T>()
+                + ENTRIES.div_ceil(per_word) * 8;
+            if let Some(buf) = encode_sparse(
+                &palette_ids[..palette.len()],
+                &indices,
+                TickGroups::MAX,
+                packed_bytes,
+            ) {
+                return Self::Sparse(buf);
+            }
+        }
+        let packed = if palette.len() > 1 << MAX_LOCAL_BITS {
+            Packed {
+                bits,
+                compacted: false,
+                tick_groups: TickGroups::MAX,
+                palette: Vec::new(),
+                words: pack(entries.iter().map(|entry| entry.id()), bits),
+            }
+        } else {
+            Packed {
+                bits,
+                compacted: true,
+                tick_groups: TickGroups::MAX,
+                palette: palette.into_vec(),
+                words: pack_slice(&indices, bits),
+            }
+        };
+        Self::Packed(Box::new(packed))
     }
 
     /// Packs a whole section, palette in first-appearance order.
@@ -1173,6 +1413,7 @@ impl<T: Entry> Container<T> {
                     data: None,
                 };
             }
+            Self::Sparse(buf) => return sparse_to_disk(buf),
             Self::Packed(packed) => packed,
         };
         if packed.is_global() {
@@ -1234,6 +1475,7 @@ impl<T: Entry> Container<T> {
 
         let packed = match self {
             Self::Uniform(entry) => return f(&[*entry], None),
+            Self::Sparse(buf) => return sparse_for_disk(buf, f),
             Self::Packed(packed) => packed,
         };
         if packed.is_global() {
@@ -1448,6 +1690,7 @@ impl<T: Entry> Container<T> {
                         .map(|entry| varint_len(i32::from(entry.id())))
                         .sum::<usize>()
             }
+            Self::Sparse(buf) => sparse_wire_len::<T>(buf),
         }
     }
 
@@ -1469,6 +1712,7 @@ impl<T: Entry> Container<T> {
                 }
                 packed.words.iter().for_each(|&w| out.put_u64(w));
             }
+            Self::Sparse(buf) => sparse_write::<T>(buf, out),
         }
     }
 }
@@ -1477,14 +1721,16 @@ impl Blocks {
     /// Only mixed sections with targets need an extra pass when built or loaded.
     pub(super) fn index_random_ticks(&mut self, active: bool) {
         let mut groups = 0;
-        if active && matches!(self, Self::Packed(_)) {
+        if active && !matches!(self, Self::Uniform(_)) {
             self.for_each_nonzero(
                 |state| u8::from(state.random_tick_target()),
                 |index, _| groups |= tick_group(index),
             );
         }
-        if let Self::Packed(packed) = self {
-            packed.tick_groups = groups;
+        match self {
+            Self::Uniform(_) => {}
+            Self::Packed(packed) => packed.tick_groups = groups,
+            Self::Sparse(buf) => sparse_set_tick_groups(buf, groups),
         }
     }
 
@@ -1494,6 +1740,8 @@ impl Blocks {
             Self::Uniform(state) => *state,
             Self::Packed(packed) if packed.tick_groups & tick_group(index) == 0 => return None,
             Self::Packed(packed) => packed.get(index),
+            Self::Sparse(buf) if sparse_tick_groups(buf) & tick_group(index) == 0 => return None,
+            Self::Sparse(buf) => sparse_get(buf, index),
         };
         state.random_tick_target().then_some(state)
     }
@@ -1779,6 +2027,596 @@ pub fn cells_from_disk(disk: DiskContainer<u16>) -> Result<[u16; 64], DiskError>
 /// Index of a block within its section, in vanilla's YZX order.
 pub fn section_index(x: usize, y: usize, z: usize) -> usize {
     (y << 8) | (z << 4) | x
+}
+
+// 4x4x4 sub-cube sparse container layout (single flat `Box<[u8]>`, zero unsafe):
+//   [0..4]                       tick_groups: u32 (LE)
+//   [4]                          p_len: u8 (2..=128)
+//   [5]                          reserved (0)
+//   [6..134]                     cubes: [u16; 64] (LE)
+//                                  < 0x8000 => uniform palette index (0..127)
+//                                  >= 0x8000 => (1<<15) | (kind<<12) | abs_off
+//   [134 .. 134 + p_len*2]       palette: [u16; p_len] (LE)
+//   [.. end]                     mixed cube payloads (no per-cube kind byte)
+const SPARSE_HDR: usize = 134;
+const SPARSE_MAX_PALETTE: usize = 128;
+const CUBE_MIXED: u16 = 0x8000;
+
+const KIND_2: u8 = 0; // [p0, p1, bits[8]] = 10 B
+const KIND_4: u8 = 1; // [p0..p3, bits[16]] = 20 B
+const KIND_8: u8 = 2; // [p0..p7, bits[24]] = 32 B
+const KIND_16: u8 = 3; // [p0..p15, bits[32]] = 48 B
+const KIND_DIRECT: u8 = 4; // [idx[64]] = 64 B
+const KIND_YLAYER: u8 = 5; // [py0, py1, py2, py3] = 4 B
+const KIND_2_01: u8 = 6; // [bits[8]] (implicit p0=0, p1=1) = 8 B
+const KIND_SINGLE: u8 = 7; // [base_p, exc_voxel, exc_p] = 3 B
+
+#[inline(always)]
+fn sparse_tick_groups(buf: &[u8]) -> TickGroups {
+    u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) as TickGroups
+}
+
+#[inline(always)]
+fn sparse_set_tick_groups(buf: &mut [u8], groups: TickGroups) {
+    buf[0..4].copy_from_slice(&groups.to_le_bytes());
+}
+
+#[inline(always)]
+fn sparse_palette_len(buf: &[u8]) -> usize {
+    usize::from(buf[4])
+}
+
+#[inline(always)]
+fn sparse_palette_id(buf: &[u8], idx: usize) -> u16 {
+    let off = SPARSE_HDR + idx * 2;
+    u16::from_le_bytes([buf[off], buf[off + 1]])
+}
+
+#[inline(always)]
+fn sparse_cube_entry(buf: &[u8], cube: usize) -> u16 {
+    let pos = 6 + cube * 2;
+    u16::from_le_bytes([buf[pos], buf[pos + 1]])
+}
+
+#[inline(always)]
+fn sparse_decode_voxel(kind: u8, payload: &[u8], voxel: usize) -> usize {
+    match kind {
+        KIND_SINGLE => {
+            if voxel == usize::from(payload[1]) {
+                usize::from(payload[2])
+            } else {
+                usize::from(payload[0])
+            }
+        }
+        KIND_YLAYER => usize::from(payload[voxel >> 4]),
+        KIND_2_01 => usize::from((payload[voxel >> 3] >> (voxel & 7)) & 1),
+        KIND_2 => {
+            let bit = (payload[2 + (voxel >> 3)] >> (voxel & 7)) & 1;
+            usize::from(payload[usize::from(bit)])
+        }
+        KIND_4 => {
+            let sub = (payload[4 + (voxel >> 2)] >> ((voxel & 3) * 2)) & 3;
+            usize::from(payload[usize::from(sub)])
+        }
+        KIND_8 => {
+            let base = 8 + (voxel >> 3) * 3;
+            let v24 = u32::from(payload[base])
+                | (u32::from(payload[base + 1]) << 8)
+                | (u32::from(payload[base + 2]) << 16);
+            let sub = ((v24 >> ((voxel & 7) * 3)) & 7) as usize;
+            usize::from(payload[sub])
+        }
+        KIND_16 => {
+            let sub = (payload[16 + (voxel >> 1)] >> ((voxel & 1) * 4)) & 0xF;
+            usize::from(payload[usize::from(sub)])
+        }
+        _ => usize::from(payload[voxel]),
+    }
+}
+
+#[inline(always)]
+fn sparse_index(buf: &[u8], index: usize) -> usize {
+    let cube = ((index >> 10) << 4) | (((index >> 6) & 3) << 2) | ((index >> 2) & 3);
+    let entry = sparse_cube_entry(buf, cube);
+    if entry < CUBE_MIXED {
+        usize::from(entry)
+    } else {
+        let kind = ((entry >> 12) & 7) as u8;
+        let off = usize::from(entry & 0x0FFF);
+        let voxel = (((index >> 8) & 3) << 4) | (((index >> 4) & 3) << 2) | (index & 3);
+        sparse_decode_voxel(kind, &buf[off..], voxel)
+    }
+}
+
+#[inline]
+fn sparse_get<T: Entry>(buf: &[u8], index: usize) -> T {
+    T::from_id(sparse_palette_id(buf, sparse_index(buf, index)))
+}
+
+fn sparse_unpack_indices(buf: &[u8], out: &mut [u16; ENTRIES]) {
+    for cube in 0..64usize {
+        let cy = cube >> 4;
+        let cz = (cube >> 2) & 3;
+        let cx = cube & 3;
+        let base_idx = (cy << 10) | (cz << 6) | (cx << 2);
+        let entry = sparse_cube_entry(buf, cube);
+        if entry < CUBE_MIXED {
+            let val = entry;
+            for ly in 0..4usize {
+                for lz in 0..4usize {
+                    let row = base_idx | (ly << 8) | (lz << 4);
+                    out[row..row + 4].fill(val);
+                }
+            }
+            continue;
+        }
+        let kind = ((entry >> 12) & 7) as u8;
+        let payload = &buf[usize::from(entry & 0x0FFF)..];
+        match kind {
+            KIND_SINGLE => {
+                let base_val = u16::from(payload[0]);
+                for ly in 0..4usize {
+                    for lz in 0..4usize {
+                        let row = base_idx | (ly << 8) | (lz << 4);
+                        out[row..row + 4].fill(base_val);
+                    }
+                }
+                let ev = usize::from(payload[1]);
+                let e_idx = base_idx | ((ev >> 4) << 8) | (((ev >> 2) & 3) << 4) | (ev & 3);
+                out[e_idx] = u16::from(payload[2]);
+            }
+            KIND_YLAYER => {
+                for (ly, &p) in payload.iter().enumerate().take(4) {
+                    let val = u16::from(p);
+                    for lz in 0..4usize {
+                        let row = base_idx | (ly << 8) | (lz << 4);
+                        out[row..row + 4].fill(val);
+                    }
+                }
+            }
+            KIND_2_01 => {
+                for ly in 0..4usize {
+                    let b0 = payload[ly * 2];
+                    let b1 = payload[1 + ly * 2];
+                    let y_off = base_idx | (ly << 8);
+                    for lx in 0..4usize {
+                        out[y_off | lx] = u16::from((b0 >> lx) & 1);
+                        out[y_off | 16 | lx] = u16::from((b0 >> (lx + 4)) & 1);
+                        out[y_off | 32 | lx] = u16::from((b1 >> lx) & 1);
+                        out[y_off | 48 | lx] = u16::from((b1 >> (lx + 4)) & 1);
+                    }
+                }
+            }
+            KIND_2 => {
+                let p0 = u16::from(payload[0]);
+                let p1 = u16::from(payload[1]);
+                for ly in 0..4usize {
+                    let b0 = payload[2 + ly * 2];
+                    let b1 = payload[3 + ly * 2];
+                    let y_off = base_idx | (ly << 8);
+                    for lx in 0..4usize {
+                        out[y_off | lx] = if (b0 >> lx) & 1 == 0 { p0 } else { p1 };
+                        out[y_off | 16 | lx] = if (b0 >> (lx + 4)) & 1 == 0 { p0 } else { p1 };
+                        out[y_off | 32 | lx] = if (b1 >> lx) & 1 == 0 { p0 } else { p1 };
+                        out[y_off | 48 | lx] = if (b1 >> (lx + 4)) & 1 == 0 { p0 } else { p1 };
+                    }
+                }
+            }
+            _ => {
+                for ly in 0..4usize {
+                    for lz in 0..4usize {
+                        let row = base_idx | (ly << 8) | (lz << 4);
+                        let v_base = (ly << 4) | (lz << 2);
+                        for lx in 0..4usize {
+                            out[row | lx] = sparse_decode_voxel(kind, payload, v_base | lx) as u16;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Encodes a 2..=128-palette section (with `palette_ids` in YZX first-appearance
+/// order and `indices` holding 0..p_len) into a single flat `Box<[u8]>` if the
+/// encoded byte length is strictly smaller than `max_bytes`.
+fn encode_sparse(
+    palette_ids: &[u16],
+    indices: &[u16; ENTRIES],
+    tick_groups: TickGroups,
+    max_bytes: usize,
+) -> Option<Box<[u8]>> {
+    let p_len = palette_ids.len();
+    debug_assert!((2..=SPARSE_MAX_PALETTE).contains(&p_len));
+
+    let data_base = SPARSE_HDR + p_len * 2;
+    let limit = max_bytes.min(4096);
+    if data_base >= limit {
+        return None;
+    }
+
+    let mut cubes = [0u16; 64];
+    let mut payloads = [0u8; 64 * 64];
+    let mut p_pos = 0usize;
+    let mut seen = [0xFFu8; SPARSE_MAX_PALETTE];
+    let mut uniq = [0u8; 16];
+    let mut local = [0u8; 64];
+    let mut c = [0u8; 64];
+
+    for (cube, cube_slot) in cubes.iter_mut().enumerate() {
+        let cy = cube >> 4;
+        let cz = (cube >> 2) & 3;
+        let cx = cube & 3;
+        let base_idx = (cy << 10) | (cz << 6) | (cx << 2);
+        let first = indices[base_idx] as u8;
+        let mut diff_count = 0u32;
+        let mut diff_voxel = 0u8;
+        let mut diff_val = 0u8;
+        let mut eq0 = 0u32;
+        let mut ylayer_ok = true;
+        let mut dst = 0usize;
+        for ly in 0..4usize {
+            let y_first = indices[base_idx | (ly << 8)] as u8;
+            for lz in 0..4usize {
+                let row = base_idx | (ly << 8) | (lz << 4);
+                for lx in 0..4usize {
+                    let val = indices[row | lx] as u8;
+                    c[dst] = val;
+                    if val != first {
+                        diff_count += 1;
+                        diff_voxel = dst as u8;
+                        diff_val = val;
+                    } else {
+                        eq0 += 1;
+                    }
+                    if val != y_first {
+                        ylayer_ok = false;
+                    }
+                    dst += 1;
+                }
+            }
+        }
+        if diff_count == 0 {
+            *cube_slot = u16::from(first);
+            continue;
+        }
+        let abs_off = data_base + p_pos;
+        if abs_off >= limit {
+            return None;
+        }
+        if diff_count == 1 {
+            *cube_slot = CUBE_MIXED | (u16::from(KIND_SINGLE) << 12) | (abs_off as u16);
+            payloads[p_pos] = first;
+            payloads[p_pos + 1] = diff_voxel;
+            payloads[p_pos + 2] = diff_val;
+            p_pos += 3;
+            continue;
+        }
+        if eq0 == 1 && c[1..].iter().all(|&v| v == c[1]) {
+            *cube_slot = CUBE_MIXED | (u16::from(KIND_SINGLE) << 12) | (abs_off as u16);
+            payloads[p_pos] = c[1];
+            payloads[p_pos + 1] = 0;
+            payloads[p_pos + 2] = first;
+            p_pos += 3;
+            continue;
+        }
+        if ylayer_ok {
+            *cube_slot = CUBE_MIXED | (u16::from(KIND_YLAYER) << 12) | (abs_off as u16);
+            payloads[p_pos] = c[0];
+            payloads[p_pos + 1] = c[16];
+            payloads[p_pos + 2] = c[32];
+            payloads[p_pos + 3] = c[48];
+            p_pos += 4;
+            continue;
+        }
+
+        let mut u_cnt = 0usize;
+        let mut overflow = false;
+        for (v, &val) in c.iter().enumerate() {
+            let mapped = seen[usize::from(val)];
+            if mapped != 0xFF {
+                local[v] = mapped;
+            } else if u_cnt < 16 {
+                seen[usize::from(val)] = u_cnt as u8;
+                uniq[u_cnt] = val;
+                local[v] = u_cnt as u8;
+                u_cnt += 1;
+            } else {
+                overflow = true;
+                break;
+            }
+        }
+        for &u in &uniq[..u_cnt] {
+            seen[usize::from(u)] = 0xFF;
+        }
+
+        if overflow {
+            *cube_slot = CUBE_MIXED | (u16::from(KIND_DIRECT) << 12) | (abs_off as u16);
+            payloads[p_pos..p_pos + 64].copy_from_slice(&c);
+            p_pos += 64;
+        } else if u_cnt == 2 {
+            let implicit_01 = (uniq[0] == 0 && uniq[1] == 1) || (uniq[0] == 1 && uniq[1] == 0);
+            if implicit_01 {
+                let flip = u8::from(uniq[0] == 1);
+                *cube_slot = CUBE_MIXED | (u16::from(KIND_2_01) << 12) | (abs_off as u16);
+                for g in 0..8usize {
+                    payloads[p_pos + g] = (local[g * 8] ^ flip)
+                        | ((local[g * 8 + 1] ^ flip) << 1)
+                        | ((local[g * 8 + 2] ^ flip) << 2)
+                        | ((local[g * 8 + 3] ^ flip) << 3)
+                        | ((local[g * 8 + 4] ^ flip) << 4)
+                        | ((local[g * 8 + 5] ^ flip) << 5)
+                        | ((local[g * 8 + 6] ^ flip) << 6)
+                        | ((local[g * 8 + 7] ^ flip) << 7);
+                }
+                p_pos += 8;
+            } else {
+                *cube_slot = CUBE_MIXED | (u16::from(KIND_2) << 12) | (abs_off as u16);
+                payloads[p_pos] = uniq[0];
+                payloads[p_pos + 1] = uniq[1];
+                p_pos += 2;
+                for g in 0..8usize {
+                    payloads[p_pos + g] = local[g * 8]
+                        | (local[g * 8 + 1] << 1)
+                        | (local[g * 8 + 2] << 2)
+                        | (local[g * 8 + 3] << 3)
+                        | (local[g * 8 + 4] << 4)
+                        | (local[g * 8 + 5] << 5)
+                        | (local[g * 8 + 6] << 6)
+                        | (local[g * 8 + 7] << 7);
+                }
+                p_pos += 8;
+            }
+        } else if u_cnt <= 4 {
+            *cube_slot = CUBE_MIXED | (u16::from(KIND_4) << 12) | (abs_off as u16);
+            payloads[p_pos..p_pos + 4].copy_from_slice(&uniq[..4]);
+            p_pos += 4;
+            for g in 0..16usize {
+                payloads[p_pos + g] = local[g * 4]
+                    | (local[g * 4 + 1] << 2)
+                    | (local[g * 4 + 2] << 4)
+                    | (local[g * 4 + 3] << 6);
+            }
+            p_pos += 16;
+        } else if u_cnt <= 8 {
+            *cube_slot = CUBE_MIXED | (u16::from(KIND_8) << 12) | (abs_off as u16);
+            payloads[p_pos..p_pos + 8].copy_from_slice(&uniq[..8]);
+            p_pos += 8;
+            for g in 0..8usize {
+                let v24 = u32::from(local[g * 8])
+                    | (u32::from(local[g * 8 + 1]) << 3)
+                    | (u32::from(local[g * 8 + 2]) << 6)
+                    | (u32::from(local[g * 8 + 3]) << 9)
+                    | (u32::from(local[g * 8 + 4]) << 12)
+                    | (u32::from(local[g * 8 + 5]) << 15)
+                    | (u32::from(local[g * 8 + 6]) << 18)
+                    | (u32::from(local[g * 8 + 7]) << 21);
+                payloads[p_pos + g * 3] = (v24 & 0xFF) as u8;
+                payloads[p_pos + g * 3 + 1] = ((v24 >> 8) & 0xFF) as u8;
+                payloads[p_pos + g * 3 + 2] = ((v24 >> 16) & 0xFF) as u8;
+            }
+            p_pos += 24;
+        } else {
+            *cube_slot = CUBE_MIXED | (u16::from(KIND_16) << 12) | (abs_off as u16);
+            payloads[p_pos..p_pos + 16].copy_from_slice(&uniq[..16]);
+            p_pos += 16;
+            for g in 0..32usize {
+                payloads[p_pos + g] = local[g * 2] | (local[g * 2 + 1] << 4);
+            }
+            p_pos += 32;
+        }
+    }
+
+    let total = data_base + p_pos;
+    if total >= max_bytes {
+        return None;
+    }
+
+    let mut out = vec![0u8; total].into_boxed_slice();
+    out[0..4].copy_from_slice(&tick_groups.to_le_bytes());
+    out[4] = p_len as u8;
+    out[5] = 0;
+    for (i, &ce) in cubes.iter().enumerate() {
+        out[6 + i * 2..8 + i * 2].copy_from_slice(&ce.to_le_bytes());
+    }
+    for (i, &id) in palette_ids.iter().enumerate() {
+        out[SPARSE_HDR + i * 2..SPARSE_HDR + i * 2 + 2].copy_from_slice(&id.to_le_bytes());
+    }
+    out[data_base..total].copy_from_slice(&payloads[..p_pos]);
+    Some(out)
+}
+
+fn sparse_count<T: Entry>(buf: &[u8], mut f: impl FnMut(T, u16)) {
+    let p_len = sparse_palette_len(buf);
+    let mut counts = [0u16; SPARSE_MAX_PALETTE];
+    for cube in 0..64usize {
+        let entry = sparse_cube_entry(buf, cube);
+        if entry < CUBE_MIXED {
+            counts[usize::from(entry)] += 64;
+            continue;
+        }
+        let kind = ((entry >> 12) & 7) as u8;
+        let payload = &buf[usize::from(entry & 0x0FFF)..];
+        match kind {
+            KIND_SINGLE => {
+                counts[usize::from(payload[0])] += 63;
+                counts[usize::from(payload[2])] += 1;
+            }
+            KIND_YLAYER => {
+                counts[usize::from(payload[0])] += 16;
+                counts[usize::from(payload[1])] += 16;
+                counts[usize::from(payload[2])] += 16;
+                counts[usize::from(payload[3])] += 16;
+            }
+            KIND_2_01 => {
+                let ones =
+                    u64::from_le_bytes(payload[0..8].try_into().unwrap()).count_ones() as u16;
+                counts[0] += 64 - ones;
+                counts[1] += ones;
+            }
+            KIND_2 => {
+                let ones =
+                    u64::from_le_bytes(payload[2..10].try_into().unwrap()).count_ones() as u16;
+                counts[usize::from(payload[0])] += 64 - ones;
+                counts[usize::from(payload[1])] += ones;
+            }
+            _ => {
+                for voxel in 0..64usize {
+                    counts[sparse_decode_voxel(kind, payload, voxel)] += 1;
+                }
+            }
+        }
+    }
+    for (i, &count) in counts[..p_len].iter().enumerate() {
+        if count > 0 {
+            f(T::from_id(sparse_palette_id(buf, i)), count);
+        }
+    }
+}
+
+fn sparse_for_each_nonzero<T: Entry>(
+    buf: &[u8],
+    mut f: impl FnMut(T) -> u8,
+    mut visit: impl FnMut(usize, u8),
+) {
+    let p_len = sparse_palette_len(buf);
+    let mut table = [0u8; SPARSE_MAX_PALETTE];
+    let mut any = false;
+    for (i, slot) in table.iter_mut().enumerate().take(p_len) {
+        let val = f(T::from_id(sparse_palette_id(buf, i)));
+        *slot = val;
+        any |= val != 0;
+    }
+    if !any {
+        return;
+    }
+    for cy in 0..4usize {
+        for ly in 0..4usize {
+            let y_off = (cy << 10) | (ly << 8);
+            for cz in 0..4usize {
+                for lz in 0..4usize {
+                    let yz_off = y_off | (cz << 6) | (lz << 4);
+                    for cx in 0..4usize {
+                        let cube = (cy << 4) | (cz << 2) | cx;
+                        let entry = sparse_cube_entry(buf, cube);
+                        let row = yz_off | (cx << 2);
+                        if entry < CUBE_MIXED {
+                            let val = table[usize::from(entry)];
+                            if val != 0 {
+                                visit(row, val);
+                                visit(row + 1, val);
+                                visit(row + 2, val);
+                                visit(row + 3, val);
+                            }
+                        } else {
+                            let kind = ((entry >> 12) & 7) as u8;
+                            let payload = &buf[usize::from(entry & 0x0FFF)..];
+                            let v_base = (ly << 4) | (lz << 2);
+                            for lx in 0..4usize {
+                                let val = table[sparse_decode_voxel(kind, payload, v_base | lx)];
+                                if val != 0 {
+                                    visit(row | lx, val);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn sparse_to_disk<T: Entry>(buf: &[u8]) -> DiskContainer<T> {
+    let p_len = sparse_palette_len(buf);
+    let palette: Vec<T> = (0..p_len)
+        .map(|i| T::from_id(sparse_palette_id(buf, i)))
+        .collect();
+    let bits = disk_bits(p_len, T::MIN_BITS);
+    let mut indices = [0u16; ENTRIES];
+    sparse_unpack_indices(buf, &mut indices);
+    DiskContainer {
+        palette,
+        data: Some(pack_slice(&indices, bits)),
+    }
+}
+
+fn sparse_for_disk<T: Entry, R>(buf: &[u8], f: impl FnOnce(&[T], Option<&[u64]>) -> R) -> R {
+    let p_len = sparse_palette_len(buf);
+    let mut palette = [T::from_id(0); SPARSE_MAX_PALETTE];
+    for (i, slot) in palette[..p_len].iter_mut().enumerate() {
+        *slot = T::from_id(sparse_palette_id(buf, i));
+    }
+    let bits = disk_bits(p_len, T::MIN_BITS);
+    let mut indices = [0u16; ENTRIES];
+    sparse_unpack_indices(buf, &mut indices);
+    let mut words = [0u64; 512];
+    let len = pack_slice_into(&indices, bits, &mut words);
+    f(&palette[..p_len], Some(&words[..len]))
+}
+
+fn sparse_wire_len<T: Entry>(buf: &[u8]) -> usize {
+    let p_len = sparse_palette_len(buf);
+    let bits = bits_for::<T>(p_len);
+    let words = ENTRIES.div_ceil(64 / usize::from(bits));
+    let pal_bytes: usize = (0..p_len)
+        .map(|i| varint_len(i32::from(sparse_palette_id(buf, i))))
+        .sum();
+    1 + varint_len(p_len as i32) + pal_bytes + words * 8
+}
+
+fn sparse_write<T: Entry>(buf: &[u8], out: &mut BytesMut) {
+    let p_len = sparse_palette_len(buf);
+    let bits = bits_for::<T>(p_len);
+    out.put_u8(bits);
+    out.put_varint(p_len as i32);
+    for i in 0..p_len {
+        out.put_varint(i32::from(sparse_palette_id(buf, i)));
+    }
+    let mut indices = [0u16; ENTRIES];
+    sparse_unpack_indices(buf, &mut indices);
+    let mut words = [0u64; 512];
+    let len = pack_slice_into(&indices, bits, &mut words);
+    for &w in &words[..len] {
+        out.put_u64(w);
+    }
+}
+
+#[cfg(any(test, feature = "embedded"))]
+fn sparse_write_job<T: Entry>(buf: &[u8], out: &mut Vec<u8>) {
+    let p_len = sparse_palette_len(buf);
+    let bits = bits_for::<T>(p_len);
+    out.put_u8(bits);
+    out.put_u8(1);
+    out.put_u16(p_len as u16);
+    for i in 0..p_len {
+        out.put_u16(sparse_palette_id(buf, i));
+    }
+    let mut indices = [0u16; ENTRIES];
+    sparse_unpack_indices(buf, &mut indices);
+    let mut words = [0u64; 512];
+    let len = pack_slice_into(&indices, bits, &mut words);
+    for &w in &words[..len] {
+        out.put_u64(w);
+    }
+}
+
+fn sparse_unpack_packed<T: Entry>(buf: &[u8]) -> Packed<T> {
+    let tick_groups = sparse_tick_groups(buf);
+    let p_len = sparse_palette_len(buf);
+    let palette: Vec<T> = (0..p_len)
+        .map(|i| T::from_id(sparse_palette_id(buf, i)))
+        .collect();
+    let mut indices = [0u16; ENTRIES];
+    sparse_unpack_indices(buf, &mut indices);
+    let bits = bits_for::<T>(p_len);
+    let words = pack_slice(&indices, bits);
+    Packed {
+        bits,
+        compacted: true,
+        tick_groups,
+        palette,
+        words,
+    }
 }
 
 #[cfg(test)]
