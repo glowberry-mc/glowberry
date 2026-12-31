@@ -1851,14 +1851,14 @@ pub fn try_load_bytes(bytes: &[u8], height: Height) -> Option<Chunk> {
         return None;
     }
     let mut cursor = NbtCursor::open_root_compound(bytes)?;
-    let mut chunk = Chunk::empty_in(height);
-    let plains = biomes().id_of("minecraft:plains").expect("plains") as u16;
-    chunk.fill_biome(plains);
 
-    let mut sky_light: [Option<&[u8; 2048]>; 64] = [None; 64];
-    let mut block_light: [Option<&[u8; 2048]>; 64] = [None; 64];
     let mut light_on = false;
-    let mut missing_heightmaps = [true; 4];
+    let mut inhabited_time = 0i64;
+    let mut heightmap_raws: [Option<&[u8]>; 4] = [None; 4];
+    let mut sections_slice: Option<&[u8]> = None;
+    let mut be_slice: Option<&[u8]> = None;
+    let mut block_ticks_slice: Option<&[u8]> = None;
+    let mut fluid_ticks_slice: Option<&[u8]> = None;
 
     let mut has_version = false;
     let mut x_pos: Option<i32> = None;
@@ -1871,12 +1871,10 @@ pub fn try_load_bytes(bytes: &[u8], height: Height) -> Option<Chunk> {
     let mut seen_inhabited = false;
     let mut seen_light_on = false;
     let mut seen_heightmaps = false;
-    let mut seen_sections_key = false;
-    let mut seen_be = false;
-    let mut seen_block_ticks = false;
-    let mut seen_fluid_ticks = false;
-    let mut extra_lists = Compound::new();
 
+    // Pass 1: validate all top-level tags without allocating so chunks that
+    // need the `read_data` fallback (non-full status, structures, extra keys)
+    // bail out before parsing any sections or allocating a `Chunk`.
     loop {
         let t = cursor.read_u8()?;
         if t == TAG_END {
@@ -1925,7 +1923,7 @@ pub fn try_load_bytes(bytes: &[u8], height: Height) -> Option<Chunk> {
                 if seen_inhabited {
                     return None;
                 }
-                chunk.inhabited_time = cursor.read_i64()?;
+                inhabited_time = cursor.read_i64()?;
                 seen_inhabited = true;
             }
             (TAG_BYTE, b"isLightOn") => {
@@ -1952,112 +1950,16 @@ pub fn try_load_bytes(bytes: &[u8], height: Height) -> Option<Chunk> {
                     let count = usize::try_from(cursor.read_i32()?).ok()?;
                     let raw = cursor.read_bytes(count.checked_mul(8)?)?;
                     let kind = HEIGHTMAPS.iter().position(|(n, _)| n.as_bytes() == hname)?;
-                    if let Some(map) = Heightmap::unpack_be(height.sections, raw) {
-                        chunk.heightmaps[kind] = map;
-                        missing_heightmaps[kind] = false;
-                    }
+                    heightmap_raws[kind] = Some(raw);
                 }
             }
             (TAG_LIST, b"sections") => {
-                if seen_sections_key {
+                if sections_slice.is_some() {
                     return None;
                 }
-                seen_sections_key = true;
-                let elem = cursor.read_u8()?;
-                let count = usize::try_from(cursor.read_i32()?).ok()?;
-                if count == 0 {
-                    continue;
-                }
-                if elem != TAG_COMPOUND {
-                    return None;
-                }
-                let mut seen_y_mask = 0u64;
-                for _ in 0..count {
-                    let mut sec_y: Option<i8> = None;
-                    let mut blocks_body: Option<&[u8]> = None;
-                    let mut biomes_body: Option<&[u8]> = None;
-                    let mut sec_sky: Option<&[u8; 2048]> = None;
-                    let mut sec_block: Option<&[u8; 2048]> = None;
-                    loop {
-                        let st = cursor.read_u8()?;
-                        if st == TAG_END {
-                            break;
-                        }
-                        let skey = cursor.read_str_bytes()?;
-                        match (st, skey) {
-                            (TAG_BYTE, b"Y") => {
-                                if sec_y.is_some() {
-                                    return None;
-                                }
-                                sec_y = Some(cursor.read_i8()?);
-                            }
-                            (TAG_COMPOUND, b"block_states") => {
-                                if blocks_body.is_some() {
-                                    return None;
-                                }
-                                let start = cursor.rest();
-                                cursor.skip_compound_body()?;
-                                blocks_body = Some(start);
-                            }
-                            (TAG_COMPOUND, b"biomes") => {
-                                if biomes_body.is_some() {
-                                    return None;
-                                }
-                                let start = cursor.rest();
-                                cursor.skip_compound_body()?;
-                                biomes_body = Some(start);
-                            }
-                            (TAG_BYTE_ARRAY, b"SkyLight") => {
-                                if sec_sky.is_some() {
-                                    return None;
-                                }
-                                if cursor.read_i32()? != 2048 {
-                                    return None;
-                                }
-                                sec_sky = Some(cursor.read_bytes(2048)?.try_into().ok()?);
-                            }
-                            (TAG_BYTE_ARRAY, b"BlockLight") => {
-                                if sec_block.is_some() {
-                                    return None;
-                                }
-                                if cursor.read_i32()? != 2048 {
-                                    return None;
-                                }
-                                sec_block = Some(cursor.read_bytes(2048)?.try_into().ok()?);
-                            }
-                            _ => return None,
-                        }
-                    }
-                    let y = sec_y?;
-                    let light_index = i32::from(y) - lowest_light_y(height);
-                    let index = light_index - 1;
-                    let in_world = (0..height.sections as i32).contains(&index);
-                    let has_blocks = blocks_body.is_some() || biomes_body.is_some();
-                    if !(0..light_sections as i32).contains(&light_index)
-                        || (has_blocks && !in_world)
-                    {
-                        return None;
-                    }
-                    let li = light_index as usize;
-                    if seen_y_mask & (1u64 << li) != 0 {
-                        return None;
-                    }
-                    seen_y_mask |= 1u64 << li;
-                    sky_light[li] = sec_sky;
-                    block_light[li] = sec_block;
-                    if !in_world {
-                        continue;
-                    }
-                    let blocks = match blocks_body {
-                        None => Blocks::Uniform(BlockState::AIR),
-                        Some(body) => parse_block_states_be(body)?,
-                    };
-                    let sec_biomes = match biomes_body {
-                        None => Biomes::Uniform(plains),
-                        Some(body) => parse_biomes_be(body)?,
-                    };
-                    chunk.sections[index as usize] = Section::new(blocks, sec_biomes);
-                }
+                let start = cursor.rest();
+                cursor.skip_payload(TAG_LIST)?;
+                sections_slice = Some(start);
             }
             (TAG_LIST, b"PostProcessing") => {
                 // `Retained::is_default` requires PostProcessing before structures,
@@ -2080,25 +1982,28 @@ pub fn try_load_bytes(bytes: &[u8], height: Height) -> Option<Chunk> {
                 seen_structures = true;
             }
             (TAG_LIST, b"block_entities") => {
-                if seen_be {
+                if be_slice.is_some() {
                     return None;
                 }
-                seen_be = true;
-                read_optional_list_into(&mut cursor, "block_entities", &mut extra_lists)?;
+                let start = cursor.rest();
+                cursor.skip_payload(TAG_LIST)?;
+                be_slice = Some(start);
             }
             (TAG_LIST, b"block_ticks") => {
-                if seen_block_ticks {
+                if block_ticks_slice.is_some() {
                     return None;
                 }
-                seen_block_ticks = true;
-                read_optional_list_into(&mut cursor, "block_ticks", &mut extra_lists)?;
+                let start = cursor.rest();
+                cursor.skip_payload(TAG_LIST)?;
+                block_ticks_slice = Some(start);
             }
             (TAG_LIST, b"fluid_ticks") => {
-                if seen_fluid_ticks {
+                if fluid_ticks_slice.is_some() {
                     return None;
                 }
-                seen_fluid_ticks = true;
-                read_optional_list_into(&mut cursor, "fluid_ticks", &mut extra_lists)?;
+                let start = cursor.rest();
+                cursor.skip_payload(TAG_LIST)?;
+                fluid_ticks_slice = Some(start);
             }
             (_, k)
                 if k == SETTLED_LIGHT_FACES.as_bytes()
@@ -2110,15 +2015,150 @@ pub fn try_load_bytes(bytes: &[u8], height: Height) -> Option<Chunk> {
         }
     }
 
-    if !(has_version
-        && has_status
-        && seen_post
-        && seen_structures
-        && x_pos.is_some()
-        && y_pos.is_some()
-        && z_pos.is_some())
-    {
+    let (x, z) = (x_pos?, z_pos?);
+    if !(has_version && has_status && seen_post && seen_structures && y_pos.is_some()) {
         return None;
+    }
+
+    // Pass 2: parse optional extra lists before sections so unrecognised tick
+    // entries bail out before section work too.
+    let mut extra_lists = Compound::new();
+    for (slice, key) in [
+        (be_slice, "block_entities"),
+        (block_ticks_slice, "block_ticks"),
+        (fluid_ticks_slice, "fluid_ticks"),
+    ] {
+        if let Some(raw) = slice {
+            let mut lc = NbtCursor(raw);
+            read_optional_list_into(&mut lc, key, &mut extra_lists)?;
+        }
+    }
+
+    let mut block_entities = Vec::new();
+    let mut ticks = None;
+    if !extra_lists.is_empty() {
+        crate::block_entity::load_from_extra(&mut extra_lists, &mut block_entities);
+        ticks = ChunkTicks::load(ChunkPos { x, z }, &mut extra_lists);
+        // Unrecognised tick entries must be kept in `retained.extra`.
+        if !extra_lists.is_empty() {
+            return None;
+        }
+    }
+
+    let mut chunk = Chunk::empty_in(height);
+    let plains = biomes().id_of("minecraft:plains").expect("plains") as u16;
+    chunk.fill_biome(plains);
+    chunk.inhabited_time = inhabited_time;
+    chunk.block_entities = block_entities;
+    chunk.ticks = ticks;
+
+    let mut missing_heightmaps = [true; 4];
+    for (kind, raw) in heightmap_raws.into_iter().enumerate() {
+        if let Some(raw) = raw
+            && let Some(map) = Heightmap::unpack_be(height.sections, raw)
+        {
+            chunk.heightmaps[kind] = map;
+            missing_heightmaps[kind] = false;
+        }
+    }
+
+    let mut sky_light: [Option<&[u8; 2048]>; 64] = [None; 64];
+    let mut block_light: [Option<&[u8; 2048]>; 64] = [None; 64];
+
+    if let Some(raw_sections) = sections_slice {
+        let mut sc = NbtCursor(raw_sections);
+        let elem = sc.read_u8()?;
+        let count = usize::try_from(sc.read_i32()?).ok()?;
+        if count > 0 {
+            if elem != TAG_COMPOUND {
+                return None;
+            }
+            let mut seen_y_mask = 0u64;
+            for _ in 0..count {
+                let mut sec_y: Option<i8> = None;
+                let mut blocks_body: Option<&[u8]> = None;
+                let mut biomes_body: Option<&[u8]> = None;
+                let mut sec_sky: Option<&[u8; 2048]> = None;
+                let mut sec_block: Option<&[u8; 2048]> = None;
+                loop {
+                    let st = sc.read_u8()?;
+                    if st == TAG_END {
+                        break;
+                    }
+                    let skey = sc.read_str_bytes()?;
+                    match (st, skey) {
+                        (TAG_BYTE, b"Y") => {
+                            if sec_y.is_some() {
+                                return None;
+                            }
+                            sec_y = Some(sc.read_i8()?);
+                        }
+                        (TAG_COMPOUND, b"block_states") => {
+                            if blocks_body.is_some() {
+                                return None;
+                            }
+                            let start = sc.rest();
+                            sc.skip_compound_body()?;
+                            blocks_body = Some(start);
+                        }
+                        (TAG_COMPOUND, b"biomes") => {
+                            if biomes_body.is_some() {
+                                return None;
+                            }
+                            let start = sc.rest();
+                            sc.skip_compound_body()?;
+                            biomes_body = Some(start);
+                        }
+                        (TAG_BYTE_ARRAY, b"SkyLight") => {
+                            if sec_sky.is_some() {
+                                return None;
+                            }
+                            if sc.read_i32()? != 2048 {
+                                return None;
+                            }
+                            sec_sky = Some(sc.read_bytes(2048)?.try_into().ok()?);
+                        }
+                        (TAG_BYTE_ARRAY, b"BlockLight") => {
+                            if sec_block.is_some() {
+                                return None;
+                            }
+                            if sc.read_i32()? != 2048 {
+                                return None;
+                            }
+                            sec_block = Some(sc.read_bytes(2048)?.try_into().ok()?);
+                        }
+                        _ => return None,
+                    }
+                }
+                let y = sec_y?;
+                let light_index = i32::from(y) - lowest_light_y(height);
+                let index = light_index - 1;
+                let in_world = (0..height.sections as i32).contains(&index);
+                let has_blocks = blocks_body.is_some() || biomes_body.is_some();
+                if !(0..light_sections as i32).contains(&light_index) || (has_blocks && !in_world) {
+                    return None;
+                }
+                let li = light_index as usize;
+                if seen_y_mask & (1u64 << li) != 0 {
+                    return None;
+                }
+                seen_y_mask |= 1u64 << li;
+                sky_light[li] = sec_sky;
+                block_light[li] = sec_block;
+                if !in_world {
+                    continue;
+                }
+                let blocks = match blocks_body {
+                    None => Blocks::Uniform(BlockState::AIR),
+                    Some(body) => parse_block_states_be(body)?,
+                };
+                let sec_biomes = match biomes_body {
+                    None => Biomes::Uniform(plains),
+                    Some(body) => parse_biomes_be(body)?,
+                };
+                chunk.sections[index as usize] = Section::new(blocks, sec_biomes);
+            }
+        }
     }
 
     if missing_heightmaps.contains(&true) {
@@ -2130,20 +2170,6 @@ pub fn try_load_bytes(bytes: &[u8], height: Height) -> Option<Chunk> {
         &sky_light[..light_sections],
         &block_light[..light_sections],
     );
-    if !extra_lists.is_empty() {
-        crate::block_entity::load_from_extra(&mut extra_lists, &mut chunk.block_entities);
-        chunk.ticks = ChunkTicks::load(
-            ChunkPos {
-                x: x_pos.unwrap(),
-                z: z_pos.unwrap(),
-            },
-            &mut extra_lists,
-        );
-        // Unrecognised tick entries must be kept in `retained.extra`.
-        if !extra_lists.is_empty() {
-            return None;
-        }
-    }
     chunk.dirty = false;
     Some(chunk)
 }
@@ -2512,7 +2538,9 @@ fn load_inner(
             });
             chunk.sections[index].biomes = match zoomed {
                 glowberry_terrain::BlockBiomes::Uniform(biome) => Biomes::Uniform(biome),
-                glowberry_terrain::BlockBiomes::Mixed(blocks) => Biomes::from_entries(&blocks),
+                glowberry_terrain::BlockBiomes::Mixed(blocks) => {
+                    Biomes::from_entries(&blocks)
+                }
             };
         }
         if keep_noise_biomes {
@@ -2567,6 +2595,8 @@ fn load_inner(
     // start's boxes or dropped a redundant id; a converted retrogen chunk is
     // always dirty so autosave, unload and shutdown write its 26.4 form back.
     chunk.dirty = is_retrogen || starts_changed;
+    if full {
+        }
     Ok(chunk)
 }
 
@@ -3512,6 +3542,15 @@ mod tests {
         let post = reordered.extra.remove("PostProcessing").unwrap();
         reordered.extra.insert("PostProcessing", post);
         assert!(try_load_bytes(&reordered.to_bytes().unwrap(), Height::OVERWORLD).is_none());
+
+        let mut with_refs = save(pos, &chunk, 99);
+        with_refs.extra = with_chunk_defaults(Compound::new(), SECTIONS);
+        if let Some(glowberry_nbt::Tag::Compound(structures)) = with_refs.extra.get_mut("structures")
+            && let Some(glowberry_nbt::Tag::Compound(refs)) = structures.get_mut("References")
+        {
+            refs.insert("minecraft:village", glowberry_nbt::Tag::LongArray(vec![1].into()));
+        }
+        assert!(try_load_bytes(&with_refs.to_bytes().unwrap(), Height::OVERWORLD).is_none());
     }
 
     #[test]
