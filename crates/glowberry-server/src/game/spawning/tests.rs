@@ -330,6 +330,52 @@ fn distance_despawn_removes_only_nonpersistent_monsters() {
 }
 
 #[test]
+fn daylight_idle_bonus_depends_on_the_kind_of_hostile() {
+    let (mut game, _dir) = flat_game();
+    game.world.set_difficulty(Difficulty::Normal);
+    join_probe(&mut game, [8., -60., 8.]);
+    game.players[0].game_mode = GameMode::Creative;
+    load(&mut game, ChunkPos { x: 3, z: 0 });
+    for (kind, day, night) in [
+        ("ghast", 1, 1),
+        ("slime", 1, 1),
+        ("magma_cube", 1, 1),
+        ("phantom", 1, 1),
+        ("hoglin", 1, 1),
+        ("camel_husk", 1, 1),
+        ("zombie_nautilus", 1, 1),
+        ("shulker", 1, 1),
+        ("warden", 3, 1),
+        ("zoglin", 3, 1),
+        ("blaze", 3, 3),
+        ("vex", 3, 3),
+        ("witch", 3, 3),
+        ("pillager", 3, 3),
+    ] {
+        for (time, expected) in [(6000, day), (18000, night)] {
+            game.world.set_day_time(time);
+            let slot = game
+                .summon(
+                    &format!("minecraft:{kind}"),
+                    [48.5, -60., 8.5],
+                    glowberry_nbt::Compound::new().with("Invulnerable", true),
+                )
+                .unwrap();
+            for _ in 0..4 {
+                game.tick_entities();
+            }
+            assert_eq!(
+                game.entities.mob(slot).idle_ticks(),
+                4 * expected,
+                "{kind} at {time}"
+            );
+            game.entities.remove_where(|_, slot| slot.is_mob());
+        }
+    }
+    game.world.shutdown();
+}
+
+#[test]
 fn monsters_age_their_despawn_timer_faster_in_bright_light() {
     use glowberry_nbt::Compound;
 

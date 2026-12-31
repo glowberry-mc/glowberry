@@ -368,6 +368,7 @@ const MOUNT: MobType = MobType {
         ..ZOMBIE.hostile.unwrap()
     }),
     hooks: MobHooks {
+        monster_rules: MonsterRules::Exempt,
         experience: Some(|_, rng| 1 + rng.below(3) as i32),
         ..MobHooks::DEFAULT
     },

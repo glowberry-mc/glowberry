@@ -248,7 +248,7 @@ impl Game {
         let player = &self.players[index];
         self.entities.mob_slots().any(|slot| {
             let mob = self.entities.mob(slot);
-            if mob.health <= 0.0 || mob.ty.hostile.is_none() || !intersects(&area, &mob.bbox()) {
+            if mob.health <= 0.0 || !mob.ty.is_monster() || !intersects(&area, &mob.bbox()) {
                 return false;
             }
             match mob.type_id.name() {
@@ -262,9 +262,6 @@ impl Game {
                             anger.target == Some(player.uuid.as_u128())
                                 || (anger.target.is_none() && universal)
                         })
-                }
-                nether::HOGLIN | "minecraft:slime" | "minecraft:magma_cube" | "minecraft:ghast" => {
-                    false
                 }
                 _ => true,
             }

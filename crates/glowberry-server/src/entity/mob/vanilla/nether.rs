@@ -247,6 +247,7 @@ pub(super) const HOGLIN_TYPE: MobType = MobType {
         ..sounds!("hoglin")
     },
     hooks: MobHooks {
+        monster_rules: MonsterRules::Exempt,
         land_stroll: LandStroll::Roam,
         stroll_interval: 20,
         comfort: Some(Comfort::Anywhere),

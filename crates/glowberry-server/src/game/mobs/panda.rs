@@ -13,7 +13,6 @@ use glowberry_data::{Aabb, block as blocks};
 use hostile::sees;
 use vanilla::{
     feud::{self, Cause, give_up, turn_on},
-    nether,
     panda::{self, Act, Gene, act, begin, has, nature, show, stand},
 };
 use wander::{stay, walk};
@@ -45,20 +44,6 @@ const JUMP: f64 = 0.42;
 const TASTE: u8 = 80;
 const MEAL: u8 = 100;
 const LIE_REST: u8 = 10;
-
-/// Hostile, but nothing a worried one runs from.
-const HARMLESS: [&str; 6] = [
-    nether::HOGLIN,
-    "minecraft:slime",
-    "minecraft:magma_cube",
-    "minecraft:ghast",
-    "minecraft:phantom",
-    "minecraft:shulker",
-];
-
-fn frightens(mob: &Mob) -> bool {
-    mob.ty.hostile.is_some() && !HARMLESS.contains(&mob.type_id.name())
-}
 
 /// Whether it is in the middle of something it can't get up from.
 fn settled(mob: &Mob) -> bool {
@@ -298,7 +283,7 @@ impl Game {
             .min_by(|a, b| away(a).total_cmp(&away(b)));
         let from = player.or_else(|| {
             let monster = self.nearby_companion(mob.pos, WARY, |other| {
-                frightens(other) && sees(mob, hostile::mob_eyes(other), &self.world)
+                other.ty.is_monster() && sees(mob, hostile::mob_eyes(other), &self.world)
             })?;
             Some(self.entities.mob(monster).pos)
         });

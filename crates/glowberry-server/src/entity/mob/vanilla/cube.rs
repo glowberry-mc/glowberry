@@ -94,6 +94,7 @@ pub(super) const SLIME: MobType = MobType {
         ..sounds!("slime", BLOCK)
     },
     hooks: MobHooks {
+        monster_rules: MonsterRules::Exempt,
         comfort: Some(Comfort::Anywhere),
         scaled_attributes: &STATS,
         metadata: Some(|mob, values| values.push((18, EntityData::VarInt(size(mob))))),

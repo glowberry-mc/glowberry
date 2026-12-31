@@ -100,7 +100,7 @@ pub(super) static WITCH_TYPE: MobType = MobType {
     },
     hooks: MobHooks {
         land_stroll: LandStroll::Climb,
-        always_bright: true,
+        monster_rules: MonsterRules::AlwaysBright,
         attack: Some(AttackGoal::Witch),
         summoned: Some(|mob, nbt, _, _| {
             if !nbt.contains("CanJoinRaid") {
