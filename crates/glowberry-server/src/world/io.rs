@@ -310,6 +310,10 @@ pub struct Copies(Arc<Waiting>);
 
 #[derive(Default)]
 struct Waiting {
+    // Include saves still in the request channel when deciding whether
+    // an empty dimension can close.
+    submitted: AtomicUsize,
+    settled: AtomicUsize,
     generating: AtomicBool,
     retrying: AtomicBool,
     copies: AtomicUsize,
@@ -431,6 +435,7 @@ impl Saves {
     }
 
     fn request(&self, request: Request) {
+        self.copies.0.submitted.fetch_add(1, Ordering::Relaxed);
         timing::SAVES.enter();
         if self.requests.send(request).is_err() {
             error!("the chunk IO thread has stopped; a chunk wasn't saved");
@@ -502,8 +507,10 @@ impl Io {
         self.copies.0.retrying.load(Ordering::Acquire)
     }
 
-    pub(super) fn owns_partials(&self) -> bool {
-        self.copies.0.generating.load(Ordering::Acquire)
+    pub(super) fn owns_chunks(&self) -> bool {
+        let state = &self.copies.0;
+        state.generating.load(Ordering::Acquire)
+            || state.submitted.load(Ordering::Relaxed) != state.settled.load(Ordering::Acquire)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -739,17 +746,38 @@ struct Pending {
     dispatched: bool,
 }
 
-// Failed partials stay in pending. Only their positions move between
+// Limit synchronous probes even when the whole disk is unavailable.
+const PROBE_REGIONS: usize = 4;
+
+fn region_key(pos: ChunkPos) -> (i32, i32) {
+    (pos.x >> 5, pos.z >> 5)
+}
+
+// Failed saves stay in pending. Only their positions move between
 // parked and the ordinary write queue, never the chunk payloads.
 #[derive(Default)]
 struct Outage {
-    failed: HashSet<ChunkPos>,
-    parked: HashSet<ChunkPos>,
+    failed: HashMap<ChunkPos, usize>,
+    held_bytes: usize,
+    peak_bytes: usize,
+    partials: HashSet<ChunkPos>,
+    // Rotate probes so one damaged region cannot starve the others.
+    regions: VecDeque<(i32, i32)>,
+    parked: HashMap<(i32, i32), VecDeque<ChunkPos>>,
     waiting: Vec<ChunkPos>,
     failures: usize,
     aborted: bool,
     #[cfg(not(target_arch = "wasm32"))]
     retry_at: Option<Instant>,
+}
+
+impl Outage {
+    fn release_region(&mut self, region: (i32, i32), order: &mut VecDeque<ChunkPos>) {
+        for pos in self.parked.remove(&region).unwrap() {
+            order.push_back(pos);
+            timing::WRITES.enter();
+        }
+    }
 }
 
 struct Worker {
@@ -768,9 +796,7 @@ struct Worker {
     /// Biome zoom seed for converting `--forceUpgrade` retrogen chunks.
     zoom_seed: i64,
     pending: HashMap<ChunkPos, Pending>,
-    /// Neither an older disk copy nor fresh terrain can replace a full
-    /// chunk whose last write failed. Only a successful full save clears it.
-    failed_full: HashSet<ChunkPos>,
+    received: usize,
     /// Update a start once the chunk with its chest or spawner is on disk.
     placed_rooms: HashMap<ChunkPos, Vec<ChunkPos>>,
     /// Spawners whose chunks are still waiting to be written.
@@ -846,7 +872,7 @@ impl Worker {
             generation,
             zoom_seed,
             pending: HashMap::new(),
-            failed_full: HashSet::new(),
+            received: 0,
             outage: None,
             #[cfg(not(target_arch = "wasm32"))]
             offline: false,
@@ -950,7 +976,7 @@ impl Worker {
                         self.stop_generating(&requests);
                     }
                     self.retry_storage(None);
-                    self.probe_partials();
+                    self.probe_chunks();
                     self.flush_writes(&requests);
                     if self.outage.is_some() {
                         self.advance();
@@ -1221,17 +1247,16 @@ impl Worker {
         }
     }
 
-    fn retry_partials(&mut self) {
+    fn retry_chunks(&mut self) {
         if let Some(outage) = &mut self.outage {
-            for pos in outage.parked.drain() {
-                self.order.push_back(pos);
-                timing::WRITES.enter();
+            while let Some(region) = outage.regions.pop_front() {
+                outage.release_region(region, &mut self.order);
             }
         }
     }
 
     fn retry_shutdown_writes(&mut self) {
-        self.retry_partials();
+        self.retry_chunks();
         while !self.order.is_empty() {
             self.write_next();
         }
@@ -1239,46 +1264,62 @@ impl Worker {
             if outage.failed.is_empty() {
                 tracing::info!(
                     failures = outage.failures,
-                    "saved all failed partial chunks at shutdown"
+                    peak_bytes = outage.peak_bytes,
+                    "saved all failed chunks at shutdown"
                 );
             } else {
                 error!(
                     unsaved = outage.failed.len(),
-                    "partial chunks still unsaved at shutdown"
+                    held_bytes = outage.held_bytes,
+                    "chunks still unsaved at shutdown"
                 );
             }
         }
     }
 
-    // Try one chunk before committing the IO thread to the whole backlog.
-    fn probe_partials(&mut self) {
-        if let Some(outage) = &mut self.outage
-            && !outage.aborted
-            && let Some(&pos) = outage.parked.iter().next()
+    // Probe distinct region files. A failed probe rejoins the tail of
+    // its region too, since an external chunk file can fail on its own.
+    fn probe_chunks(&mut self) {
+        let Some(outage) = &mut self.outage else {
+            return;
+        };
+        if outage.aborted || outage.regions.is_empty() {
+            return;
+        }
+        debug!(
+            held_chunks = outage.failed.len(),
+            held_bytes = outage.held_bytes,
+            "probing chunk storage"
+        );
+        #[cfg(not(target_arch = "wasm32"))]
         {
-            outage.parked.remove(&pos);
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                outage.retry_at = None;
-            }
+            outage.retry_at = Some(Instant::now() + Duration::from_secs(10));
+        }
+        for _ in 0..outage.regions.len().min(PROBE_REGIONS) {
+            let outage = self.outage.as_mut().unwrap();
+            let region = outage.regions.pop_front().unwrap();
+            let pos = outage.parked.get_mut(&region).unwrap().pop_front().unwrap();
             self.order.push_front(pos);
             timing::WRITES.enter();
             self.write_next();
             let outage = self.outage.as_mut().unwrap();
-            if !outage.failed.contains(&pos) {
-                self.retry_partials();
+            if !outage.failed.contains_key(&pos) {
+                outage.release_region(region, &mut self.order);
             } else {
+                outage.regions.push_back(region);
                 #[cfg(not(target_arch = "wasm32"))]
-                if self.offline {
+                if self.offline && !outage.partials.is_empty() {
                     // Offline callers wait for every requested position.
                     error!(
                         unsaved = outage.failed.len(),
+                        held_bytes = outage.held_bytes,
                         "stopping offline generation after partial chunk retry failed"
                     );
                     outage.aborted = true;
                     for pos in outage.waiting.drain(..) {
                         let _ = self.loaded.send(Loaded::Failed(pos));
                     }
+                    break;
                 }
             }
         }
@@ -1286,30 +1327,30 @@ impl Worker {
 
     fn paused(&mut self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.offline
-            || self
-                .outage
-                .as_ref()
-                .unwrap()
-                .retry_at
-                .is_some_and(|at| Instant::now() >= at)
+        if let Some(outage) = &self.outage
+            && ((self.offline && !outage.partials.is_empty())
+                || outage.retry_at.is_some_and(|at| Instant::now() >= at))
         {
-            self.probe_partials();
+            self.probe_chunks();
         }
-        if self.outage.as_ref().unwrap().failed.is_empty() {
-            let outage = self.outage.take().unwrap();
-            self.copies.0.retrying.store(false, Ordering::Release);
+        let outage = self.outage.as_mut().unwrap();
+        if !outage.partials.is_empty() {
+            return true;
+        }
+        let waiting = std::mem::take(&mut outage.waiting);
+        if outage.failed.is_empty() {
             tracing::info!(
                 failures = outage.failures,
-                waiting = outage.waiting.len(),
-                "saved all failed partial chunks, resuming generation"
+                peak_bytes = outage.peak_bytes,
+                "saved all failed chunks"
             );
-            for pos in outage.waiting {
-                self.handle(Request::Load(pos, Vec::new()));
-            }
-            return false;
+            self.outage = None;
+            self.copies.0.retrying.store(false, Ordering::Release);
         }
-        true
+        for pos in waiting {
+            self.handle(Request::Load(pos, Vec::new()));
+        }
+        false
     }
 
     fn retry_storage(&mut self, save: Option<u64>) {
@@ -1494,6 +1535,7 @@ impl Worker {
                 time,
                 copy,
             } => {
+                self.received = self.received.wrapping_add(1);
                 timing::SAVES.leave();
                 self.queue_write(pos, chunk, time, None, copy);
             }
@@ -1524,7 +1566,7 @@ impl Worker {
             Request::RetryPlayers => self.retry_players(),
             Request::EntitiesSaved(save) => {
                 self.retry_storage(Some(save));
-                self.probe_partials();
+                self.probe_chunks();
             }
             #[cfg(not(target_arch = "wasm32"))]
             Request::Protect(file) => self.unreadable.push(file),
@@ -1662,7 +1704,7 @@ impl Worker {
             }
             Request::Flush(done) => {
                 self.retry_storage(None);
-                self.probe_partials();
+                self.probe_chunks();
                 while !self.order.is_empty() {
                     self.write_next();
                 }
@@ -1755,8 +1797,14 @@ impl Worker {
             pipeline.saving_full(pos);
         }
         if let Some(outage) = &mut self.outage
-            && outage.parked.remove(&pos)
+            && let Some(parked) = outage.parked.get_mut(&region_key(pos))
+            && let Some(index) = parked.iter().position(|&at| at == pos)
         {
+            parked.swap_remove_back(index);
+            if parked.is_empty() {
+                outage.parked.remove(&region_key(pos));
+                outage.regions.retain(|&region| region != region_key(pos));
+            }
             // A parked save has already given up its place in the queue.
             self.pending.remove(&pos);
         }
@@ -1817,9 +1865,6 @@ impl Worker {
             );
             let mut finished = timing::COORDINATION.measure(|| {
                 pipeline.pump(&mut |pos| {
-                    if self.failed_full.contains(&pos) {
-                        return Stored::Full;
-                    }
                     stored(storage, pending, zoom_seed, pos, height).unwrap_or_else(|()| {
                         self.failed = true;
                         Stored::Full
@@ -1829,10 +1874,7 @@ impl Worker {
             for (pos, region, borders) in &mut finished {
                 let pos = *pos;
                 for (index, wall) in super::pipeline::around(pos, 1).enumerate() {
-                    if region[index].is_some()
-                        || borders[index].is_some()
-                        || self.failed_full.contains(&wall)
-                    {
+                    if region[index].is_some() || borders[index].is_some() {
                         continue;
                     }
                     let dx = wall.x - pos.x;
@@ -1937,6 +1979,11 @@ impl Worker {
             && !self.is_generating()
             && matches!(&self.generation, Generation::Staged(p) if p.slots_len() == 0)
         {
+            // Promotion can retire the final pending partial without a write.
+            self.copies
+                .0
+                .settled
+                .store(self.received, Ordering::Release);
             self.copies.0.generating.store(false, Ordering::Release);
         }
     }
@@ -2021,15 +2068,14 @@ impl Worker {
 
     /// The chunk from disk, or `None` if it is being generated.
     fn load(&mut self, pos: ChunkPos) -> Option<Loaded> {
-        if self.failed_full.contains(&pos) {
-            return Some(Loaded::Failed(pos));
-        }
         if let Generation::Staged(pipeline) = &mut self.generation
             && (pipeline.has_partial(pos)
-                || self.outage.is_some()
+                || self.outage.as_ref().is_some_and(|o| !o.partials.is_empty())
                     && self.pending.get(&pos).is_some_and(|p| p.stage.is_some()))
         {
-            if let Some(outage) = &mut self.outage {
+            if let Some(outage) = &mut self.outage
+                && !outage.partials.is_empty()
+            {
                 if outage.aborted {
                     return Some(Loaded::Failed(pos));
                 }
@@ -2089,7 +2135,9 @@ impl Worker {
                     status => for_generation(chunk, status),
                 },
             };
-            if let Some(outage) = &mut self.outage {
+            if let Some(outage) = &mut self.outage
+                && !outage.partials.is_empty()
+            {
                 if outage.aborted {
                     return Some(Loaded::Failed(pos));
                 }
@@ -2252,13 +2300,13 @@ impl Worker {
         match result {
             Ok(()) => {
                 if let Some(outage) = &mut self.outage {
-                    outage.failed.remove(&pos);
+                    outage.held_bytes -= outage.failed.remove(&pos).unwrap_or(0);
+                    outage.partials.remove(&pos);
                 }
-                if stage.is_none() {
-                    self.failed_full.remove(&pos);
-                    if let Generation::Staged(pipeline) = &mut self.generation {
-                        pipeline.full_saved(pos);
-                    }
+                if stage.is_none()
+                    && let Generation::Staged(pipeline) = &mut self.generation
+                {
+                    pipeline.full_saved(pos);
                 }
                 if stage != Some(Stage::Terrain) {
                     self.cave_spawners.remove(&pos);
@@ -2278,30 +2326,43 @@ impl Worker {
             }
             Err(e) => {
                 self.failed = true;
-                if stage.is_none() {
-                    if let Some(outage) = &mut self.outage {
-                        outage.failed.remove(&pos);
-                    }
-                    self.failed_full.insert(pos);
-                    error!(x = pos.x, z = pos.z, "saving chunk: {e}");
-                    return;
-                }
+                // The original snapshot stays readable, but must no longer
+                // consume the budget that a flushing game thread waits on.
+                entry.copy = None;
                 let outage = self.outage.get_or_insert_default();
                 if outage.failures == 0 {
                     self.copies.0.retrying.store(true, Ordering::Release);
-                    if let Generation::Staged(pipeline) = &mut self.generation {
-                        pipeline.pause(&mut outage.waiting);
-                    }
                     error!(
                         x = pos.x,
                         z = pos.z,
                         pending = self.pending.len() + 1,
-                        "saving partial chunk: {e}. Pausing generation"
+                        "saving chunk: {e}. Keeping failed saves in memory"
                     );
                 }
+                if stage.is_some() {
+                    if outage.partials.is_empty()
+                        && let Generation::Staged(pipeline) = &mut self.generation
+                    {
+                        pipeline.pause(&mut outage.waiting);
+                    }
+                    outage.partials.insert(pos);
+                } else {
+                    outage.partials.remove(&pos);
+                }
                 outage.failures += 1;
-                outage.failed.insert(pos);
-                outage.parked.insert(pos);
+                let bytes = entry.chunk.heap_bytes();
+                outage.held_bytes -= outage.failed.insert(pos, bytes).unwrap_or(0);
+                outage.held_bytes += bytes;
+                outage.peak_bytes = outage.peak_bytes.max(outage.held_bytes);
+                let region = region_key(pos);
+                outage
+                    .parked
+                    .entry(region)
+                    .or_insert_with(|| {
+                        outage.regions.push_back(region);
+                        VecDeque::new()
+                    })
+                    .push_back(pos);
                 entry.dispatched = false;
                 self.pending.insert(pos, entry);
                 #[cfg(not(target_arch = "wasm32"))]
@@ -2310,11 +2371,16 @@ impl Worker {
                     .get_or_insert_with(|| Instant::now() + Duration::from_secs(10));
             }
         }
+        if self.pending.is_empty() {
+            self.copies
+                .0
+                .settled
+                .store(self.received, Ordering::Release);
+        }
     }
 
     fn busy_chunk(&self, pos: ChunkPos) -> bool {
         self.pending.contains_key(&pos)
-            || self.failed_full.contains(&pos)
             || matches!(&self.generation, Generation::Staged(p) if p.has_partial(pos) || p.handed_off(pos))
     }
 
@@ -3353,6 +3419,46 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_region_cannot_hold_up_other_regions() {
+        let world = TestWorld::new();
+        let (mut worker, _, _inbox) = world.worker();
+        fs::create_dir_all(&world.0).unwrap();
+        let dir = world.0.join("region");
+        fs::write(&dir, []).unwrap();
+        let bad = (0..100).map(|i| ChunkPos {
+            x: i % 10,
+            z: i / 10,
+        });
+        let good = (0..50).map(|i| ChunkPos {
+            x: -1 - i % 10,
+            z: i / 10,
+        });
+        let extra = (1..=PROBE_REGIONS as i32).map(|i| ChunkPos { x: 32 * i, z: 0 });
+        for pos in bad.chain(good.clone()).chain(extra.clone()) {
+            worker.queue_write(pos, Box::new(Chunk::empty()), 7, None, None);
+            worker.write_next();
+        }
+        let before = worker.written;
+        worker.handle(Request::EntitiesSaved(1));
+        assert_eq!(worker.written - before, PROBE_REGIONS);
+        fs::remove_file(&dir).unwrap();
+        fs::create_dir_all(dir.join("r.0.0.mca")).unwrap();
+        // Two untried regions go first, then the broken one and its neighbour.
+        worker.handle(Request::Flush(channel().0));
+        for pos in good {
+            assert_eq!(disk_chunk(&mut worker.storage, pos).last_update, 7);
+        }
+        assert_eq!(worker.pending.len(), 102);
+        worker.outage.as_mut().unwrap().retry_at = Some(Instant::now());
+        worker.advance();
+        flush(&mut worker);
+        for pos in extra {
+            assert_eq!(disk_chunk(&mut worker.storage, pos).last_update, 7);
+        }
+        assert_eq!(worker.pending.len(), 100);
+    }
+
+    #[test]
     fn leaving_radius_ten_keeps_all_failed_partials_until_disk_recovers() {
         let world = TestWorld::new();
         let (mut worker, requests, inbox) = world.worker();
@@ -3375,17 +3481,31 @@ mod tests {
         fs::write(&region, []).unwrap();
         worker.flush_writes(&requests);
         assert_eq!(
-            worker.outage.as_ref().unwrap().parked.len(),
+            worker
+                .outage
+                .as_ref()
+                .unwrap()
+                .parked
+                .values()
+                .map(VecDeque::len)
+                .sum::<usize>(),
             positions.len()
         );
+        let probes = worker
+            .outage
+            .as_ref()
+            .unwrap()
+            .regions
+            .len()
+            .min(PROBE_REGIONS);
         let attempts = worker.written;
         worker.outage.as_mut().unwrap().retry_at = Some(Instant::now());
         worker.advance();
-        assert_eq!(worker.written, attempts + 1);
+        assert_eq!(worker.written, attempts + probes);
         worker.handle(Request::EntitiesSaved(1));
-        assert_eq!(worker.written, attempts + 2);
+        assert_eq!(worker.written, attempts + 2 * probes);
         worker.handle(Request::Flush(channel().0));
-        assert_eq!(worker.written, attempts + 3);
+        assert_eq!(worker.written, attempts + 3 * probes);
         assert!(worker.order.is_empty());
         fs::remove_file(region).unwrap();
         worker.outage.as_mut().unwrap().retry_at = Some(Instant::now());
@@ -3452,7 +3572,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_full_replacement_blocks_only_its_own_position() {
+    fn failed_full_replacement_allows_generation() {
         let world = TestWorld::new();
         let (mut worker, requests, inbox) = world.worker();
         for stage in [Some(Stage::Decorated), None] {
@@ -3460,13 +3580,13 @@ mod tests {
             fail_write(&mut worker, &requests);
             worker.advance();
         }
-        assert!(matches!(worker.load(ORIGIN), Some(Loaded::Failed(ORIGIN))));
+        assert!(matches!(worker.load(ORIGIN), Some(Loaded::Chunk { .. })));
         generate(&mut worker, &requests, ChunkPos { x: 1, z: 0 });
         assert!(matches!(inbox.try_recv(), Ok(Loaded::Chunk { .. })));
     }
 
     #[test]
-    fn failed_unload_refuses_reload_while_neighbour_is_wanted() {
+    fn failed_unload_can_reload_while_neighbour_is_wanted() {
         let world = TestWorld::new();
         let (mut worker, requests, _inbox) = world.worker();
         let Generation::Staged(pipeline) = &mut worker.generation else {
@@ -3480,10 +3600,16 @@ mod tests {
         worker.queue_write(ORIGIN, Box::new(Chunk::empty()), 1, None, None);
         worker.handle(Request::Unloaded(vec![ORIGIN]));
         fail_write(&mut worker, &requests);
-        assert!(matches!(worker.load(ORIGIN), Some(Loaded::Failed(ORIGIN))));
+        assert!(matches!(worker.load(ORIGIN), Some(Loaded::Chunk { .. })));
 
+        // Let the original encoder return after the newer unload has landed.
+        worker.retry_chunks();
+        worker.dispatch_writes();
+        let retry = requests.recv_timeout(HANG).unwrap();
         worker.queue_write(ORIGIN, Box::new(Chunk::empty()), 2, None, None);
         worker.write_next();
+        worker.handle(retry);
+        assert_eq!(disk_chunk(&mut worker.storage, ORIGIN).last_update, 2);
         assert!(matches!(worker.load(ORIGIN), Some(Loaded::Chunk { .. })));
     }
 
@@ -3508,21 +3634,25 @@ mod tests {
     }
 
     #[test]
-    fn failed_autosave_refuses_old_copy_after_clean_unload() {
+    fn failed_autosave_reloads_the_new_copy_after_clean_unload() {
         let world = TestWorld::new();
         let (mut worker, requests, _inbox) = world.worker();
         write_chunk(
             &mut worker.storage,
             storage::save(ORIGIN, &Chunk::empty(), 0),
         );
-        let Some(Loaded::Chunk { chunk, .. }) = worker.load(ORIGIN) else {
+        let Some(Loaded::Chunk { mut chunk, .. }) = worker.load(ORIGIN) else {
             panic!("expected the saved chunk");
         };
+        chunk.set_block(0, 80, 0, block::GLASS);
         let copy = worker.copies.reserve(chunk.heap_bytes());
         worker.queue_write(ORIGIN, chunk, 1, None, Some(copy));
         fail_write(&mut worker, &requests);
         worker.handle(Request::Unloaded(vec![ORIGIN]));
-        assert!(matches!(worker.load(ORIGIN), Some(Loaded::Failed(ORIGIN))));
+        assert_eq!(worker.copies.bytes(), 0);
+        assert!(
+            matches!(worker.load(ORIGIN), Some(Loaded::Chunk { chunk, .. }) if chunk.block(0,80,0)==block::GLASS)
+        );
     }
 
     #[test]

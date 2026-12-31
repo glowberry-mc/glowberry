@@ -3390,7 +3390,7 @@ impl World {
     /// Let the last views release their generation margins before sleeping.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn partial_wake(&self) -> Option<Duration> {
-        if !self.chunks.is_empty() || !self.forced.chunks().is_empty() || !self.io.owns_partials() {
+        if !self.chunks.is_empty() || !self.forced.chunks().is_empty() || !self.io.owns_chunks() {
             return None;
         }
         self.set_views(Vec::new());
@@ -3646,7 +3646,7 @@ impl World {
         self.chunks.is_empty()
             && self.loading.is_empty()
             && self.forced.chunks().is_empty()
-            && !self.io.owns_partials()
+            && !self.io.owns_chunks()
     }
 
     /// Saves everything and waits for it to reach the disk.
