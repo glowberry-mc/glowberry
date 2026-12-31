@@ -82,19 +82,20 @@ JSON
     fi
 
     run_visit() {
-        local input=/dev/null
         if [[ $mode == admin ]]; then
             mkfifo console
             exec 9<>console
-            input=console
         fi
+        # The walks and interaction plots start at fixed coordinates.
+        echo 'gamerule respawn_radius 0' > console
         GLOWBERRY_BIND="$address" GLOWBERRY_WORLD="$work/world" GLOWBERRY_LEVEL_TYPE="$level" \
-            GLOWBERRY_SEED=42 GLOWBERRY_GENERATE_STRUCTURES="$structures" "$server" < "$input" > server.log 2>&1 &
+            GLOWBERRY_SEED=42 GLOWBERRY_GENERATE_STRUCTURES="$structures" "$server" < console > server.log 2>&1 &
         pid=$!
         deadline=$((SECONDS + 300))
-        until [[ -f server.log ]] && grep -Fq 'net: listening on' server.log; do
+        until [[ -f server.log ]] && grep -Fq 'net: listening on' server.log &&
+            grep -Eq 'Game rule respawn_radius is (now|already) set to 0' server.log; do
             if ! kill -0 "$pid" 2>/dev/null || (( SECONDS >= deadline )); then
-                echo 'Glowberry did not start listening' >&2
+                echo 'Glowberry did not finish spawn setup' >&2
                 exit 1
             fi
             sleep 1

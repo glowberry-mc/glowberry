@@ -37,11 +37,12 @@ if [[ $mode == --end-eye ]]; then
     fi
 fi
 GLOWBERRY_ONLINE_MODE=false GLOWBERRY_BIND="$address" \
-    "$server" > server.log 2>&1 &
+    "$server" <<< 'gamerule respawn_radius 0' > server.log 2>&1 &
 pid=$!
 trap 'kill -TERM "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
 for ((i = 0; i < 300; i++)); do
-    if [[ -f server.log ]] && grep -Fq 'listening on' server.log; then
+    if [[ -f server.log ]] && grep -Fq 'listening on' server.log &&
+        grep -Fq 'Game rule respawn_radius is now set to 0' server.log; then
         timeout 300 "$bot" endcheck "$address" "$mode"
         exit
     fi
