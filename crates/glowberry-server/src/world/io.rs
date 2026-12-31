@@ -758,6 +758,11 @@ fn region_key(pos: ChunkPos) -> (i32, i32) {
 #[derive(Default)]
 struct Outage {
     failed: HashMap<ChunkPos, usize>,
+    causes: HashSet<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    started: Option<Instant>,
+    #[cfg(not(target_arch = "wasm32"))]
+    last_warning: Duration,
     held_bytes: usize,
     peak_bytes: usize,
     partials: HashSet<ChunkPos>,
@@ -772,6 +777,21 @@ struct Outage {
 }
 
 impl Outage {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn warn_if_due(&mut self, now: Instant) {
+        let elapsed = now.duration_since(*self.started.get_or_insert(now));
+        if self.failed.is_empty() || elapsed < self.last_warning + Duration::from_secs(60) {
+            return;
+        }
+        self.last_warning = elapsed;
+        error!(
+            "Chunk saves have been failing for {} seconds. Holding {} unsaved chunks in memory (estimated {:.3} MiB). Stopping the server before they are saved will lose these changes.",
+            elapsed.as_secs(),
+            self.failed.len(),
+            self.held_bytes as f64 / 1_048_576.,
+        );
+    }
+
     fn release_region(&mut self, region: (i32, i32), order: &mut VecDeque<ChunkPos>) {
         for pos in self.parked.remove(&region).unwrap() {
             order.push_back(pos);
@@ -1334,6 +1354,8 @@ impl Worker {
             self.probe_chunks();
         }
         let outage = self.outage.as_mut().unwrap();
+        #[cfg(not(target_arch = "wasm32"))]
+        outage.warn_if_due(Instant::now());
         if !outage.partials.is_empty() {
             return true;
         }
@@ -2332,12 +2354,14 @@ impl Worker {
                 let outage = self.outage.get_or_insert_default();
                 if outage.failures == 0 {
                     self.copies.0.retrying.store(true, Ordering::Release);
+                }
+                if !outage.causes.contains(&e) {
                     error!(
                         x = pos.x,
                         z = pos.z,
-                        pending = self.pending.len() + 1,
-                        "saving chunk: {e}. Keeping failed saves in memory"
+                        "Could not save chunk ({e}). Keeping unsaved changes in memory and retrying. Stopping the server before they are saved will lose these changes."
                     );
+                    outage.causes.insert(e);
                 }
                 if stage.is_some() {
                     if outage.partials.is_empty()
@@ -2350,7 +2374,7 @@ impl Worker {
                     outage.partials.remove(&pos);
                 }
                 outage.failures += 1;
-                let bytes = entry.chunk.heap_bytes();
+                let bytes = storage::unsaved_bytes(pos, &entry.chunk, entry.time);
                 outage.held_bytes -= outage.failed.insert(pos, bytes).unwrap_or(0);
                 outage.held_bytes += bytes;
                 outage.peak_bytes = outage.peak_bytes.max(outage.held_bytes);
@@ -2366,9 +2390,13 @@ impl Worker {
                 entry.dispatched = false;
                 self.pending.insert(pos, entry);
                 #[cfg(not(target_arch = "wasm32"))]
-                outage
-                    .retry_at
-                    .get_or_insert_with(|| Instant::now() + Duration::from_secs(10));
+                {
+                    let now = Instant::now();
+                    outage.warn_if_due(now);
+                    outage
+                        .retry_at
+                        .get_or_insert_with(|| now + Duration::from_secs(10));
+                }
             }
         }
         if self.pending.is_empty() {
@@ -3344,6 +3372,76 @@ mod tests {
         done.result = Err("simulated write failure".into());
         worker.handle(Request::EncodedSave(done));
         assert!(worker.failed);
+    }
+
+    #[test]
+    fn failed_saves_report_each_cause_once_and_repeat_the_risk_each_minute() {
+        let world = TestWorld::new();
+        let (mut worker, requests, _inbox) = world.worker();
+        let log = crate::test_log::capture(|| {
+            for (x, cause) in ["disk full", "permission denied", "disk full"]
+                .into_iter()
+                .enumerate()
+            {
+                let pos = ChunkPos { x: x as i32, z: 0 };
+                worker.queue_write(pos, Box::new(Chunk::empty()), 0, None, None);
+                worker.dispatch_writes();
+                let Request::EncodedSave(mut done) = requests.recv_timeout(HANG).unwrap() else {
+                    panic!("expected a save");
+                };
+                done.result = Err(cause.into());
+                worker.handle(Request::EncodedSave(done));
+            }
+            let outage = worker.outage.as_mut().unwrap();
+            let start = outage.started.unwrap();
+            for seconds in [59, 60, 61, 119, 120] {
+                outage.warn_if_due(start + Duration::from_secs(seconds));
+            }
+            worker.handle(Request::Flush(channel().0));
+            worker.advance();
+            assert!(worker.outage.is_none());
+        });
+        assert_eq!(log.matches("disk full").count(), 1, "{log}");
+        assert_eq!(log.matches("permission denied").count(), 1, "{log}");
+        assert_eq!(log.matches("3 unsaved chunks").count(), 2, "{log}");
+        assert!(
+            log.contains("60 seconds") && log.contains("120 seconds"),
+            "{log}"
+        );
+        assert!(
+            log.contains("MiB") && log.contains("lose these changes"),
+            "{log}"
+        );
+    }
+
+    #[test]
+    fn failed_save_counts_nested_data_without_charging_the_copy_budget() {
+        use glowberry_nbt::{Compound, Tag};
+        const MIB: usize = 1 << 20;
+        let world = TestWorld::new();
+        let (mut worker, requests, _inbox) = world.worker();
+        let mut data = storage::save(ORIGIN, &Chunk::empty(), 0);
+        let entity = Compound::new()
+            .with("id", "minecraft:chest")
+            .with("x", 0)
+            .with("y", 64)
+            .with("z", 0)
+            .with("mod:data", Tag::ByteArray(vec![1; MIB].into()));
+        data.extra
+            .insert("block_entities", Tag::list([Tag::compound(entity)]));
+        data.extra.insert(
+            "mod:extra",
+            Tag::list([Tag::LongArray(vec![2; MIB / 4].into())]),
+        );
+        let chunk = storage::load(data, worker.height).unwrap();
+        let budget = chunk.heap_bytes();
+        assert!(budget < MIB);
+        let copy = worker.copies.reserve(budget);
+        worker.queue_write(ORIGIN, Box::new(chunk), 1, None, Some(copy));
+        fail_write(&mut worker, &requests);
+        assert_eq!(worker.copies.bytes(), 0);
+        let held = worker.outage.as_ref().unwrap().held_bytes;
+        assert!((3 * MIB..4 * MIB).contains(&held), "{held}");
     }
 
     #[test]
