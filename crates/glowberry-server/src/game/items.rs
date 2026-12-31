@@ -229,6 +229,20 @@ impl Game {
         }
     }
 
+    // Check the previous turn's section entry before the shot flies further.
+    // Shots without a turn still get the check in sync_entities.
+    pub(super) fn check_projectile_viewers(&mut self, slot: Slot) {
+        let percentage = self.shared.config.entity_broadcast_range.get();
+        let id = self.entities.identity(slot).0;
+        for player in &mut self.players {
+            if player.tracking.contains(&id) && !visible(&self.entities, slot, player, percentage) {
+                player.tracking.remove(&id);
+                player.send(&play::RemoveEntities(&[id]));
+            }
+        }
+        self.entities.tracking_mut(slot).checked_range();
+    }
+
     /// Pair newly visible entities once, then broadcast their changes.
     pub(super) fn sync_entities(&mut self) {
         let percentage = self.shared.config.entity_broadcast_range.get();

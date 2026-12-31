@@ -48,6 +48,11 @@ fn replay_contacts(trace: &str) {
         if action == "limits" {
             limits = true;
             let game = &mut replay.game;
+            // The probe supplies the delivered chunks. A second delivery would
+            // invalidate a stationary viewer's range check mid-flight.
+            for player in &mut game.players {
+                player.chunks.pending.clear();
+            }
             // The probe forces a square of radius two independently of its viewers.
             for line in &step[1..] {
                 let Some(row) = line.strip_prefix("chunk ") else {
@@ -1069,4 +1074,39 @@ fn a_paused_snowball_sends_edits_without_flying() {
     assert_eq!(updates(client, id), [clientbound::TELEPORT_ENTITY]);
     replay.game.tick();
     assert!(updates(client, id).is_empty());
+}
+
+#[test]
+fn an_arrow_leaves_range_at_the_section_entry_seen_by_each_viewer() {
+    for (start, speed, viewer, removal) in [(54.5, 2., 0.5, 15), (8.5, 3., 2.5, 29)] {
+        let mut replay = Replay::new();
+        replay.step("plot");
+        for x in 0..=6 {
+            let pos = ChunkPos { x, z: 0 };
+            entity_chunks::tests::load(&mut replay.game, pos);
+            replay.game.world.forced.set(pos, true);
+            for player in &mut replay.game.players {
+                player.chunks.pending.clear();
+                player.view.radius = 8;
+                player.chunks.sent.insert(pos);
+            }
+        }
+        replay.game.players[0].position = [viewer, 80., 8.5];
+        replay.game.players[1].position = [8.5, 80., 8.5];
+        replay.step(&format!(
+            "cmd summon arrow {start} 100 8.5 {{NoGravity:1b,Motion:[{speed}d,0d,0d]}}"
+        ));
+        let id = replay.entity("last");
+        for tick in 1..=removal {
+            replay.game.tick();
+            for player in &replay.game.players {
+                assert_eq!(
+                    player.tracking.contains(&id),
+                    tick < removal,
+                    "speed {speed}, tick {tick}, viewer {:?}",
+                    player.position
+                );
+            }
+        }
+    }
 }

@@ -53,6 +53,10 @@ impl Tracking {
         self.cycle & Self::CHECK_RANGE != 0
     }
 
+    pub fn checked_range(&mut self) {
+        self.cycle &= !Self::CHECK_RANGE;
+    }
+
     pub fn advance(&mut self) -> u8 {
         let phase = self.phase();
         self.cycle = ((phase + 1) % 60) | ((self.cycle & Self::CHANGED_SECTION) >> 1);
