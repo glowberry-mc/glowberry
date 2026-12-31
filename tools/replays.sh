@@ -505,7 +505,6 @@ known() {
     known_tests[$1]=$2
     known_reason[$1]=$3
 }
-known throws 'game::fireballs::tests::pearl_lifecycle_matches_vanilla' 'Glowberry regression (ab6aa507, #729): spawn_protection blocks post-respawn ender pearl damage; test also misses sync_views (ce1e810c)'
 known steps 'game::tests::footsteps::mounts_fall_like_vanilla' 'Glowberry regression (abbc145c): awaiting_drive skips mount travel on ticks 1-3, delaying horse/camel steering and stalling stick-steered pigs'
 known storage 'game::tests::storage::storage_matches_vanilla' 'Glowberry bug: open_storage lets spectators open their ender chest'
 known polar-bears 'game::mobs::polar_bear::tests::matches_vanilla_bear_trace' 'Glowberry bug: takes_up_chase resets 20-tick patience while airborne from knockback; test Watch::begin also never respawns dead players'

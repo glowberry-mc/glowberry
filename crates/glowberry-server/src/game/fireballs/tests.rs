@@ -699,6 +699,32 @@ fn land_line(game: &mut Game, slot: Slot, label: &str) -> String {
     )
 }
 
+fn die_after_throw(game: &mut Game, vanish: bool) -> Slot {
+    game.world.set_game_rule(
+        find_rule("minecraft:ender_pearls_vanish_on_death").unwrap(),
+        RuleValue::Bool(vanish),
+    );
+    let slot = launch(game, "ender_pearl", Hand::Main);
+    game.kill(0);
+    game.tick_fireball(slot);
+    slot
+}
+
+#[test]
+fn a_surviving_pearl_only_hurts_after_loading() {
+    for (loaded, health) in [(false, 20.), (true, 15.)] {
+        let (_dir, mut game) = fixture();
+        let slot = die_after_throw(&mut game, false);
+        game.finish_respawn(0, Dimension::Overworld, START, [0.; 2]);
+        if loaded {
+            game.apply_packet(0, play::Serverbound::PlayerLoaded);
+        }
+        land_line(&mut game, slot, "respawn");
+        assert_eq!(game.players[0].vitals.health, health, "loaded={loaded}");
+        game.shutdown();
+    }
+}
+
 #[test]
 fn pearl_lifecycle_matches_vanilla() {
     use glowberry_protocol::Clientbound;
@@ -740,18 +766,13 @@ fn pearl_lifecycle_matches_vanilla() {
     for vanish in [true, false] {
         game.acknowledge_spawn(0);
         advance(&mut game, 20);
-        game.world.set_game_rule(
-            find_rule("minecraft:ender_pearls_vanish_on_death").unwrap(),
-            RuleValue::Bool(vanish),
-        );
-        let slot = launch(&mut game, "ender_pearl", Hand::Main);
-        game.kill(0);
-        game.tick_fireball(slot);
+        let slot = die_after_throw(&mut game, vanish);
         actual.push(format!(
             "death {vanish} {}",
             game.entities.fireball(slot).removed
         ));
         game.finish_respawn(0, Dimension::Overworld, START, [0.; 2]);
+        game.apply_packet(0, play::Serverbound::PlayerLoaded);
         if !vanish {
             actual.push(land_line(&mut game, slot, "respawn"));
         }
@@ -815,6 +836,7 @@ fn pearl_lifecycle_matches_vanilla() {
     ball.pos[0] += 64.;
     ball.velocity[0] = 0.25;
     game.entities.refile(slot, before);
+    game.views_changed = true;
     game.tick_fireball(slot);
     assert_eq!(game.entities.fireball(slot).flight_ticks, 100);
     tick_pearls_until(&mut game, |g| g.entities.fireball(slot).flight_ticks > 100);
