@@ -790,18 +790,13 @@ fn show(nbt: &Compound) -> Vec<String> {
     keys
 }
 
-/// Our rider falls off on dying, so this has a test of its own.
-const DIES_ABOARD: &str = "dies_aboard";
-
-fn replay(script: &str, trace: &str, only: &str) -> (usize, usize) {
+fn replay(script: &str, trace: &str) -> (usize, usize) {
+    let only = std::env::var("GLOWBERRY_HAPPY_GHAST_CASE").unwrap_or_default();
     let (_dir, mut stage) = Stage::open();
     stage.watch.replay.game.players[0].spawn_protection = 0;
     let (mut cases, mut failures) = (0, 0);
-    for (plot, start, ticks) in recorded_plots(&plots(script), &format!("\n{trace}"), only) {
+    for (plot, start, ticks) in recorded_plots(&plots(script), &format!("\n{trace}"), &only) {
         let name = plot.name.as_str();
-        if name == DIES_ABOARD && only != name {
-            continue;
-        }
         stage.begin(plot, start);
         PLACES.with_borrow_mut(HashMap::clear);
         let mut state = State::default();
@@ -844,8 +839,7 @@ fn matches_vanilla_happy_ghast_trace() {
     };
     let trace = std::fs::read_to_string(path).unwrap();
     let script = include_str!("../../../../../../tools/mob-probe/happy-ghasts.txt");
-    let only = std::env::var("GLOWBERRY_HAPPY_GHAST_CASE").unwrap_or_default();
-    let (cases, failures) = replay(script, &trace, &only);
+    let (cases, failures) = replay(script, &trace);
     let mut by_course = BTreeMap::<Course, Vec<f64>>::new();
     for (course, miss) in MISSES.take() {
         by_course.entry(course).or_default().push(miss);
@@ -866,6 +860,10 @@ fn matches_vanilla_happy_ghast_trace() {
     println!("boats: {:.4} of {}", within(&tows, 1e-4), tows.len());
     assert_eq!(failures, 0);
     if std::env::var_os("GLOWBERRY_HAPPY_GHAST_CASE").is_none() {
+        assert!(
+            trace.contains("case dies_aboard "),
+            "no dead rider recorded"
+        );
         assert_eq!(within(&tows, 1e-4), 1.);
         // The probe's rider has no client, so vanilla's ghast still pushes
         // itself about now and then. When it does so for a treat is chance.
@@ -874,16 +872,6 @@ fn matches_vanilla_happy_ghast_trace() {
         // Many ways through open air are as short, but all at the same pace.
         assert!(within(&by_course[&Course::Errand], 0.0125) > 0.995);
     }
-}
-
-#[test]
-fn a_rider_who_dies_stays_aboard_like_vanillas() {
-    let Some(path) = std::env::var_os("GLOWBERRY_HAPPY_GHAST_TRACE") else {
-        return;
-    };
-    let trace = std::fs::read_to_string(path).unwrap();
-    let script = include_str!("../../../../../../tools/mob-probe/happy-ghasts.txt");
-    assert_eq!(replay(script, &trace, DIES_ABOARD), (1, 0));
 }
 
 const SOAKED_FEAT: &str = "minecraft:husbandry/place_dried_ghast_in_water";

@@ -267,7 +267,7 @@ plots pandas pandas GLOWBERRY_PANDA_TRACE matches_vanilla_panda_trace
 plots panda-habits 'pandas panda-habits' GLOWBERRY_PANDA_HABITS pandas_keep_vanilla_habits
 plots polar-bears polar-bears GLOWBERRY_BEAR_TRACE matches_vanilla_bear_trace
 plots polar-bear-habits 'polar-bears polar-bear-habits' GLOWBERRY_BEAR_HABITS bears_keep_vanilla_habits
-plots happy-ghasts happy-ghasts GLOWBERRY_HAPPY_GHAST_TRACE 'matches_vanilla_happy_ghast_trace a_rider_who_dies_stays_aboard'
+plots happy-ghasts happy-ghasts GLOWBERRY_HAPPY_GHAST_TRACE matches_vanilla_happy_ghast_trace
 plots happy-ghast-idle 'happy-ghasts happy-ghast-idle' GLOWBERRY_HAPPY_GHAST_IDLE idle_happy_ghasts_drift_like_vanilla
 plots gear 'happy-ghasts gear' GLOWBERRY_GEAR_TRACE gear_matches_vanilla
 plots mount-jumps 'happy-ghasts mount-jumps' GLOWBERRY_MOUNT_JUMPS mount_jumps_match_vanilla
@@ -510,7 +510,6 @@ known world-edits 'game::commands::edit::recorded::jigsaw_wells_stop_above_the_b
 known gameplay 'current:standing' 'Glowberry bug: a current pushing a standing player who stays still makes no swimming or step sounds'
 known free-ghast 'game::tests::events::free_ghasts_fly_as_high_as_vanillas' 'Glowberry bug: wherever there is ground below, a wild ghast only ever flies downwards, where most of vanilla'\''s set off upwards'
 known allay-idle 'game::mobs::allay::tests::idle_allays_drift_like_vanilla' 'Glowberry bug: an allay with nothing to do starts its next stroll without a rest about one time in three, where vanilla'\''s does about one time in 25'
-known happy-ghasts 'game::mobs::happy_ghast::tests::a_rider_who_dies_stays_aboard_like_vanillas' 'Glowberry bug: a rider who dies leaves the happy ghast at once, where vanilla'\''s stays aboard'
 known fox-habits 'game::mobs::fox::tests::foxes_seek_shelter_as_often_as_vanillas' 'Glowberry bug: in a storm a fox sets off for shelter about 15% more often and sits down a third as often as vanilla'\''s'
 known idle-walks 'game::mobs::chase::idle_walks_match_vanilla_out_of_step' 'Glowberry bug: fewer breezes on a deep floor and camels set off within 100 ticks than in vanilla and more wardens, and on a thin floor one armadillo in 13 stays put for 400 ticks where one in 23 of vanilla'\''s does'
 known sniffer-habits 'game::mobs::sniffer::tests::sniffers_keep_vanilla_habits_out_of_step' 'Glowberry bug: a sniffer in love sniffs about 1.7 times as often as vanilla'\''s, one that cannot sniff yet (a baby, or one still resting) strolls about two thirds as often, and one standing in water never strolls'
