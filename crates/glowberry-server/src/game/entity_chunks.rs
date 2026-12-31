@@ -52,6 +52,7 @@ struct Holds {
     crossings: Vec<Crossing>,
     travels: Vec<Travel>,
     commands: Vec<View>,
+    joining: HashSet<ChunkPos>,
     forced: Forced,
 }
 
@@ -61,6 +62,7 @@ impl Holds {
             .iter()
             .any(|p| p.loads_chunks(self.spectators) && self.area.holds(p.view, pos))
             || self.forced.holds(pos)
+            || self.joining.contains(&pos)
             || self.commands.iter().any(|view| view.contains(pos))
             || entities.guide_view.is_some_and(|view| view.contains(pos))
             || entities.held_by_pearl(pos)
@@ -462,6 +464,12 @@ impl Game {
                         .flat_map(|batch| batch.views(dimension)),
                 )
                 .chain(self.sleeping_joins())
+                .collect(),
+            joining: self
+                .joining
+                .iter()
+                .filter(|_| dimension == Dimension::Overworld)
+                .flat_map(|join| join.requested.iter().copied())
                 .collect(),
             crossings: std::mem::take(&mut self.crossings),
             travels: std::mem::take(&mut self.travels),

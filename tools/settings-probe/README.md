@@ -4,6 +4,7 @@ Run `python3 tools/settings-probe/settings.py "$ref"` in the repository root wit
 
 | Part | What it records |
 | --- | --- |
+| `joins` | Where new players start in each game mode, at radius zero and over water, and where a returning player resumes |
 | `ids` | Status, login, transfer and legacy pings with a connection ID allowlist. Includes repeated keys, encoded keys and values, missing IDs and malformed escapes. |
 | `lists` | The status with listed, unlisted and hidden players, replies turned off and on by the management server, pings from old clients, icons that work and ones that don't, and whether `log-ips` keeps an address out of the log |
 | `idle` | One player for each thing a client can send, on foot or in a boat, repeated for a minute, and who is still there at the end. `/setidletimeout` and what it writes |

@@ -29,6 +29,50 @@ fn flat(dir: &std::path::Path, change: impl FnOnce(&mut Config)) -> Game {
 }
 
 #[test]
+fn first_join_finds_the_only_dry_column_in_the_spawn_square() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |_| {});
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    console(&mut game, "setworldspawn 8 70 8");
+    console(&mut game, "gamerule respawn_radius 1");
+    console(&mut game, "fill 7 -60 7 9 -60 9 water");
+    console(&mut game, "setblock 9 -60 7 stone");
+    let (join, _packets) = queued_join(1, Uuid::new_v4(), "Alice");
+    game.receive(join);
+    game.finish_input();
+    finish_join(&mut game, 1);
+    assert_eq!(game.players[0].position, [9.5, -59., 7.5]);
+}
+
+#[test]
+fn first_join_only_searches_the_first_1024_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |_| {});
+    for x in 0..=2 {
+        for z in 0..=2 {
+            load(&mut game, ChunkPos { x, z });
+        }
+    }
+    console(&mut game, "setworldspawn 16 70 16");
+    console(&mut game, "gamerule respawn_radius 16");
+    console(&mut game, "fill 0 -60 0 32 -60 32 water");
+    // Row 31 starts at index 1023. Only its first column is in range.
+    console(&mut game, "setblock 1 -60 31 stone");
+    let (join, _alice) = queued_join(1, Uuid::new_v4(), "Alice");
+    game.receive(join);
+    game.finish_input();
+    finish_join(&mut game, 1);
+    assert_eq!(game.players[0].position, [16.5, -59., 16.5]);
+
+    console(&mut game, "setblock 0 -60 31 stone");
+    let (join, _bob) = queued_join(2, Uuid::new_v4(), "Bob");
+    game.receive(join);
+    game.finish_input();
+    finish_join(&mut game, 2);
+    assert_eq!(game.players[1].position, [0.5, -59., 31.5]);
+}
+
+#[test]
 fn a_player_who_does_nothing_is_disconnected() {
     let dir = tempfile::tempdir().unwrap();
     let mut game = flat(dir.path(), |config| config.player_idle_timeout.set(1));
@@ -369,5 +413,38 @@ fn copy(from: &std::path::Path, to: &std::path::Path) {
         } else {
             std::fs::copy(entry.path(), to).unwrap();
         }
+    }
+}
+
+#[test]
+fn first_join_releases_searched_chunks_after_an_unload() {
+    for quit in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = flat(dir.path(), |config| {
+            config.generator_settings = r#"{"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:water","height":5}],"structure_overrides":[]}"#.into();
+        });
+        console(&mut game, "setworldspawn 4096 -50 4096");
+        console(&mut game, "gamerule respawn_radius 1000");
+        let (join, _packets) = queued_join(1, Uuid::new_v4(), "Alice");
+        game.receive(join);
+        game.finish_input();
+        let mut wait = crate::world::wait::Wait::new("first spawn");
+        while game.joining[0].requested.len() < 3 {
+            wait.on_world(&game.world);
+            game.world.tick();
+            game.finish_joins();
+        }
+        let first = game.joining[0].requested[0];
+        game.unload_chunks();
+        assert!(game.world.loaded(first).is_some());
+        if quit {
+            game.handle(Event::Leave { conn: 1 });
+        } else {
+            game.shared.config.max_players.set(0);
+        }
+        game.finish_joins();
+        game.unload_chunks();
+        assert!(game.world.loaded(first).is_none());
+        game.shutdown();
     }
 }
