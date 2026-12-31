@@ -604,6 +604,7 @@ pub(crate) struct Player {
     /// Smoothed keepalive round trip, shown as tab-list ping; 0 until
     /// the first reply.
     latency_ms: i32,
+    kicked: bool,
     command_spam: i32,
     chat_spam: i32,
     chat: chat::State,
@@ -1214,7 +1215,7 @@ impl Game {
                 self.pending_input.push_back(event)
             }
         }
-        if self.pending_input.len() + self.pending_chat.len() == MAX_EVENTS_BEFORE_TICK {
+        if self.pending_input.len() + self.pending_chat.len() >= MAX_EVENTS_BEFORE_TICK {
             self.finish_input();
         }
     }
@@ -1269,19 +1270,43 @@ impl Game {
                 permit: _permit,
             } => {
                 if let Some(index) = self.locate(conn) {
+                    if self.players[index].kicked {
+                        return;
+                    }
+                    use play::Serverbound as Packet;
+                    let chat = || {
+                        matches!(
+                            &packet,
+                            Packet::ChatCommand(_)
+                                | Packet::SignedCommand(_)
+                                | Packet::Chat(_)
+                                | Packet::ChatSession(_)
+                                | Packet::ChatAck(_)
+                        )
+                    };
+                    // Keep the signature chain together while a template loads.
+                    if !self.later.is_empty()
+                        && chat()
+                        && let Some(queue) = self
+                            .later
+                            .iter_mut()
+                            .find_map(|job| job.waiting_for_template(conn))
+                    {
+                        queue.push(Event::Packet {
+                            conn,
+                            packet,
+                            permit: _permit,
+                        });
+                        return;
+                    }
                     #[cfg(not(target_arch = "wasm32"))]
                     if self.filter.is_some()
                         && self.masks.is_none()
-                        && matches!(
-                            &packet,
-                            play::Serverbound::Chat(_)
-                                | play::Serverbound::SignedCommand(_)
-                                | play::Serverbound::ChatCommand(_)
-                                | play::Serverbound::ChatSession(_)
-                                | play::Serverbound::ChatAck(_)
-                                | play::Serverbound::EditBook { .. }
-                                | play::Serverbound::SignUpdate { .. }
-                        )
+                        && (chat()
+                            || matches!(
+                                &packet,
+                                Packet::EditBook { .. } | Packet::SignUpdate { .. }
+                            ))
                     {
                         return self.queue_text(index, packet, _permit);
                     }
@@ -1560,6 +1585,7 @@ impl Game {
             last_active: Instant::now(),
             keep_alive_pending: None,
             latency_ms: 0,
+            kicked: false,
             command_spam: 0,
             chat_spam: 0,
             creative_drop_spam: 0,

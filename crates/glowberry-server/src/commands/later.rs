@@ -5,6 +5,7 @@
 use std::{rc::Rc, task::Poll};
 
 use super::{chain::Store, voice::Voice, *};
+use crate::game::Event;
 use crate::world::{View, chunk::ChunkPos};
 
 /// The level every command here asks for, checked again before it goes on.
@@ -32,6 +33,8 @@ pub(super) enum Job {
     Edit(edit::Edit),
     Place(place::Place),
     Structures(structures::Work),
+    /// A placement and the sender's subsequent chat packets, with their admission permits.
+    Template(Box<structures::Work>, Vec<Event>),
 }
 
 impl Job {
@@ -49,6 +52,7 @@ impl Job {
             Self::Packs(id) => datapacks::poll(game, source, *id),
             Self::Edit(edit) => edit.poll(game, source, reads),
             Self::Place(place) => place.poll(game, source, reads),
+            Self::Template(work, _) => work.poll(game, source, reads),
             Self::Structures(work) => work.poll(game, source, reads),
         }
     }
@@ -59,7 +63,7 @@ impl Job {
             Self::Load(_) | Self::Packs(_) | Self::Loot(_) => 0,
             Self::Locate(search) => search.reading(),
             Self::Spread(spread) => spread.reading(),
-            Self::Edit(_) | Self::Place(_) | Self::Structures(_) => {
+            Self::Edit(_) | Self::Place(_) | Self::Structures(_) | Self::Template(..) => {
                 self.edit().map_or(0, edit::Edit::reading)
             }
         }
@@ -71,6 +75,7 @@ impl Job {
             Self::Edit(edit) => Some(edit),
             Self::Place(place) => place.edit(),
             Self::Structures(work) => work.edit(),
+            Self::Template(work, _) => work.edit(),
             _ => None,
         }
     }
@@ -101,6 +106,22 @@ pub(in crate::game) struct Later {
 }
 
 impl Later {
+    pub(in crate::game) fn waiting_for_template(
+        &mut self,
+        conn: ConnId,
+    ) -> Option<&mut Vec<Event>> {
+        match &mut self.held.job {
+            Job::Template(_, packets) if self.held.source.reply == Some(conn) => Some(packets),
+            _ => None,
+        }
+    }
+
+    fn release_chat(&mut self, following: &mut Vec<Event>) {
+        if let Job::Template(_, packets) = &mut self.held.job {
+            following.append(packets);
+        }
+    }
+
     /// The chunks this command needs loaded in `dimension`.
     pub(in crate::game) fn views(&self, dimension: Dimension) -> impl Iterator<Item = View> {
         let (one, many) = match &self.held.job {
@@ -110,7 +131,7 @@ impl Later {
             Job::Loot(search) => (search.load_view(), None),
             Job::Locate(search) => (search.load_view(), None),
             Job::Spread(spread) => (None, Some(spread.views())),
-            Job::Edit(_) | Job::Place(_) | Job::Structures(_) => (None, None),
+            Job::Edit(_) | Job::Place(_) | Job::Structures(_) | Job::Template(..) => (None, None),
         };
         // An edit can reach into other dimensions.
         let edit = self.held.job.edit().map(|edit| edit.views(dimension));
@@ -235,6 +256,7 @@ impl Game {
         if self.later.is_empty() {
             return;
         }
+        let mut following = Vec::new();
         let mut reads = reads_left(&self.later);
         for mut command in std::mem::take(&mut self.later) {
             let dimension = command.held.source.dimension();
@@ -247,6 +269,7 @@ impl Game {
                     .reply
                     .is_some_and(|conn| !self.all_players().any(|p| p.conn == conn));
             if gone || !command.held.source.may_go_on(self) {
+                command.release_chat(&mut following);
                 // As a waiting profile lookup, it goes without a word.
                 self.enter(dimension);
                 if let Job::Loot(search) = &mut command.held.job {
@@ -276,6 +299,7 @@ impl Game {
             self.views_changed |= !command.kept.is_empty();
             #[cfg(not(target_arch = "wasm32"))]
             self.note_command();
+            command.release_chat(&mut following);
             let mut held = command.held;
             if let Job::Loot(search) = &mut held.job {
                 search.release(self);
@@ -316,6 +340,9 @@ impl Game {
             self.voice = None;
         }
         self.resume_posts();
+        for event in following {
+            self.handle(event);
+        }
     }
 }
 

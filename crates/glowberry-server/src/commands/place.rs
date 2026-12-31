@@ -455,7 +455,12 @@ fn template(game: &mut Game, source: Sender, ctx: &Context<'_>) -> Result<i32, C
             answer(game, source, Some(keys), Some(&id), pos, placed).map(ControlFlow::Break)
         })
     });
-    later::start(game, source, ctx, Job::Structures(Work::new(search)))
+    later::start(
+        game,
+        source,
+        ctx,
+        Job::Template(Box::new(Work::new(search)), Vec::new()),
+    )
 }
 
 /// Reads a feature's id. Vanilla also takes a feature written out in place.
