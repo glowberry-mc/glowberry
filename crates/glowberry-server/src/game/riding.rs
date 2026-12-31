@@ -1062,10 +1062,12 @@ impl Game {
         if before != pos && matches!(vehicle, Vehicle::Mob(_)) {
             let wet = |[x, y, z]: [f64; 3]| physics::in_water(&self.world, [x, y + 0.001, z]);
             if wet(pos) && !wet(before) {
-                // They sit too still for it to make a sound.
+                // A submerged rider can dismount before their movement tick.
+                player.motion.splashed();
                 let cause = player.cause();
                 self.world
                     .caused_event(&self.rules, game_event::SPLASH, pos, false, cause);
+                self.player_noise(index, "minecraft:entity.player.splash", 0.);
             }
         }
         self.update_view_centre(index);

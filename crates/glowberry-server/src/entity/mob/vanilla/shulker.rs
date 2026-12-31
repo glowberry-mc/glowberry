@@ -201,7 +201,12 @@ pub(super) static SHULKER: MobType = MobType {
         ambient: "minecraft:entity.shulker.ambient",
         hurt: "minecraft:entity.shulker.hurt",
         death: "minecraft:entity.shulker.death",
-        ..MobSounds::HUSHED
+        noises: |_| &Noises {
+            swim: "",
+            splash: Noises::NEUTRAL.splash,
+            ..Noises::HOSTILE
+        },
+        ..MobSounds::SILENT
     },
     hooks: MobHooks {
         monster_rules: MonsterRules::Exempt,
