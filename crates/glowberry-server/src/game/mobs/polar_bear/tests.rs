@@ -162,6 +162,27 @@ fn after(watch: &Watch, name: &str) -> Option<(i32, Cause)> {
 }
 
 #[test]
+fn a_player_killed_in_one_plot_sees_the_next_bear_fight_back() {
+    let (_dir, mut watch) = staged("case death 25\n0 mode 0 survival\n0 cmd kill P0");
+    let game = &mut watch.replay.game;
+    assert!(game.players[0].body_gone());
+    look_on(game);
+    let plots = crate::game::trials::tests::plots(
+        "case fight 42
+        0 cmd summon polar_bear 8.5 160 8.5 {}
+        0 mode 0 survival
+        0 at 0 8.5 160 10.5
+        20 punch 0 E0",
+    );
+    watch.play(&plots[0], 42, |_| {});
+    watch.replay.game.sync_entities();
+    let game = &watch.replay.game;
+    let bear = game.entities.mob(watch.find("E0"));
+    assert_eq!(act(bear), Act::Attack);
+    assert!(game.players[0].tracking.contains(&bear.id));
+}
+
+#[test]
 fn a_cub_that_is_hit_calls_the_grown_ones_but_keeps_out_of_it() {
     for (away, comes) in [(16.5, true), (31.5, false)] {
         let (_dir, watch) = staged(&format!(
