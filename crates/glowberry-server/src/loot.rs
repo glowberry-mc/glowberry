@@ -1928,7 +1928,7 @@ pub(crate) fn vanishes(stack: &ItemStack) -> bool {
 /// What it drops of what it wore, and from which slot.
 pub fn mob_equipment_drops(mob: &Mob, bonus: f32, rng: &mut Rng) -> SmallVec<[(u8, ItemStack); 8]> {
     let mut drops = SmallVec::new();
-    if mob.leaves_nothing() {
+    if mob.ty.hooks.lifeless || mob.leaves_nothing() {
         return drops;
     }
     for (wire, slot, mut stack) in mob.equipped() {
