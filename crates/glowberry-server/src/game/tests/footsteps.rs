@@ -1040,7 +1040,7 @@ fn an_owed_stride_in_water_swims_before_stepping() {
         p.on_ground = true;
         replay
             .game
-            .player_tread(0, [0.3, 100., 0.5], grounded, true);
+            .player_tread(0, [0.3, 100., 0.5], grounded, true, None);
         let heard = replay.listen();
         assert!(
             heard
@@ -1697,4 +1697,58 @@ fn dying_underwater_preserves_air_without_more_bubbles() {
         }
     }
     replay.game.world.shutdown();
+}
+
+#[test]
+fn water_reaching_a_stationary_player_splashes_then_carries_their_stride() {
+    for (flying, boots) in [(true, false), (false, false), (false, true)] {
+        let mut replay = Replay::new(&[("walker", [0.5, 100., 0.5]), ("ear", [4.5, 100., 0.5])]);
+        replay.walker(&["0.5", "0", "0.5", "creative"]);
+        if boots {
+            console(
+                &mut replay.game,
+                "item replace entity @a[gamemode=creative] armor.feet with diamond_boots[enchantments={depth_strider:3}]",
+            );
+        }
+        let player = &mut replay.game.players[0];
+        player.age = 10;
+        player.flying = flying;
+        player.on_ground = !flying;
+        replay.game.tick_movement(0);
+        console(&mut replay.game, "setblock -1 100 0 water strict");
+        console(&mut replay.game, "setblock 0 100 0 water[level=1] strict");
+        console(&mut replay.game, "setblock 1 100 0 water[level=2] strict");
+        replay.listen();
+        let mut heard = Vec::new();
+        for tick in 1..=56 {
+            replay.game.tick_movement(0);
+            for (who, packets) in &mut replay.ears {
+                while let Ok(body) = packets.try_recv() {
+                    if let Some((name, _, _, [volume, _])) = read_sound(&body) {
+                        assert_eq!(*who, "ear");
+                        heard.push((tick, name, (volume * 1e6).round() as i32));
+                    }
+                }
+            }
+        }
+        let mut expected = vec![(
+            1,
+            "minecraft:entity.player.splash",
+            if flying { 0 } else { 15680 },
+        )];
+        if boots {
+            expected.extend([
+                (56, "minecraft:entity.player.swim", 4827),
+                (56, "minecraft:block.stone.step", 50000),
+            ]);
+        } else if !flying {
+            expected.extend([
+                (28, "minecraft:entity.player.swim", 10936),
+                (28, "minecraft:block.stone.step", 50000),
+                (52, "minecraft:entity.player.swim", 10957),
+                (52, "minecraft:block.stone.step", 50000),
+            ]);
+        }
+        assert_eq!(heard, expected, "flying={flying} boots={boots}");
+    }
 }

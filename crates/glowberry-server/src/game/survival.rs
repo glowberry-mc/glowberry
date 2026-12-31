@@ -1314,7 +1314,7 @@ impl Game {
             player.add_exhaustion(cost);
         }
         let horizontal = (delta[0] * delta[0] + delta[2] * delta[2]).sqrt();
-        self.player_tread(index, from, was_on_ground, in_water);
+        self.player_tread(index, from, was_on_ground, in_water, None);
         let player = &mut self.players[index];
         let centimetres = |d: f64| (d * 100.0).round() as i32;
         if player.motion.wet() {
