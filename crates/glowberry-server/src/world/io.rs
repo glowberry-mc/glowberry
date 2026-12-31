@@ -777,18 +777,30 @@ struct Outage {
 }
 
 impl Outage {
+    /// What one dimension holds, for the log.
+    fn held(&self, dimension: Dimension) -> String {
+        let count = self.failed.len();
+        format!(
+            "{count} unsaved chunk{} from {} (roughly {:.1} MiB)",
+            if count == 1 { "" } else { "s" },
+            dimension.id(),
+            // A few small chunks shouldn't read as nothing.
+            (self.held_bytes as f64 / 1_048_576.).max(0.1),
+        )
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
-    fn warn_if_due(&mut self, now: Instant) {
+    fn warn_if_due(&mut self, now: Instant, dimension: Dimension) {
         let elapsed = now.duration_since(*self.started.get_or_insert(now));
         if self.failed.is_empty() || elapsed < self.last_warning + Duration::from_secs(60) {
             return;
         }
         self.last_warning = elapsed;
         error!(
-            "Chunk saves have been failing for {} seconds. Holding {} unsaved chunks in memory (estimated {:.3} MiB). Stopping the server before they are saved will lose these changes.",
+            "Chunk saves in {} have been failing for {} seconds. Holding {} in memory. Stopping the server before they are saved will lose these changes.",
+            dimension.id(),
             elapsed.as_secs(),
-            self.failed.len(),
-            self.held_bytes as f64 / 1_048_576.,
+            self.held(dimension),
         );
     }
 
@@ -806,7 +818,6 @@ struct Worker {
     offline: bool,
     #[cfg(not(target_arch = "wasm32"))]
     world: PathBuf,
-    #[cfg(not(target_arch = "wasm32"))]
     dimension: Dimension,
     /// The dimension's extent, which stored chunks are read with.
     height: Height,
@@ -884,7 +895,6 @@ impl Worker {
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             world,
-            #[cfg(not(target_arch = "wasm32"))]
             dimension,
             height: dimension.height(),
             storage,
@@ -1285,13 +1295,13 @@ impl Worker {
                 tracing::info!(
                     failures = outage.failures,
                     peak_bytes = outage.peak_bytes,
-                    "saved all failed chunks at shutdown"
+                    "Saved all chunks from {} that had failed to save, at shutdown",
+                    self.dimension.id()
                 );
             } else {
                 error!(
-                    unsaved = outage.failed.len(),
-                    held_bytes = outage.held_bytes,
-                    "chunks still unsaved at shutdown"
+                    "Could not save {} at shutdown. These changes are lost.",
+                    outage.held(self.dimension)
                 );
             }
         }
@@ -1355,7 +1365,7 @@ impl Worker {
         }
         let outage = self.outage.as_mut().unwrap();
         #[cfg(not(target_arch = "wasm32"))]
-        outage.warn_if_due(Instant::now());
+        outage.warn_if_due(Instant::now(), self.dimension);
         if !outage.partials.is_empty() {
             return true;
         }
@@ -1364,7 +1374,8 @@ impl Worker {
             tracing::info!(
                 failures = outage.failures,
                 peak_bytes = outage.peak_bytes,
-                "saved all failed chunks"
+                "Saved all chunks from {} that had failed to save",
+                self.dimension.id()
             );
             self.outage = None;
             self.copies.0.retrying.store(false, Ordering::Release);
@@ -2359,7 +2370,8 @@ impl Worker {
                     error!(
                         x = pos.x,
                         z = pos.z,
-                        "Could not save chunk ({e}). Keeping unsaved changes in memory and retrying. Stopping the server before they are saved will lose these changes."
+                        "Could not save a chunk in {} ({e}). Keeping unsaved changes in memory and retrying. Stopping the server before they are saved will lose these changes.",
+                        self.dimension.id()
                     );
                     outage.causes.insert(e);
                 }
@@ -2392,7 +2404,7 @@ impl Worker {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     let now = Instant::now();
-                    outage.warn_if_due(now);
+                    outage.warn_if_due(now, self.dimension);
                     outage
                         .retry_at
                         .get_or_insert_with(|| now + Duration::from_secs(10));
@@ -3395,7 +3407,7 @@ mod tests {
             let outage = worker.outage.as_mut().unwrap();
             let start = outage.started.unwrap();
             for seconds in [59, 60, 61, 119, 120] {
-                outage.warn_if_due(start + Duration::from_secs(seconds));
+                outage.warn_if_due(start + Duration::from_secs(seconds), Dimension::Overworld);
             }
             worker.handle(Request::Flush(channel().0));
             worker.advance();
@@ -3403,7 +3415,20 @@ mod tests {
         });
         assert_eq!(log.matches("disk full").count(), 1, "{log}");
         assert_eq!(log.matches("permission denied").count(), 1, "{log}");
-        assert_eq!(log.matches("3 unsaved chunks").count(), 2, "{log}");
+        assert_eq!(
+            log.matches("3 unsaved chunks from minecraft:overworld")
+                .count(),
+            2,
+            "{log}"
+        );
+        // Both causes, both minute warnings and the recovery.
+        assert_eq!(
+            log.lines()
+                .filter(|line| line.contains("minecraft:overworld"))
+                .count(),
+            5,
+            "{log}"
+        );
         assert!(
             log.contains("60 seconds") && log.contains("120 seconds"),
             "{log}"

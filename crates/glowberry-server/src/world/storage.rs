@@ -49,8 +49,10 @@ pub struct Retained {
 }
 
 /// Only used after a write fails. The copy budget deliberately skips this
-/// walk. For typed block entities their saved fields approximate the live
-/// contents. Spare capacity and allocator overhead aren't included.
+/// walk. Containers count their live slots, with saved fields standing in for
+/// item components. Other typed block entities count their saved fields, which
+/// can take well over their real size. Spare capacity and allocator overhead
+/// aren't included.
 pub(super) fn unsaved_bytes(pos: ChunkPos, chunk: &Chunk, time: i64) -> usize {
     fn payload(tag: &Tag) -> usize {
         match tag {
@@ -74,6 +76,19 @@ pub(super) fn unsaved_bytes(pos: ChunkPos, chunk: &Chunk, time: i64) -> usize {
     for entity in &chunk.block_entities {
         bytes += match &entity.data {
             BlockEntityData::Unmodelled(nbt) => size_of::<Compound>() + fields(nbt),
+            BlockEntityData::Storage(storage) => {
+                let components = storage
+                    .items
+                    .iter()
+                    .filter(|stack| stack.patch().is_some())
+                    .filter_map(|stack| stack.to_nbt(|_| {}));
+                size_of_val(&*storage.items)
+                    + storage
+                        .extra
+                        .as_deref()
+                        .map_or(0, |nbt| size_of::<Compound>() + fields(nbt))
+                    + components.map(|nbt| fields(&nbt)).sum::<usize>()
+            }
             data => fields(&data.save_nbt(entity.pos.world_pos(pos), time)),
         };
     }
