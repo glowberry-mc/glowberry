@@ -2516,3 +2516,50 @@ fn player_motion_matches_vanilla() {
     }
     game.shutdown();
 }
+
+#[test]
+fn leaving_spectator_keeps_flight_with_a_full_block_of_clearance() {
+    let (_dir, mut game) = fixture();
+    game.world.set_block(BlockPos::new(8, 98, 8), blocks::STONE);
+    for (floor, gap, flying) in [
+        (blocks::STONE, -0.01, true),
+        (blocks::STONE, 0., false),
+        (blocks::STONE_SLAB, -0.51, true),
+        (blocks::STONE, 0.99, false),
+        (blocks::STONE, 1., true),
+        (blocks::STONE_SLAB, 0.49, false),
+        (blocks::STONE_SLAB, 0.5, true),
+        (blocks::WATER, 0., true),
+    ] {
+        game.world.set_block(FLOOR, floor);
+        game.set_game_mode(0, GameMode::Spectator);
+        game.players[0].position[1] = START[1] + gap;
+        game.set_game_mode(0, GameMode::Creative);
+        assert_eq!(game.players[0].flying, flying, "{floor:?} at {gap}");
+    }
+}
+
+#[test]
+fn leaving_spectator_keeps_flight_on_contact_with_a_solid_entity() {
+    for (kind, height) in [("minecraft:oak_boat", 0.5625), ("minecraft:shulker", 1.)] {
+        let (_dir, mut game) = fixture();
+        game.world.set_block(FLOOR, blocks::STONE);
+        game.players[0].position[1] += 3.;
+        game.summon(kind, START, Compound::new().with("NoAI", true))
+            .unwrap();
+        game.tick_entities();
+        for (gap, flying) in [
+            (0., true),
+            (5e-8, true),
+            (1e-7, false),
+            (0.5, false),
+            (0.999_999_999, false),
+            (1., true),
+        ] {
+            game.players[0].position[1] = START[1] + height + gap;
+            game.set_game_mode(0, GameMode::Spectator);
+            game.set_game_mode(0, GameMode::Creative);
+            assert_eq!(game.players[0].flying, flying, "{kind} at {gap}");
+        }
+    }
+}

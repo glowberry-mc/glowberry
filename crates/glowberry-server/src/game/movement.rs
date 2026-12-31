@@ -309,6 +309,48 @@ impl Player {
         water + (0.546_000_06 - water) * blend
     }
 
+    pub(super) fn has_flight_clearance(
+        &self,
+        world: &World,
+        entities: &crate::entity::Entities,
+    ) -> bool {
+        let terrain = Nearby::new(world, self);
+        let bounds = self.hitbox();
+        let mut area = bounds;
+        area.min[1] -= 1.;
+        // A spectator already inside a solid keeps flying even with ground below.
+        let mut clear = true;
+        for shape in physics::block_collisions(&terrain, &area) {
+            if intersects(&shape, &bounds) {
+                return true;
+            }
+            clear = false;
+        }
+        // Touching an entity counts as overlap. Blocks and the full block
+        // of clearance below the player still use the exact bounds.
+        let contact = Aabb {
+            min: bounds.min.map(|v| v - 1e-7),
+            max: bounds.max.map(|v| v + 1e-7),
+        };
+        let mut overlapping = false;
+        if entities.has_boats() {
+            entities.visit_sections(&area, |slot| {
+                if slot.pool() == crate::entity::BOATS
+                    && let Some(shape) = entities.bounds(slot)
+                {
+                    overlapping |= intersects(&shape, &contact);
+                    clear &= !intersects(&shape, &area);
+                }
+            });
+        }
+        clear
+            || overlapping
+            || world
+                .solid_bodies
+                .iter()
+                .any(|body| intersects(&body.bounds, &contact))
+    }
+
     fn fit_stance(&mut self, terrain: &Nearby<'_>) {
         let desired = if self.crouching() {
             Stance::Crouching

@@ -342,6 +342,9 @@ impl Game {
         let crouching = player.crouching();
         player.flying = match mode {
             GameMode::Spectator => true,
+            GameMode::Creative if previous == GameMode::Spectator => {
+                player.has_flight_clearance(&self.world, &self.entities)
+            }
             GameMode::Creative => player.flying,
             _ => false,
         };
