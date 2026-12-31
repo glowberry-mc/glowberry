@@ -1655,3 +1655,31 @@ fn first_arrow_tick_through_a_gateway() {
         assert_eq!(replay.said, [(1, format!("projectile_shoot {at} - -"))]);
     }
 }
+
+#[test]
+fn a_falling_pig_counts_vertical_travel_only_once_its_feet_reach_powder() {
+    let mut replay = Replay::new();
+    for (speed, height, first) in [
+        (0.6, 81.2, 4),
+        (0.605, 81.2, 3),
+        (0.65, 81.23364, 3),
+        (0.65, 81.23365, 4),
+    ] {
+        replay.step("plot");
+        replay.step("Bob at 0.5 80 0.5");
+        replay.step("Alice at 0.5 80 0.5");
+        replay.step("cmd fill 5 80 8 11 80 8 powder_snow");
+        replay.step(&format!(
+            "put pig{{Motion:[{speed},0.0,0.0]}} 5.5 {height} 8.5"
+        ));
+        replay.step("cmd attribute @e[type=!player,limit=1] movement_speed base set 0");
+        replay.said.clear();
+        replay.step("tick 5");
+        let step = replay.said.iter().find(|(_, row)| row.starts_with("step "));
+        assert_eq!(
+            step.map(|(tick, _)| *tick),
+            Some(first),
+            "{speed} at {height}"
+        );
+    }
+}

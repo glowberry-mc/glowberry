@@ -508,7 +508,7 @@ known() {
 known raids 'game::raids::tests::omens_match_vanilla' 'Glowberry regression (c3fd44d9): tick_omens decrements fresh Raid Omen immediately on tick 2'
 known gameplay 'row:7 row:8' 'Glowberry regression (95fb429d): flowing water emits splash sound on stationary creative players'
 known command-targets 'order:place_template_minecraft:igloo/top_5_-57_5 order:kick_Cal' 'Glowberry bug: /place template runs asynchronously and /kick broadcasts leave synchronously before command feedback'
-known events 'game::tests::events::game_events_match_vanilla' 'test/probe bugs (daylight detector time mismatch and single-run chance plots) plus minor Glowberry bugs (cactus item fire event and pig snow step tick)'
+known events 'game::tests::events::game_events_match_vanilla' 'test/probe bugs (daylight detector time mismatch and single-run chance plots) plus cactus item fire event'
 known structures 'places_match_vanilla' 'test bug: Layered::min_y hardcodes 0 for flat depth instead of -64 used by StructureProbe'
 known trials 'game::trials::tests::trials_match_vanilla' 'test bug: stale filter strips vanilla 600-tick trial_omen resends now matched by Glowberry (b77e0a77)'
 known effects 'game::effects::tests::reaction_timing_and_counts_match_vanilla' 'test bug: joins player without acknowledge_spawn so spawn_protection (ab6aa507) blocks /kill'

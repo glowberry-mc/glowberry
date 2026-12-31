@@ -3182,7 +3182,9 @@ impl Mob {
                 && if mob.ty.hooks.lifeless {
                     physics::touches_block(terrain, mob.bbox(), block::POWDER_SNOW)
                 } else {
-                    !snow_walker && terrain.block(block_at(mob.pos)) == block::POWDER_SNOW
+                    let [x, y, z] = mob.pos;
+                    !snow_walker
+                        && terrain.block(block_at([x, y + physics::INSET, z])) == block::POWDER_SNOW
                 }
         };
         let [vx, vy, vz] = self.vel;
