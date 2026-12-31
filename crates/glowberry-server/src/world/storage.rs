@@ -48,6 +48,59 @@ pub struct Retained {
     pub(super) extra: Compound,
 }
 
+/// Only used after a write fails. The copy budget deliberately skips this
+/// walk. For typed block entities their saved fields approximate the live
+/// contents. Spare capacity and allocator overhead aren't included.
+pub(super) fn unsaved_bytes(pos: ChunkPos, chunk: &Chunk, time: i64) -> usize {
+    fn payload(tag: &Tag) -> usize {
+        match tag {
+            Tag::String(s) => s.len(),
+            Tag::ByteArray(a) => a.len(),
+            Tag::IntArray(a) => size_of_val(&**a),
+            Tag::LongArray(a) => size_of_val(&**a),
+            Tag::List(items) => size_of_val(&**items) + items.iter().map(payload).sum::<usize>(),
+            Tag::Compound(c) => size_of::<Compound>() + fields(c),
+            _ => 0,
+        }
+    }
+    fn fields(c: &Compound) -> usize {
+        c.len() * size_of::<(Box<str>, Tag)>()
+            + c.iter()
+                .map(|(key, tag)| key.len() + payload(tag))
+                .sum::<usize>()
+    }
+
+    let mut bytes = chunk.heap_bytes();
+    for entity in &chunk.block_entities {
+        bytes += match &entity.data {
+            BlockEntityData::Unmodelled(nbt) => size_of::<Compound>() + fields(nbt),
+            data => fields(&data.save_nbt(entity.pos.world_pos(pos), time)),
+        };
+    }
+    if let Some(r) = chunk.retained.as_deref() {
+        bytes += size_of_val(r) + r.status.len() + fields(&r.extra);
+        bytes += size_of_val(&r.heightmaps[..])
+            + size_of_val(&r.section_extra[..])
+            + size_of_val(&r.outside[..]);
+        for (key, values) in &r.heightmaps {
+            bytes += key.len() + size_of_val(&**values);
+        }
+        for (_, extra) in &r.section_extra {
+            bytes += fields(extra);
+        }
+        for section in &r.outside {
+            bytes += fields(&section.extra);
+        }
+        bytes += r.noise_biomes.as_deref().map_or(0, size_of_val);
+    }
+    if let Some(g) = chunk.generation.as_deref() {
+        bytes +=
+            size_of_val(g) + size_of_val(&g.post_processing[..]) + size_of_val(&g.edge_support[..]);
+        bytes += g.noise_biomes.as_deref().map_or(0, size_of_val);
+    }
+    bytes
+}
+
 impl Retained {
     pub fn is_full(&self) -> bool {
         &*self.status == FULL
