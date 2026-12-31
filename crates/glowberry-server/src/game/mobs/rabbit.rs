@@ -180,7 +180,7 @@ impl Game {
             let threat = self
                 .nearby_companion(pos, 10., |other| {
                     other.type_id.name() == vanilla::companions::WOLF
-                        || (other.ty.hostile.is_some() && distance_squared(pos, other.pos) < 16.)
+                        || (other.ty.is_monster() && distance_squared(pos, other.pos) < 16.)
                 })
                 .map(|slot| self.entities.mob(slot).pos);
             if let Some(nearest) = player

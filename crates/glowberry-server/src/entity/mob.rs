@@ -844,6 +844,15 @@ impl LandStroll {
     }
 }
 
+/// Some hostiles share combat and despawn logic but neither gain the
+/// daylight bonus nor count as monsters for sleep and avoidance.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MonsterRules {
+    Standard,
+    AlwaysBright,
+    Exempt,
+}
+
 pub struct MobHooks {
     /// Living, but with no will of its own: nothing to steer, lead, age or
     /// despawn, and none of the data only a mob has.
@@ -916,8 +925,7 @@ pub struct MobHooks {
     pub stroll_requires_no_target: bool,
     /// Checks for a new walk independently of the alternating goal turns.
     pub stroll_every_tick: bool,
-    /// Gains the bright light bonus even in darkness.
-    pub always_bright: bool,
+    pub monster_rules: MonsterRules,
     /// The speed modifier for an idle stroll, 1 unless the type says.
     pub stroll_speed: Option<f64>,
     /// Continue a visit beyond the follow range in several short paths.
@@ -1359,7 +1367,7 @@ impl MobHooks {
         stroll_interval: 60,
         stroll_requires_no_target: false,
         stroll_every_tick: false,
-        always_bright: false,
+        monster_rules: MonsterRules::Standard,
         stroll_speed: None,
         partial_visits: false,
         // Animal navigation requires at least 16 blocks of path length even
@@ -1508,6 +1516,10 @@ impl MobHooks {
 }
 
 impl MobType {
+    pub(crate) fn is_monster(&self) -> bool {
+        self.hostile.is_some() && self.hooks.monster_rules != MonsterRules::Exempt
+    }
+
     fn attribute_base(&self, key: Attribute) -> Option<f64> {
         self.attributes
             .iter()

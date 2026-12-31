@@ -72,7 +72,7 @@ pub(super) static BLAZE: MobType = MobType {
     },
     hooks: MobHooks {
         land_stroll: LandStroll::Climb,
-        always_bright: true,
+        monster_rules: MonsterRules::AlwaysBright,
         metadata: Some(|mob, values| {
             values.push((16, EntityData::Byte(u8::from(is_charged(mob)))));
         }),

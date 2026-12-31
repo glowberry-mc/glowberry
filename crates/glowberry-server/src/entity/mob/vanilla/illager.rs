@@ -110,7 +110,7 @@ fn raider_metadata(mob: &Mob, values: &mut Metadata<'_>) {
 }
 
 pub(super) const RAIDER: MobHooks = MobHooks {
-    always_bright: true,
+    monster_rules: MonsterRules::AlwaysBright,
     land_stroll: LandStroll::Level,
     metadata: Some(raider_metadata),
     persistent: Some(|mob| raid(mob).is_some()),
@@ -434,6 +434,7 @@ const SPIRIT: MobType = MobType {
     natural_spawn: None,
     sounds: &sounds!("vex", BLOCK),
     hooks: MobHooks {
+        monster_rules: MonsterRules::AlwaysBright,
         attack: Some(AttackGoal::Vex),
         flight: Some(FlightGoal::Charge),
         fire_immune: true,

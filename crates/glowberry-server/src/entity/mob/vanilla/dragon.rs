@@ -757,6 +757,7 @@ pub(super) static DRAGON: MobType = MobType {
         ..MobSounds::BLOCK
     },
     hooks: MobHooks {
+        monster_rules: MonsterRules::Exempt,
         turn: Some(crate::game::Game::dragon_turn),
         suffer: Some(crate::game::Game::hurt_dragon),
         parts: Some(&Parts {

@@ -292,7 +292,7 @@ pub(super) static WARDEN: MobType = MobType {
         },
         despawn: Despawn {
             in_peaceful: true,
-            near: f64::INFINITY,
+            near: Despawn::MONSTER.near,
             far: f64::INFINITY,
         },
         melee: Some(Melee {

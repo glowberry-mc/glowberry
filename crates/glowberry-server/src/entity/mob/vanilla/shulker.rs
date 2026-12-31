@@ -179,7 +179,7 @@ pub(super) static SHULKER: MobType = MobType {
         },
         despawn: Despawn {
             in_peaceful: false,
-            near: f64::INFINITY,
+            near: Despawn::MONSTER.near,
             far: f64::INFINITY,
         },
         melee: None,
@@ -204,6 +204,7 @@ pub(super) static SHULKER: MobType = MobType {
         ..MobSounds::HUSHED
     },
     hooks: MobHooks {
+        monster_rules: MonsterRules::Exempt,
         anchored: Some(&Anchor {
             bounds,
             snap,

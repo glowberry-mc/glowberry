@@ -13,7 +13,7 @@ use crate::{
     entity::{
         Entities,
         mob::{
-            AttackGoal, block_at,
+            AttackGoal, MonsterRules, block_at,
             hostile::{Despawn, Hostile, HostileState, Melee},
         },
         physics,
@@ -91,7 +91,7 @@ impl Game {
                 }
                 discard = !persistent
                     && (distance > rules.far * rules.far
-                        || (idle && distance > rules.near * rules.near));
+                        || (idle && rules.far.is_finite() && distance > rules.near * rules.near));
             }
         }
         if discard {
@@ -99,12 +99,12 @@ impl Game {
             mob.death_ticks = 20;
         } else {
             // Above the brightness threshold, monsters idle two extra counts per tick.
-            let bright = mob.ty.hooks.always_bright
-                || mob.ty.hostile.is_some() && {
+            let bright = mob.ty.is_monster()
+                && (mob.ty.hooks.monster_rules == MonsterRules::AlwaysBright || {
                     let [x, y, z] = mob.pos;
                     let eye = block_at([x, y + mob.dimensions()[2], z]);
                     self.world.local_brightness(eye, shade) >= 12
-                };
+                });
             let elapsed = u16::from(!mob.no_ai) + 2 * u16::from(bright);
             mob.set_idle_ticks(ticks.saturating_add(elapsed));
         }
