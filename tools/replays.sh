@@ -505,7 +505,6 @@ known() {
     known_tests[$1]=$2
     known_reason[$1]=$3
 }
-known storage 'game::tests::storage::storage_matches_vanilla' 'Glowberry bug: open_storage lets spectators open their ender chest'
 known raids 'game::raids::tests::omens_match_vanilla' 'Glowberry regression (c3fd44d9): tick_omens decrements fresh Raid Omen immediately on tick 2'
 known gameplay 'row:7 row:8' 'Glowberry regression (95fb429d): flowing water emits splash sound on stationary creative players'
 known command-targets 'order:place_template_minecraft:igloo/top_5_-57_5 order:kick_Cal' 'Glowberry bug: /place template runs asynchronously and /kick broadcasts leave synchronously before command feedback'

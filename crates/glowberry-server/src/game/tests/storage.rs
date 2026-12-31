@@ -163,6 +163,18 @@ fn stand_totals_match_vanilla() {
 }
 
 #[test]
+fn spectators_cannot_open_their_ender_inventory() {
+    let (_dir, mut game, _packets) = plot();
+    game.world.set_block(POS, block::ENDER_CHEST);
+    game.set_game_mode(0, GameMode::Spectator);
+    let id = game.players[0].next_container_id;
+    game.open_menu(0, POS);
+    assert!(game.players[0].open_container.is_none());
+    assert!(game.players[0].inventory.ender.is_none());
+    assert_eq!(game.players[0].next_container_id, id);
+}
+
+#[test]
 fn ender_inventory_is_private_and_survives_both_kinds_of_break() {
     let (_dir, mut game, mut packets) = plot();
     let _other = second_player(&mut game);
