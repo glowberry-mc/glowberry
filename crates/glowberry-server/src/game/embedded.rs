@@ -166,6 +166,7 @@ pub struct Embedded {
     files: Files,
     next_conn: ConnId,
     players: std::collections::HashMap<PlayerId, OutboundReceiver>,
+    before_login: Vec<(PlayerId, Event)>,
     send: Sender<Event>,
     events: Receiver<Event>,
 }
@@ -221,6 +222,7 @@ impl Embedded {
             files,
             next_conn: 1,
             players: Default::default(),
+            before_login: Vec::new(),
             send,
             events,
         })
@@ -229,6 +231,7 @@ impl Embedded {
     /// Offline login. The supplied role replaces any previous operator status
     /// on successful admission. The client receives the complete play login
     /// sequence and must acknowledge teleports, chunk batches and keep-alives.
+    /// Keep ticking and servicing workers while the spawn terrain loads.
     pub fn join(&mut self, name: &str, operator: bool) -> Result<PlayerId, String> {
         if !net::is_valid_name(name) {
             return Err("invalid player name".into());
@@ -244,7 +247,7 @@ impl Embedded {
             {
                 let mut admin = game.shared.admin.write().expect("admin lock");
                 admin.check_login_as(uuid, ip, operator)?;
-                if game.online() >= game.shared.config.max_players.get() {
+                if game.online() + game.joining.len() >= game.shared.config.max_players.get() {
                     return Err("multiplayer.disconnect.server_full".into());
                 }
                 if operator {
@@ -296,13 +299,17 @@ impl Embedded {
             packet,
             play::Serverbound::Other(_) | play::Serverbound::ModList
         ) {
-            self.send
-                .send(Event::Packet {
-                    conn: player.0,
-                    packet,
-                    permit,
-                })
-                .expect("owns receiver");
+            let event = Event::Packet {
+                conn: player.0,
+                packet,
+                permit,
+            };
+            // Keep the inbound permit until the new player can receive the packet.
+            if self.game.joining.iter().any(|j| j.request.conn == player.0) {
+                self.before_login.push((player, event));
+            } else {
+                self.send.send(event).expect("owns receiver");
+            }
         }
         Ok(())
     }
@@ -323,6 +330,7 @@ impl Embedded {
         if self.players.remove(&player).is_none() {
             return;
         }
+        self.before_login.retain(|(id, _)| *id != player);
         self.send
             .send(Event::Leave { conn: player.0 })
             .expect("owns receiver");
@@ -344,6 +352,11 @@ impl Embedded {
             let start = crate::host::Instant::now();
             self.game.handle_queued(&self.events);
             self.game.tick();
+            for (_, event) in self.before_login.extract_if(.., |(player, _)| {
+                !self.game.joining.iter().any(|j| j.request.conn == player.0)
+            }) {
+                self.send.send(event).expect("owns receiver");
+            }
             self.game.record_tick(start.elapsed(), Duration::ZERO);
             !self.host.stopped()
         })
