@@ -449,11 +449,9 @@ impl Swimmer {
         if distance < 0.05 {
             return false;
         }
-        let [turn, tilt] = if self.amphibious {
-            [10.0, 5.0]
-        } else {
-            [45.0, 10.0]
-        };
+        let larva = self.growth == Growth::Larva;
+        let curves = self.amphibious || larva;
+        let [turn, tilt] = if curves { [10.0, 5.0] } else { [45.0, 10.0] };
         mob.yaw = approach_angle(mob.yaw, heading(x, z), turn);
         mob.head_yaw = mob.yaw;
         let nose = approach_angle(mob.pitch, -y.atan2(horizontal).to_degrees() as f32, tilt);
@@ -461,16 +459,15 @@ impl Swimmer {
             mob.pitch = nose;
         }
         let (sin, cos) = f64::from(mob.yaw).to_radians().sin_cos();
-        // The amphibious push wherever they point, which takes them round in
-        // a curve.
-        let (thrust, [rise, along]) = if self.amphibious {
+        // These push wherever they point, which takes them round in a curve.
+        let (thrust, [rise, along]) = if curves {
             let (sin, cos) = f64::from(-nose).to_radians().sin_cos();
-            (self.stroke, [sin, cos])
-        } else if self.growth == Growth::Larva {
-            (
-                if *stroke == 1 { 0.005 } else { 0.010 },
-                [y / distance, horizontal / distance],
-            )
+            let thrust = match (larva, *stroke) {
+                (false, _) => self.stroke,
+                (true, 1) => 0.005,
+                (true, _) => 0.010,
+            };
+            (thrust, [sin, cos])
         } else {
             (0.014 * power, [y / distance, horizontal / distance])
         };

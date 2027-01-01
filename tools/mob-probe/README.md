@@ -1210,7 +1210,7 @@ displacement.
 * Roaming axolotls travel about 0.75 blocks less than in vanilla. After
   120 ticks on land an axolotl lured by a bucket gets about 0.1 blocks
   closer to the player.
-* Roaming tadpoles travel about 0.6 blocks further than in vanilla. With a
+* Roaming tadpoles travel about 0.65 blocks further than in vanilla. With a
   player within a couple of blocks, a vanilla tadpole swims about half as
   far again (3.7 to 3.8 blocks over 60 ticks against 2.5 alone) without
   moving away from the player. Glowberry's tadpoles travel about 2.75

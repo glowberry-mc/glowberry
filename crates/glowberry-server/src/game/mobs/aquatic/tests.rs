@@ -313,6 +313,22 @@ fn tadpoles_drift_instead_of_fleeing_a_nearby_player() {
 }
 
 #[test]
+fn a_tadpole_turns_ten_degrees_a_tick_at_most() {
+    let (_dir, mut game) = pool();
+    let _packets = player(&mut game);
+    game.players[0].position = [6.5, 100., 8.5];
+    let slot = summon(&mut game, "tadpole");
+    let mut most = 0_f32;
+    for _ in 0..400 {
+        let before = game.entities.mob(slot).yaw;
+        game.tick_mob(slot, 0);
+        let turn = game.entities.mob(slot).yaw - before;
+        most = most.max(((turn + 180.).rem_euclid(360.) - 180.).abs());
+    }
+    assert!((most - 10.).abs() < 0.01, "{most}");
+}
+
+#[test]
 fn schools_keep_vanilla_spacing_across_seeds() {
     let Some(reference) = trace() else { return };
     let (_dir, mut game) = pool();
