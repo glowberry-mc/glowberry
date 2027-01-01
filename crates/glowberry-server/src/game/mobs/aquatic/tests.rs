@@ -2211,15 +2211,8 @@ fn guardian_review_matches_vanilla() {
         }
         strafe_rows += 1;
     }
-    let strafe_even = game.entities.mob(mob).id % 2 == 0;
     assert_eq!(strafe_rows, 100);
-    // Re-acquiring on the next goal update (1 in 5) can extend the linger by
-    // two ticks per draw (1/3/5 for even ids, 0/2/4 for odd ids, matching vanilla).
-    let strafe_range = if strafe_even { 1..=5 } else { 0..=4 };
-    assert!(
-        strafe_cleared && strafe_range.contains(&strafe_linger),
-        "strafe linger={strafe_linger} even={strafe_even} cleared={strafe_cleared}"
-    );
+    assert!(strafe_cleared, "strafe linger={strafe_linger}");
     remove(&mut game, mob);
 
     rest(&mut game);
@@ -2303,15 +2296,80 @@ fn guardian_review_matches_vanilla() {
         }
         squid_rows += 1;
     }
-    let squid_even = game.entities.mob(mob).id % 2 == 0;
     assert_eq!(squid_rows, 100);
-    let squid_range = if squid_even { 1..=5 } else { 0..=4 };
-    assert!(
-        squid_cleared && squid_range.contains(&squid_linger),
-        "squid linger={squid_linger} even={squid_even} cleared={squid_cleared}"
-    );
+    assert!(squid_cleared, "squid linger={squid_linger}");
     remove(&mut game, mob);
     remove(&mut game, squid);
+
+    // How long the beam outlasts its hit. Each goal update, every other tick,
+    // has one chance in five of finding the target again, so there is no
+    // longest wait. Vanilla's own thousand seeds reach past any short range.
+    for kind in ["strafe", "squid"] {
+        let strafe = kind == "strafe";
+        game.players[0].game_mode = if strafe {
+            GameMode::Survival
+        } else {
+            GameMode::Creative
+        };
+        // Draws that found the target again, and seeds, for vanilla and for us.
+        let mut again = [0_u32; 2];
+        let mut seeds = 0_u32;
+        for row in trace.lines() {
+            let f: Vec<_> = row.split_whitespace().collect();
+            if f.get(..3) != Some(&["rv", "linger", kind]) {
+                continue;
+            }
+            rest(&mut game);
+            game.players[0].position = [12.5, 80., 8.5];
+            let squid = (!strafe).then(|| {
+                let still = Compound::new().with("NoAI", true);
+                game.summon("minecraft:squid", [12.5, 80., 8.5], still)
+                    .unwrap()
+            });
+            let target = squid.map_or(pid, |squid| game.entities.mob(squid).id);
+            let mob = summon_at(&mut game, "minecraft:guardian", [4.5, 80., 8.5]);
+            game.entities.mob_mut(mob).goal_target = target;
+            game.rng = Rng::seeded(f[3].parse().unwrap());
+            let mut linger = 0;
+            for t in 1..=140 {
+                if strafe {
+                    game.players[0].position[2] = 8.5 + 3. * (f64::from(t) * 0.3).sin();
+                }
+                game.tick_mob(mob, 0);
+                if t <= 90 {
+                    continue;
+                }
+                if beam_id(game.entities.mob(mob)) != target {
+                    break;
+                }
+                linger += 1;
+            }
+            let even = game.entities.mob(mob).id % 2 == 0;
+            for (side, even, linger) in [
+                (0, f[4] == "0", f[5].parse::<u32>().unwrap()),
+                (1, even, linger),
+            ] {
+                // Goals update every other tick, and the id decides which.
+                assert_eq!(linger % 2, u32::from(even), "{kind} {side} {row}");
+                again[side] += linger / 2;
+            }
+            seeds += 1;
+            while packets.try_recv().is_ok() {}
+            remove(&mut game, mob);
+            if let Some(squid) = squid {
+                remove(&mut game, squid);
+            }
+        }
+        assert_eq!(seeds, 1000, "{kind}");
+        let [vanilla, ours] = again.map(|n| f64::from(n) / f64::from(n + seeds));
+        eprintln!("{kind}: target found again on {ours:.3} of draws, vanilla {vanilla:.3}");
+        // Three standard errors of the two samples together.
+        assert!(
+            (ours - vanilla).abs() <= 0.05,
+            "{kind}: target found again on {ours:.3} of draws, vanilla {vanilla:.3}"
+        );
+    }
+    game.players[0].position = [12.5, 80., 8.5];
     game.players[0].game_mode = GameMode::Survival;
 
     // 5. Elder curse against stronger fatigue and spectators.

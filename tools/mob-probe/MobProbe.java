@@ -9859,6 +9859,37 @@ public final class MobProbe {
         }
         player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
 
+        // How long the beam outlasts its hit, over many seeds. A new draw can find the same target again.
+        for (String kind : List.of("strafe", "squid")) {
+            boolean strafe = kind.equals("strafe");
+            player.setGameMode(strafe ? net.minecraft.world.level.GameType.SURVIVAL : net.minecraft.world.level.GameType.CREATIVE);
+            for (long seed = 0; seed < 1000; seed++) {
+                player.setHealth(20);
+                player.damageCooldownTime = 0;
+                net.minecraft.world.entity.LivingEntity target = player;
+                if (!strafe) {
+                    var squid = reviewMob(world, EntityTypes.SQUID, 12.5, 80, 8.5, 1);
+                    squid.setNoAi(true);
+                    target = squid;
+                }
+                var mob = reviewMob(world, G, 4.5, 80, 8.5, seed);
+                mob.setTarget(target);
+                int linger = 0;
+                for (int t = 1; t <= 140; t++) {
+                    if (strafe) player.setPos(12.5, 80, 8.5 + 3 * Math.sin(t * 0.3));
+                    mob.tickCount = t; mob.tick();
+                    if (t <= 90) continue;
+                    if (beamId(mob) != target.getId()) break;
+                    linger++;
+                }
+                dump.printf("rv linger %s %d %d %d%n", kind, seed, mob.getId() % 2, linger);
+                mob.discard();
+                if (!strafe) target.discard();
+            }
+        }
+        player.setPos(12.5, 80, 8.5);
+        player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+
         // 5. Elder curse against stronger fatigue and spectators.
         var fatigueEffect = net.minecraft.world.effect.MobEffects.MINING_FATIGUE;
         for (String kind : List.of("amp3_100", "amp3_5000", "amp2_inf", "spectator")) {

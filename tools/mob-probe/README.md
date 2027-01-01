@@ -2905,8 +2905,9 @@ GLOWBERRY_GUARDIAN_BOXED_TRACE="$ref/boxed/mobs.txt" cargo test -p glowberry-ser
 `guardian-review` adds seeded idle and hit-triggered swimming checks,
 overlapping beams from two guardians, strafing, leaving follow range,
 squid targets, stronger Mining Fatigue edge cases, Thorns armour against
-beams and spikes, flopping in rain, follow-up melee hits and extra
-sky-through-water blocks. `guardian-boxed` hits a guardian boxed into a
+beams and spikes, flopping in rain, follow-up melee hits, extra
+sky-through-water blocks and how long the beam outlasts its hit over 1,000
+seeds. `guardian-boxed` hits a guardian boxed into a
 single water cell and refills the pool 6 or 40 ticks later to confirm
 that a failed forced stroll is dropped after one search attempt.
 
