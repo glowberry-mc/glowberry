@@ -29,22 +29,24 @@ fn flat(dir: &std::path::Path, change: impl FnOnce(&mut Config)) -> Game {
 }
 
 #[test]
-fn adventure_default_respawns_at_the_centre_of_the_spawn_square() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut game = flat(dir.path(), |_| {});
-    load(&mut game, ChunkPos { x: 0, z: 0 });
-    console(&mut game, "defaultgamemode adventure");
-    console(&mut game, "setworldspawn 4 -60 6 67 -23");
-    console(&mut game, "gamerule respawn_radius 3");
-    let _packets = join_probe(&mut game, [8., -60., 8.]);
-    game.acknowledge_spawn(0);
-    game.kill(0);
-    game.rng = crate::rng::Rng::seeded(42);
-    game.respawn(0);
-    game.run_travels();
-    assert!(!game.players[0].vitals.is_dead());
-    assert_eq!(game.players[0].position, [4.5, -60., 6.5]);
-    game.shutdown();
+fn adventure_and_spectator_defaults_respawn_at_the_centre_of_the_spawn_square() {
+    for mode in ["adventure", "spectator"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = flat(dir.path(), |_| {});
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        console(&mut game, &format!("defaultgamemode {mode}"));
+        console(&mut game, "setworldspawn 4 -60 6 67 -23");
+        console(&mut game, "gamerule respawn_radius 3");
+        let _packets = join_probe(&mut game, [8., -60., 8.]);
+        game.acknowledge_spawn(0);
+        game.kill(0);
+        game.rng = crate::rng::Rng::seeded(42);
+        game.respawn(0);
+        game.run_travels();
+        assert!(!game.players[0].vitals.is_dead());
+        assert_eq!(game.players[0].position, [4.5, -60., 6.5]);
+        game.shutdown();
+    }
 }
 
 #[test]

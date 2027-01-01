@@ -28,7 +28,7 @@ impl Search {
         (width * width).min(1024)
     }
 
-    /// Adventure starts on the surface at the centre regardless of the radius.
+    /// Adventure and Spectator world respawns ignore the radius.
     fn centre() -> Self {
         Self {
             width: 1,
@@ -38,7 +38,10 @@ impl Search {
     }
 
     pub(super) fn new(world: &World, rng: &mut Rng) -> Self {
-        if world.default_game_mode() == GameMode::Adventure {
+        if matches!(
+            world.default_game_mode(),
+            GameMode::Adventure | GameMode::Spectator
+        ) {
             return Self::centre();
         }
         let [x, _, z] = world.spawn().pos;
