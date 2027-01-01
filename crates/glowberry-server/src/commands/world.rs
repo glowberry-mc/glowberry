@@ -254,7 +254,8 @@ fn setworldspawn(
     let [yaw, pitch] = match context.get("rotation") {
         Some(Argument::Rotation(rot)) => {
             let (_, yaw, pitch) = source.location(game);
-            rot.rotation([yaw, pitch])
+            let [yaw, pitch] = rot.rotation([yaw, pitch]);
+            [wrap_degrees(yaw), pitch.clamp(-90., 90.)]
         }
         _ => [0.0, 0.0],
     };
