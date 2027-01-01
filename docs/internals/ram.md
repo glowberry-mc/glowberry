@@ -33,13 +33,14 @@ worlds.
 
 Peak resident memory includes startup and generation. Divide the increase
 in RSS over idle by the increase in loaded chunks. Repeat that calculation
-using both settled readings, taken 45 seconds later. Mixing the two baselines
+using both settled readings, taken at least 45 seconds later. Mixing the two baselines
 charges idle worker scratch to the chunks. See the [memory layout](../memory.md)
 for what survives.
 
 Report both JVM defaults and the smallest heap that repeatedly completes
-the workload. The search changes only the heap cap in steps of 32 MiB and
-can take several minutes. Other jobs can affect both timing and RSS.
+the workload. The search changes only the heap cap in steps of 32 MiB.
+The full normal world comparison took about 70 minutes including the heap
+search. Other jobs can affect both timing and RSS.
 
 For the paired Fabric case build the [guest tools](../fabric-host.md).
 Give the fabric option the installer directory containing
@@ -50,11 +51,23 @@ in `mods/`, then the directory of shared mod jars.
 
 The [published figures](../fabric-host.md#server-memory-on-264) use the
 means and ranges printed on standard error. The table on standard output
-shows medians. Both servers get the same 45 second settling period.
+shows medians. Both servers get at least 45 seconds to settle after the
+first reading.
+
+The JVM chooses defaults based on available RAM and CPU cores. On the
+benchmark machine, OpenJDK 25 chose a 224 MiB initial heap and a 3.5 GiB
+maximum inside the scope below. Outside it, the same JVM chose 436 MiB
+and 6.8 GiB. Check `InitialHeapSize` and `MaxHeapSize` with
+`java -XX:+PrintFlagsFinal -version` under the same limits as the server.
+
+We limited the whole run to 14 GiB of memory, no swap and a CPU quota
+equivalent to 12 cores.
 
 ```sh
-cargo xtask ram --level normal --seed 42 --structures --bots 0,1,5 --runs 5
-cargo xtask ram --level flat --seed 1 --bots 0,1,5 --runs 5
+systemd-run --user --scope --quiet --collect -p MemoryMax=14G -p MemorySwapMax=0 -p CPUQuota=1200% \
+  cargo xtask ram --level normal --seed 42 --structures --bots 0,1,5 --runs 5
+systemd-run --user --scope --quiet --collect -p MemoryMax=14G -p MemorySwapMax=0 -p CPUQuota=1200% \
+  cargo xtask ram --level flat --seed 1 --bots 0,1,5 --runs 5
 ```
 
 ## Startup benchmark
