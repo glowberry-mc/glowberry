@@ -24,14 +24,14 @@ We ran 12 alternating pairs on normal terrain with seed 42, structures on and vi
 | --- | ---: | ---: | ---: |
 | Fresh, Glowberry | 240.7 (239.1 to 289.5) | 242.1 (240.3 to 291.1) | 903.8 (902.8 to 904.6) |
 | Fresh, Vanilla | 7,084.3 (6,633.6 to 7,294.6) | 7,128.5 (6,672.8 to 7,336.5) | 5,239.0 (4,888.3 to 5,542.6) |
-| Restart, Glowberry | 185.2 (183.3 to 186.6) | 246.8 (243.3 to 250.2) | 1,303.1 (1,254.6 to 1,352.3) |
-| Restart, Vanilla | 5,404.3 (5,117.6 to 5,651.8) | 5,463.6 (5,162.5 to 5,706.3) | 1,018.5 (913.2 to 1,204.3) |
+| Restart, Glowberry | 186.8 (185.7 to 189.1) | 248.8 (246.2 to 251.3) | 854.3 (853.0 to 901.5) |
+| Restart, Vanilla | 5,438.4 (5,223.8 to 5,739.1) | 5,494.8 (5,285.4 to 5,806.2) | 1,029.4 (912.0 to 1,109.1) |
 
 Play means the client received the Play Login packet. On both servers the client allowed up to 64 chunks per tick, and a server may send fewer. The timer stopped once the client held all 473 expected chunks around the player. Vanilla loads 625 chunks to fill that view.
 
-From Play Login, vanilla took 5.8 times as long to fill a fresh view. After a restart, Glowberry took 28% longer than vanilla, and longer than it needed for its own fresh world. Glowberry reached Play sooner in both cases.
+From Play Login, vanilla took 5.8 times as long to fill a fresh view. After a restart, Glowberry took 17% less time than vanilla to fill the view. Glowberry reached Play sooner in both cases.
 
-We ran `cargo xtask startup --runs 12` at `d8732705` on the [RAM benchmark machine](fabric-host.md#how-we-measured) with the [same resource limits](internals/ram.md#the-264-comparison). [Startup setup](internals/ram.md#startup-benchmark) explains what the clock includes. The one-minute load average went from 3.04 to 4.98.
+We ran `cargo xtask startup` with 12 pairs on the [RAM benchmark machine](fabric-host.md#how-we-measured) with the [same resource limits](internals/ram.md#the-264-comparison). [Startup setup](internals/ram.md#startup-benchmark) explains what the clock includes. The fresh figures come from `d8732705`, when the one-minute load average went from 3.04 to 4.98. The restart figures come from `c992a2f8`, when it went from 1.82 to 4.95.
 
 Glowberry reads and writes vanilla 26.4 world and player files, and aims to match what players observe in vanilla. For example, lighting tests compare light levels and the [world comparison](worlddiff.md) reports block differences after terrain generation and decoration. See [Memory layout](memory.md) for where vanilla spends RAM and how Glowberry stores worlds.
 
