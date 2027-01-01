@@ -2434,7 +2434,7 @@ fn late_cancellation_after_return_retries_the_unseen_ring() {
 }
 
 #[test]
-fn hardcore_respawn_invalidates_parked_spectators() {
+fn hardcore_respawn_preserves_spectator_tickets() {
     let dir = world("hardcore");
     let mut config = flat(&dir.0, false);
     config.hardcore = true;
@@ -2448,8 +2448,9 @@ fn hardcore_respawn_invalidates_parked_spectators() {
         parked.views_changed = false;
     }
     game.finish_respawn(0, Dimension::Overworld, [8., -60., 8.], [0.; 2]);
-    assert!(!game.spectators_generate_chunks());
-    assert!(!game.parked.is_empty() && game.parked.iter().all(|d| d.views_changed));
+    assert!(game.spectators_generate_chunks());
+    assert_eq!(game.players[0].game_mode, crate::game::GameMode::Spectator);
+    assert!(!game.parked.is_empty() && game.parked.iter().all(|d| !d.views_changed));
     game.shutdown();
 }
 
