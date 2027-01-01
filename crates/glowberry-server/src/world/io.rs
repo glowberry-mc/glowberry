@@ -753,6 +753,12 @@ fn region_key(pos: ChunkPos) -> (i32, i32) {
     (pos.x >> 5, pos.z >> 5)
 }
 
+#[derive(Default)]
+struct ParkedRegion {
+    waiting: VecDeque<ChunkPos>,
+    retry: Option<ChunkPos>,
+}
+
 // Failed saves stay in pending. Only their positions move between
 // parked and the ordinary write queue, never the chunk payloads.
 #[derive(Default)]
@@ -768,7 +774,7 @@ struct Outage {
     partials: HashSet<ChunkPos>,
     // Rotate probes so one damaged region cannot starve the others.
     regions: VecDeque<(i32, i32)>,
-    parked: HashMap<(i32, i32), VecDeque<ChunkPos>>,
+    parked: HashMap<(i32, i32), ParkedRegion>,
     waiting: Vec<ChunkPos>,
     failures: usize,
     aborted: bool,
@@ -804,8 +810,21 @@ impl Outage {
         );
     }
 
+    // A successful probe proves only that one chunk fitted. Let each
+    // completed retry release the next, even with parallel encoders.
+    fn retry_next(&mut self, region: (i32, i32), order: &mut VecDeque<ChunkPos>) {
+        let parked = self.parked.get_mut(&region).unwrap();
+        if let Some(pos) = parked.waiting.pop_front() {
+            parked.retry = Some(pos);
+            order.push_back(pos);
+            timing::WRITES.enter();
+        } else {
+            self.parked.remove(&region);
+        }
+    }
+
     fn release_region(&mut self, region: (i32, i32), order: &mut VecDeque<ChunkPos>) {
-        for pos in self.parked.remove(&region).unwrap() {
+        for pos in self.parked.remove(&region).unwrap().waiting {
             order.push_back(pos);
             timing::WRITES.enter();
         }
@@ -1328,13 +1347,19 @@ impl Worker {
         for _ in 0..outage.regions.len().min(PROBE_REGIONS) {
             let outage = self.outage.as_mut().unwrap();
             let region = outage.regions.pop_front().unwrap();
-            let pos = outage.parked.get_mut(&region).unwrap().pop_front().unwrap();
+            let pos = outage
+                .parked
+                .get_mut(&region)
+                .unwrap()
+                .waiting
+                .pop_front()
+                .unwrap();
             self.order.push_front(pos);
             timing::WRITES.enter();
             self.write_next();
             let outage = self.outage.as_mut().unwrap();
             if !outage.failed.contains_key(&pos) {
-                outage.release_region(region, &mut self.order);
+                outage.retry_next(region, &mut self.order);
             } else {
                 outage.regions.push_back(region);
                 #[cfg(not(target_arch = "wasm32"))]
@@ -1831,10 +1856,10 @@ impl Worker {
         }
         if let Some(outage) = &mut self.outage
             && let Some(parked) = outage.parked.get_mut(&region_key(pos))
-            && let Some(index) = parked.iter().position(|&at| at == pos)
+            && let Some(index) = parked.waiting.iter().position(|&at| at == pos)
         {
-            parked.swap_remove_back(index);
-            if parked.is_empty() {
+            parked.waiting.swap_remove_back(index);
+            if parked.waiting.is_empty() && parked.retry.is_none() {
                 outage.parked.remove(&region_key(pos));
                 outage.regions.retain(|&region| region != region_key(pos));
             }
@@ -2337,6 +2362,14 @@ impl Worker {
                 if let Some(outage) = &mut self.outage {
                     outage.held_bytes -= outage.failed.remove(&pos).unwrap_or(0);
                     outage.partials.remove(&pos);
+                    let region = region_key(pos);
+                    if outage
+                        .parked
+                        .get(&region)
+                        .is_some_and(|p| p.retry == Some(pos))
+                    {
+                        outage.retry_next(region, &mut self.order);
+                    }
                 }
                 if stage.is_none()
                     && let Generation::Staged(pipeline) = &mut self.generation
@@ -2393,14 +2426,15 @@ impl Worker {
                 outage.held_bytes += bytes;
                 outage.peak_bytes = outage.peak_bytes.max(outage.held_bytes);
                 let region = region_key(pos);
-                outage
-                    .parked
-                    .entry(region)
-                    .or_insert_with(|| {
-                        outage.regions.push_back(region);
-                        VecDeque::new()
-                    })
-                    .push_back(pos);
+                let parked = outage.parked.entry(region).or_insert_with(|| {
+                    outage.regions.push_back(region);
+                    ParkedRegion::default()
+                });
+                if parked.retry == Some(pos) {
+                    parked.retry = None;
+                    outage.regions.push_back(region);
+                }
+                parked.waiting.push_back(pos);
                 entry.dispatched = false;
                 self.pending.insert(pos, entry);
                 #[cfg(not(target_arch = "wasm32"))]
@@ -3544,6 +3578,39 @@ mod tests {
     }
 
     #[test]
+    fn a_region_stops_retrying_at_the_first_new_failure() {
+        let world = TestWorld::new();
+        let (mut worker, requests, _inbox) = world.worker();
+        for x in 0..5 {
+            worker.queue_write(
+                ChunkPos { x, z: 0 },
+                Box::new(Chunk::empty()),
+                7,
+                None,
+                None,
+            );
+            fail_write(&mut worker, &requests);
+        }
+        worker.probe_chunks();
+        assert_eq!(disk_chunk(&mut worker.storage, ORIGIN).last_update, 7);
+        fail_write(&mut worker, &requests);
+        worker.flush_writes(&requests);
+        assert_eq!(worker.pending.len(), 4);
+        assert_eq!(worker.written, 7);
+
+        worker.probe_chunks();
+        worker.flush_writes(&requests);
+        worker.advance();
+        assert!(worker.outage.is_none());
+        for x in 0..5 {
+            assert_eq!(
+                disk_chunk(&mut worker.storage, ChunkPos { x, z: 0 }).last_update,
+                7
+            );
+        }
+    }
+
+    #[test]
     fn a_broken_region_cannot_hold_up_other_regions() {
         let world = TestWorld::new();
         let (mut worker, _, _inbox) = world.worker();
@@ -3612,7 +3679,7 @@ mod tests {
                 .unwrap()
                 .parked
                 .values()
-                .map(VecDeque::len)
+                .map(|region| region.waiting.len())
                 .sum::<usize>(),
             positions.len()
         );
