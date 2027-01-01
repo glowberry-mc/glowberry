@@ -356,6 +356,7 @@ impl Game {
     }
 
     fn warden_act(&mut self, slot: Slot) -> Option<Target> {
+        self.smell(slot);
         let mob = self.entities.mob_mut(slot);
         let walking = mob.has_path();
         let riding = mob.vehicle != 0;
@@ -495,19 +496,14 @@ impl Game {
         if bored && self.bury_warden(slot, walking) {
             return self.hold_warden(slot, None);
         }
-        if settled && !bored {
-            if self.sniff_about(slot) {
-                return self.hold_warden(slot, None);
-            }
-        } else {
-            self.smell(slot);
+        if settled && !bored && self.sniff_about(slot) {
+            return self.hold_warden(slot, None);
         }
         self.wander_warden(slot, bored, walking)
     }
 
     /// True once there is something to sniff at and its nose has rested.
     fn catches_scent(&mut self, slot: Slot) -> bool {
-        self.smell(slot);
         let mind = mind_mut(self.entities.mob_mut(slot));
         let caught = mind.scent != 0 && !mind.running(Timer::Sniff);
         if caught {
@@ -547,7 +543,8 @@ impl Game {
         Some(target)
     }
 
-    /// Looks for the nearest scent now and then, and prefers a player's.
+    /// Looks round now and then, and picks up the nearest scent. It prefers a
+    /// player's.
     fn smell(&mut self, slot: Slot) {
         let mob = self.entities.mob_mut(slot);
         let (pos, area, range) = (mob.pos, mob.bbox(), mob.follow_range());
@@ -560,40 +557,43 @@ impl Game {
             return;
         }
         mind.scan = BEAT as u8 - 1;
+        let mut near = std::mem::take(&mut mind.near);
+        near.clear();
         let area = glowberry_data::Aabb {
             min: area.min.map(|v| v - range),
             max: area.max.map(|v| v + range),
         };
-        let nearest = |a: &(f64, u128), b: &(f64, u128)| a.0.total_cmp(&b.0);
-        let scent = self
-            .players
-            .iter()
-            .enumerate()
-            .filter(|(_, player)| intersects(&player.hitbox(), &area))
-            .filter_map(|(index, player)| {
-                let uuid = self.blamable(Living::Player(index))?;
-                Some((distance_squared(player.position, pos), uuid))
-            })
-            .min_by(nearest)
-            .or_else(|| {
-                let mut found: Option<(f64, u128)> = None;
-                self.entities.visit_sections(&area, |other| {
-                    if other == slot || !other.is_mob() {
-                        return;
-                    }
-                    let mob = self.entities.mob(other);
-                    let distance = distance_squared(mob.pos, pos);
-                    if intersects(&mob.bbox(), &area)
-                        && found.is_none_or(|(best, _)| distance < best)
-                        && let Some(uuid) = self.blamable(Living::Mob(other))
-                    {
-                        found = Some((distance, uuid));
-                    }
-                });
-                found
-            })
-            .map_or(0, |(_, uuid)| uuid);
-        mind_mut(self.entities.mob_mut(slot)).scent = scent;
+        // The nearest player, then the nearest mob.
+        let mut nearest = [None::<(f64, u128)>; 2];
+        let mut notice = |kind: usize, at, uuid| {
+            near.push(uuid);
+            let distance = distance_squared(at, pos);
+            if nearest[kind].is_none_or(|(best, _)| distance < best) {
+                nearest[kind] = Some((distance, uuid));
+            }
+        };
+        for (index, player) in self.players.iter().enumerate() {
+            if intersects(&player.hitbox(), &area)
+                && let Some(uuid) = self.blamable(Living::Player(index))
+            {
+                notice(0, player.position, uuid);
+            }
+        }
+        self.entities.visit_sections(&area, |other| {
+            if other == slot || !other.is_mob() {
+                return;
+            }
+            let mob = self.entities.mob(other);
+            if intersects(&mob.bbox(), &area)
+                && let Some(uuid) = self.blamable(Living::Mob(other))
+            {
+                notice(1, mob.pos, uuid);
+            }
+        });
+        let [player, other] = nearest;
+        let mind = mind_mut(self.entities.mob_mut(slot));
+        mind.near = near;
+        mind.scent = player.or(other).map_or(0, |(_, uuid)| uuid);
     }
 
     fn finish_sniff(&mut self, slot: Slot) {
@@ -694,6 +694,7 @@ impl Game {
         if mind_ready(mob)
             && melee_reach(mob.bbox(), bounds, 0.828_285_648_512_600_4)
             && sees(mob, eyes, &self.world)
+            && noticed(mob)
         {
             let mind = mind_mut(self.entities.mob_mut(slot));
             mind.swing = SWING;
@@ -771,6 +772,12 @@ const LEAD_REACH: f32 = 1.5;
 
 fn mind_ready(mob: &Mob) -> bool {
     mind(mob).swing == 0
+}
+
+/// Whether its target was about when it last looked round.
+fn noticed(mob: &Mob) -> bool {
+    let mind = mind(mob);
+    mind.near.contains(&mind.target)
 }
 
 fn within(a: [f64; 3], b: [f64; 3], [across, up]: [f64; 2]) -> bool {
