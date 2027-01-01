@@ -4209,7 +4209,8 @@ impl Game {
     fn send_chunks(&mut self, index: usize, shared: &mut Vec<(ChunkPos, Bytes)>) {
         let more_players = index + 1 < self.players.len();
         let player = &self.players[index];
-        if player.chunks.pending.is_empty()
+        if player.body_gone()
+            || player.chunks.pending.is_empty()
             || player.chunks.batches_in_flight >= MAX_BATCHES_IN_FLIGHT
             || !player.out.can_send_bulk()
         {
