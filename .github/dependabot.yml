@@ -1,5 +1,6 @@
 # Opens at most one pull request a week for the workflows and one for Cargo.
-# New releases wait a week first, in case one turns out to be bad.
+# New releases wait a week first, in case one turns out to be bad. Security
+# updates can still arrive on their own.
 version: 2
 updates:
   - package-ecosystem: github-actions
