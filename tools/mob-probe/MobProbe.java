@@ -9863,7 +9863,7 @@ public final class MobProbe {
         for (String kind : List.of("strafe", "squid")) {
             boolean strafe = kind.equals("strafe");
             player.setGameMode(strafe ? net.minecraft.world.level.GameType.SURVIVAL : net.minecraft.world.level.GameType.CREATIVE);
-            for (long seed = 0; seed < 1000; seed++) {
+            for (long seed = 0; seed < 30000; seed++) {
                 player.setHealth(20);
                 player.damageCooldownTime = 0;
                 net.minecraft.world.entity.LivingEntity target = player;
@@ -9879,8 +9879,10 @@ public final class MobProbe {
                     if (strafe) player.setPos(12.5, 80, 8.5 + 3 * Math.sin(t * 0.3));
                     mob.tickCount = t; mob.tick();
                     if (t <= 90) continue;
-                    if (beamId(mob) != target.getId()) break;
-                    linger++;
+                    int beam = beamId(mob);
+                    if (beam == 0) break;
+                    // A switch to something else counts as never clearing.
+                    linger = beam == target.getId() ? linger + 1 : 50;
                 }
                 dump.printf("rv linger %s %d %d %d%n", kind, seed, mob.getId() % 2, linger);
                 mob.discard();

@@ -2189,6 +2189,20 @@ fn guardian_review_matches_vanilla() {
     }
     assert_eq!(multi_rows, 52);
 
+    // Counts a tick of beam after its hit, or says that it cleared.
+    let lingers = |game: &Game, mob: Slot, target: i32, ticks: &mut u32| {
+        let beam = beam_id(game.entities.mob(mob));
+        if beam != 0 {
+            assert_eq!(beam, target, "the beam switched target");
+            *ticks += 1;
+            assert!(*ticks < 50, "the beam never cleared");
+        }
+        beam != 0
+    };
+    let strafe_to = |game: &mut Game, t: i32| {
+        game.players[0].position = [12.5, 80., 8.5 + 3. * (f64::from(t) * 0.3).sin()];
+    };
+
     // 3. Strafing target and leaving follow range mid-charge.
     rest(&mut game);
     let mob = summon_at(&mut game, "minecraft:guardian", [4.5, 80., 8.5]);
@@ -2199,7 +2213,7 @@ fn guardian_review_matches_vanilla() {
     for row in trace.lines().filter(|l| l.starts_with("rv strafe ")) {
         let f: Vec<_> = row.split_whitespace().collect();
         let t: i32 = f[2].parse().unwrap();
-        game.players[0].position = [12.5, 80., 8.5 + 3. * (f64::from(t) * 0.3).sin()];
+        strafe_to(&mut game, t);
         game.tick_mob(mob, 0);
         let m = game.entities.mob(mob);
         let beam = beam_id(m) != 0;
@@ -2210,16 +2224,19 @@ fn guardian_review_matches_vanilla() {
             assert_eq!(beam, f[3] == "true", "{row}");
             assert_eq!(has_target, f[4] == "true", "{row}");
         } else if !strafe_cleared {
-            if beam {
-                strafe_linger += 1;
-            } else {
-                strafe_cleared = true;
-            }
+            strafe_cleared = !lingers(&game, mob, pid, &mut strafe_linger);
         }
         strafe_rows += 1;
     }
     assert_eq!(strafe_rows, 100);
-    assert!(strafe_cleared, "strafe linger={strafe_linger}");
+    for t in 101.. {
+        if strafe_cleared {
+            break;
+        }
+        strafe_to(&mut game, t);
+        game.tick_mob(mob, 0);
+        strafe_cleared = !lingers(&game, mob, pid, &mut strafe_linger);
+    }
     remove(&mut game, mob);
 
     rest(&mut game);
@@ -2295,22 +2312,24 @@ fn guardian_review_matches_vanilla() {
             assert_eq!(beam, f[3] == "true", "{row}");
             assert_eq!(has_target, f[4] == "true", "{row}");
         } else if !squid_cleared {
-            if beam {
-                squid_linger += 1;
-            } else {
-                squid_cleared = true;
-            }
+            squid_cleared = !lingers(&game, mob, squid_id, &mut squid_linger);
         }
         squid_rows += 1;
     }
     assert_eq!(squid_rows, 100);
-    assert!(squid_cleared, "squid linger={squid_linger}");
+    while !squid_cleared {
+        game.tick_mob(mob, 0);
+        squid_cleared = !lingers(&game, mob, squid_id, &mut squid_linger);
+    }
     remove(&mut game, mob);
     remove(&mut game, squid);
 
     // How long the beam outlasts its hit. Each goal update, every other tick,
     // has one chance in five of finding the target again, so there is no
-    // longest wait. Vanilla's own thousand seeds reach past any short range.
+    // longest wait. Vanilla's own seeds reach past any short range.
+    // Its seeds never change, so ten times as many keep one unlucky sample
+    // from leaning on every night's result.
+    let rng = std::mem::replace(&mut game.rng, Rng::seeded(0));
     for kind in ["strafe", "squid"] {
         let strafe = kind == "strafe";
         game.players[0].game_mode = if strafe {
@@ -2318,12 +2337,30 @@ fn guardian_review_matches_vanilla() {
         } else {
             GameMode::Creative
         };
-        // Draws that found the target again, and seeds, for vanilla and for us.
+        // For vanilla and for us: draws that found the target again, and seeds
+        // where one did at least once and at least twice.
         let mut again = [0_u32; 2];
-        let mut seeds = 0_u32;
+        let mut once = [0_u32; 2];
+        let mut twice = [0_u32; 2];
+        let mut seeds = [0_u32; 2];
         for row in trace.lines() {
             let f: Vec<_> = row.split_whitespace().collect();
             if f.get(..3) != Some(&["rv", "linger", kind]) {
+                continue;
+            }
+            let mut count = |side: usize, even: bool, linger: u32| {
+                assert!(linger < 50, "{kind} {side} {row}: never cleared");
+                // Goals update every other tick, and the id decides which.
+                assert_eq!(linger % 2, u32::from(even), "{kind} {side} {row}");
+                let found = linger / 2;
+                seeds[side] += 1;
+                again[side] += found;
+                once[side] += u32::from(found >= 1);
+                twice[side] += u32::from(found >= 2);
+            };
+            count(0, f[4] == "0", f[5].parse().unwrap());
+            let seed: u64 = f[3].parse().unwrap();
+            if seed >= 3000 {
                 continue;
             }
             rest(&mut game);
@@ -2336,46 +2373,48 @@ fn guardian_review_matches_vanilla() {
             let target = squid.map_or(pid, |squid| game.entities.mob(squid).id);
             let mob = summon_at(&mut game, "minecraft:guardian", [4.5, 80., 8.5]);
             game.entities.mob_mut(mob).goal_target = target;
-            game.rng = Rng::seeded(f[3].parse().unwrap());
+            game.rng = Rng::seeded(seed);
             let mut linger = 0;
-            for t in 1..=140 {
+            for t in 1.. {
                 if strafe {
-                    game.players[0].position[2] = 8.5 + 3. * (f64::from(t) * 0.3).sin();
+                    strafe_to(&mut game, t);
                 }
                 game.tick_mob(mob, 0);
-                if t <= 90 {
-                    continue;
-                }
-                if beam_id(game.entities.mob(mob)) != target {
+                if t > 90 && !lingers(&game, mob, target, &mut linger) {
                     break;
                 }
-                linger += 1;
             }
-            let even = game.entities.mob(mob).id % 2 == 0;
-            for (side, even, linger) in [
-                (0, f[4] == "0", f[5].parse::<u32>().unwrap()),
-                (1, even, linger),
-            ] {
-                // Goals update every other tick, and the id decides which.
-                assert_eq!(linger % 2, u32::from(even), "{kind} {side} {row}");
-                again[side] += linger / 2;
-            }
-            seeds += 1;
+            count(1, game.entities.mob(mob).id % 2 == 0, linger);
             while packets.try_recv().is_ok() {}
             remove(&mut game, mob);
             if let Some(squid) = squid {
                 remove(&mut game, squid);
             }
         }
-        assert_eq!(seeds, 1000, "{kind}");
-        let [vanilla, ours] = again.map(|n| f64::from(n) / f64::from(n + seeds));
-        eprintln!("{kind}: target found again on {ours:.3} of draws, vanilla {vanilla:.3}");
-        // Three standard errors of the two samples together.
-        assert!(
-            (ours - vanilla).abs() <= 0.05,
-            "{kind}: target found again on {ours:.3} of draws, vanilla {vanilla:.3}"
-        );
+        assert_eq!(seeds, [30_000, 3000], "{kind}");
+        for (what, hits, trials) in [
+            (
+                "draws finding it again",
+                again,
+                [again[0] + seeds[0], again[1] + seeds[1]],
+            ),
+            ("seeds finding it again", once, seeds),
+            ("seeds finding it twice", twice, seeds),
+        ] {
+            let (hits, trials) = (hits.map(f64::from), trials.map(f64::from));
+            let [vanilla, ours] = std::array::from_fn(|side| hits[side] / trials[side]);
+            let pooled = (hits[0] + hits[1]) / (trials[0] + trials[1]);
+            // Four standard errors of the difference between the two samples.
+            let tolerance =
+                4. * (pooled * (1. - pooled) * (1. / trials[0] + 1. / trials[1])).sqrt();
+            let said = format!(
+                "{kind} {what}: ours {ours:.3}, vanilla {vanilla:.3}, tolerance {tolerance:.3}"
+            );
+            eprintln!("{said}");
+            assert!((ours - vanilla).abs() <= tolerance, "{said}");
+        }
     }
+    game.rng = rng;
     game.players[0].position = [12.5, 80., 8.5];
     game.players[0].game_mode = GameMode::Survival;
 
