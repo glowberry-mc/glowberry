@@ -295,15 +295,10 @@ fn setworldspawn(
 }
 
 fn spawnpoint(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<i32, CommandError> {
-    let targets = match context.get("targets") {
-        Some(Argument::Entity(selector, _)) => {
-            let found = selector.select(game, source);
-            if found.is_empty() {
-                return Err(CommandError::new("argument.entity.notfound.player"));
-            }
-            found
-        }
-        _ => vec![source.player()?],
+    let targets = if context.get("targets").is_some() {
+        feedback::select_players(game, source, context, "targets")?
+    } else {
+        vec![game.players[source.player()?].conn]
     };
     let pos = resolve_block_pos(game, source, context, "pos")
         .unwrap_or_else(|| sender_block_pos(game, source));
@@ -325,13 +320,16 @@ fn spawnpoint(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<
         dimension: dimension.to_owned(),
         forced: true,
     };
-    for &index in &targets {
-        if let Some(data) = game.players[index].data.as_mut() {
+    for player in game.all_players_mut() {
+        if targets.binary_search(&player.conn).is_ok()
+            && let Some(data) = &mut player.data
+        {
             data.set_respawn(Some(&point));
         }
     }
     let response = if targets.len() == 1 {
-        let who = display_name(game.world.board(), &game.players[targets[0]]);
+        let player = game.all_players().find(|p| p.conn == targets[0]).unwrap();
+        let who = display_name(game.world.board(), player);
         Text::translate(
             "commands.spawnpoint.success.single",
             [
