@@ -367,6 +367,28 @@ mod tests {
     }
 
     #[test]
+    fn spawnpoint_can_target_a_player_in_another_dimension() {
+        let (_dir, mut game) = portal_game();
+        game.enter(Dimension::Nether);
+        game.world.add_test_chunk(ORIGIN, 0);
+        game.enter(Dimension::Overworld);
+        let _packets = crate::game::tests::join_reader(&mut game, 1, "Bob");
+        game.acknowledge_spawn(0);
+        crate::game::commands::console(
+            &mut game,
+            "execute in the_nether run spawnpoint Bob 8 160 8 50 10",
+        );
+        game.kill(0);
+        game.respawn(0);
+        game.run_travels();
+        assert_eq!(game.dimension(), Dimension::Nether);
+        let player = &game.players[0];
+        assert_eq!(player.position, [8.5, 160.1, 8.5]);
+        assert_eq!([player.yaw, player.pitch], [50., 10.]);
+        game.shutdown();
+    }
+
+    #[test]
     fn missing_saved_spawn_is_forgotten_only_when_returning_from_credits() {
         for seen in [false, true] {
             let (_dir, mut game) = portal_game();
