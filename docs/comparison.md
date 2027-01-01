@@ -27,9 +27,11 @@ We ran 12 alternating pairs on normal terrain with seed 42, structures on and vi
 | Restart, Glowberry | 185.2 (183.3 to 186.6) | 246.8 (243.3 to 250.2) | 1,303.1 (1,254.6 to 1,352.3) |
 | Restart, Vanilla | 5,404.3 (5,117.6 to 5,651.8) | 5,463.6 (5,162.5 to 5,706.3) | 1,018.5 (913.2 to 1,204.3) |
 
-Play means the client received the Play Login packet. On both servers the client requested 64 chunks per tick in each batch acknowledgement. The timer stopped once the client held all 473 expected chunks around the player. From Play Login, vanilla took 5.8 times as long to fill a fresh view. After a restart, Glowberry took 28% longer. Glowberry reached Play sooner in both cases.
+Play means the client received the Play Login packet. On both servers the client allowed up to 64 chunks per tick, and a server may send fewer. The timer stopped once the client held all 473 expected chunks around the player. Vanilla loads 625 chunks to fill that view.
 
-We ran `cargo xtask startup --runs 12` at `d8732705` on the [RAM benchmark machine](fabric-host.md#how-we-measured) with the [same resource limits](internals/ram.md#the-264-comparison). [Startup setup](internals/ram.md#startup-benchmark) explains what the clock includes.
+From Play Login, vanilla took 5.8 times as long to fill a fresh view. After a restart, Glowberry took 28% longer than vanilla, and longer than it needed for its own fresh world. Glowberry reached Play sooner in both cases.
+
+We ran `cargo xtask startup --runs 12` at `d8732705` on the [RAM benchmark machine](fabric-host.md#how-we-measured) with the [same resource limits](internals/ram.md#the-264-comparison). [Startup setup](internals/ram.md#startup-benchmark) explains what the clock includes. The one-minute load average went from 3.04 to 4.98.
 
 Glowberry reads and writes vanilla 26.4 world and player files, and aims to match what players observe in vanilla. For example, lighting tests compare light levels and the [world comparison](worlddiff.md) reports block differences after terrain generation and decoration. See [Memory layout](memory.md) for where vanilla spends RAM and how Glowberry stores worlds.
 
