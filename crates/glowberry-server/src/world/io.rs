@@ -3652,6 +3652,57 @@ mod tests {
         }
     }
 
+    fn shutdown_with_unsaved_chunks(world: &TestWorld) -> String {
+        let (sender, requests) = channel();
+        let (mut worker, inbox) = world.worker_on(sender.clone());
+        crate::test_log::capture(|| {
+            for x in 0..2 {
+                worker.queue_write(
+                    ChunkPos { x, z: 0 },
+                    Box::new(Chunk::empty()),
+                    7,
+                    None,
+                    None,
+                );
+                worker.write_next();
+            }
+            assert_eq!(worker.pending.len(), 2);
+            sender.send(Request::Shutdown { inbox, time: 20 }).unwrap();
+            assert!(!worker.run(requests));
+        })
+    }
+
+    #[test]
+    fn shutdown_reports_the_chunks_it_could_not_save() {
+        let world = TestWorld::new();
+        fs::create_dir_all(world.0.join("region/r.0.0.mca")).unwrap();
+        let log = shutdown_with_unsaved_chunks(&world);
+        assert!(
+            log.contains("Could not save 2 unsaved chunks from minecraft:overworld"),
+            "{log}"
+        );
+        assert_eq!(
+            log.matches("at shutdown. These changes are lost.").count(),
+            1,
+            "{log}"
+        );
+        assert!(!log.contains("Saved all chunks"), "{log}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "run the test binary with TMPDIR on a private 4 KiB tmpfs"]
+    fn shutdown_on_a_full_disk() {
+        let space = rustix::fs::statvfs(std::env::temp_dir()).unwrap();
+        assert_eq!(space.f_blocks * space.f_frsize, 4096);
+        let log = shutdown_with_unsaved_chunks(&TestWorld::new());
+        assert!(log.contains("os error 28"), "{log}");
+        assert!(
+            log.contains("at shutdown. These changes are lost."),
+            "{log}"
+        );
+    }
+
     #[test]
     fn shutdown_retries_a_failure_first_seen_during_drain() {
         let world = TestWorld::new();

@@ -96,11 +96,25 @@ jobs:
       - name: Run tests
         # The integration tests already build the server. Use the same source
         # settings as the release workflow so the scan covers mod build inputs.
-        env:
+        env: &workspace-tests
           GLOWBERRY_LOOT_TRACE: ${{ runner.temp }}/loot
           GLOWBERRY_BUILD_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}.git
           GLOWBERRY_BUILD_SOURCE_REV: ${{ github.sha }}
         run: cargo test --locked --workspace
+
+      - name: Check shutdown on a full disk
+        if: runner.os == 'Linux'
+        env: *workspace-tests
+        run: |
+          set -o pipefail
+          binary=$(cargo test --locked --workspace --no-run --message-format=json |
+            jq -er 'select(.profile.test and .target.name == "glowberry_server" and .target.kind == ["lib"]) | .executable')
+          disk=$(mktemp -d)
+          trap 'if mountpoint -q "$disk"; then sudo umount "$disk"; fi; rmdir "$disk"' EXIT
+          sudo mount -t tmpfs -o size=4k,mode=700,uid="$(id -u)" tmpfs "$disk"
+          TMPDIR="$disk" "$binary" --ignored --exact world::io::tests::shutdown_on_a_full_disk |
+            tee "$RUNNER_TEMP/full-disk.log"
+          grep -Fq 'test result: ok. 1 passed' "$RUNNER_TEMP/full-disk.log"
 
       - name: Check the server for embedded generator output
         run: python3 .github/scripts/check-release-data.py target/debug/glowberry
