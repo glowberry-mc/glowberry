@@ -805,10 +805,6 @@ impl Game {
 }
 
 impl Player {
-    pub(super) fn body_gone(&self) -> bool {
-        self.death_ticks == 20
-    }
-
     pub(super) fn can_track_peer(&self, player: &Player, chunk: ChunkPos, percentage: u16) -> bool {
         super::items::in_range(
             self,

@@ -625,11 +625,12 @@ impl Game {
     pub(super) fn tick_player_effects(&mut self, index: usize) {
         if self.players[index].vitals.is_dead() {
             let player = &mut self.players[index];
+            player.death_ticks = player.death_ticks.wrapping_add(1);
             if player.body_gone() {
                 return;
             }
-            player.death_ticks += 1;
-            if player.body_gone() {
+            if player.death_ticks == 20 {
+                player.mark_body_gone();
                 self.release_effects(Living::Player(index));
                 self.players[index].effects = Effects::default();
                 self.sync_player_effect_data(index);
