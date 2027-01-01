@@ -4,17 +4,24 @@ My homelab is a tower cobbled (haha) together from second-hand machines I bought
 
 I started Glowberry to find out how small a Minecraft server can get when you build it around memory. My priorities, in order: low RAM, then speed, then vanilla behaviour, without giving that last one up.
 
-On a normal world with structures on, Glowberry averaged **21 MiB idle, 61 MiB with one player and 96 MiB with five**. The benchmark cannot enable structures on Java, so the comparison below turns them off on both servers.
+| Normal terrain, seed 42 | Glowberry | Vanilla defaults | Vanilla with a heap cap |
+| --- | ---: | ---: | ---: |
+| Idle | 21 MiB | 920 MiB | 519 MiB (cap 192 MiB) |
+| One player | 61 MiB | 1,075 MiB | 738 MiB (cap 320 MiB) |
+| Five players | 97 MiB | 1,303 MiB | 863 MiB (cap 416 MiB) |
 
-| Normal terrain, seed 42 | Glowberry | Vanilla 26.4, JVM defaults |
-| --- | ---: | ---: |
-| Idle | 20 MiB | 893 MiB |
-| One player | 59 MiB | 1,042 MiB |
-| Five players | 91 MiB | 1,185 MiB |
+Each figure is mean settled server RSS over five fresh worlds with structures on. The last column uses the smallest Java heap that passed all five confirmation runs at each player count. RSS includes memory outside the heap.
 
-Each figure is the mean settled RSS of five fresh server processes. This is a light workload. Creative bots stand still on Peaceful with view and simulation distances of 10. They do not explore or build. The [full results](fabric-host.md#server-memory-on-264) include ranges, heap caps and flat worlds.
+This is a light workload. Creative bots stand still on Peaceful. View and simulation distances are both 10. The [full results](fabric-host.md#server-memory-on-264) include ranges, chunk counts and flat worlds. To repeat the comparison, run `cargo xtask ram --level normal --seed 42 --structures --bots 0,1,5 --runs 5`.
 
-Run `cargo xtask ram --level normal --seed 42 --bots 0,1,5 --runs 5` for the paired workload. See the [sampling instructions](internals/ram.md#the-264-comparison) for the extra wait on Java. Add `--glowberry-only --structures` for the first set of figures.
+These timings come from separate tests.
+
+| Metric | Glowberry | Vanilla |
+| --- | --- | --- |
+| Time to accept players | <0.1 s | ~10 s |
+| Filling a new player's view | ~5x faster | baseline |
+
+To be fair on view fill speed, vanilla still does more work per chunk today.
 
 Glowberry reads and writes vanilla 26.4 world and player files, and aims to match what players observe in vanilla. For example, lighting tests compare light levels and the [world comparison](worlddiff.md) reports block differences after terrain generation and decoration. See [Memory layout](memory.md) for where vanilla spends RAM and how Glowberry stores worlds.
 

@@ -14,12 +14,12 @@ and five bots. Keep the zero case for a baseline. The usage string in the
 runner lists the options. Use at least three trials for measurements.
 Smoke mode runs once and skips the heap search.
 
-Both sides use offline creative players on Peaceful, both distances at ten
-and no structures. Flat worlds have matching plains layers. Normal worlds
-default to seed 1. The runner writes `generate-structures=false` for Java
-and rejects `--structures` unless you pass `--glowberry-only`.
-The empty world waits two minutes before pausing so the first minute's
-status line can supply the idle chunk count.
+Both sides use offline creative players on Peaceful with view and simulation
+distances of ten. Structures are off by default. Pass `--structures` to
+enable them on both servers or on Glowberry alone with `--glowberry-only`.
+Fabric runs keep structures off. Flat worlds have matching plains layers.
+Normal worlds default to seed 1. The empty world waits two minutes before
+pausing so the first minute's status line can supply the idle chunk count.
 
 Bots start at y 320, twelve chunks apart. The fall gives terrain time to
 load. Sampling waits for each inner 13 by 13 square, four edge chunks and
@@ -44,34 +44,18 @@ can take several minutes. Other jobs can affect both timing and RSS.
 For the paired Fabric case build the [guest tools](../fabric-host.md).
 Give the fabric option the installer directory containing
 `fabric-server-launch.jar`, `libraries/` and only the Fabric API umbrella
-in `mods/`, then the directory of shared mod jars. This case takes a settled
-reading on Java too, tracks the peak until then and reports means and ranges
-on standard error for confirmed trials.
+in `mods/`, then the directory of shared mod jars.
 
 ## The 26.4 comparison
 
-The [published figures](../fabric-host.md#server-memory-on-264) use these workloads.
+The [published figures](../fabric-host.md#server-memory-on-264) use the
+means and ranges printed on standard error. The table on standard output
+shows medians. Both servers get the same 45 second settling period.
 
 ```sh
-cargo xtask ram --level normal --seed 42 --bots 0,1,5 --runs 5
-cargo xtask ram --level normal --seed 42 --bots 0,1,5 --runs 5 --glowberry-only --structures
+cargo xtask ram --level normal --seed 42 --structures --bots 0,1,5 --runs 5
 cargo xtask ram --level flat --seed 1 --bots 0,1,5 --runs 5
 ```
-
-The standard command prints medians. Outside the Fabric comparison, Java
-stops at the first RSS reading. For the published means and ranges we
-instrumented a copy of [the runner](../../xtask/src/ram.rs). To repeat
-the sampling, make these changes in a disposable checkout before running
-the commands above.
-
-1. In `Benchmark::trial`, bypass the early return under
-   `java && self.fabric.is_none()` for default heaps and confirmed runs.
-   Keep it for the binary search probes. Set a flag when the confirmation
-   loop begins and clear it when the loop finishes. This uses the existing Fabric
-   wait of 45 seconds on Java as well as Glowberry.
-2. In `Benchmark::summary`, use the existing range output for all servers
-   by changing its guard to `if !self.smoke`. Use those means and ranges
-   from standard error. Exclude heap probes. We skipped the flat heap search.
 
 ## Startup benchmark
 

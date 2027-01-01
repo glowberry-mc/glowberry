@@ -72,35 +72,25 @@ To repeat the comparison, set distinct first join, private first join, returning
 
 ## Server memory on 26.4
 
-On normal terrain with structures on, Glowberry averaged **20.72 MiB idle, 60.84 MiB with one player and 96.29 MiB with five**. These are fresh worlds on Peaceful. The creative bots stand still with a modest view distance of 10 and simulation distance of 10. RSS covers the server process alone.
+We ran both servers on fresh worlds. We enabled structures on normal terrain and disabled them on flat terrain. The creative bots stand still on Peaceful. View and simulation distances are both 10.
 
-Each memory column shows the arithmetic mean and range in MiB across five fresh server processes. Settled RSS is resident memory after the wait. We read `VmRSS` and `VmHWM` from Linux `/proc/<pid>/status`. Peak includes startup and generation.
+The memory columns give the mean and range in MiB over five fresh server processes. We read settled RSS and peak RSS from `VmRSS` and `VmHWM` in Linux `/proc/<pid>/status`. Peak includes startup and generation. Neither figure includes clients or builds.
 
-### Normal terrain, seed 42
+### Normal terrain, seed 42, structures on
 
-The runner disables structures on both servers for this comparison. The capped rows show the smallest Java heaps that passed five confirmation runs at each player count. The search uses 32 MiB steps. With five bots the 320 MiB trial timed out and the 352 MiB trial reported a server error. A heap cap only limits part of the process.
-
-| Bots | Server | Chunks | Settled RSS (MiB) | Peak RSS (MiB) |
-| ---: | --- | ---: | ---: | ---: |
-| 0 | Glowberry | 0 | 20.30 (20.06 to 20.67) | 20.30 (20.06 to 20.67) |
-| 0 | Vanilla defaults | 0 | 893.00 (799.14 to 969.54) | 893.00 (799.14 to 969.54) |
-| 0 | Vanilla `-Xmx192m` | 0 | 524.02 (508.14 to 535.02) | 524.02 (508.14 to 535.02) |
-| 1 | Glowberry | 473 | 59.10 (58.61 to 59.77) | 67.09 (65.35 to 69.31) |
-| 1 | Vanilla defaults | 625 | 1,041.66 (985.95 to 1,083.87) | 1,041.66 (985.95 to 1,083.87) |
-| 1 | Vanilla `-Xmx288m` | 625 | 687.58 (668.07 to 710.82) | 687.58 (668.07 to 710.82) |
-| 5 | Glowberry | 1,434 | 91.31 (90.91 to 91.54) | 103.80 (103.00 to 105.43) |
-| 5 | Vanilla defaults | 1,669 | 1,184.69 (1,137.18 to 1,228.23) | 1,184.69 (1,137.18 to 1,228.23) |
-| 5 | Vanilla `-Xmx384m` | 1,669 | 821.75 (804.70 to 836.78) | 821.75 (804.70 to 836.78) |
-
-### Normal terrain with structures
-
-The runner can enable structures only when measuring Glowberry alone. These runs used seed 42 and the same bot positions.
+The capped rows use the smallest heap that passed five confirmation runs at each player count. The search uses 32 MiB steps. With one bot, 288 MiB passed the probe but ran out of heap on the fifth confirmation run. All five passed at 320 MiB. RSS also includes memory outside the heap.
 
 | Bots | Server | Chunks | Settled RSS (MiB) | Peak RSS (MiB) |
 | ---: | --- | ---: | ---: | ---: |
-| 0 | Glowberry | 0 | 20.72 (20.54 to 21.02) | 20.72 (20.54 to 21.02) |
-| 1 | Glowberry | 473 | 60.84 (60.45 to 61.14) | 67.92 (66.80 to 68.73) |
-| 5 | Glowberry | 1,434 | 96.29 (95.95 to 96.62) | 109.42 (108.46 to 110.42) |
+| 0 | Glowberry | 0 | 20.82 (20.56 to 21.00) | 20.82 (20.56 to 21.00) |
+| 0 | Vanilla defaults | 0 | 919.67 (880.24 to 963.52) | 919.67 (880.24 to 963.52) |
+| 0 | Vanilla `-Xmx192m` | 0 | 519.29 (506.25 to 532.23) | 519.29 (506.25 to 532.23) |
+| 1 | Glowberry | 473 | 60.60 (59.70 to 60.99) | 67.28 (65.61 to 68.70) |
+| 1 | Vanilla defaults | 625 | 1,075.27 (1,018.58 to 1,120.28) | 1,075.27 (1,018.58 to 1,120.28) |
+| 1 | Vanilla `-Xmx320m` | 625 | 738.28 (728.11 to 750.46) | 738.28 (728.11 to 750.46) |
+| 5 | Glowberry | 1,434 | 96.51 (96.02 to 97.06) | 109.51 (108.52 to 110.63) |
+| 5 | Vanilla defaults | 1,669 | 1,303.17 (1,231.86 to 1,481.61) | 1,303.17 (1,231.86 to 1,481.61) |
+| 5 | Vanilla `-Xmx416m` | 1,669 | 863.17 (835.81 to 875.91) | 863.17 (835.81 to 875.91) |
 
 ### Flat terrain, seed 1
 
@@ -117,13 +107,13 @@ Both servers use plains with one layer of bedrock, two of dirt and one of grass.
 
 ### How we measured
 
-On 1 January 2027 we built `86b2347e` with `cargo build --release -p glowberry-server`, as in the source quick start. We used an AMD Ryzen 9 5950X, 32 GiB of RAM, Linux 7.4.0-6-cachyos and OpenJDK 25.0.5.1. Each run had a 14 GiB memory limit, no swap and a CPU quota of 12 cores. One-minute load averages went from 1.88 to 1.97 for normal terrain, 1.82 to 0.57 for flat and 0.53 to 0.93 with structures.
+On 1 January 2027 we measured normal terrain at `8dc35440` and flat terrain at `86b2347e`. The server source was identical. We built with `cargo build --release -p glowberry-server`, as in the source quick start. We used an AMD Ryzen 9 5950X, 32 GiB of RAM, Linux 7.4.0-6-cachyos and OpenJDK 25.0.5.1. Each run had a 14 GiB memory limit, no swap and a CPU quota of 12 cores. One-minute load averages went from 1.64 to 2.28 for normal terrain and 1.82 to 0.57 for flat terrain.
 
 Each offline bot started at y 320 on a grid spaced 192 blocks apart. We waited for the inner 13 by 13 chunks and four edge chunks per bot, then ten seconds with no new chunks. We sampled both servers another 45 seconds later. Glowberry also had to report its player and chunk counts after the last chunk burst. Idle means no bots joined. Empty servers could pause after 120 seconds.
 
-Glowberry reported its loaded chunks in the server status line. For Java we counted live `LevelChunk` objects with `jcmd <pid> GC.class_histogram` in one separate run per row. This kept the forced collection out of the memory readings. The counts exclude partially generated chunks. Equal distances did not give the two servers equal chunk counts.
+Glowberry reported its loaded chunks in the server status line. For Java we counted live `LevelChunk` objects with `jcmd <pid> GC.class_histogram` in one separate run per row. This kept the forced collection out of the memory readings. The counts exclude partially generated chunks. For one player, Glowberry keeps a [rounded view](memory.md#chunk-residency) of 473 chunks. Vanilla keeps a 25 by 25 square including support rings, or 625 chunks.
 
-See the [commands and sampling changes](internals/ram.md#the-264-comparison). The older Fabric results below used a different machine and different builds.
+See the [benchmark commands](internals/ram.md#the-264-comparison). The older Fabric results below used a different machine and different builds.
 
 ## Memory with the guest loaded
 

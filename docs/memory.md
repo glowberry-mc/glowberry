@@ -870,7 +870,7 @@ the requested player count once the bots' views settle.
 
 ### Scenario estimate
 
-For comparison, five stationary creative players on a fresh normal world with structures on held 1,434 chunks in Glowberry. Mean settled RSS was 96.29 MiB over five runs. Both distances were 10. The estimate below is for a lived-in survival world.
+For comparison, five stationary creative players on a fresh normal world with structures on held 1,434 chunks in Glowberry. Mean settled RSS was 96.51 MiB over five runs. Both distances were 10. The estimate below is for a lived-in survival world.
 
 | | Vanilla | Glowberry |
 | --- | --- | --- |
