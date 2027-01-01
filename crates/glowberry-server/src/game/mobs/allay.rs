@@ -131,6 +131,8 @@ pub(crate) fn after_move(game: &mut Game, slot: Slot) {
     if mob.no_ai || mob.health <= 0. {
         return;
     }
+    game.stop_dancing(slot);
+    let mob = game.entities.mob(slot);
     let hearing = match mind(mob) {
         Some(mind) if mind.flight.is_some() => Hearing::Waiting,
         // Devoted to one note block, it is deaf to the rest.
@@ -207,7 +209,7 @@ impl Game {
         tidy(self.entities.mob_mut(slot));
     }
 
-    /// Forgets what has run out, and stops dancing once the music does.
+    /// Forgets what has run out.
     fn keep_time(&mut self, slot: Slot) {
         let mob = self.entities.mob(slot);
         let mind = mind(mob).expect("an allay's memory");
@@ -217,24 +219,29 @@ impl Game {
                 || self.world.loaded(super::ChunkPos::of_block(at)).is_some()
                     && self.world.block(at).block() != glowberry_data::block::NOTE_BLOCK.block()
         });
-        let stop = mind.jukebox.is_some_and(|at| {
+        let mind = mind_mut(self.entities.mob_mut(slot));
+        if forget {
+            mind.note = None;
+        }
+        mind.tune = mind.tune.saturating_sub(1);
+    }
+
+    /// Ends a dance with its music, or where the move took it out of range.
+    fn stop_dancing(&mut self, slot: Slot) {
+        let mob = self.entities.mob(slot);
+        let stop = mind(mob).and_then(|mind| mind.jukebox).is_some_and(|at| {
             let playing = self.world.block_entity(at).is_some_and(
                 |entity| matches!(&entity.data, BlockEntityData::Display(d) if d.contents.playing()),
             );
             !playing
-                || mob.ticks.wrapping_add(1).is_multiple_of(20)
+                || mob.ticks.is_multiple_of(20)
                     && distance_squared(mob.pos, centre(at)) > DANCE_FLOOR * DANCE_FLOOR
         });
-        let mob = self.entities.mob_mut(slot);
-        mob.sync.dirty |= stop;
-        let mind = mind_mut(mob);
-        if forget {
-            mind.note = None;
-        }
         if stop {
-            mind.jukebox = None;
+            let mob = self.entities.mob_mut(slot);
+            mob.sync.dirty = true;
+            mind_mut(mob).jukebox = None;
         }
-        mind.tune = mind.tune.saturating_sub(1);
     }
 
     fn hear_tune(&mut self, slot: Slot) {

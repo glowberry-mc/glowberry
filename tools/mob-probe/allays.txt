@@ -1056,6 +1056,27 @@ case box_two 200
 51 use 0 4 161 8 up
 100 use 0 9 161 8 up
 
+# A move that crosses the edge of the dance floor on the tick that checks it.
+case box_edge_out 30
+0 fresh
+0 cmd summon allay 6.5 161 8.5
+0 cmd setblock 9 161 8 jukebox
+0 mode 0 survival
+0 at 0 14.5 175 8.5
+0 hold 0 music_disc_cat
+2 use 0 9 161 8 up
+19 cmd data merge entity @e[type=allay,limit=1,sort=nearest] {Pos:[19.3d,161.5d,8.5d],Motion:[0.8d,0d,0d]}
+
+case box_edge_in 30
+0 fresh
+0 cmd summon allay 6.5 161 8.5
+0 cmd setblock 9 161 8 jukebox
+0 mode 0 survival
+0 at 0 14.5 175 8.5
+0 hold 0 music_disc_cat
+2 use 0 9 161 8 up
+19 cmd data merge entity @e[type=allay,limit=1,sort=nearest] {Pos:[19.7d,161.5d,8.5d],Motion:[-0.8d,0d,0d]}
+
 case box_restore 100
 0 fresh
 0 cmd summon allay 6.5 161 8.5
