@@ -542,7 +542,7 @@ impl Game {
         {
             self.hunted(killer);
         }
-        self.feast_over(id, at);
+        self.feast_over(id, at, true);
         self.end_grudges(uuid);
     }
 
@@ -550,7 +550,7 @@ impl Game {
     pub(in crate::game) fn company_felled(&mut self, index: usize) {
         let player = &self.players[index];
         let uuid = player.uuid.as_u128();
-        self.feast_over(player.entity_id, player.position);
+        self.feast_over(player.entity_id, player.position, false);
         let rules = self.world.game_rules();
         if rules.get_bool("minecraft:forgive_dead_players", true) {
             self.end_grudges(uuid);
@@ -574,16 +574,16 @@ impl Game {
             .collect()
     }
 
-    /// Whoever was after one that died at `at` gathers there. On one tick in
-    /// ten they all dance.
-    fn feast_over(&mut self, id: i32, at: [f64; 3]) {
+    /// Whoever was after one that died at `at` gathers there. Over a hoglin they
+    /// all dance, on one tick in ten.
+    fn feast_over(&mut self, id: i32, at: [f64; 3], hoglin: bool) {
         let at = block_at(at);
         let place = [
             f64::from(at.x) + 0.5,
             f64::from(at.y),
             f64::from(at.z) + 0.5,
         ];
-        let dances = Random::<Lcg>::new(self.world.game_time()).next_f32() < 0.1;
+        let dances = hoglin && Random::<Lcg>::new(self.world.game_time()).next_f32() < 0.1;
         for other in self.kin() {
             let mob = self.entities.mob_mut(other);
             if mob.goal_target == id && mob.type_id.name() == PIGLIN {

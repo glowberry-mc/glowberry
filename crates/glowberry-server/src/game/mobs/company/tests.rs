@@ -479,6 +479,18 @@ fn a_piglin_admires_the_ingot_for_120_ticks() {
 }
 
 #[test]
+fn nobody_dances_over_a_player() {
+    let (_dir, mut watch) = Watch::open();
+    let plot = plots(PLOTS)
+        .into_iter()
+        .find(|plot| plot.name == "forgive_true_near")
+        .unwrap();
+    // Over a hoglin they would, had it died at this time.
+    let story = play(&mut watch, &plot, 1_128_221, 90);
+    assert_eq!(story["E0"].last(), Some(&(80, "feasts".into())));
+}
+
+#[test]
 fn a_second_spell_counts_even_after_a_pause() {
     let mut once = Story::new();
     tell(&mut once, "E0", 1, "fights P0".into());
