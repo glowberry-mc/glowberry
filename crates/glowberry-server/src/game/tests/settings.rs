@@ -469,3 +469,27 @@ fn first_join_releases_searched_chunks_after_an_unload() {
         game.shutdown();
     }
 }
+
+#[test]
+fn first_join_faces_world_spawn_but_rejoining_keeps_the_saved_rotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |_| {});
+    console(&mut game, "setworldspawn 4 -60 6 67 -23");
+    let uuid = Uuid::new_v4();
+    let (join, _packets) = queued_join(1, uuid, "Alice");
+    game.receive(join);
+    game.finish_input();
+    finish_join(&mut game, 1);
+    let player = &mut game.players[0];
+    assert_eq!([player.yaw, player.pitch], [67., -23.]);
+    player.yaw = 31.;
+    player.pitch = 8.;
+    game.leave(1, None);
+    let (join, _next) = queued_join(2, uuid, "Alice");
+    game.receive(join);
+    game.finish_input();
+    finish_join(&mut game, 2);
+    let player = &game.players[0];
+    assert_eq!([player.yaw, player.pitch], [31., 8.]);
+    game.shutdown();
+}
