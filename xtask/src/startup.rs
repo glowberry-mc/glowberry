@@ -45,6 +45,7 @@ pub(crate) type Metric<T> = (&'static str, fn(T) -> f64);
 struct Sample {
     play_ms: f64,
     chunk_ms: f64,
+    view_ms: f64,
 }
 
 pub(crate) enum Server {
@@ -296,6 +297,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
         &[
             ("play (ms)", |s: Sample| s.play_ms),
             ("first chunk (ms)", |s: Sample| s.chunk_ms),
+            ("full view from play (ms)", |s: Sample| s.view_ms),
         ],
         comparing,
     );
@@ -344,7 +346,7 @@ fn run_one(
     }
 
     let (mut play_ms, mut chunk_ms) = (None, None);
-    let (mut bot_ok, mut bot_err, mut srv_err) = (false, None, None);
+    let (mut full_ms, mut bot_err, mut srv_err) = (None, None, None);
     let _ = recv_until(
         &bot_rx,
         135,
@@ -356,14 +358,14 @@ fn run_one(
                 "FIRST_CHUNK" if chunk_ms.is_none() => {
                     chunk_ms = Some(at.saturating_duration_since(start).as_secs_f64() * 1000.0);
                 }
-                "OK" => bot_ok = true,
+                "OK" => full_ms = Some(at.saturating_duration_since(start).as_secs_f64() * 1000.0),
                 other => {
                     if let Some(err) = other.strip_prefix("ERR ") {
                         bot_err = Some(err.to_owned());
                     }
                 }
             }
-            Ok(bot_ok || bot_err.is_some())
+            Ok(full_ms.is_some() || bot_err.is_some())
         },
         || {
             srv_err = srv.exited()?;
@@ -376,15 +378,19 @@ fn run_one(
 
     let outcome = if let Some(err) = srv_err.or(bot_err) {
         Err(err)
-    } else if let (true, Some(play_ms), Some(chunk_ms)) = (bot_ok, play_ms, chunk_ms) {
-        Ok(Sample { play_ms, chunk_ms })
+    } else if let (Some(play_ms), Some(chunk_ms), Some(full_ms)) = (play_ms, chunk_ms, full_ms) {
+        Ok(Sample {
+            play_ms,
+            chunk_ms,
+            view_ms: full_ms - play_ms,
+        })
     } else {
-        Err("client did not receive position and first chunk".into())
+        Err("client did not receive position and full view".into())
     };
     if let Ok(s) = &outcome {
         eprintln!(
-            "  [{phase}] play={:.1} ms first_chunk={:.1} ms",
-            s.play_ms, s.chunk_ms
+            "  [{phase}] play={:.1} ms first_chunk={:.1} ms view_from_play={:.1} ms",
+            s.play_ms, s.chunk_ms, s.view_ms
         );
     }
     Ok((outcome, saved))
@@ -800,11 +806,13 @@ mod tests {
             Ok(Sample {
                 play_ms: 180.0,
                 chunk_ms: 230.0,
+                view_ms: 700.0,
             }),
             Err("disconnected".into()),
             Ok(Sample {
                 play_ms: 200.0,
                 chunk_ms: 250.0,
+                view_ms: 800.0,
             }),
         ];
         assert_eq!(
@@ -825,6 +833,7 @@ mod tests {
                     Ok(Sample {
                         play_ms,
                         chunk_ms: play_ms + 50.0,
+                        view_ms: play_ms + 500.0,
                     })
                 })
                 .collect()
