@@ -1502,21 +1502,32 @@ fn guardian_attacks_match_vanilla() {
                 }
                 "beam_after" => {
                     let step: u32 = fields[2].parse().unwrap();
-                    game.tick_mob(slot, 0);
-                    let mob = game.entities.mob(slot);
-                    let beam = has_beam(mob, source.0);
-                    let moving = vanilla::guardian::moving(mob);
-                    if step == 1 {
-                        assert_eq!(beam, fields[3] == "true", "{row}");
-                        assert_eq!(moving, fields[4] == "true", "{row}");
-                    }
-                    if beam {
-                        assert!(!beam_cleared, "{row}: beam returned after clearing");
-                        assert!(!moving, "{row}: moving while beam still showing");
-                        beam_linger_ticks += 1;
-                    } else if !beam_cleared {
-                        beam_cleared = true;
-                        assert!(moving, "{row}: must start swimming when beam clears");
+                    // New draws can find the target again, so the last row
+                    // follows the beam until it clears. `guardian_review`
+                    // compares how often that happens.
+                    loop {
+                        game.tick_mob(slot, 0);
+                        let mob = game.entities.mob(slot);
+                        let beam = has_beam(mob, source.0);
+                        let moving = vanilla::guardian::moving(mob);
+                        if step == 1 {
+                            assert_eq!(beam, fields[3] == "true", "{row}");
+                            assert_eq!(moving, fields[4] == "true", "{row}");
+                        }
+                        if beam {
+                            assert!(!beam_cleared, "{row}: beam returned after clearing");
+                            assert!(!moving, "{row}: moving while beam still showing");
+                            beam_linger_ticks += 1;
+                            assert!(beam_linger_ticks < 50, "{row}: beam never cleared");
+                        } else if !beam_cleared {
+                            beam_cleared = true;
+                            assert!(moving, "{row}: must start swimming when beam clears");
+                            // Goals update every other tick, and the id decides which.
+                            assert_eq!(beam_linger_ticks % 2, u32::from(mob.id % 2 == 0), "{row}");
+                        }
+                        if step < 5 || beam_cleared {
+                            break;
+                        }
                     }
                     beam_after_rows += 1;
                 }
@@ -1997,10 +2008,6 @@ fn guardian_attacks_match_vanilla() {
         }
         assert!(hit);
         assert_eq!(beam_after_rows, 5);
-        assert!(
-            (1..=3).contains(&beam_linger_ticks),
-            "{name}: beam lingered {beam_linger_ticks} ticks"
-        );
         assert!(beam_cleared, "{name}: beam never cleared after hit");
         assert!(checked_look);
         assert!(checked_two);
