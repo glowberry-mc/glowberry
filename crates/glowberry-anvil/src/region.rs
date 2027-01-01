@@ -177,9 +177,7 @@ impl RegionFile {
         };
         self.settle()?;
 
-        self.locations[slot] = (start << 8 | count) as u32;
-        self.timestamps[slot] = now();
-        self.write_slot_header(slot)?;
+        self.update_slot(slot, (start << 8 | count) as u32)?;
 
         if let Some((temp, external_path)) = external_paths {
             fs::rename(&temp, &external_path)?;
@@ -206,6 +204,21 @@ impl RegionFile {
         sectors.extend_from_slice(data);
         self.file.write_all_at(&sectors, sector_offset(start))?;
         Ok(start)
+    }
+
+    fn update_slot(&mut self, slot: usize, location: u32) -> Result<()> {
+        let old = self.locations[slot];
+        let timestamp = self.timestamps[slot];
+        self.locations[slot] = location;
+        self.timestamps[slot] = now();
+        if let Err(error) = self.write_slot_header(slot) {
+            // A partial header may point at either copy. Keep both sets of
+            // sectors reserved until the region is reopened.
+            self.locations[slot] = old;
+            self.timestamps[slot] = timestamp;
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn write_slot_header(&mut self, slot: usize) -> Result<()> {
@@ -261,14 +274,7 @@ impl RegionFile {
         if old == 0 {
             return Ok(());
         }
-        let timestamp = self.timestamps[slot];
-        self.locations[slot] = 0;
-        self.timestamps[slot] = now();
-        if let Err(error) = self.write_slot_header(slot) {
-            self.locations[slot] = old;
-            self.timestamps[slot] = timestamp;
-            return Err(error);
-        }
+        self.update_slot(slot, 0)?;
         let (start, count) = split(old);
         self.mark(start, count, false);
         if count == 1 {
