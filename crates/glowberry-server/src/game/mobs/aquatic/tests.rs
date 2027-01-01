@@ -231,7 +231,7 @@ pub(in crate::game::mobs) fn recording(mode: &str) -> Option<String> {
 
 #[derive(Default)]
 pub(in crate::game::mobs) struct Sample {
-    n: usize,
+    pub n: usize,
     actual: f64,
     reference: f64,
     squares: [f64; 2],
@@ -525,11 +525,13 @@ fn swimming_beyond_the_initial_impulse_matches_vanilla() {
             }
             let long = matches!(name, "axolotl" | "tadpole");
             assert_eq!(path.n, if long { 1000 } else { 64 });
-            // How far ours are known to drift from vanilla after 40 and 100
-            // ticks and along the whole path.
+            // How far ours drift from vanilla after 40 and 100 ticks and along
+            // the whole path, no more than measured over seven recordings.
             let bias = match name {
-                "axolotl" => [0.35, 0.5, 0.65],
-                "tadpole" => [0.15, 0.7, 0.65],
+                // Measured +0.41, -0.46 and -0.65.
+                "axolotl" => [0.35, 0.4, 0.6],
+                // Measured -0.12, +0.68 and +0.66.
+                "tadpole" => [0.1, 0.65, 0.65],
                 "squid" | "glow_squid" if !hit => [0., 0., 0.35],
                 _ => [0.; 3],
             };

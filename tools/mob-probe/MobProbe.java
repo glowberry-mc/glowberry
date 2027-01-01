@@ -1923,10 +1923,13 @@ public final class MobProbe {
                     }
                     default -> p.gameMode.useItemOn(p, world, held, hand, hit);
                 }
-                for (var mob : world.getEntitiesOfClass(Mob.class, area)) {
-                    // A rare young zombie villager arrives on a chicken.
-                    boolean ridden = mob.getType() == EntityTypes.CHICKEN && !target.equals("chicken");
-                    if (mob != adult && !ridden) {
+                var mobs = world.getEntitiesOfClass(Mob.class, area);
+                // A rare young zombie villager arrives on a chicken. Look for those
+                // before the loop takes the rider off.
+                var ridden = mobs.stream().filter(m -> m.getType() == EntityTypes.CHICKEN
+                    && m.hasPassenger(r -> r.getType() == EntityTypes.ZOMBIE_VILLAGER && ((Mob) r).isBaby())).toList();
+                for (var mob : mobs) {
+                    if (mob != adult && !ridden.contains(mob)) {
                         var tag = saveMob(world, mob);
                         var value = f[2].equals("VillagerData") ? tag.getCompoundOrEmpty(f[2]).get("type") : tag.get(f[2]);
                         dump.printf(" %s=%s", BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).getPath(), value);

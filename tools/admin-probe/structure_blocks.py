@@ -91,8 +91,6 @@ class Probe(Players):
         stream = io.BytesIO(body)
         blocks = self.blocks.setdefault(name, {})
         if packet == "system_chat":
-            if b"commands.save.success" in body:
-                return None
             return [text(body[:-1]), body[-1]]
         if packet == "block_update":
             place = where(stream)

@@ -1786,7 +1786,7 @@ final class WildlifeProbe {
         // Close enough to keep it strolling, too far to be company.
         player.setPos(8.5, 96, 8.5);
         var moist = "Moistness";
-        for (int seed = 0; seed < 128; seed++) {
+        for (int seed = 0; seed < 512; seed++) {
             settle(18000 + seed);
             var dolphin = spawn(EntityTypes.DOLPHIN, 8.5, 74, 8.5, seed * 123L);
             for (int t = 1; t <= 600; t++) {
@@ -1840,7 +1840,7 @@ final class WildlifeProbe {
         deepSea();
         world.getServer().setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
         // A swimmer passing by.
-        for (String how : List.of("swim", "swim-far", "wade", "still")) for (int seed = 0; seed < (how.equals("swim") ? 128 : 8); seed++) {
+        for (String how : List.of("swim", "swim-far", "wade", "still")) for (int seed = 0; seed < (how.equals("swim") ? 512 : 8); seed++) {
             settle(8300 + seed);
             player.removeAllEffects();
             var dolphin = spawn(EntityTypes.DOLPHIN, 8.5, 74, 8.5, seed * 123L);

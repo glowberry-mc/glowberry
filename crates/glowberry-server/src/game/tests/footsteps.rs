@@ -875,6 +875,31 @@ fn flooding_a_stationary_boat_splashes_both_hull_and_rider() {
     );
 }
 
+/// Given many blows, a horse on its feet rears at one in three.
+#[test]
+fn one_blow_in_three_makes_a_horse_rear() {
+    let dir = TestWorld(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+    let mut game = open_game(&dir.0);
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let at = [8.5, 100., 8.5];
+    let horse = game
+        .summon("minecraft:horse", at, glowberry_nbt::Compound::new())
+        .unwrap();
+    let mut rng = crate::rng::Rng::seeded(42);
+    let mob = game.entities.mob_mut(horse);
+    let hurt = mob.ty.hooks.on_hurt.unwrap();
+    let mut reared = 0;
+    for _ in 0..9000 {
+        mob.on_ground = true;
+        mob.state[1] = 0;
+        hurt(mob, &mut rng);
+        reared += i32::from(mob.state[1] != 0);
+    }
+    // Five standard deviations either side.
+    assert!((reared - 3000).abs() < 225, "{reared}");
+    game.world.shutdown();
+}
+
 fn check_mounts(trace: &str, only: &str) {
     use crate::game::trials::tests::{clear_plot, due, open_replay, plots};
     use glowberry_protocol::packets::{block::PlayerInput, play::VehiclePosition};
@@ -882,7 +907,8 @@ fn check_mounts(trace: &str, only: &str) {
     let (_dir, mut stage) = open_replay();
     let (mut cases, mut wrong) = (HashSet::new(), HashMap::new());
     // One hard landing in three makes a horse rear, and it stands still for
-    // that. Ours has to come out as the recording did within so many goes.
+    // that. Ours plays until it rears or not as the recording did, and only
+    // that go is compared.
     let goes = |case: &str| 1 + 23 * usize::from(case.starts_with("spill_172_horse "));
     for case in trace
         .split("\ncase ")
@@ -891,7 +917,7 @@ fn check_mounts(trace: &str, only: &str) {
     {
         let (head, body) = case.split_once('\n').unwrap();
         let name = head.split(' ').next().unwrap();
-        if !name.contains(only) || cases.contains(name) && !wrong.contains_key(name) {
+        if !name.contains(only) || cases.contains(name) {
             continue;
         }
         let plot = plots.iter().find(|plot| plot.name == name).unwrap();
@@ -924,7 +950,7 @@ fn check_mounts(trace: &str, only: &str) {
                 _ => {}
             }
         }
-        let mut pilot = None;
+        let (mut pilot, mut rears) = (None, false);
         for tick in 0..=ticks.max(now) {
             for (_, verb, rest) in plot.actions.iter().filter(|(when, ..)| due(when, tick)) {
                 let f: Vec<_> = rest.split(' ').collect();
@@ -961,6 +987,10 @@ fn check_mounts(trace: &str, only: &str) {
             game.ticks += 1;
             game.world.tick_at(1 + tick);
             game.tick_dimension();
+            rears |= game.entities.mob_slots().any(|slot| {
+                let mob = game.entities.mob(slot);
+                mob.type_id.name() == "minecraft:horse" && mob.state[1] != 0
+            });
             for traced in game.world.trace.replace(Vec::new()).into_iter().flatten() {
                 if let Traced::Heard(event, _) = traced
                     && tick > 0
@@ -981,6 +1011,17 @@ fn check_mounts(trace: &str, only: &str) {
         let order = |all: &mut Vec<(i64, String, f32)>| all.sort_by(|a, b| a.1.cmp(&b.1));
         order(&mut got);
         order(&mut want);
+        if name == "spill_172_horse" {
+            // It lands at tick 27. Unless it rears it steps again by tick 33.
+            let walks_on = want
+                .iter()
+                .any(|(tick, what, _)| (28..45).contains(tick) && what == "event step");
+            if rears == walks_on {
+                let outcome = if walks_on { "walked on" } else { "reared" };
+                wrong.insert(name, format!("{name} never {outcome} as recorded"));
+                continue;
+            }
+        }
         // Rounding can put a step on the next tick.
         let same = got.len() == want.len()
             && got.iter().zip(&want).all(|(a, b)| {
@@ -993,7 +1034,7 @@ fn check_mounts(trace: &str, only: &str) {
         }
         cases.insert(name);
     }
-    if cases.is_empty() {
+    if cases.is_empty() && wrong.is_empty() {
         crate::checks::incomplete_recording("no cases in mounts.trial");
     }
     assert!(

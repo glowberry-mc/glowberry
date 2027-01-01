@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use glowberry_data::SoundEventId;
-use glowberry_nbt::Compound;
+use glowberry_nbt::{Compound, Tag};
 use glowberry_protocol::{
     Clientbound, Reader,
     packets::{
@@ -154,6 +154,20 @@ impl State {
     }
 }
 
+/// The seeds of `breed` are out for two ticks. One recording in ten catches it
+/// looking, and its save at tick 8 has the rest that follows. We never save it.
+fn forget_seeds(saved: &mut Tag) {
+    const REST: &str = "minecraft:temptation_cooldown_ticks";
+    let brain = saved
+        .as_compound_mut()
+        .and_then(|saved| saved.compound_mut("Brain"));
+    if let Some(memories) = brain.and_then(|brain| brain.compound_mut("memories"))
+        && let Some(99 | 100) = memories.compound(REST).and_then(|m| m.int("value"))
+    {
+        memories.remove(REST);
+    }
+}
+
 fn saved_line(nbt: &Compound) -> String {
     let keys = [
         "Age",
@@ -169,16 +183,8 @@ fn saved_line(nbt: &Compound) -> String {
             format!("{key} {value}")
         })
         .collect::<Vec<_>>();
-    // The seeds of `breed` are out for two ticks. One recording in ten catches
-    // it looking and saves the rest that follows, which we never save.
-    let mut memories = nbt
-        .compound("Brain")
-        .and_then(|b| b.compound("memories"))
-        .cloned();
-    if let Some(memories) = &mut memories {
-        memories.remove("minecraft:temptation_cooldown_ticks");
-    }
-    line.push(memories.map_or("{}".into(), |memories| canonical(&memories.into())));
+    let memories = nbt.compound("Brain").and_then(|b| b.get("memories"));
+    line.push(memories.map_or("{}".into(), canonical));
     line.join("\n       ").replace("false", "0.0")
 }
 
@@ -324,7 +330,7 @@ impl Stage {
                 }
                 self.steer(slot, ticks, tick, &state, walks);
             }
-            let wrong = self.compare(&plot.name, &state, rows, begun(tick), walks);
+            let wrong = self.compare(&plot.name, tick, &state, rows, begun(tick), walks);
             if !wrong.is_empty() {
                 let mob = self
                     .sniffer()
@@ -399,6 +405,7 @@ impl Stage {
     fn compare(
         &mut self,
         plot: &str,
+        tick: i64,
         state: &State,
         rows: &[&str],
         loose: bool,
@@ -439,7 +446,10 @@ impl Stage {
         }
         let saved = self.watch.saved.take();
         if let Some(row) = rows.iter().find_map(|row| row.strip_prefix("saved ")) {
-            let wanted = parsed(row);
+            let mut wanted = parsed(row);
+            if plot == "breed" && tick == 8 {
+                forget_seeds(&mut wanted);
+            }
             compare(
                 "saved",
                 saved_line(&saved.unwrap()),

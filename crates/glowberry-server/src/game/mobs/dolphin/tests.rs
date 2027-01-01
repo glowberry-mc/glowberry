@@ -90,8 +90,9 @@ fn dolphins_roam_and_rest_as_far_as_vanilla() {
         climbed.record(totals[0][1], totals[1][1]);
         depth.record(totals[0][2], totals[1][2]);
     }
-    // Ours are known to cover about ten blocks more.
-    swum.compare("blocks swum", 10., 14.);
+    // Ours cover 10.0 blocks more, against 2,432 of vanilla's.
+    assert_eq!(swum.n, 512);
+    swum.compare("blocks swum", 9.5, 14.);
     climbed.compare("blocks up and down", 2., 12.);
     depth.compare("mean height", 0.3, 2.);
 }
@@ -283,8 +284,9 @@ fn swimmers_get_grace_as_often_as_vanilla() {
         }
     }
     gifts.compare("gifts of grace", 2., 10.);
-    // Ours are known to keep about a block closer.
-    gap.compare("blocks from the swimmer", 1., 1.5);
+    // Ours keep 1.01 blocks closer, against 2,432 of vanilla's.
+    assert_eq!(gap.n, 512);
+    gap.compare("blocks from the swimmer", 0.95, 1.5);
 }
 
 #[test]
