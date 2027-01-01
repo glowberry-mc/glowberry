@@ -294,3 +294,31 @@ fn refused_header_does_not_publish_the_chunk() {
     let reopened = RegionFile::open(&path, false).unwrap().unwrap();
     assert!(reopened.read(0, 0).unwrap().is_none());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run with TMPDIR on a private 12 KiB tmpfs"]
+fn clear_repairs_a_partly_written_first_location() {
+    let dir = TempDir::new("timestamp");
+    let path = dir.0.join("r.0.0.mca");
+    let spare = dir.0.join("spare");
+    fs::write(&spare, [0; SECTOR]).unwrap();
+    let mut region = RegionFile::open(&path, true).unwrap().unwrap();
+    // The payload and location fit. Only the timestamp needs another page.
+    let error = region
+        .write(0, 0, Compression::Uncompressed, b"new")
+        .unwrap_err();
+    assert!(error.to_string().contains("os error 28"), "{error}");
+    assert_eq!(location(&fs::read(&path).unwrap(), 0, 0), (2, 1));
+    assert!(region.read(0, 0).unwrap().is_none());
+    fs::remove_file(spare).unwrap();
+    region.clear(0, 0).unwrap();
+    // Only the failed write's page is available for reuse.
+    region
+        .write(1, 0, Compression::Uncompressed, b"next")
+        .unwrap();
+    drop(region);
+    let reopened = RegionFile::open(&path, false).unwrap().unwrap();
+    assert!(reopened.read(0, 0).unwrap().is_none());
+    assert_eq!(reopened.read(1, 0).unwrap().unwrap(), b"next");
+}
