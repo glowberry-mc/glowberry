@@ -106,6 +106,7 @@ impl Plot<'_> {
             let p = block_at(player.position);
             if player.game_mode == GameMode::Spectator
                 || player.credits_pending
+                || player.body_gone()
                 || !self.village(p)
                 || tags::worldgen_biome::WITHOUT_ZOMBIE_SIEGES
                     .contains(self.game.world.biome([p.x, p.y, p.z]))

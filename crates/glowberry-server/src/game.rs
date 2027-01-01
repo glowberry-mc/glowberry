@@ -4527,6 +4527,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn teleport_leaves_a_vanished_body_in_place() {
+        let (_dir, mut game, mut packets) = joined_game();
+        game.acknowledge_spawn(0);
+        let start = game.players[0].position;
+        let chunks = &mut game.players[0].chunks;
+        chunks.sent.extend(chunks.pending.drain(..));
+        assert!(!chunks.sent.is_empty());
+        game.kill(0);
+        for _ in 0..20 {
+            game.tick_player_effects(0);
+        }
+        drain(&mut packets);
+        commands::console(&mut game, "tp alice 16000 90 0");
+        assert_eq!(game.players[0].position, start);
+        assert!(drain(&mut packets).is_empty());
+    }
+
+    #[test]
     fn chunk_queue_after_a_partial_batch() {
         let pos = |x, z| ChunkPos { x, z };
         let view = View {

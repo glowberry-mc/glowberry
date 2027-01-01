@@ -81,7 +81,7 @@ impl Player {
         self.combat.flags & REJOINED_DEAD != 0
     }
 
-    pub(super) fn body_gone(&self) -> bool {
+    pub(crate) fn body_gone(&self) -> bool {
         self.combat.flags & BODY_GONE != 0
     }
 
