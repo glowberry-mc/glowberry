@@ -2,7 +2,7 @@
 
 Glowberry's first goal is low RAM. This document estimates where a vanilla server spends memory, describes what Glowberry stores and explains how to measure the result.
 
-Every byte figure for vanilla is an estimate derived from reading the decompiled 26.3 source and assuming a 64-bit JVM with compressed pointers (12 byte object headers, 16 byte array headers). Nothing here has been measured yet. Section 4 is the plan for replacing the estimates with numbers.
+The estimates in section 1 use the 26.3 source and assume a 64-bit JVM with compressed pointers (12 byte object headers, 16 byte array headers). The [26.4 measurements](fabric-host.md#server-memory-on-264) cover a lighter workload on fresh worlds.
 
 The reference scenario throughout: 5 players, view distance (VD) 10, simulation distance 8, a lived-in survival overworld.
 
@@ -869,6 +869,8 @@ disconnect invalidates the trial. Glowberry's status line must also show
 the requested player count once the bots' views settle.
 
 ### Scenario estimate
+
+For comparison, five stationary creative players on a fresh normal world with structures on held 1,434 chunks in Glowberry. Mean settled RSS was 96.29 MiB over five runs. Both distances were 10. The estimate below is for a lived-in survival world.
 
 | | Vanilla | Glowberry |
 | --- | --- | --- |

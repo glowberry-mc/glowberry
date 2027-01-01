@@ -70,6 +70,61 @@ To repeat the comparison, set distinct first join, private first join, returning
 
 [measured] The verifier accepted the four jars together. Farmer's Delight and Carpet each selected Tier 2 with concrete missing members. The operator contract check covered 119 SDK classes, 304 methods and 103 fields with no mismatches.
 
+## Server memory on 26.4
+
+On normal terrain with structures on, Glowberry averaged **20.72 MiB idle, 60.84 MiB with one player and 96.29 MiB with five**. These are fresh worlds on Peaceful. The creative bots stand still with a modest view distance of 10 and simulation distance of 10. RSS covers the server process alone.
+
+Each memory column shows the arithmetic mean and range in MiB across five fresh server processes. Settled RSS is resident memory after the wait. We read `VmRSS` and `VmHWM` from Linux `/proc/<pid>/status`. Peak includes startup and generation.
+
+### Normal terrain, seed 42
+
+The runner disables structures on both servers for this comparison. The capped rows show the smallest Java heaps that passed five confirmation runs at each player count. The search uses 32 MiB steps. With five bots the 320 MiB trial timed out and the 352 MiB trial reported a server error. A heap cap only limits part of the process.
+
+| Bots | Server | Chunks | Settled RSS (MiB) | Peak RSS (MiB) |
+| ---: | --- | ---: | ---: | ---: |
+| 0 | Glowberry | 0 | 20.30 (20.06 to 20.67) | 20.30 (20.06 to 20.67) |
+| 0 | Vanilla defaults | 0 | 893.00 (799.14 to 969.54) | 893.00 (799.14 to 969.54) |
+| 0 | Vanilla `-Xmx192m` | 0 | 524.02 (508.14 to 535.02) | 524.02 (508.14 to 535.02) |
+| 1 | Glowberry | 473 | 59.10 (58.61 to 59.77) | 67.09 (65.35 to 69.31) |
+| 1 | Vanilla defaults | 625 | 1,041.66 (985.95 to 1,083.87) | 1,041.66 (985.95 to 1,083.87) |
+| 1 | Vanilla `-Xmx288m` | 625 | 687.58 (668.07 to 710.82) | 687.58 (668.07 to 710.82) |
+| 5 | Glowberry | 1,434 | 91.31 (90.91 to 91.54) | 103.80 (103.00 to 105.43) |
+| 5 | Vanilla defaults | 1,669 | 1,184.69 (1,137.18 to 1,228.23) | 1,184.69 (1,137.18 to 1,228.23) |
+| 5 | Vanilla `-Xmx384m` | 1,669 | 821.75 (804.70 to 836.78) | 821.75 (804.70 to 836.78) |
+
+### Normal terrain with structures
+
+The runner can enable structures only when measuring Glowberry alone. These runs used seed 42 and the same bot positions.
+
+| Bots | Server | Chunks | Settled RSS (MiB) | Peak RSS (MiB) |
+| ---: | --- | ---: | ---: | ---: |
+| 0 | Glowberry | 0 | 20.72 (20.54 to 21.02) | 20.72 (20.54 to 21.02) |
+| 1 | Glowberry | 473 | 60.84 (60.45 to 61.14) | 67.92 (66.80 to 68.73) |
+| 5 | Glowberry | 1,434 | 96.29 (95.95 to 96.62) | 109.42 (108.46 to 110.42) |
+
+### Flat terrain, seed 1
+
+Both servers use plains with one layer of bedrock, two of dirt and one of grass. Structures are off.
+
+| Bots | Server | Chunks | Settled RSS (MiB) | Peak RSS (MiB) |
+| ---: | --- | ---: | ---: | ---: |
+| 0 | Glowberry | 0 | 18.88 (18.76 to 19.02) | 18.88 (18.76 to 19.02) |
+| 0 | Vanilla defaults | 0 | 788.75 (742.68 to 847.69) | 788.75 (742.68 to 847.69) |
+| 1 | Glowberry | 473 | 28.43 (28.20 to 28.66) | 28.43 (28.20 to 28.66) |
+| 1 | Vanilla defaults | 625 | 815.78 (804.38 to 821.35) | 815.78 (804.38 to 821.35) |
+| 5 | Glowberry | 1,431 | 35.91 (35.57 to 36.45) | 35.91 (35.57 to 36.45) |
+| 5 | Vanilla defaults | 1,669 | 864.37 (818.05 to 914.59) | 864.37 (818.05 to 914.59) |
+
+### How we measured
+
+On 1 January 2027 we built `86b2347e` with `cargo build --release -p glowberry-server`, as in the source quick start. We used an AMD Ryzen 9 5950X, 32 GiB of RAM, Linux 7.4.0-6-cachyos and OpenJDK 25.0.5.1. Each run had a 14 GiB memory limit, no swap and a CPU quota of 12 cores. One-minute load averages went from 1.88 to 1.97 for normal terrain, 1.82 to 0.57 for flat and 0.53 to 0.93 with structures.
+
+Each offline bot started at y 320 on a grid spaced 192 blocks apart. We waited for the inner 13 by 13 chunks and four edge chunks per bot, then ten seconds with no new chunks. We sampled both servers another 45 seconds later. Glowberry also had to report its player and chunk counts after the last chunk burst. Idle means no bots joined. Empty servers could pause after 120 seconds.
+
+Glowberry reported its loaded chunks in the server status line. For Java we counted live `LevelChunk` objects with `jcmd <pid> GC.class_histogram` in one separate run per row. This kept the forced collection out of the memory readings. The counts exclude partially generated chunks. Equal distances did not give the two servers equal chunk counts.
+
+See the [commands and sampling changes](internals/ram.md#the-264-comparison). The older Fabric results below used a different machine and different builds.
+
 ## Memory with the guest loaded
 
 ### Paired comparison on 26.4

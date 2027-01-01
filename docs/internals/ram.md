@@ -16,9 +16,10 @@ Smoke mode runs once and skips the heap search.
 
 Both sides use offline creative players on Peaceful, both distances at ten
 and no structures. Flat worlds have matching plains layers. Normal worlds
-default to seed 1. To isolate the cost of structures, enable them in a
-Glowberry-only run. The empty world waits two minutes before pausing so
-the first minute's status line can supply the idle chunk count.
+default to seed 1. The runner writes `generate-structures=false` for Java
+and rejects `--structures` unless you pass `--glowberry-only`.
+The empty world waits two minutes before pausing so the first minute's
+status line can supply the idle chunk count.
 
 Bots start at y 320, twelve chunks apart. The fall gives terrain time to
 load. Sampling waits for each inner 13 by 13 square, four edge chunks and
@@ -46,6 +47,31 @@ Give the fabric option the installer directory containing
 in `mods/`, then the directory of shared mod jars. This case takes a settled
 reading on Java too, tracks the peak until then and reports means and ranges
 on standard error for confirmed trials.
+
+## The 26.4 comparison
+
+The [published figures](../fabric-host.md#server-memory-on-264) use these workloads.
+
+```sh
+cargo xtask ram --level normal --seed 42 --bots 0,1,5 --runs 5
+cargo xtask ram --level normal --seed 42 --bots 0,1,5 --runs 5 --glowberry-only --structures
+cargo xtask ram --level flat --seed 1 --bots 0,1,5 --runs 5
+```
+
+The standard command prints medians. Outside the Fabric comparison, Java
+stops at the first RSS reading. For the published means and ranges we
+instrumented a copy of [the runner](../../xtask/src/ram.rs). To repeat
+the sampling, make these changes in a disposable checkout before running
+the commands above.
+
+1. In `Benchmark::trial`, bypass the early return under
+   `java && self.fabric.is_none()` for default heaps and confirmed runs.
+   Keep it for the binary search probes. Set a flag when the confirmation
+   loop begins and clear it when the loop finishes. This uses the existing Fabric
+   wait of 45 seconds on Java as well as Glowberry.
+2. In `Benchmark::summary`, use the existing range output for all servers
+   by changing its guard to `if !self.smoke`. Use those means and ranges
+   from standard error. Exclude heap probes. We skipped the flat heap search.
 
 ## Startup benchmark
 

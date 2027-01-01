@@ -4,16 +4,17 @@ My homelab is a tower cobbled (haha) together from second-hand machines I bought
 
 I started Glowberry to find out how small a Minecraft server can get when you build it around memory. My priorities, in order: low RAM, then speed, then vanilla behaviour, without giving that last one up.
 
-| Metric (flat world) | Glowberry | Vanilla |
-| --- | --- | --- |
-| Idle RAM | ~19 MiB | 732 MiB |
-| RAM with one player | ~28 MiB | 900 MiB |
-| Time to accept players | <0.1 s | ~10 s |
-| Filling a new player's view | ~5x faster | baseline |
+On a normal world with structures on, Glowberry averaged **21 MiB idle, 61 MiB with one player and 96 MiB with five**. The benchmark cannot enable structures on Java, so the comparison below turns them off on both servers.
 
-The RAM figures are averages on a flat world with structures off, a view distance of 10 and a bot that stays still. Glowberry's come from five runs and vanilla's from three. Vanilla used its default heap settings. [The full table](fabric-host.md#paired-comparison-on-264) also has vanilla with the smallest heap that passed. To repeat it, run `cargo xtask ram --level flat --bots 0,1`.
+| Normal terrain, seed 42 | Glowberry | Vanilla 26.4, JVM defaults |
+| --- | ---: | ---: |
+| Idle | 20 MiB | 893 MiB |
+| One player | 59 MiB | 1,042 MiB |
+| Five players | 91 MiB | 1,185 MiB |
 
-To be fair on view fill speed, vanilla still does more work per chunk today.
+Each figure is the mean settled RSS of five fresh server processes. This is a light workload. Creative bots stand still on Peaceful with view and simulation distances of 10. They do not explore or build. The [full results](fabric-host.md#server-memory-on-264) include ranges, heap caps and flat worlds.
+
+Run `cargo xtask ram --level normal --seed 42 --bots 0,1,5 --runs 5` for the paired workload. See the [sampling instructions](internals/ram.md#the-264-comparison) for the extra wait on Java. Add `--glowberry-only --structures` for the first set of figures.
 
 Glowberry reads and writes vanilla 26.4 world and player files, and aims to match what players observe in vanilla. For example, lighting tests compare light levels and the [world comparison](worlddiff.md) reports block differences after terrain generation and decoration. See [Memory layout](memory.md) for where vanilla spends RAM and how Glowberry stores worlds.
 
