@@ -78,7 +78,7 @@ The memory columns give the mean and range in MiB over five fresh server process
 
 ### Normal terrain, seed 42, structures on
 
-The capped rows use the smallest heap that passed five confirmation runs at each player count. The search uses 32 MiB steps. With one bot, 288 MiB passed the probe but ran out of heap on the fifth confirmation run. All five passed at 320 MiB. RSS also includes memory outside the heap.
+The capped rows use the smallest heap that passed five confirmation runs at each player count. We changed only `-Xmx`, in 32 MiB steps. All other JVM settings stayed at their defaults. With one bot, 288 MiB passed the probe but ran out of heap on the fifth confirmation run. All five passed at 320 MiB. RSS also includes memory outside the heap.
 
 | Bots | Server | Chunks | Settled RSS (MiB) | Peak RSS (MiB) |
 | ---: | --- | ---: | ---: | ---: |

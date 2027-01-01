@@ -12,7 +12,9 @@ I started Glowberry to find out how small a Minecraft server can get when you bu
 
 Each figure is mean settled server RSS over five fresh worlds with structures on. The last column uses the smallest Java heap that passed all five confirmation runs at each player count. RSS includes memory outside the heap.
 
-This is a light workload. Creative bots stand still on Peaceful. View and simulation distances are both 10. The [full results](fabric-host.md#server-memory-on-264) include ranges, chunk counts and flat worlds. To repeat the comparison, run `cargo xtask ram --level normal --seed 42 --structures --bots 0,1,5 --runs 5`.
+This is a light workload. Creative bots stand still on Peaceful. View and simulation distances are both 10. Vanilla held more chunks than Glowberry at those distances (625 versus 473 with one player, 1,669 versus 1,434 with five).
+
+The [full results](fabric-host.md#server-memory-on-264) include ranges and flat worlds. Use the [same resource limits and commands](internals/ram.md#the-264-comparison) to repeat the comparison. The JVM chooses its defaults based on the memory and CPU resources it sees.
 
 These timings come from separate tests.
 
