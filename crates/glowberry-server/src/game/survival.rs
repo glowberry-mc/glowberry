@@ -2317,12 +2317,7 @@ impl Game {
         }
         self.views_changed = true;
         if hardcore_death {
-            self.refresh_player_areas();
             self.set_game_mode(index, GameMode::Spectator);
-            self.world.set_game_rule(
-                glowberry_anvil::gamerules::find_rule("spectators_generate_chunks").unwrap(),
-                glowberry_anvil::RuleValue::Bool(false),
-            );
         }
     }
 
