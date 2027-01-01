@@ -1559,7 +1559,12 @@ impl Game {
                 .as_ref()
                 .map_or(Dimension::Overworld, |r| r.dimension),
         );
-        let [yaw, pitch] = restored.as_ref().map_or([0.0; 2], |r| r.rotation);
+        let [yaw, pitch] = if first_join {
+            let spawn = self.world.spawn();
+            [spawn.yaw, spawn.pitch]
+        } else {
+            restored.as_ref().map_or([0.0; 2], |r| r.rotation)
+        };
         let abilities = restored.as_ref().map(|r| r.abilities).unwrap_or_default();
         let game_mode = restored
             .as_ref()
