@@ -811,6 +811,55 @@ fn a_mount_rests_where_its_last_driver_left_it() {
     }
 }
 
+#[test]
+fn a_rearing_horse_coasts_until_its_hooves_come_down() {
+    let dir = world();
+    let uuid = Uuid::new_v4();
+    let mut game = open_game(&dir.0);
+    load(&mut game, WEST);
+    let data = glowberry_anvil::PlayerData::new(uuid.as_u128(), glowberry_data::WORLD_VERSION);
+    let _rx = login(&mut game, uuid, data);
+    let id = saddled(&mut game, "horse", uuid);
+    take_reins(&mut game, 0, id);
+    let slot = game.entities.by_id(id).unwrap();
+    let turn = |game: &mut Game| {
+        let player = &mut game.players[0];
+        player.awaiting_teleport = None;
+        player.controls.input = PlayerInput(1);
+        game.tick_entities();
+        let (_, vel) = motion(game, id);
+        vel[0].hypot(vel[2])
+    };
+    let mut before = 0.;
+    for _ in 0..4 {
+        before = turn(&mut game);
+    }
+    assert!(before > 0.05);
+    // It had broken into a gallop, and has to work up to one again.
+    let mob = game.entities.mob_mut(slot);
+    mob.state[4] = 6;
+    mounts::rear(mob);
+    for _ in 0..20 {
+        let after = turn(&mut game);
+        assert!(
+            after < before * 0.55 || after == 0.,
+            "{after} after {before}"
+        );
+        before = after;
+        assert!(game.entities.mob(slot).state[4] < 2);
+    }
+    assert!(turn(&mut game) > 0.05);
+
+    // A leap takes it off the ground before its hooves come down.
+    mounts::rear(game.entities.mob_mut(slot));
+    turn(&mut game);
+    let ([_, floor, _], _) = motion(&game, id);
+    game.charge_jump(0, 90);
+    assert!(turn(&mut game) > 0.1);
+    assert!(motion(&game, id).0[1] > floor + 0.2);
+    game.shutdown();
+}
+
 /// Vanilla files what the keys built up, and the mount carries on from it.
 #[test]
 fn momentum_from_the_keys_lasts_over_a_restart() {

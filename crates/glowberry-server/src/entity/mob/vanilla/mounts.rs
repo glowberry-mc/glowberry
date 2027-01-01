@@ -517,6 +517,11 @@ fn gallop(mob: &mut Mob, load: Load, under: Option<Underfoot>) -> Option<(&'stat
     }
 }
 
+/// A turn without the rider urging it on starts the count to a gallop again.
+pub fn break_stride(mob: &mut Mob) {
+    mob.state[4] = 0;
+}
+
 /// Those that never gallop sound the same on every floor under a rider.
 const PLOD: Footstep = Footstep::Varied(|mob, load, under| match load {
     Load::Nothing => clop(mob, under),
@@ -539,7 +544,7 @@ pub(super) use pads;
 // when a second hit interrupts the four settling turns.
 const STARTING: u8 = 25;
 
-fn rearing(mob: &Mob) -> bool {
+pub fn rearing(mob: &Mob) -> bool {
     matches!(mob.state[1], STARTING | 1..=19)
 }
 
