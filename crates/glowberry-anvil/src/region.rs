@@ -157,6 +157,9 @@ impl RegionFile {
         let needed = (length + 4).div_ceil(SECTOR);
         let external = needed >= EXTERNAL_SECTORS;
 
+        self.repair_header()?;
+        // Any early return after allocation leaves an uncommitted reservation.
+        self.header_dirty = true;
         let (start, count, external_paths) = if external {
             // The data goes to a temporary file first and is renamed into
             // place once the header points at the stub.
@@ -207,28 +210,34 @@ impl RegionFile {
     }
 
     fn update_slot(&mut self, slot: usize, location: u32) -> Result<()> {
-        let old = self.locations[slot];
-        let timestamp = self.timestamps[slot];
+        // A partial header may point at either copy. Keep both reservations
+        // and the old cached location until we can repair it.
+        self.header_dirty = true;
+        let timestamp = now();
+        self.write_slot(slot, location, timestamp)?;
+        self.settle()?;
         self.locations[slot] = location;
-        self.timestamps[slot] = now();
-        if let Err(error) = self.write_slot_header(slot) {
-            // A partial header may point at either copy. Keep both sets of
-            // sectors reserved until the region is reopened.
-            self.locations[slot] = old;
-            self.timestamps[slot] = timestamp;
-            return Err(error);
-        }
+        self.timestamps[slot] = timestamp;
+        self.header_dirty = false;
         Ok(())
     }
 
-    fn write_slot_header(&mut self, slot: usize) -> Result<()> {
-        if self.header_dirty {
-            self.write_header()?;
-            self.header_dirty = false;
+    fn repair_header(&mut self) -> Result<()> {
+        if !self.header_dirty {
             return Ok(());
         }
-        self.write_slot(slot, self.locations[slot], self.timestamps[slot])?;
-        self.settle()
+        self.write_header()?;
+        // Only the locations in the repaired header can still be referenced.
+        self.used.clear();
+        self.mark(0, HEADER_SECTORS, true);
+        for slot in 0..CHUNKS {
+            let (start, count) = split(self.locations[slot]);
+            if count != 0 {
+                self.mark(start, count, true);
+            }
+        }
+        self.header_dirty = false;
+        Ok(())
     }
 
     fn write_slot(&mut self, slot: usize, location: u32, timestamp: u32) -> Result<()> {
@@ -271,6 +280,7 @@ impl RegionFile {
     pub fn clear(&mut self, x: i32, z: i32) -> Result<()> {
         let slot = index(x, z);
         let old = self.locations[slot];
+        self.repair_header()?;
         if old == 0 {
             return Ok(());
         }
@@ -547,6 +557,7 @@ impl RegionStorage {
             return Ok(false);
         }
 
+        region.header_dirty = true;
         let mut slots = Vec::with_capacity(chunks.len());
         for &(x, z, data) in chunks {
             let count = (data.len() + 5).div_ceil(SECTOR);
@@ -555,7 +566,7 @@ impl RegionStorage {
         }
         region.settle()?;
         // A failed header write may have published some locations. Keep
-        // their sectors reserved even on error until the file is reopened.
+        // their sectors reserved until the next header repair.
         let timestamp = now();
         for &(slot, location) in &slots {
             region.write_slot(slot, location, timestamp)?;
@@ -565,6 +576,7 @@ impl RegionStorage {
             region.locations[slot] = location;
             region.timestamps[slot] = timestamp;
         }
+        region.header_dirty = false;
         Ok(true)
     }
 
