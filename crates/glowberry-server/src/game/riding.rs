@@ -793,6 +793,13 @@ impl Game {
                     mob.vel[0] += 0.4 * x * power;
                     mob.vel[2] += 0.4 * z * power;
                 }
+            } else if mob.on_ground && mounts::rearing(mob) {
+                // It coasts to a stop and waits for its front hooves to come down.
+                forward = 0.;
+                sideways = 0.;
+            }
+            if forward <= 0. {
+                mounts::break_stride(mob);
             }
             mob.speed() as f32
         } else {
