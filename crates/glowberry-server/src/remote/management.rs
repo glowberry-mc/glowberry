@@ -22,7 +22,7 @@ use super::{
     write,
 };
 use crate::{
-    game::management::{Action, METHODS, Method, Query},
+    game::management::{Action, CallError, METHODS, Method, Query},
     notices::Notices,
 };
 
@@ -59,8 +59,8 @@ pub(crate) struct Call {
 
 /// What the game thread makes of some calls.
 pub(crate) enum Outcome {
-    /// Each call's result, or what is wrong with its parameter.
-    Done(Vec<Result<Value, String>>),
+    /// Each call's result or error.
+    Done(Vec<Result<Value, CallError>>),
     /// Nothing has run. Look these players up and ask again.
     Unknown(Vec<Call>, Vec<Query>, u64),
 }
@@ -309,7 +309,13 @@ impl Api {
                 let id = id?;
                 Some(match result {
                     Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-                    Err(problem) => Problem::new(INVALID_PARAMS, problem).reply(&id),
+                    Err(CallError::InvalidParams(problem)) => {
+                        Problem::new(INVALID_PARAMS, problem).reply(&id)
+                    }
+                    Err(CallError::Internal) => json!({
+                        "jsonrpc": "2.0", "id": id,
+                        "error": { "code": -32603, "message": "Internal error" }
+                    }),
                 })
             }
         });
@@ -321,7 +327,7 @@ impl Api {
         })
     }
 
-    async fn run(&self, calls: Vec<Call>) -> Option<Vec<Result<Value, String>>> {
+    async fn run(&self, calls: Vec<Call>) -> Option<Vec<Result<Value, CallError>>> {
         let (mut calls, mut profiles) = (calls, None);
         loop {
             let (reply, outcome) = oneshot::channel();

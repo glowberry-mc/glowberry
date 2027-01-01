@@ -200,10 +200,8 @@ pub enum Request {
     /// A corridor reaches into an already finished or unborrowed chunk.
     #[cfg(not(target_arch = "wasm32"))]
     FindCaveSpider(Vec<[i32; 3]>, Option<[i32; 3]>, Sender<bool>),
-    /// Writes every chunk waiting in the queue, then answers. Everything
-    /// sent before this has reached the disk by then: the other files are
-    /// written as they arrive, and every write is synced as it is made.
-    Flush(Sender<()>),
+    /// Drain the queue and report whether the region writes succeeded.
+    Flush(Sender<bool>),
     /// Save any replies still in the inbox, then flush the queued writes.
     #[cfg(not(target_arch = "wasm32"))]
     Shutdown {
@@ -634,8 +632,8 @@ impl Io {
     }
 
     /// Asks the IO thread to write everything it has been sent so far. The
-    /// returned channel hears from it, or closes, once that is on disk.
-    pub fn flush(&mut self) -> Receiver<()> {
+    /// reply is false if chunks remain unsaved or a region sync failed.
+    pub fn flush(&mut self) -> Receiver<bool> {
         let (done, flushed) = channel();
         self.send(Request::Flush(done));
         #[cfg(any(test, feature = "embedded"))]
@@ -746,7 +744,7 @@ struct Pending {
     dispatched: bool,
 }
 
-// Limit synchronous probes even when the whole disk is unavailable.
+// Bound background retries when the whole disk is unavailable.
 const PROBE_REGIONS: usize = 4;
 
 fn region_key(pos: ChunkPos) -> (i32, i32) {
@@ -1024,16 +1022,15 @@ impl Worker {
                         pipeline.order = super::pipeline::Order::Live;
                         self.stop_generating(&requests);
                     }
-                    self.retry_storage(None);
-                    self.probe_chunks();
+                    let saved = self.retry_storage(None);
+                    self.probe_regions(usize::MAX);
                     self.flush_writes(&requests);
                     if self.outage.is_some() {
                         self.advance();
                     } else {
                         self.release_if_idle();
                     }
-                    self.sync_regions();
-                    let _ = done.send(());
+                    self.finish_flush(done, saved);
                     continue;
                 }
                 other => {
@@ -1123,15 +1120,18 @@ impl Worker {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    /// Waits for writes that `sync-chunk-writes=false` let through.
-    fn sync_regions(&mut self) {
+    fn finish_flush(&mut self, done: Sender<bool>, mut saved: bool) {
+        // A previous failure may have recovered during this flush.
+        saved &= self.outage.as_ref().is_none_or(|o| o.failed.is_empty());
+        #[cfg(not(target_arch = "wasm32"))]
         for result in [self.storage.sync(), self.entities.sync()] {
             if let Err(error) = result {
                 tracing::error!(%error, "could not wait for chunks to reach the disk");
                 self.failed = true;
+                saved = false;
             }
         }
+        let _ = done.send(saved);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1326,9 +1326,13 @@ impl Worker {
         }
     }
 
+    fn probe_chunks(&mut self) {
+        self.probe_regions(PROBE_REGIONS);
+    }
+
     // Probe distinct region files. A failed probe rejoins the tail of
     // its region too, since an external chunk file can fail on its own.
-    fn probe_chunks(&mut self) {
+    fn probe_regions(&mut self, limit: usize) {
         let Some(outage) = &mut self.outage else {
             return;
         };
@@ -1344,7 +1348,7 @@ impl Worker {
         {
             outage.retry_at = Some(Instant::now() + Duration::from_secs(10));
         }
-        for _ in 0..outage.regions.len().min(PROBE_REGIONS) {
+        for _ in 0..outage.regions.len().min(limit) {
             let outage = self.outage.as_mut().unwrap();
             let region = outage.regions.pop_front().unwrap();
             let pos = outage
@@ -1411,7 +1415,7 @@ impl Worker {
         false
     }
 
-    fn retry_storage(&mut self, save: Option<u64>) {
+    fn retry_storage(&mut self, save: Option<u64>) -> bool {
         self.retry_players();
         if let Some(save) = save {
             if self.pending_players.is_empty() {
@@ -1420,7 +1424,9 @@ impl Worker {
                 self.pending_save = Some(save);
             }
         }
-        self.failed |= !self.entities.retry();
+        let saved = self.entities.retry();
+        self.failed |= !saved;
+        saved
     }
 
     fn handle(&mut self, request: Request) {
@@ -1761,15 +1767,12 @@ impl Worker {
                 self.find_cave_spider(spots, claim, reply)
             }
             Request::Flush(done) => {
-                self.retry_storage(None);
-                self.probe_chunks();
+                let saved = self.retry_storage(None);
+                self.probe_regions(usize::MAX);
                 while !self.order.is_empty() {
                     self.write_next();
                 }
-                #[cfg(not(target_arch = "wasm32"))]
-                self.sync_regions();
-                // The game thread may have stopped waiting.
-                let _ = done.send(());
+                self.finish_flush(done, saved);
             }
             #[cfg(not(target_arch = "wasm32"))]
             Request::Shutdown { .. } => unreachable!("handled by run"),
@@ -3166,6 +3169,27 @@ mod tests {
     }
 
     #[test]
+    fn one_flush_retries_every_recovered_region() {
+        let world = TestWorld::new();
+        let (mut worker, requests, _inbox) = world.worker();
+        for x in 0..20 {
+            worker.queue_write(
+                ChunkPos { x: x * 32, z: 0 },
+                Box::new(Chunk::empty()),
+                7,
+                None,
+                None,
+            );
+            fail_write(&mut worker, &requests);
+        }
+        let (done, result) = channel();
+        worker.handle(Request::Flush(done));
+        assert!(result.recv().unwrap());
+        assert!(worker.pending.is_empty());
+        assert_eq!(worker.written, 40);
+    }
+
+    #[test]
     fn flush_waits_for_the_newest_copy_and_the_rest_of_the_region() {
         let world = TestWorld::new();
         let (mut worker, requests, _inbox) = world.worker();
@@ -3635,15 +3659,12 @@ mod tests {
         assert_eq!(worker.written - before, PROBE_REGIONS);
         fs::remove_file(&dir).unwrap();
         fs::create_dir_all(dir.join("r.0.0.mca")).unwrap();
-        // Two untried regions go first, then the broken one and its neighbour.
+        // A flush tries every region once, including those beyond the timed limit.
         worker.handle(Request::Flush(channel().0));
         for pos in good {
             assert_eq!(disk_chunk(&mut worker.storage, pos).last_update, 7);
         }
-        assert_eq!(worker.pending.len(), 102);
-        worker.outage.as_mut().unwrap().retry_at = Some(Instant::now());
-        worker.advance();
-        flush(&mut worker);
+        assert_eq!(worker.pending.len(), 100);
         for pos in extra {
             assert_eq!(disk_chunk(&mut worker.storage, pos).last_update, 7);
         }
@@ -3697,7 +3718,10 @@ mod tests {
         worker.handle(Request::EntitiesSaved(1));
         assert_eq!(worker.written, attempts + 2 * probes);
         worker.handle(Request::Flush(channel().0));
-        assert_eq!(worker.written, attempts + 3 * probes);
+        assert_eq!(
+            worker.written,
+            attempts + 2 * probes + worker.outage.as_ref().unwrap().regions.len()
+        );
         assert!(worker.order.is_empty());
         fs::remove_file(region).unwrap();
         worker.outage.as_mut().unwrap().retry_at = Some(Instant::now());

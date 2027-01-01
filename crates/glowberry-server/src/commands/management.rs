@@ -23,7 +23,7 @@ pub(crate) struct Method {
 }
 
 pub(crate) enum Action {
-    /// Runs between ticks. An error explains what is wrong with the parameter.
+    /// Runs between ticks.
     Call(Handler),
     /// As `Call`, once the players it names have been looked up.
     CallWithProfiles(Handler),
@@ -31,7 +31,19 @@ pub(crate) enum Action {
     Notice,
 }
 
-type Handler = fn(&mut Game, &Value) -> Result<Value, String>;
+#[derive(Debug, PartialEq)]
+pub(crate) enum CallError {
+    InvalidParams(String),
+    Internal,
+}
+
+impl From<String> for CallError {
+    fn from(message: String) -> Self {
+        Self::InvalidParams(message)
+    }
+}
+
+type Handler = fn(&mut Game, &Value) -> Result<Value, CallError>;
 
 const PLAYER: Shape = Shape::Object(&Object {
     name: "player",
@@ -418,7 +430,9 @@ pub(crate) static METHODS: &[Method] = {
             ("saving", Bool),
             |game, flush| {
                 if *flush == true {
-                    game.save_and_flush();
+                    if !game.save_and_flush() {
+                        return Err(CallError::Internal);
+                    }
                 } else {
                     game.save();
                 }
@@ -900,7 +914,7 @@ fn online(game: &Game) -> Value {
     players.map(|p| notices::player(p.uuid, &p.name)).collect()
 }
 
-fn allowlist(game: &mut Game, _: &Value) -> Result<Value, String> {
+fn allowlist(game: &mut Game, _: &Value) -> Result<Value, CallError> {
     let player = |entry: &crate::admin::WhitelistEntry| notices::player(entry.uuid, &entry.name);
     Ok(lists(game, |lists| {
         lists.whitelist().iter().map(player).collect()
@@ -916,7 +930,7 @@ fn disallow(game: &mut Game, players: &[Uuid]) {
     admin::enforce_whitelist(game);
 }
 
-fn operators(game: &mut Game, _: &Value) -> Result<Value, String> {
+fn operators(game: &mut Game, _: &Value) -> Result<Value, CallError> {
     Ok(lists(game, |lists| {
         lists.operators().iter().map(notices::operator).collect()
     }))
@@ -1004,7 +1018,7 @@ impl NewBan {
     }
 }
 
-fn bans(game: &mut Game, _: &Value) -> Result<Value, String> {
+fn bans(game: &mut Game, _: &Value) -> Result<Value, CallError> {
     Ok(lists(game, |lists| {
         lists
             .listed_player_bans()
@@ -1046,7 +1060,7 @@ fn ban_all(game: &mut Game, wanted: Vec<NewBan>) {
     }
 }
 
-fn ip_bans(game: &mut Game, _: &Value) -> Result<Value, String> {
+fn ip_bans(game: &mut Game, _: &Value) -> Result<Value, CallError> {
     Ok(lists(game, |lists| {
         lists.listed_ip_bans().iter().map(notices::ip_ban).collect()
     }))
@@ -1102,7 +1116,7 @@ fn message(value: &Value) -> Option<Text> {
     Some(Text::plain(value["literal"].as_str()?.to_owned()))
 }
 
-fn system_message(game: &mut Game, value: &Value) -> Result<Value, String> {
+fn system_message(game: &mut Game, value: &Value) -> Result<Value, CallError> {
     let Some(message) = message(&value["message"]) else {
         return Ok(false.into());
     };
@@ -1139,7 +1153,7 @@ pub(crate) fn game_rule(rule: &RuleDef, value: RuleValue) -> Value {
     json!({ "type": kind, "key": rule.id, "value": value })
 }
 
-fn update_game_rule(game: &mut Game, update: &Value) -> Result<Value, String> {
+fn update_game_rule(game: &mut Game, update: &Value) -> Result<Value, CallError> {
     let key = text(&update["key"]);
     let value = &update["value"];
     let rule = find_rule(key)

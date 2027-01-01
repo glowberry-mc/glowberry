@@ -96,7 +96,7 @@ impl Files {
         self.store().files.get(path).cloned()
     }
 
-    pub(super) fn set_file(&self, path: &str, bytes: Vec<u8>) {
+    pub(crate) fn set_file(&self, path: &str, bytes: Vec<u8>) {
         self.store().files.insert(path.to_owned(), bytes);
     }
 
