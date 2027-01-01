@@ -10,4 +10,4 @@ publish = false
 
 [dependencies]
 target-lexicon = "0.13"
-wasmtime = { version = "=51.0.1", default-features = false, features = ["cranelift"] }
+wasmtime = { version = "=51.0.2", default-features = false, features = ["cranelift"] }

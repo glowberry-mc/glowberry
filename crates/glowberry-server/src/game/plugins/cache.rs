@@ -102,7 +102,10 @@ fn cache_dir(folder: &File) -> Result<File> {
 
 fn cache_key(wasm: &[u8]) -> String {
     let mut hash = Sha256::new();
-    hash.update(b"glowberry-plugc:wasmtime-51.0.1\0");
+    hash.update(b"glowberry-plugc\0");
+    // The manifest pins the exact Wasmtime version, so an update recompiles.
+    hash.update(include_str!("../../../Cargo.toml"));
+    hash.update([0]);
     hash.update(target_lexicon::HOST.to_string());
     hash.update([0]);
     hash.update(include_str!(
