@@ -21,7 +21,7 @@ const HEAP_STEP_MIB: u32 = 32;
 const QUIET: Duration = Duration::from_secs(10);
 const TIMEOUT: Duration = Duration::from_secs(120);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(90);
-/// How long Glowberry gets after the workload settles before its settled
+/// How long each server gets after the workload settles before its settled
 /// reading. Keep this window comparable with earlier runs. Each worker
 /// drops scratch before waiting and trims after ten seconds idle.
 const SETTLE: Duration = Duration::from_secs(45);
@@ -75,7 +75,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             "--seed" => seed = args.next().ok_or("--seed needs a number")?.parse()?,
             "-h" | "--help" => {
                 println!(
-                    "usage: cargo xtask ram [--runs N] [--bots 0,1,5] [--glowberry-only [--structures] | --fabric SERVER MODS] [--smoke] [--level flat|normal] [--seed N]"
+                    "usage: cargo xtask ram [--runs N] [--bots 0,1,5] [[--glowberry-only] [--structures] | --fabric SERVER MODS] [--smoke] [--level flat|normal] [--seed N]"
                 );
                 return Ok(());
             }
@@ -83,8 +83,8 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         }
     }
 
-    if structures && !glowberry_only {
-        return Err("--structures needs --glowberry-only".into());
+    if structures && fabric.is_some() {
+        return Err("--structures is unavailable with --fabric".into());
     }
 
     if fabric.is_some() && glowberry_only {
@@ -177,7 +177,7 @@ struct Benchmark {
     fabric: Option<Pack>,
     level: Level,
     seed: i64,
-    /// Whether Glowberry generates structures.
+    /// Whether to generate structures.
     structures: bool,
 }
 
@@ -280,7 +280,7 @@ impl Server<'_> {
 #[derive(Clone, Copy)]
 struct Reading {
     rss_kib: u64,
-    /// RSS once idle worldgen memory has been returned. Also sampled on Java in the paired comparison.
+    /// RSS once idle worldgen memory has been returned.
     settled_kib: Option<u64>,
     peak_kib: u64,
     chunks: Option<u64>,
@@ -425,7 +425,7 @@ impl Benchmark {
     }
 
     fn summary(&self, server: Server<'_>, bots: usize, readings: &[Reading]) -> Reading {
-        if self.fabric.is_some() && !self.smoke {
+        if !self.smoke {
             let range = |field: fn(&Reading) -> u64| {
                 let values = readings.iter().map(field);
                 let mean = values.clone().sum::<u64>() as f64 / readings.len() as f64;
@@ -441,7 +441,7 @@ impl Benchmark {
             eprintln!(
                 "mean (range) MiB | {bots} | {} | {} | {} |",
                 server.label(),
-                range(|r| r.settled_kib.expect("paired runs always settle")),
+                range(|r| r.settled_kib.expect("completed runs always settle")),
                 range(|r| r.peak_kib)
             );
         }
@@ -504,8 +504,6 @@ impl Benchmark {
                         },
                     )
                     .env("GLOWBERRY_SEED", self.seed.to_string())
-                    // Vanilla runs without structures, so Glowberry does too
-                    // unless it is measured on its own.
                     .env("GLOWBERRY_GENERATE_STRUCTURES", self.structures.to_string())
                     .env("RUST_LOG", "info")
                     .env("NO_COLOR", "1");
@@ -529,8 +527,8 @@ impl Benchmark {
                     dir.join("server.properties"),
                     format!(
                         "server-ip=127.0.0.1\nserver-port=25732\nonline-mode=false\n\
-                         {level}\nlevel-seed={}\ngenerate-structures=false\n{settings}",
-                        self.seed
+                         {level}\nlevel-seed={}\ngenerate-structures={}\n{settings}",
+                        self.seed, self.structures
                     ),
                 )?;
                 command
@@ -660,9 +658,6 @@ impl Benchmark {
                 }
                 let (sampled_at, mut sample) = reading.expect("sampled above");
                 let java = matches!(server, Server::Java { .. });
-                if java && self.fabric.is_none() {
-                    return Ok(Ok(sample));
-                }
                 if (java || chunks.is_some()) && sampled_at.elapsed() >= SETTLE {
                     sample.chunks = chunks;
                     let settled = Reading::read(process.0.id())?;
