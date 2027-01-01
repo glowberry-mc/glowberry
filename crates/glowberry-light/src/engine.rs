@@ -942,6 +942,17 @@ impl Relighter {
                 for index in bits(added) {
                     *light.layer_mut(Channel::Sky, index) = SectionLight::Uniform(0);
                 }
+                // Omit redundant open sky from packets, but keep the saved
+                // arrays for later neighbours. Even a dark block array counts.
+                if height.sky {
+                    let sky_only =
+                        light.stored & !required & !light.written[Channel::Block as usize];
+                    for index in bits(sky_only) {
+                        if matches!(light.layer(Channel::Sky, index), SectionLight::Uniform(15)) {
+                            light.stored &= !(1 << index);
+                        }
+                    }
+                }
             } else if light.is_prelit() {
                 mark_written(light, added);
             }
