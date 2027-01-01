@@ -6,6 +6,7 @@ mod common;
 
 use common::{World, state};
 use glowberry_data::BlockState;
+use glowberry_light::{Channel, ChunkLight};
 
 /// xorshift64, so failures reproduce.
 struct Rng(u64);
@@ -43,6 +44,98 @@ fn build(blocks: &[(i32, i32, i32, BlockState)]) -> World {
         world.set_raw(x, y, z, state);
     }
     world
+}
+
+fn reload(light: &ChunkLight) -> ChunkLight {
+    let arrays = |channel| {
+        (0..light.height().light_sections())
+            .map(|i| {
+                light
+                    .saved_layer(channel, i)
+                    .map(|layer| layer.to_nibbles())
+            })
+            .collect()
+    };
+    ChunkLight::from_saved(
+        light.height(),
+        true,
+        arrays(Channel::Sky),
+        arrays(Channel::Block),
+    )
+}
+
+fn flat(world: &mut World) {
+    world.chunk(0, 0);
+    world.fill([0, 0, 0], [15, 0, 15], state("stone"));
+}
+
+fn tower(world: &mut World, height: i32) {
+    world.chunk(1, 0);
+    world.fill([24, 0, 8], [24, height, 8], state("stone"));
+}
+
+#[test]
+fn open_sky_does_not_gain_layers_on_reload() {
+    let mut world = World::new(0, 96);
+    flat(&mut world);
+    world.light_all();
+    let light = &mut world.chunks.0.get_mut(&(0, 0)).unwrap().light;
+    let sky = |light: &ChunkLight| light.saved_layer(Channel::Sky, 3).unwrap().to_nibbles();
+    let saved = sky(light);
+    *light = reload(light);
+    world.light_all();
+    let light = &world.chunks.0[&(0, 0)].light;
+    assert!(light.is_stored(2));
+    assert!(!light.is_stored(3));
+    assert_eq!(sky(light), saved);
+    assert_eq!(world.level(8, 40, 8).1, 15);
+}
+
+#[test]
+fn reloaded_sky_matches_fresh_light_beside_towers() {
+    let mut saved = World::new(0, 96);
+    flat(&mut saved);
+    saved.light_all();
+    let mut rng = Rng(42);
+    for height in std::iter::once(70).chain((0..12).map(|_| rng.next(96))) {
+        let mut fresh = World::new(0, 96);
+        flat(&mut fresh);
+        tower(&mut fresh, height);
+        fresh.light_all();
+        for first in [None, Some(1), Some(0)] {
+            let mut loaded = World::new(0, 96);
+            for x in if first == Some(1) { [1, 0] } else { [0, 1] } {
+                if x == 0 {
+                    flat(&mut loaded);
+                    let chunk = loaded.chunks.0.get_mut(&(0, 0)).unwrap();
+                    chunk.light = reload(&saved.chunks.0[&(0, 0)].light);
+                } else {
+                    tower(&mut loaded, height);
+                }
+                loaded.engine.chunk_loaded(x, 0);
+                if first == Some(x) {
+                    loaded.run();
+                }
+            }
+            loaded.run();
+            for y in 0..96 {
+                for x in 0..32 {
+                    assert_eq!(
+                        loaded.level(x, y, 8),
+                        fresh.level(x, y, 8),
+                        "height {height}, first {first:?}, ({x}, {y})"
+                    );
+                }
+            }
+            let light = &loaded.chunks.0[&(0, 0)].light;
+            for i in 0..loaded.height.light_sections() {
+                assert_eq!(
+                    light.is_stored(i),
+                    fresh.chunks.0[&(0, 0)].light.is_stored(i)
+                );
+            }
+        }
+    }
 }
 
 #[test]
