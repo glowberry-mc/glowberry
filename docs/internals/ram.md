@@ -84,7 +84,7 @@ It bakes Glowberry content and unpacks vanilla libraries beforehand, then
 runs three alternating pairs by default: a fresh world (`new`) stopped cleanly
 and restarted (`existing`). The clock starts right before server `exec` and
 measures time to Play Login and the first chunk. Failed runs are listed and
-excluded from medians.
+excluded from medians. Full view runs from Play Login until the client holds all 473 expected chunks at distance 10.
 
 To compare two Glowberry builds against each other, pass two compiled
 binaries: `cargo xtask startup --compare BASE CANDIDATE [--runs N]`. This

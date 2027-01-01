@@ -2,6 +2,7 @@
 //! protocol helpers reused by `explore`.
 
 use std::{
+    collections::HashSet,
     io::{BufRead, ErrorKind, Write},
     time::{Duration, Instant},
 };
@@ -24,6 +25,7 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 pub(crate) enum Event {
     Pos(Vec3),
     Chunk(ChunkPos),
+    Forget(ChunkPos),
     Chat(FormattedText),
     Other,
 }
@@ -152,6 +154,7 @@ pub(crate) async fn handle_packet(play: &mut Play, pkt: ClientboundGamePacket) -
             Ok(Event::Other)
         }
         ClientboundGamePacket::LevelChunkWithLight(p) => Ok(Event::Chunk(ChunkPos::new(p.x, p.z))),
+        ClientboundGamePacket::ForgetLevelChunk(p) => Ok(Event::Forget(p.pos)),
         ClientboundGamePacket::SystemChat(p) => Ok(Event::Chat(p.content)),
         ClientboundGamePacket::Disconnect(p) => bail!("disconnected: {}", p.reason),
         ClientboundGamePacket::PlayerCombatKill(_) => bail!("died"),
@@ -169,29 +172,55 @@ fn is_connection_refused(error: &eyre::Report) -> bool {
 
 async fn wait_for_world(play: &mut Play, deadline: Instant) -> Result<()> {
     send_client_info(play, 10).await?;
-    let (mut got_pos, mut got_chunk) = (false, false);
-    while !(got_pos && got_chunk) {
-        match next_event(
-            play,
-            deadline,
-            "timed out waiting for position and first chunk",
-        )
-        .await?
-        {
-            Event::Pos(_) if !got_pos => {
-                got_pos = true;
+    let mut view: Option<HashSet<ChunkPos>> = None;
+    let mut loaded = HashSet::new();
+    let mut first = true;
+    while !view.as_ref().is_some_and(|v| v.is_subset(&loaded)) {
+        match next_event(play, deadline, "timed out waiting for the full view").await? {
+            Event::Pos(pos) => {
+                if view.replace(startup_view(pos.into())).is_some() {
+                    continue;
+                }
                 play.conn
                     .write(Default::default(), ServerboundPlayerLoaded)
                     .await?;
             }
-            Event::Chunk(_) if !got_chunk => {
-                got_chunk = true;
-                emit("FIRST_CHUNK");
+            Event::Chunk(pos) => {
+                if first {
+                    emit("FIRST_CHUNK");
+                    first = false;
+                }
+                loaded.insert(pos);
+            }
+            Event::Forget(pos) => {
+                loaded.remove(&pos);
             }
             _ => {}
         }
     }
     Ok(())
+}
+
+// Distance ten, including the extra ring of neighbours sent in 26.4.
+fn startup_view(center: ChunkPos) -> HashSet<ChunkPos> {
+    let mut view = HashSet::new();
+    for x in -11i32..=11 {
+        for z in -11i32..=11 {
+            let distance = |d: i32| d.unsigned_abs().saturating_sub(2).pow(2);
+            if distance(x) + distance(z) < 100 {
+                view.insert(ChunkPos::new(center.x + x, center.z + z));
+            }
+        }
+    }
+    view
+}
+
+#[test]
+fn startup_view_includes_the_border_but_not_the_corners() {
+    let view = startup_view(ChunkPos::new(-3, 7));
+    assert_eq!(view.len(), 473);
+    assert!(view.contains(&ChunkPos::new(-14, 7)));
+    assert!(!view.contains(&ChunkPos::new(-14, 18)));
 }
 
 pub(crate) fn emit(line: &str) {
