@@ -16,14 +16,20 @@ This is a light workload. Creative bots stand still on Peaceful. View and simula
 
 The [full results](fabric-host.md#server-memory-on-264) include ranges and flat worlds. Use the [same resource limits and commands](internals/ram.md#the-264-comparison) to repeat the comparison. The JVM chooses its defaults based on the memory and CPU resources it sees.
 
-These timings come from separate tests.
+## Startup and view loading
 
-| Metric | Glowberry | Vanilla |
-| --- | --- | --- |
-| Time to accept players | <0.1 s | ~10 s |
-| Filling a new player's view | ~5x faster | baseline |
+We ran 12 alternating pairs on normal terrain with seed 42, structures on and view and simulation distances of 10. Each server started a fresh world, saved it and restarted it. All runs completed. Times are medians in milliseconds with the minimum and maximum in brackets.
 
-To be fair on view fill speed, vanilla still does more work per chunk today.
+| World | From launch to Play | From launch to first chunk | From Play to full view |
+| --- | ---: | ---: | ---: |
+| Fresh, Glowberry | 240.7 (239.1 to 289.5) | 242.1 (240.3 to 291.1) | 903.8 (902.8 to 904.6) |
+| Fresh, Vanilla | 7,084.3 (6,633.6 to 7,294.6) | 7,128.5 (6,672.8 to 7,336.5) | 5,239.0 (4,888.3 to 5,542.6) |
+| Restart, Glowberry | 185.2 (183.3 to 186.6) | 246.8 (243.3 to 250.2) | 1,303.1 (1,254.6 to 1,352.3) |
+| Restart, Vanilla | 5,404.3 (5,117.6 to 5,651.8) | 5,463.6 (5,162.5 to 5,706.3) | 1,018.5 (913.2 to 1,204.3) |
+
+Play means the client received the Play Login packet. On both servers the client requested 64 chunks per tick in each batch acknowledgement. The timer stopped once the client held all 473 expected chunks around the player. From Play Login, vanilla took 5.8 times as long to fill a fresh view. After a restart, Glowberry took 28% longer. Glowberry reached Play sooner in both cases.
+
+We ran `cargo xtask startup --runs 12` at `d8732705` on the [RAM benchmark machine](fabric-host.md#how-we-measured) with the [same resource limits](internals/ram.md#the-264-comparison). [Startup setup](internals/ram.md#startup-benchmark) explains what the clock includes.
 
 Glowberry reads and writes vanilla 26.4 world and player files, and aims to match what players observe in vanilla. For example, lighting tests compare light levels and the [world comparison](worlddiff.md) reports block differences after terrain generation and decoration. See [Memory layout](memory.md) for where vanilla spends RAM and how Glowberry stores worlds.
 
