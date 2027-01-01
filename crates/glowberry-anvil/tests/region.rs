@@ -275,3 +275,22 @@ fn damage_is_an_error_not_a_missing_chunk() {
     assert!(region.read(1, 0).is_err());
     assert!(region.read(2, 0).unwrap().is_none());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run with TMPDIR on a private 4 KiB tmpfs"]
+fn refused_header_does_not_publish_the_chunk() {
+    let dir = TempDir::new("full");
+    let path = dir.0.join("r.0.0.mca");
+    let mut region = RegionFile::open(&path, true).unwrap().unwrap();
+    // The payload fills the only page. The sparse header needs a second.
+    let error = region
+        .write(0, 0, Compression::Uncompressed, b"new")
+        .unwrap_err();
+    assert!(error.to_string().contains("os error 28"), "{error}");
+    assert_eq!(&fs::read(&path).unwrap()[2 * SECTOR + 5..], b"new");
+    assert!(region.read(0, 0).unwrap().is_none());
+    drop(region);
+    let reopened = RegionFile::open(&path, false).unwrap().unwrap();
+    assert!(reopened.read(0, 0).unwrap().is_none());
+}
