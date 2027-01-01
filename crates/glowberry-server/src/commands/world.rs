@@ -298,11 +298,16 @@ fn spawnpoint(game: &mut Game, source: Sender, context: &Context<'_>) -> Result<
     let targets = if context.get("targets").is_some() {
         feedback::select_players(game, source, context, "targets")?
     } else {
-        vec![game.players[source.player()?].conn]
+        let actor = source.origin(game).actor();
+        let player = game
+            .all_players()
+            .find(|p| Some(p.entity_id) == actor)
+            .ok_or_else(|| CommandError::new("permissions.requires.player"))?;
+        vec![player.conn]
     };
     let pos = resolve_block_pos(game, source, context, "pos")
         .unwrap_or_else(|| sender_block_pos(game, source));
-    if !(game.world.min_y()..=game.world.max_y()).contains(&pos.y) {
+    if !valid_teleport_position([pos.x, pos.y, pos.z].map(f64::from)) {
         return Err(CommandError::new("argument.pos.outofbounds"));
     }
     let [yaw, pitch] = match context.get("rotation") {

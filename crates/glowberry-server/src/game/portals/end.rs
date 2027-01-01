@@ -385,6 +385,27 @@ mod tests {
         let player = &game.players[0];
         assert_eq!(player.position, [8.5, 160.1, 8.5]);
         assert_eq!([player.yaw, player.pitch], [50., 10.]);
+
+        let saved = |game: &Game| {
+            let bob = game.all_players().next().unwrap();
+            bob.data.as_ref().unwrap().respawn().unwrap()
+        };
+        for y in [400, -5] {
+            crate::game::commands::console(
+                &mut game,
+                &format!("execute in the_nether run spawnpoint Bob 8 {y} 8"),
+            );
+            let point = saved(&game);
+            assert_eq!(point.pos, [8, y, 8]);
+            assert_eq!(point.dimension, "minecraft:the_nether");
+        }
+        crate::game::commands::console(
+            &mut game,
+            "execute as Bob in overworld positioned 33 -60 33 run spawnpoint",
+        );
+        let point = saved(&game);
+        assert_eq!(point.pos, [33, -60, 33]);
+        assert_eq!(point.dimension, "minecraft:overworld");
         game.shutdown();
     }
 
