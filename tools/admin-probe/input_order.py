@@ -25,7 +25,8 @@ def message(name, text):
 
 def plot(connect, sync):
     c = connect()
-    sync(c, "op Alice", "tick rate 5", "gamemode creative Alice", "tp Alice 0.5 -60 0.5")
+    # A cow that is killed would drop something that looks like the next one.
+    sync(c, "op Alice", "tick rate 5", "gamemode creative Alice", "tp Alice 0.5 -60 0.5", "gamerule mob_drops false")
     c.barrier()
     trace = {}
     pos = struct.pack(">Q", 2 << 38 | (-60 & 4095))
@@ -61,6 +62,8 @@ def plot(connect, sync):
                 sync(c, "clear Alice", "tp Alice 0.5 -60 0.5", *setup)
                 c.send("set_carried_item", bytes(2))
                 c.send_tick_end()
+                # The console could overtake these, but not once a later command is answered.
+                c.barrier()
                 sync(c)
                 query = f'execute if {condition} run tellraw @s "observed"'
                 if label == "attack":

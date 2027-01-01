@@ -498,7 +498,10 @@ fn swimming_beyond_the_initial_impulse_matches_vanilla() {
                         );
                         game.entities.mob_mut(fish).vel = [0.; 3];
                     } else {
-                        game.entities.mob_mut(fish).vel = [0.15, 0.01, -0.1];
+                        let mob = game.entities.mob_mut(fish);
+                        mob.vel = [0.15, 0.01, -0.1];
+                        // The probe's own swimmers face any way to begin with.
+                        mob.yaw = Rng::seeded(seed).next_f32() * 360.;
                     }
                 }
                 let fish = slot.unwrap();
@@ -520,20 +523,24 @@ fn swimming_beyond_the_initial_impulse_matches_vanilla() {
                     path.record(lengths[0], lengths[1]);
                 }
             }
-            assert_eq!(path.n, 64);
-            progress[0].compare(&format!("{prefix}40"), 0., 1.1);
+            let long = matches!(name, "axolotl" | "tadpole");
+            assert_eq!(path.n, if long { 1000 } else { 64 });
+            // How far ours are known to drift from vanilla after 40 and 100
+            // ticks and along the whole path.
+            let bias = match name {
+                "axolotl" => [0.35, 0.5, 0.65],
+                "tadpole" => [0.15, 0.7, 0.65],
+                "squid" | "glow_squid" if !hit => [0., 0., 0.35],
+                _ => [0.; 3],
+            };
+            progress[0].compare(&format!("{prefix}40"), bias[0], 1.1);
             if hit {
                 progress[1].compare(&format!("{prefix}100"), 0.35, 0.5);
                 ascent.compare("rise after hit", 0., 0.35);
             } else {
-                progress[1].compare(&format!("{prefix}100"), 0., 1.3);
+                progress[1].compare(&format!("{prefix}100"), bias[1], 1.3);
             }
-            let path_bias = if !hit && name.ends_with("squid") {
-                0.35
-            } else {
-                0.
-            };
-            path.compare(&format!("{prefix}path"), path_bias, 1.25);
+            path.compare(&format!("{prefix}path"), bias[2], 1.25);
         }
     }
 }

@@ -143,15 +143,18 @@ def cmd_parse_tests(args: list[str]) -> int:
 
 
 def cmd_failures(args: list[str]) -> int:
-    """What the named tests said as they failed, or how a drive's log ends: a few cut lines each, since they can quote a recording."""
+    """What the named tests said before and as they failed, or how a drive's log ends: a few cut lines each, since they can quote a recording."""
     lines = pathlib.Path(args[0]).read_text(errors="replace").splitlines()
     shown = [] if args[1:] else [line for line in lines if line.strip()][-8:]
     for name in args[1:4]:
         start = next((i for i, l in enumerate(lines) if l.startswith(f"thread '{name}' ") and " panicked at " in l), None)
         if start is None:
             continue
-        said = itertools.takewhile(lambda l: not l.startswith(("note: run with", "test ", "thread '")), lines[start + 1:])
-        shown += [lines[start], *itertools.islice(said, 8)]
+        def spoken(rest):
+            return itertools.takewhile(lambda l: not l.startswith(("note: run with", "test ", "thread '", "running ")), rest)
+
+        before = [l for l in spoken(reversed(lines[:start])) if l.strip()]
+        shown += [*before[11::-1], lines[start], *itertools.islice(spoken(lines[start + 1:]), 8)]
     for line in shown:
         # The bar keeps a line from being taken for a workflow command.
         print("  | " + "".join(c if c.isprintable() else " " for c in line)[:200])

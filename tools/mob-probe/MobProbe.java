@@ -1924,7 +1924,9 @@ public final class MobProbe {
                     default -> p.gameMode.useItemOn(p, world, held, hand, hit);
                 }
                 for (var mob : world.getEntitiesOfClass(Mob.class, area)) {
-                    if (mob != adult) {
+                    // A rare young zombie villager arrives on a chicken.
+                    boolean ridden = mob.getType() == EntityTypes.CHICKEN && !target.equals("chicken");
+                    if (mob != adult && !ridden) {
                         var tag = saveMob(world, mob);
                         var value = f[2].equals("VillagerData") ? tag.getCompoundOrEmpty(f[2]).get("type") : tag.get(f[2]);
                         dump.printf(" %s=%s", BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).getPath(), value);
@@ -6042,7 +6044,9 @@ public final class MobProbe {
             if (hive == null) throw new IllegalStateException("Missing hive in " + farm);
             var hiveState = world.getBlockState(hive);
             var door = new net.minecraft.world.phys.AABB(hive).inflate(2);
-            for (int trial = 0; trial < 12; trial++) {
+            // Trips round a wall vary most, so 12 trials can miss their usual length.
+            int trials = farm.equals("wall") ? 60 : 12;
+            for (int trial = 0; trial < trials; trial++) {
                 var outside = new ArrayList<Mob>();
                 // Clear the previous trial's flower memory along with its workers.
                 world.setBlock(hive, Blocks.AIR.defaultBlockState(), 2);
@@ -9010,7 +9014,9 @@ public final class MobProbe {
             for (boolean hit : new boolean[]{false, true}) {
                 if (hit && type != EntityTypes.SQUID && type != EntityTypes.GLOW_SQUID) continue;
                 player.setPos(6.5, hit ? 79 : 100, 8.5);
-                for (int seed = 0; seed < 64; seed++) {
+                // Ours are known to differ here, so the replay needs a steadier mean.
+                int seeds = type == EntityTypes.AXOLOTL || type == EntityTypes.TADPOLE ? 1000 : 64;
+                for (int seed = 0; seed < seeds; seed++) {
                     var mob = type.create(world, EntitySpawnReason.COMMAND);
                     mob.setPos(8.5, 80, 8.5);
                     mob.getRandom().setSeed(seed * 123L);
@@ -13171,7 +13177,8 @@ public final class MobProbe {
             else dump.printf("near %s %s%n", name, mob.distanceTo(player) < 6 || mob.isRemoved());
             if (type == EntityTypes.PARROT) {
                 player.teleportTo(26.5, 80, 8.5);
-                for (int i = 0; i < 400 && !mob.isRemoved(); i++) {
+                // It lands when it happens to choose to, so give it a minute.
+                for (int i = 0; i < 1200 && !mob.isRemoved(); i++) {
                     player.setOnGround(true);
                     if (i >= 110) player.setPos(mob.position());
                     world.tick(() -> true);
@@ -13208,7 +13215,8 @@ public final class MobProbe {
         cat.setNoAi(true);
         var creeper = placeMob(world, EntityTypes.CREEPER.create(world, EntitySpawnReason.COMMAND), 9.5, 80, 8.5);
         creeper.setNoGravity(false);
-        for (int i = 0; i < 80 && !creeper.isRemoved(); i++) world.tick(() -> true);
+        // Once away it can stroll back, so stop as soon as it has fled.
+        for (int i = 0; i < 200 && !creeper.isRemoved() && creeper.distanceTo(cat) <= 3; i++) world.tick(() -> true);
         dump.println("avoid " + (creeper.distanceTo(cat) > 3));
         creeper.discard();
         cat.discard();

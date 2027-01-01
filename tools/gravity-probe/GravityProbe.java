@@ -219,6 +219,8 @@ public final class GravityProbe {
             trace.println();
         }
         if (pig != null) pig.discard();
+        // A drop can drift into the next plot, and would count there.
+        world.getEntitiesOfClass(ItemEntity.class, bounds.inflate(8)).forEach(ItemEntity::discard);
     }
 
     static void leaves(ServerLevel world, PrintWriter trace) {

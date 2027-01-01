@@ -18,7 +18,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from data_commands import session  # noqa: E402
 import teleport  # noqa: E402
-from locations import saved, text  # noqa: E402
+from locations import saved, text, waiting  # noqa: E402
 from tick_end import Client, data, string, var  # noqa: E402
 
 REGISTRIES = json.loads((data / "reports/registries.json").read_text())
@@ -1362,6 +1362,11 @@ def stacks(which, work, binary, out):
         p.do("gamerule max_entity_cramming 0")
         p.do("scoreboard objectives add aboard dummy")
         p.do("forceload add -80 -64 95 79")
+        # Nobody summoned into a chunk that is still loading can be found yet.
+        corners = " ".join(f"if loaded {x} 0 {z}" for x in range(-80, 96, 16) for z in range(-64, 80, 16))
+        for _ in waiting("the forced chunks"):
+            if p.run(f"execute {corners} run tellraw @s \"loaded\""):
+                break
         spots = ((f"{16 * x + 8}.5 -60 {16 * z + 8}.5") for x in range(-5, 6) for z in (-4, -2, 2, 4))
         for size in towers:
             name = f"tower{size}"

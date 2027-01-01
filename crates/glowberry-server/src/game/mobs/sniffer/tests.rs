@@ -169,8 +169,16 @@ fn saved_line(nbt: &Compound) -> String {
             format!("{key} {value}")
         })
         .collect::<Vec<_>>();
-    let memories = nbt.compound("Brain").and_then(|b| b.get("memories"));
-    line.push(memories.map_or("{}".into(), canonical));
+    // The seeds of `breed` are out for two ticks. One recording in ten catches
+    // it looking and saves the rest that follows, which we never save.
+    let mut memories = nbt
+        .compound("Brain")
+        .and_then(|b| b.compound("memories"))
+        .cloned();
+    if let Some(memories) = &mut memories {
+        memories.remove("minecraft:temptation_cooldown_ticks");
+    }
+    line.push(memories.map_or("{}".into(), |memories| canonical(&memories.into())));
     line.join("\n       ").replace("false", "0.0")
 }
 

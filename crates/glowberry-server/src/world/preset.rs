@@ -420,7 +420,9 @@ mod tests {
         let cases: Vec<_> = std::fs::read_dir(directory)
             .unwrap()
             .map(|case| case.unwrap().path())
-            .filter(|case| case.is_dir() && !case.ends_with("logs"))
+            .filter(|case| case.is_dir())
+            // Left by the tools, the second when they are handed a jar.
+            .filter(|case| !case.ends_with("logs") && !case.ends_with("bundle"))
             .collect();
         assert!(!cases.is_empty());
         cases

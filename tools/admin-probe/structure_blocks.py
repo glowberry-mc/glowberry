@@ -91,6 +91,8 @@ class Probe(Players):
         stream = io.BytesIO(body)
         blocks = self.blocks.setdefault(name, {})
         if packet == "system_chat":
+            if b"commands.save.success" in body:
+                return None
             return [text(body[:-1]), body[-1]]
         if packet == "block_update":
             place = where(stream)
@@ -163,6 +165,11 @@ class Probe(Players):
 
     def tell(self, *args, who="L4", wait=0.15, **kwargs):
         self.act(who, "set_structure_block", structure(*args, **kwargs), wait)
+        if SAVE in args[1:2]:
+            # Glowberry answers once the file is on disk, however long a busy
+            # machine takes over it. A flush waits for that.
+            self.console("save-all flush")
+            self.gather(0.05)
 
     def generated(self):
         return self.work / "world/generated"

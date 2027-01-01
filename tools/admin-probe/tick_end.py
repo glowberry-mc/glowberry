@@ -46,7 +46,7 @@ class Disconnected(Exception):
 
 class Client:
     def __init__(self, port, name="Alice", *, acknowledge=True):
-        self.socket = socket.create_connection(("127.0.0.1", port), timeout=15)
+        self.socket = socket.create_connection(("127.0.0.1", port), timeout=120)
         self.phase = "handshake"
         self.pos = (0.0, 0.0, 0.0)
         self.rot = (0.0, 0.0)

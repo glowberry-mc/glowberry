@@ -595,7 +595,7 @@ case hunt_dance_% 120 %
 
 # What they say as their mood changes
 
-each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63
 case voice_admire_alone_gold_ingot_sample_% 400
 0 fresh
 0 watch activity admiring_item!
@@ -603,7 +603,7 @@ case voice_admire_alone_gold_ingot_sample_% 400
 40 cmd tp @e[type=piglin] 2.5 160 2.5
 40 cmd summon item 2.5 160 3.5 {Item:{id:gold_ingot,count:1}}
 
-each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63
 case voice_admire_alone_golden_sword_sample_% 400
 0 fresh
 0 watch activity admiring_item!
@@ -674,7 +674,7 @@ case walled_hoglin 160
 45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
 
 # What a piglin says as it picks up gold, with somebody to hear it
-each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63
 case voice_admire_gold_ingot_sample_% 300
 0 fresh
 0 watch activity admiring_item!
@@ -683,7 +683,7 @@ case voice_admire_gold_ingot_sample_% 300
 40 cmd tp @e[type=piglin] 2.5 160 2.5
 40 cmd summon item 2.5 160 3.5 {Item:{id:gold_ingot,count:1}}
 
-each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63
 case voice_admire_golden_sword_sample_% 300
 0 fresh
 0 watch activity admiring_item!
@@ -1000,7 +1000,7 @@ case admire_fear_still 300
 20 cmd summon item 8.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:1s}
 50 cmd summon zombified_piglin 11.5 160 8.5 {IsBaby:0b,attributes:[{id:movement_speed,base:0}]}
 
-each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63
 case flee_gold_still_sample_% 200
 0 fresh
 0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
@@ -1015,7 +1015,7 @@ case flee_gold_feet_still 260
 0 cmd summon zombified_piglin 11.5 160 8.5 {IsBaby:0b,attributes:[{id:movement_speed,base:0}]}
 60 cmd execute at @e[type=piglin] run summon item ~ ~ ~ {Item:{id:gold_ingot,count:1},PickupDelay:0s}
 
-each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63
 case flee_young_gold_still_sample_% 200
 0 fresh
 0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
@@ -1023,7 +1023,7 @@ case flee_young_gold_still_sample_% 200
 0 cmd summon zombified_piglin 11.5 160 8.5 {IsBaby:0b,attributes:[{id:movement_speed,base:0}]}
 50 cmd summon item 5.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s}
 
-each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63
 case gold_first_still_sample_% 200
 0 fresh
 0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
@@ -1067,7 +1067,7 @@ case angry_gold 260
 0 at 0 13.5 160 8.5
 60 cmd summon item 8.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s}
 
-each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63
 case angry_gold_far_sample_% 260
 0 fresh
 0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
@@ -1086,7 +1086,7 @@ case blow_gold 260
 45 cmd damage @e[tag=victim,limit=1] 1 player_attack by P0
 47 cmd summon item 4.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s}
 
-each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63
 case gold_gone_sample_% 200
 0 fresh
 0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
@@ -1096,7 +1096,7 @@ case gold_gone_sample_% 200
 150 mode 0 survival
 150 at 0 -8.5 160 8.5
 
-each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63
 case gold_still_sample_% 240
 0 fresh
 0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!
@@ -1106,7 +1106,7 @@ case gold_still_sample_% 240
 40 cmd summon item 3.5 160 8.5 {Item:{id:gold_ingot,count:1},PickupDelay:0s,Tags:[gold]}
 
 # It gives up on gold it can't get to.
-each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
+each 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63
 case gold_sulk_sample_% 400
 0 fresh
 0 watch activity attack_target avoid_target! celebrate_location! dancing! admiring_item!

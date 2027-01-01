@@ -555,14 +555,19 @@ def living(p):
     p.row("dig", "stop", 1, -61, 1)
     p.client.send("player_action", var(2) + at + b"\1" + var(3))
     sample(p, "actions")
-    for n in range(2):
+
+    def throw(n):
         p.row("throw", n)
         p.client.send("use_item", var(0) + var(4 + n) + struct.pack(">ff", 0, -80))
+        # The next sample's commands could overtake it.
+        p.client.until("block_changed_ack", var(4 + n))
+
+    for n in range(2):
+        throw(n)
         p.idle(0.2)
         sample(p, "actions")
     p.idle(1.5)
-    p.row("throw", 2)
-    p.client.send("use_item", var(0) + var(6) + struct.pack(">ff", 0, -80))
+    throw(2)
     sample(p, "actions")
     p.do("tick step 5")
     p.idle(1)
@@ -570,8 +575,7 @@ def living(p):
     p.do("item replace entity Alice weapon.mainhand with cooked_beef 5")
     p.idle(0.2)
     sample(p, "actions")
-    p.row("throw", 3)
-    p.client.send("use_item", var(0) + var(7) + struct.pack(">ff", 0, -80))
+    throw(3)
     p.idle(2.5)
     sample(p, "actions")
     p.row("scene", "far")

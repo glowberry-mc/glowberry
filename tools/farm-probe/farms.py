@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "admin-probe"))
-from locations import flatten, text
+from locations import flatten, text, waiting
 from tick import Probe
 from tick_end import string
 
@@ -511,6 +511,17 @@ def transport(p, interrupt=None):
     return results
 
 
+def arrive(p, place, chunks):
+    """Teleports Alice and waits until she has been sent the chunks there."""
+    p.flush()
+    p.client.chunks.clear()
+    p.do(f"tp @s {place}")
+    for _ in waiting(f"the chunks at {place}"):
+        if chunks <= p.client.chunks:
+            break
+        p.idle(0.05)
+
+
 def machine_run(binary, mode):
     with tempfile.TemporaryDirectory() as folder:
         def open_server(pack):
@@ -531,9 +542,12 @@ def machine_run(binary, mode):
                 server = open_server(None)
             elif mode == "away":
                 old.do("scoreboard players set run farm 0")
-                old.do("tp @s 512 20 512")
+                # A busy machine notices late that the player has moved, and
+                # ticks the farm still runs until then are never measured.
+                arrive(old, "512 20 512", {(32, 32)})
+                old.idle(2)
                 advance(old, 600)
-                old.do("tp @s 0 30 0")
+                arrive(old, "0 30 0", {(0, 0), (-1, 0), (0, -1)})
                 old.idle(2)
                 old.do("scoreboard players set run farm 1")
             return server

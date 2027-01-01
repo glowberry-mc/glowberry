@@ -494,6 +494,22 @@ impl Watch {
         }
     }
 
+    /// Frees the names from `named` on if what had them is gone again. The
+    /// recording never numbers an item that is taken as it is summoned.
+    fn forget_since(&mut self, named: usize) {
+        let fresh = (named..self.count).map(|n| format!("E{n}"));
+        let fresh = fresh.collect::<Vec<_>>();
+        let entities = &self.replay.game.entities;
+        let stays = entities.all_slots().any(|slot| {
+            let name = self.names.get(&entities.identity(slot).1);
+            name.is_some_and(|name| fresh.contains(name))
+        });
+        if !stays {
+            self.names.retain(|_, name| !fresh.contains(name));
+            self.count = named;
+        }
+    }
+
     fn allays(&self) -> Vec<(String, Slot)> {
         let entities = &self.replay.game.entities;
         entities
@@ -777,12 +793,14 @@ fn replay(script: &str, trace: &str) -> (usize, usize) {
                 let tick = next;
                 next += 1;
                 let rows = if tick == *at { &rows[..] } else { &[] };
+                let named = watch.count;
                 watch.act_all(plot, tick);
                 for row in rows {
                     state.read(row);
                 }
                 watch.follow(&state, false);
                 watch.tick(start, tick);
+                watch.forget_since(named);
                 watch.name();
                 let wrong = watch.compare(&state, rows);
                 watch.follow(&state, true);
@@ -1168,8 +1186,9 @@ fn deliveries_take_as_long_as_vanillas() {
             [0, 10, 50, 90, 95, 100].map(at)
         );
     }
-    // The widest gap between the two spreads. Two samples of 200 from the
-    // same one are this far apart once in a thousand times.
+    // The widest gap between the two spreads. Ours flies back along the floor
+    // and vanilla's in an arc, so they differ by 0.125 however many there are.
+    // With 600 of each, chance adds too little to reach the limit.
     let share = |times: &[i64], tick| {
         times.partition_point(|&time| time <= tick) as f64 / times.len() as f64
     };
