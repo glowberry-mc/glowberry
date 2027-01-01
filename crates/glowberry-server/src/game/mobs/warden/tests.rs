@@ -446,6 +446,14 @@ impl Watch {
             // The last one it could smell may have died since.
             mind_mut(self.game().entities.mob_mut(slot)).scan = 0;
             self.game().smell(slot);
+            // A new one first looks round at any time in its first second.
+            let strikes = rows
+                .iter()
+                .any(|row| row.ends_with(&format!(" status {name} 4")));
+            let mob = self.game().entities.mob_mut(slot);
+            if mob.ticks < 20 && !strikes {
+                mind_mut(mob).near.clear();
+            }
             let smelt = mind(self.game().entities.mob(slot)).scent;
             if smelt != 0 {
                 self.scents.insert(name.clone(), smelt);
@@ -909,6 +917,28 @@ fn it_lets_go_of_someone_it_cannot_reach() {
     let mind = mind(game.entities.mob(slot));
     assert!((76..ANGRY).contains(&mind.anger(player)));
     assert_eq!(mind.act, Act::Idle);
+}
+
+#[test]
+fn it_strikes_nobody_it_has_yet_to_notice() {
+    let (_dir, mut replay) = open_replay();
+    let game = &mut replay.game;
+    game.players[0].position = [8.5, 160., 10.];
+    game.players[0].game_mode = GameMode::Survival;
+    let player = game.players[0].uuid.as_u128();
+    console(game, "summon warden 8.5 160 8.5");
+    let slot = game.entities.mob_slots().next().unwrap();
+    let mind_now = mind_mut(game.entities.mob_mut(slot));
+    mind_now.provoke(player, 150);
+    mind_now.target = player;
+    mind_now.set(Timer::Boom, 200);
+    mind_now.scan = 5;
+    let struck = (0..20).find(|_| {
+        game.world.tick();
+        game.tick_dimension();
+        mind(game.entities.mob(slot)).swing != 0
+    });
+    assert_eq!(struck, Some(5));
 }
 
 #[test]

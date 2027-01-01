@@ -95,6 +95,8 @@ pub struct Warden {
     pub roused: u128,
     /// Whom it can smell.
     pub scent: u128,
+    /// Whoever was about when it last looked round. It strikes nobody else.
+    pub near: Vec<u128>,
     /// Where it last heard or smelt somebody.
     pub lead: [f64; 3],
     /// One more than the turns it stays interested in that. Zero has lost it.
