@@ -6,7 +6,7 @@ use glowberry_data::{
     property::{CHARGES, Direction, FACING, LIT, OPEN},
     tags,
 };
-use glowberry_protocol::packets::block::BlockPos;
+use glowberry_protocol::packets::{block::BlockPos, play::GameMode};
 
 use crate::{
     block::{DirectionExt, bounding_box, relative},
@@ -29,7 +29,7 @@ impl Search {
     }
 
     /// Adventure starts on the surface at the centre regardless of the radius.
-    pub(super) fn centre() -> Self {
+    fn centre() -> Self {
         Self {
             width: 1,
             cursor: 0,
@@ -38,6 +38,9 @@ impl Search {
     }
 
     pub(super) fn new(world: &World, rng: &mut Rng) -> Self {
+        if world.default_game_mode() == GameMode::Adventure {
+            return Self::centre();
+        }
         let [x, _, z] = world.spawn().pos;
         let border = world.border().distance(f64::from(x), f64::from(z)).floor() as i64;
         let radius = i64::from(world.game_rules().get_int("minecraft:respawn_radius", 10))

@@ -1428,7 +1428,6 @@ impl Game {
         });
         let mut search = match self.world.default_game_mode() {
             GameMode::Spectator => return Some(self.spawn),
-            GameMode::Adventure => respawn::Search::centre(),
             _ => pending
                 .take()
                 .map(|(search, _, _)| search)
