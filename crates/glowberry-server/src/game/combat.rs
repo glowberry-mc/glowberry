@@ -61,6 +61,7 @@ pub(super) struct Combat {
 /// Kill credit expires before the client leaves combat.
 const IN_COMBAT: u8 = 1;
 const HIT_MOTION: u8 = 2;
+const BODY_GONE: u8 = 4;
 
 enum Knockback {
     Direct(f64),
@@ -71,6 +72,14 @@ enum Knockback {
 const SPIN_TICKS: u8 = 20;
 
 impl Player {
+    pub(super) fn body_gone(&self) -> bool {
+        self.combat.flags & BODY_GONE != 0
+    }
+
+    pub(super) fn mark_body_gone(&mut self) {
+        self.combat.flags |= BODY_GONE;
+    }
+
     pub(super) fn mark_hit_motion(&mut self) {
         self.combat.flags |= HIT_MOTION;
         self.peer_impulse(false);

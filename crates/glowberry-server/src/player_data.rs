@@ -58,6 +58,7 @@ pub struct Restored {
     pub game_mode: Option<GameMode>,
     pub previous_game_mode: Option<GameMode>,
     pub vitals: Vitals,
+    pub death_time: i16,
     pub experience: Experience,
     pub selected: usize,
     pub items: Vec<(usize, ItemStack)>,
@@ -102,6 +103,7 @@ pub fn restore(data: &PlayerData, name: &str) -> Restored {
         }
     }
 
+    let survival = data.survival();
     Restored {
         position,
         dimension,
@@ -109,7 +111,12 @@ pub fn restore(data: &PlayerData, name: &str) -> Restored {
         abilities: data.abilities(),
         game_mode: data.game_mode().and_then(GameMode::from_id),
         previous_game_mode: data.previous_game_mode().and_then(GameMode::from_id),
-        vitals: vitals(data.survival()),
+        death_time: if survival.health <= 0.0 {
+            survival.death_time
+        } else {
+            0
+        },
+        vitals: vitals(survival),
         experience: Experience::load(data),
         selected: data
             .selected_slot()
@@ -145,6 +152,7 @@ pub struct Current<'a> {
     pub previous_game_mode: Option<GameMode>,
     pub flying: bool,
     pub vitals: &'a Vitals,
+    pub death_time: i16,
     pub experience: Experience,
     pub inventory: &'a Inventory,
 }
@@ -167,8 +175,7 @@ pub fn store(data: &mut PlayerData, current: Current<'_>, name: &str) {
         exhaustion: vitals.exhaustion,
         food_timer: vitals.food_timer,
         fall_distance: vitals.fall_distance,
-        // Dying players respawn before they could be saved mid-animation.
-        death_time: 0,
+        death_time: current.death_time,
     });
     // Speeds aren't changed by anything in Glowberry, so the file's stand.
     let saved = data.abilities();
@@ -294,6 +301,7 @@ mod tests {
                 previous_game_mode: restored.previous_game_mode,
                 flying: restored.abilities.flying,
                 vitals: &restored.vitals,
+                death_time: restored.death_time,
                 experience: restored.experience,
                 inventory: &inventory,
             },

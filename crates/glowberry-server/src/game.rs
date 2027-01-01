@@ -646,8 +646,8 @@ pub(crate) struct Player {
     game_mode: GameMode,
     previous_game_mode: Option<GameMode>,
     vitals: Vitals,
-    /// Reaches 20 when the body disappears, then stays there until respawn.
-    death_ticks: u8,
+    /// DeathTime can wrap while the death screen stays open.
+    death_ticks: i16,
     effects: crate::effects::Effects,
     frozen_ticks: u8,
     air: i16,
@@ -1581,6 +1581,7 @@ impl Game {
             .map(|r| r.vitals.clone())
             .unwrap_or_default();
 
+        let death_ticks = restored.as_ref().map_or(0, |r| r.death_time);
         let entity_id = self.next_entity_id;
         self.next_entity_id += 1;
         let center = ChunkPos::containing(position[0], position[2]);
@@ -1687,7 +1688,7 @@ impl Game {
             previous_game_mode: restored.as_ref().and_then(|r| r.previous_game_mode),
             vitals,
             effects,
-            death_ticks: 0,
+            death_ticks,
             frozen_ticks,
             air,
             experience: restored
@@ -1731,6 +1732,9 @@ impl Game {
             owed: Vec::new(),
         };
 
+        if death_ticks >= 20 {
+            player.mark_body_gone();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let visit = player.out.returning.take();
         #[cfg(not(target_arch = "wasm32"))]
@@ -2252,6 +2256,7 @@ impl Game {
             previous_game_mode: player.previous_game_mode,
             flying: player.flying,
             vitals: &player.vitals,
+            death_time: player.death_ticks,
             experience: player.experience,
             inventory: &player.inventory,
         };
@@ -4632,6 +4637,37 @@ pub(crate) mod tests {
 
     fn drain(reader: &mut OutboundReceiver) -> Vec<Bytes> {
         std::iter::from_fn(|| reader.try_recv().ok()).collect()
+    }
+
+    #[test]
+    fn death_time_survives_logout() {
+        for ticks in [12, 42] {
+            let (_dir, mut game, _alice) = joined_game();
+            game.acknowledge_spawn(0);
+            game.kill(0);
+            assert!(game.players[0].vitals.is_dead());
+            for _ in 0..ticks {
+                game.tick_player_effects(0);
+            }
+            let player = game.depart(1, None).unwrap();
+            let data = player.data.unwrap();
+            assert_eq!(data.survival().death_time, ticks);
+            let (Event::Join(joining), _reader) = queued_join(2, player.uuid, "alice") else {
+                unreachable!()
+            };
+            game.join(joining, Ok(Some(data)));
+            assert_eq!(game.players[0].death_ticks, ticks);
+            assert_eq!(game.players[0].body_gone(), ticks >= 20);
+            game.tick_player_effects(0);
+            assert_eq!(game.players[0].death_ticks, ticks + 1);
+            if ticks >= 20 {
+                game.players[0].death_ticks = i16::MAX;
+                game.tick_player_effects(0);
+                assert_eq!(game.players[0].death_ticks, i16::MIN);
+                assert!(game.players[0].body_gone());
+            }
+            game.shutdown();
+        }
     }
 
     #[test]
