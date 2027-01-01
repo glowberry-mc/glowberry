@@ -2145,15 +2145,48 @@ impl Entities {
     }
 
     pub fn visit_sections(&self, area: &Aabb, visit: impl FnMut(Slot)) {
+        self.visit_sections_inner::<false>(area, |_| false, visit);
+    }
+
+    /// Like `visit_sections`, but a run of sixteen slots that `skip`
+    /// accepts whole is passed over without visiting any of them. A farm
+    /// files hundreds of one kind in a row, so a lookup that can never
+    /// use that kind need not walk them one by one. Everything else is
+    /// visited in the same order as `visit_sections`.
+    pub fn visit_sections_skipping(
+        &self,
+        area: &Aabb,
+        skip: impl Fn(Slot) -> bool,
+        visit: impl FnMut(Slot),
+    ) {
+        self.visit_sections_inner::<true>(area, skip, visit);
+    }
+
+    fn visit_sections_inner<const SKIP: bool>(
+        &self,
+        area: &Aabb,
+        skip: impl Fn(Slot) -> bool,
+        visit: impl FnMut(Slot),
+    ) {
         let lo = std::array::from_fn::<_, 3, _>(|axis| {
             let padding = if axis == 1 { 4.0 } else { 2.0 };
             ((area.min[axis] - padding).floor() as i64) >> 4
         });
         let hi = area.max.map(|v| ((v + 2.0).floor() as i64) >> 4);
-        self.visit_section_box(lo, hi, visit);
+        self.visit_section_box_skipping::<SKIP>(lo, hi, &skip, visit);
     }
 
-    fn visit_section_box(&self, lo: [i64; 3], hi: [i64; 3], mut visit: impl FnMut(Slot)) {
+    fn visit_section_box(&self, lo: [i64; 3], hi: [i64; 3], visit: impl FnMut(Slot)) {
+        self.visit_section_box_skipping::<false>(lo, hi, &|_| false, visit);
+    }
+
+    fn visit_section_box_skipping<const SKIP: bool>(
+        &self,
+        lo: [i64; 3],
+        hi: [i64; 3],
+        skip: &impl Fn(Slot) -> bool,
+        mut visit: impl FnMut(Slot),
+    ) {
         let covered: f64 = (0..3)
             .map(|axis| (hi[axis] - lo[axis] + 1) as f64)
             .product();
@@ -2166,11 +2199,9 @@ impl Entities {
                 .filter(|(at, _)| (0..3).all(|axis| (lo[axis]..=hi[axis]).contains(&at[axis])))
                 .collect();
             filed.sort_unstable_by_key(|&([x, y, z], _)| [x, z, y]);
-            filed
-                .into_iter()
-                .flat_map(|(_, slots)| slots)
-                .copied()
-                .for_each(visit);
+            for (_, slots) in filed {
+                Self::visit_slots::<SKIP>(slots, skip, &mut visit);
+            }
             return;
         }
         for x in lo[0]..=hi[0] {
@@ -2178,10 +2209,29 @@ impl Entities {
                 for y in lo[1]..=hi[1] {
                     let key = section_key([x, y, z]);
                     if let Some(slots) = self.sections.get(&key) {
-                        slots.iter().copied().for_each(&mut visit);
+                        Self::visit_slots::<SKIP>(slots, skip, &mut visit);
                     }
                 }
             }
+        }
+    }
+
+    fn visit_slots<const SKIP: bool>(
+        slots: &[Slot],
+        skip: &impl Fn(Slot) -> bool,
+        visit: &mut impl FnMut(Slot),
+    ) {
+        if !SKIP {
+            slots.iter().copied().for_each(visit);
+            return;
+        }
+        for run in slots.chunks(16) {
+            // No short circuit: testing the whole run at once is what
+            // lets a farm of one kind be passed over cheaply.
+            if run.iter().fold(true, |all, &slot| all & skip(slot)) {
+                continue;
+            }
+            run.iter().copied().for_each(&mut *visit);
         }
     }
 

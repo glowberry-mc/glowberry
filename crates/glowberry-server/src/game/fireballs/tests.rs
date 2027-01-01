@@ -1167,3 +1167,55 @@ fn clearing_a_blue_skull_updates_viewers_but_not_new_pairings() {
         1
     );
 }
+
+#[test]
+fn a_snowball_hits_the_right_target_in_a_crowd() {
+    let (_dir, mut game) = fixture();
+    game.players[0].game_mode = GameMode::Creative;
+    let still = Compound::new().with("NoGravity", true).with("NoAI", true);
+    // A farm's worth of snowballs filed around two blazes in one section.
+    // The hit lookup passes whole runs of them by; the nearer blaze must
+    // still be the one struck, and the crowd itself left alone.
+    let mut crowd = 0;
+    let mut file_crowd = |game: &mut Game| {
+        for _ in 0..48 {
+            game.summon("minecraft:snowball", [8.5, 100.5, 7.0], Compound::new())
+                .unwrap();
+            crowd += 1;
+        }
+    };
+    file_crowd(&mut game);
+    let near = game
+        .summon("minecraft:blaze", [8.5, 100.0, 8.5], still.clone())
+        .unwrap();
+    file_crowd(&mut game);
+    let far = game
+        .summon("minecraft:blaze", [8.5, 100.0, 11.5], still)
+        .unwrap();
+    file_crowd(&mut game);
+    let far_health = game.entities.mob(far).health;
+    let slot = launch(&mut game, "snowball", Hand::Main);
+    let ball = game.entities.fireball_mut(slot);
+    ball.pos = [8.5, 100.5, 5.5];
+    ball.velocity = [0.0, 0.0, 1.5];
+    let mut ticks = 0;
+    while !game.entities.fireball(slot).removed && ticks < 10 {
+        game.tick_fireball(slot);
+        ticks += 1;
+    }
+    assert!(game.entities.fireball(slot).removed, "the snowball landed");
+    assert!(
+        game.entities.mob(near).health < far_health,
+        "the nearer blaze was struck"
+    );
+    assert_eq!(game.entities.mob(far).health, far_health);
+    let left = game
+        .entities
+        .all_slots()
+        .filter(|&slot| {
+            slot.pool() == crate::entity::SNOWBALLS && !game.entities.fireball(slot).removed
+        })
+        .count();
+    assert_eq!(left, crowd, "the crowd was left alone");
+    game.shutdown();
+}

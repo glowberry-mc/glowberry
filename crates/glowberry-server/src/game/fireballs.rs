@@ -26,7 +26,7 @@ use super::{
 use crate::{
     block::flags,
     entity::{
-        BOATS, CARTS, FIREBALLS, LARGE_FIREBALLS, Slot, WIND_CHARGES,
+        BOATS, CARTS, FIREBALLS, ICE_BALLS, LARGE_FIREBALLS, Slot, WIND_CHARGES,
         current::Immersion,
         fireball::{self, Blast, Fireball},
         intersects,
@@ -490,7 +490,11 @@ impl Game {
                 );
             }
         }
-        self.entities.visit_sections(&area, |other| {
+        // Thrown items never stop a projectile, and a farm files them by
+        // the hundred in one section: pass whole runs of them by instead
+        // of asking each one. Everything else is considered as before.
+        let thrown_item = |other: Slot| matches!(other.pool(), ICE_BALLS..=WIND_CHARGES);
+        let check = |other: Slot| {
             if other.is_mob() {
                 let mob = self.entities.mob(other);
                 if mob.health > 0.0 && mob.death_ticks < 20 && mob.ty.hooks.parts.is_none() {
@@ -510,7 +514,9 @@ impl Game {
                 let (_, uuid, pos) = self.entities.identity(other);
                 consider(Struck::Thing(other), uuid, pos, bounds);
             }
-        });
+        };
+        self.entities
+            .visit_sections_skipping(&area, thrown_item, check);
         self.entities.visit_parts(&area, |other, part, bounds| {
             let victim = Struck::Living(Living::Mob(other), part);
             let uuid = self.entities.mob(other).uuid.as_u128();
