@@ -18,11 +18,11 @@ It reads and writes vanilla's own world format, so you can move the world back t
 ## What we're fixing
 
 - **Crashes while saving.** There are still rare moments when a crash can damage a [very large chunk](https://github.com/glowberry-mc/glowberry/issues/795) or [`level.dat` and its backup](https://github.com/glowberry-mc/glowberry/issues/794).
-- **Failed saves.** When the disk is full, `/save-all` can still [say it worked](https://github.com/glowberry-mc/glowberry/issues/776). The server keeps the chunks in memory and tries again.
 - **Differences from vanilla.** New terrain doesn't match block for block yet, so exploring from an existing world can leave small differences at the edges. [What works](features.md) covers each area, and [open issues](https://github.com/glowberry-mc/glowberry/issues) list the differences we know of.
 
 ## Choices we made on purpose
 
+- **`/save-all` answers before it has finished.** Vanilla does the same. Use `/save-all flush` before you copy a world: it waits, and tells you if any chunks or mobs couldn't be saved. Problems with player files only show in the log.
 - **Waiting saves have no fixed memory limit.** If the disk is slow, chunks waiting to be saved stay in memory. We tried making the game wait for the disk, and it froze for up to 1.2 seconds. Dropping them would lose builds. [More on autosave](memory.md#chunk-residency).
 - **The game runs on one thread.** Vanilla's results depend on the order things happen in. Terrain and saving use other threads.
 - **Items we don't recognise are kept until you use their slot.** Glowberry shows the slot as empty. If nothing else goes in it, the item is saved back untouched.
