@@ -18,10 +18,7 @@ impl Game {
         if self.rng.below(100) as i32 > chance {
             return;
         }
-        let Some(player) = self
-            .players
-            .get(self.rng.below(self.players.len() as u32) as usize)
-        else {
+        let Some(player) = pick_player(self.players.iter(), &mut self.rng) else {
             return;
         };
         if player.game_mode == GameMode::Spectator

@@ -3,7 +3,7 @@ use super::*;
 
 impl Player {
     pub(super) fn loads_chunks(&self, spectators_generate_chunks: bool) -> bool {
-        spectators_generate_chunks || self.game_mode != GameMode::Spectator
+        !self.body_gone() && (spectators_generate_chunks || self.game_mode != GameMode::Spectator)
     }
 }
 
@@ -353,6 +353,24 @@ mod tests {
             }
             game.close_open_container(0, false);
         }
+    }
+
+    #[test]
+    fn vanished_body_does_not_request_pending_chunks() {
+        let (_dir, mut game, _alice) = joined_game();
+        game.acknowledge_spawn(0);
+        game.teleport_player(0, [16000., 90., 0.], [0.; 2], [false; 5]);
+        let centre = game.players[0].view.center;
+        game.kill(0);
+        for _ in 0..20 {
+            game.tick_player_effects(0);
+        }
+        assert!(game.players[0].body_gone());
+        game.send_chunks(0, &mut Vec::new());
+        assert!(!game.world.is_loading(centre));
+        game.finish_respawn(0, Dimension::Overworld, [16000., 90., 0.], [0.; 2]);
+        game.send_chunks(0, &mut Vec::new());
+        assert!(game.world.is_loading(centre));
     }
 
     #[test]

@@ -1868,7 +1868,8 @@ impl Game {
         player.sync_vitals();
         player.sync_experience();
         if player.vitals.is_dead() {
-            // Saved while dead: straight to the death screen.
+            // Vanilla accepts movement on this death screen after reconnecting.
+            player.mark_rejoined_dead();
             player.send(&play::PlayerCombatKill {
                 player_id: entity_id,
                 message: &Text::default(),
@@ -3034,7 +3035,6 @@ impl Game {
             // A dead player keeps their seat and pose until the body is removed.
             play::Serverbound::MoveVehicle(..)
             | play::Serverbound::PaddleBoat(_)
-            | play::Serverbound::PlayerInput(_)
             | play::Serverbound::PlayerCommand(
                 play::PlayerCommand::Jump(_)
                 | play::PlayerCommand::OpenInventory
@@ -3045,9 +3045,17 @@ impl Game {
                 self.move_vehicle(index, report, ground)
             }
             play::Serverbound::PaddleBoat(paddles) => self.paddle_boat(index, paddles),
+            play::Serverbound::PlayerInput(input) if player.vitals.is_dead() => {
+                // Input predicates still see the keys. A dead rider keeps their seat.
+                if player.controls.vehicle == 0 {
+                    player.controls.input = input;
+                }
+            }
             play::Serverbound::PlayerInput(input) => {
                 player.controls.input = input;
-                self.set_sneaking(index, input.shift());
+                if player.spawn_protection == 0 {
+                    self.set_sneaking(index, input.shift());
+                }
                 if input.shift() {
                     self.release_camera(index);
                 }
@@ -4201,7 +4209,8 @@ impl Game {
     fn send_chunks(&mut self, index: usize, shared: &mut Vec<(ChunkPos, Bytes)>) {
         let more_players = index + 1 < self.players.len();
         let player = &self.players[index];
-        if player.chunks.pending.is_empty()
+        if player.body_gone()
+            || player.chunks.pending.is_empty()
             || player.chunks.batches_in_flight >= MAX_BATCHES_IN_FLIGHT
             || !player.out.can_send_bulk()
         {
@@ -4518,6 +4527,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn teleport_leaves_a_vanished_body_in_place() {
+        let (_dir, mut game, mut packets) = joined_game();
+        game.acknowledge_spawn(0);
+        let start = game.players[0].position;
+        let chunks = &mut game.players[0].chunks;
+        chunks.sent.extend(chunks.pending.drain(..));
+        assert!(!chunks.sent.is_empty());
+        game.kill(0);
+        for _ in 0..20 {
+            game.tick_player_effects(0);
+        }
+        drain(&mut packets);
+        commands::console(&mut game, "tp alice 16000 90 0");
+        assert_eq!(game.players[0].position, start);
+        assert!(drain(&mut packets).is_empty());
+    }
+
+    #[test]
     fn chunk_queue_after_a_partial_batch() {
         let pos = |x, z| ChunkPos { x, z };
         let view = View {
@@ -4644,6 +4671,46 @@ pub(crate) mod tests {
 
     fn drain(reader: &mut OutboundReceiver) -> Vec<Bytes> {
         std::iter::from_fn(|| reader.try_recv().ok()).collect()
+    }
+
+    #[test]
+    fn rejoining_dead_accepts_movement_without_respawning() {
+        use glowberry_protocol::packets::block::PlayerInput;
+
+        for ticks in [2, 40] {
+            let (_dir, mut game, _alice) = joined_game();
+            game.acknowledge_spawn(0);
+            game.kill(0);
+            for _ in 0..ticks {
+                game.tick_player_effects(0);
+            }
+            let before = game.players[0].position;
+            let mut to = before;
+            to[0] += 0.5;
+            let movement = || {
+                play::Serverbound::MovePlayer(play::MovePlayer {
+                    position: Some(to),
+                    rotation: Some([52., 13.]),
+                    on_ground: true,
+                })
+            };
+            game.handle_packet(0, movement());
+            assert_eq!(game.players[0].position, before);
+            let player = game.depart(1, None).unwrap();
+            let (Event::Join(joining), _reader) = queued_join(2, player.uuid, "alice") else {
+                unreachable!()
+            };
+            game.join(joining, Ok(player.data));
+            game.acknowledge_spawn(0);
+            game.handle_packet(0, movement());
+            game.handle_packet(0, play::Serverbound::PlayerInput(PlayerInput(1)));
+            let player = &game.players[0];
+            assert!(player.vitals.is_dead());
+            assert_eq!(player.position, to);
+            assert_eq!([player.yaw, player.pitch], [52., 13.]);
+            assert_eq!(player.controls.input.0, 1);
+            game.shutdown();
+        }
     }
 
     #[test]
@@ -4817,6 +4884,23 @@ pub(crate) mod tests {
             permit: reader.try_admit(64).unwrap(),
         });
         assert!(reader.try_recv().unwrap().windows(4).any(|w| w == b"list"));
+    }
+
+    #[test]
+    fn loading_keeps_input_but_sneaking_needs_a_fresh_packet() {
+        use glowberry_protocol::packets::block::PlayerInput;
+
+        let (_dir, mut game, _packets) = joined_game();
+        let input = PlayerInput(0x21);
+        let id = game.players[0].awaiting_teleport.unwrap();
+        game.apply_packet(0, play::Serverbound::AcceptTeleportation(id));
+        game.apply_packet(0, play::Serverbound::PlayerInput(input));
+        assert!(game.players[0].controls.input.shift());
+        assert!(!game.players[0].sneaking);
+        game.apply_packet(0, play::Serverbound::PlayerLoaded);
+        assert!(!game.players[0].sneaking);
+        game.apply_packet(0, play::Serverbound::PlayerInput(input));
+        assert!(game.players[0].sneaking);
     }
 
     #[test]

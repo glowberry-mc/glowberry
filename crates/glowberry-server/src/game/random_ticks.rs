@@ -33,12 +33,12 @@ impl Game {
         let mut nearby = Vec::new();
         for index in 0..self.players.len() {
             let player = &self.players[index];
-            if player.game_mode == GameMode::Spectator {
+            if !ticks_chunks(player) {
                 continue;
             }
             let centre = player.view.center;
             if self.players[..index].last().is_some_and(|prev| {
-                prev.game_mode != GameMode::Spectator
+                ticks_chunks(prev)
                     && prev.view.center == centre
                     && prev.position[0] == player.position[0]
                     && prev.position[2] == player.position[2]
@@ -65,7 +65,7 @@ impl Game {
                         let prev = player.view.center;
                         if prev.x.abs_diff(centre.x) > (2 * radius) as u32
                             || prev.z.abs_diff(centre.z) > (2 * radius) as u32
-                            || player.game_mode == GameMode::Spectator
+                            || !ticks_chunks(player)
                         {
                             continue;
                         }
@@ -80,9 +80,11 @@ impl Game {
         }
         for index in 0..self.world.forced.chunks().len() {
             let pos = self.world.forced.chunks()[index];
-            if !self.players.iter().any(|player| {
-                player.game_mode != GameMode::Spectator && random_ticks_here(player, pos, radius)
-            }) {
+            if !self
+                .players
+                .iter()
+                .any(|player| ticks_chunks(player) && random_ticks_here(player, pos, radius))
+            {
                 tick(self, pos);
             }
         }
@@ -222,11 +224,14 @@ fn accumulate_snow(level: &mut BlockWorld<'_>, top: BlockPos) {
     }
 }
 
+fn ticks_chunks(player: &Player) -> bool {
+    player.game_mode != GameMode::Spectator && !player.body_gone()
+}
+
 fn random_ticks_here(player: &Player, pos: ChunkPos, radius: i32) -> bool {
     let [x, _, z] = player.position;
     let centre = player.view.center;
-    player.game_mode != GameMode::Spectator
-        && pos.x.abs_diff(centre.x) <= radius as u32
+    pos.x.abs_diff(centre.x) <= radius as u32
         && pos.z.abs_diff(centre.z) <= radius as u32
         && (x - f64::from(pos.x * 16 + 8)).powi(2) + (z - f64::from(pos.z * 16 + 8)).powi(2)
             < 128.0_f64.powi(2)
@@ -239,6 +244,29 @@ mod tests {
         game::entity_chunks::tests::{TestWorld, join_probe, open_game},
         rng::Rng,
     };
+
+    #[test]
+    fn vanished_body_stops_random_ticks_without_masking_a_neighbour() {
+        let (_dir, mut game, _alice) = crate::game::tests::joined_game();
+        game.acknowledge_spawn(0);
+        let start = game.players[0].position;
+        let chunks = |game: &mut Game| {
+            let mut chunks = Vec::new();
+            game.for_each_random_tick_chunk(|_, pos| chunks.push(pos));
+            chunks
+        };
+        game.kill(0);
+        for _ in 0..19 {
+            game.tick_player_effects(0);
+        }
+        let before = chunks(&mut game);
+        assert!(!before.is_empty());
+        game.tick_player_effects(0);
+        assert!(chunks(&mut game).is_empty());
+        let _other = join_probe(&mut game, start);
+        game.players[1].view.center = game.players[0].view.center;
+        assert_eq!(chunks(&mut game), before);
+    }
 
     #[test]
     fn tick_groups_match_world_reads_through_portal_rolls_and_growth() {
@@ -316,7 +344,10 @@ mod tests {
             for x in centre.x - radius..=centre.x + radius {
                 for z in centre.z - radius..=centre.z + radius {
                     let pos = ChunkPos { x, z };
-                    if random_ticks_here(player, pos, radius) && seen.insert(pos) {
+                    if ticks_chunks(player)
+                        && random_ticks_here(player, pos, radius)
+                        && seen.insert(pos)
+                    {
                         chunks.push(pos);
                     }
                 }

@@ -203,7 +203,9 @@ impl Cycle {
 
     fn collect_anchors(&mut self, players: &[Player], spectators_load_chunks: bool) {
         self.anchors.clear();
-        let active = players.iter().filter(|player| !player.credits_pending);
+        let active = players
+            .iter()
+            .filter(|player| !player.credits_pending && !player.body_gone());
         self.anchors.extend(active.clone().filter_map(|player| {
             (player.game_mode != GameMode::Spectator).then_some(Anchor {
                 at: player.position,
@@ -299,6 +301,19 @@ pub(super) enum Origin {
     Egg,
 }
 
+// A vanished player is still connected, but no longer in the level's draw.
+fn pick_player<'a>(
+    players: impl Iterator<Item = &'a Player> + Clone,
+    rng: &mut crate::rng::Rng,
+) -> Option<&'a Player> {
+    let mut present = players.filter(|p| !p.body_gone());
+    let count = present.clone().count();
+    if count == 0 {
+        return None;
+    }
+    present.nth(rng.below(count as u32) as usize)
+}
+
 impl Game {
     pub(super) fn spawn_from_id(
         &mut self,
@@ -348,18 +363,14 @@ impl Game {
         {
             return;
         }
-        let mut active = self
+        let active = self
             .players
             .iter()
             .filter(|p| p.game_mode != GameMode::Spectator && !p.credits_pending);
-        let count = active.clone().count();
-        if count == 0 {
+        let Some(player) = pick_player(active, &mut self.rng) else {
             return;
-        }
-        let [x, y, z] = active
-            .nth(self.rng.below(count as u32) as usize)
-            .unwrap()
-            .position;
+        };
+        let [x, y, z] = player.position;
         let mut offset =
             || self.rng.between(8, 31) as i32 * if self.rng.below(2) == 0 { -1 } else { 1 };
         let pos = BlockPos::new(
@@ -1255,6 +1266,7 @@ impl Game {
             let at = crate::entity::mob::block_at(player.position);
             if player.game_mode == GameMode::Spectator
                 || player.credits_pending
+                || player.body_gone()
                 || at.y < self.world.sea_level()
                 || !self.world.sees_sky(at)
             {

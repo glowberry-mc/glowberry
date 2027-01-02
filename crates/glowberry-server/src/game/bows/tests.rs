@@ -105,6 +105,7 @@ fn observer_sees_the_archer_stand_up_after_cancelling_a_draw() {
     use glowberry_protocol::packets::block::PlayerInput;
 
     let (_dir, mut game) = fixture();
+    game.acknowledge_spawn(0);
     let mut observer = join_probe(&mut game, [9.5, 100., 4.5]);
     game.players[1].chunks.sent.insert(ChunkPos { x: 0, z: 0 });
     game.sync_peers();

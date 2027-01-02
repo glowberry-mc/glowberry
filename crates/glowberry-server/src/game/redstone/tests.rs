@@ -2952,3 +2952,33 @@ fn check_gear_packets(
         .join(", ");
     assert_eq!(seen.join(", "), expected, "{evidence}");
 }
+
+#[test]
+fn a_vanished_body_releases_a_plate_and_cannot_press_it_again() {
+    use glowberry_data::block;
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let feet = BlockPos::new(8, -60, 8);
+    let _packets = join_probe(&mut game, [8.5, -60., 8.5]);
+    let _observer = join_probe(&mut game, [4.5, -60., 4.5]);
+    game.acknowledge_spawn(0);
+    game.finish_dimension_tick();
+    game.world.set_block(feet, block::STONE_PRESSURE_PLATE);
+    game.step_on_plates();
+    game.kill(0);
+    for _ in 0..19 {
+        game.tick_player_effects(0);
+        step(&mut game);
+    }
+    assert_eq!(
+        game.world.block(feet),
+        state("stone_pressure_plate[powered=true]")
+    );
+    game.tick_player_effects(0);
+    for _ in 0..21 {
+        step(&mut game);
+    }
+    assert_eq!(game.world.block(feet), block::STONE_PRESSURE_PLATE);
+    game.shutdown();
+}

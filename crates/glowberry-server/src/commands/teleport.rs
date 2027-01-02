@@ -318,6 +318,9 @@ fn send(
         }
         return aboard;
     };
+    if !crossing && game.players[index].body_gone() {
+        return Vec::new();
+    }
     let angles = to.rotation.unwrap_or(body.rot);
     let index = if crossing {
         game.change_dimension(index, to.dimension, to.position, to.rotation, false)

@@ -2274,6 +2274,7 @@ impl Game {
         });
         player.vitals = Vitals::default();
         player.death_ticks = 0;
+        player.controls.input = Default::default();
         player.combat = Default::default();
         player.wind_origin = None;
         player.cooldowns = Default::default();

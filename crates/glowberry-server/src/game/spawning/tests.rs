@@ -63,6 +63,26 @@ fn caps_count_the_union_of_player_chunk_squares() {
 }
 
 #[test]
+fn vanished_body_no_longer_contributes_to_spawning_or_caps() {
+    let (_dir, mut game, _alice) = crate::game::tests::joined_game();
+    game.acknowledge_spawn(0);
+    game.kill(0);
+    for _ in 0..19 {
+        game.tick_player_effects(0);
+    }
+    game.spawning.collect_anchors(&game.players, true);
+    assert_eq!(game.spawning.cap_chunks.len(), 289);
+    game.tick_player_effects(0);
+    game.spawning.collect_anchors(&game.players, true);
+    assert!(game.spawning.anchors.is_empty());
+    assert!(game.spawning.cap_chunks.is_empty());
+    assert!(pick_player(game.players.iter(), &mut game.rng).is_none());
+    let _other = join_probe(&mut game, [8., -60., 8.]);
+    let picked = pick_player(game.players.iter(), &mut game.rng).unwrap();
+    assert_eq!(picked.entity_id, game.players[1].entity_id);
+}
+
+#[test]
 fn watching_credits_takes_the_player_out_of_natural_spawning() {
     let (mut game, _dir) = flat_game();
     join_probe(&mut game, [8.0, -60.0, 8.0]);
