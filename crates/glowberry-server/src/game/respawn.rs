@@ -9,7 +9,7 @@ use glowberry_data::{
 use glowberry_protocol::packets::{block::BlockPos, play::GameMode};
 
 use crate::{
-    block::{DirectionExt, bounding_box, relative},
+    block::{DirectionExt, Support, bounding_box, relative, shape},
     entity::physics::{self, Terrain},
     rng::Rng,
     world::{Dimension, World, chunk::ChunkPos},
@@ -80,7 +80,8 @@ impl Search {
             };
             *held = [chunk; 2];
             let column = world.chunk(chunk)?;
-            let surface = column.height(2, (x & 15) as usize, (z & 15) as usize);
+            let (local_x, local_z) = ((x & 15) as usize, (z & 15) as usize);
+            let surface = column.height(2, local_x, local_z);
             if self.left == 0 {
                 // With no dry column, vanilla uses the surface above the centre,
                 // even when the configured spawn is well above the water.
@@ -93,16 +94,21 @@ impl Search {
                 }
                 return Some(pos);
             }
-            let pos = [f64::from(x) + 0.5, f64::from(surface), f64::from(z) + 0.5];
-            if surface > world.min_y()
-                && world
-                    .block(BlockPos::new(x, surface - 1, z))
-                    .data()
-                    .fluid
-                    .is_empty()
-                && !physics::is_stuck(world, &bounding_box(pos, 1.8))
-            {
-                return Some(pos);
+            // Scaffolding can support a player above the motion heightmap.
+            // A door can reach the heightmap but leave room to stand inside it.
+            let top = surface.min(column.max_y() - 1);
+            for y in (column.min_y()..=top).rev() {
+                let data = column.block(local_x, y, local_z).data();
+                if !data.fluid.is_empty() {
+                    break;
+                }
+                if shape::face_supports(data.collision.boxes(), Direction::Up, Support::Full) {
+                    let pos = [f64::from(x) + 0.5, f64::from(y + 1), f64::from(z) + 0.5];
+                    if !physics::is_stuck(world, &bounding_box(pos, 1.8)) {
+                        return Some(pos);
+                    }
+                    break;
+                }
             }
             self.left -= 1;
             // At radius eight this deliberately stays on the same x coordinate.
@@ -331,6 +337,51 @@ mod tests {
             dimension: dimension.id().into(),
             forced: false,
         }
+    }
+
+    #[test]
+    fn world_spawn_uses_the_first_whole_top_with_room_for_the_player() {
+        use crate::game::entity_chunks::tests::{load, open_game};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = open_game(dir.path());
+        let chunk = ChunkPos { x: 0, z: 0 };
+        load(&mut game, chunk);
+        let world = &mut game.world;
+        let mut spawn = world.spawn();
+        spawn.pos = [8, 190, 8];
+        world.set_spawn(spawn);
+        for x in 7..=9 {
+            for z in 7..=9 {
+                world.set_block(BlockPos::new(x, 160, z), block::WATER);
+            }
+        }
+        world.set_block(BlockPos::new(9, 159, 8), block::STONE);
+        let slab = block::OAK_SLAB;
+        let raised = [9.5, 161., 8.5];
+        let centre = [8.5, 161., 8.5];
+        // The other eight columns are flooded. Refusal falls back to the centre.
+        for (state, expected) in [
+            (block::CACTUS, centre),
+            (slab, centre),
+            (slab.with_str("type", "top").unwrap(), raised),
+            (block::OAK_STAIRS.with_str("half", "top").unwrap(), raised),
+            (block::SCAFFOLDING, raised),
+            (block::OAK_DOOR, [9.5, 160., 8.5]),
+        ] {
+            world.set_block(BlockPos::new(9, 160, 8), state);
+            let mut search = Search {
+                width: 3,
+                cursor: 5,
+                left: 9,
+            };
+            assert_eq!(
+                search.next_position(world, &mut [chunk; 2]),
+                Some(expected),
+                "{state:?}"
+            );
+        }
+        game.shutdown();
     }
 
     #[test]
