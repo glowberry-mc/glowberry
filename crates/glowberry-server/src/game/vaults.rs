@@ -166,6 +166,7 @@ impl Game {
             .iter()
             .filter(|player| {
                 player.game_mode != GameMode::Spectator
+                    && !player.body_gone()
                     && (distance_squared(pos, block_of(player.position)) as f64) < range * range
             })
             .map(|player| player.uuid.as_u128())

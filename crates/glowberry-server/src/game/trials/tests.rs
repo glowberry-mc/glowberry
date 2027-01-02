@@ -1037,3 +1037,39 @@ fn empty_trials_wait_while_spawning_is_disabled() {
     }
     replay.game.shutdown();
 }
+
+#[test]
+fn a_vault_sleeps_after_the_last_body_disappears() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = open_game(dir.path());
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    let _packets = join_probe(&mut game, [8.5, -60., 8.5]);
+    game.acknowledge_spawn(0);
+    let _observer = join_probe(&mut game, [20.5, -60., 8.5]);
+    game.acknowledge_spawn(1);
+    console(&mut game, "setblock 9 -60 8 vault");
+    let pos = BlockPos::new(9, -60, 8);
+    for _ in 0..22 {
+        game.tick();
+    }
+    assert_eq!(
+        game.world.block(pos).get(VAULT_STATE),
+        Some(VaultPhase::Active)
+    );
+    game.kill(0);
+    for _ in 0..18 {
+        game.tick();
+    }
+    assert_eq!(
+        game.world.block(pos).get(VAULT_STATE),
+        Some(VaultPhase::Active)
+    );
+    for _ in 0..23 {
+        game.tick();
+    }
+    assert_eq!(
+        game.world.block(pos).get(VAULT_STATE),
+        Some(VaultPhase::Inactive)
+    );
+    game.shutdown();
+}
