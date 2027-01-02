@@ -522,3 +522,27 @@ fn first_join_faces_world_spawn_but_rejoining_keeps_the_saved_rotation() {
     assert_eq!([player.yaw, player.pitch], [31., 8.]);
     game.shutdown();
 }
+
+#[test]
+fn unreadable_player_scattered_without_overwriting_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |_| {});
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    console(&mut game, "setworldspawn 8 70 8");
+    console(&mut game, "gamerule respawn_radius 1");
+    console(&mut game, "fill 7 -60 7 9 -60 9 water");
+    console(&mut game, "setblock 9 -60 7 stone");
+    let uuid = Uuid::new_v4();
+    let folder = dir.path().join("players/data");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join(format!("{uuid}.dat"));
+    std::fs::write(&file, b"unreadable").unwrap();
+    let (join, _packets) = queued_join(1, uuid, "Alice");
+    game.receive(join);
+    game.finish_input();
+    finish_join(&mut game, 1);
+    assert_eq!(game.players[0].position, [9.5, -59., 7.5]);
+    assert!(game.players[0].data.is_none());
+    game.shutdown();
+    assert_eq!(std::fs::read(file).unwrap(), b"unreadable");
+}
