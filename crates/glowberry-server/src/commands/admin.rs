@@ -730,7 +730,9 @@ fn save_all(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, Com
 /// `save-all` answers as soon as the save has begun.
 fn save_all_flush(game: &mut Game, source: Sender, _: &Context<'_>) -> Result<i32, CommandError> {
     source.reply(game, Text::translate("commands.save.saving", []));
-    game.save_and_flush();
+    if !game.save_and_flush() {
+        return Err(CommandError::new("command.failed"));
+    }
     feedback(game, source, Text::translate("commands.save.success", []));
     Ok(1)
 }

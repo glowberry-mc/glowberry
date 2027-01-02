@@ -423,7 +423,9 @@ impl Embedded {
     pub fn snapshot(&mut self) -> Result<WorldFiles, String> {
         self.check_loans()?;
         self.host.run(|| {
-            self.game.save_and_flush();
+            if !self.game.save_and_flush() {
+                return Err("could not save all chunks and entities".into());
+            }
             let copy = Files::new(self.files.snapshot()?, None);
             for world in self.game.open_worlds() {
                 world.snapshot_partials(&copy)?;

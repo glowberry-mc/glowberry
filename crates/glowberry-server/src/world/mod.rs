@@ -3497,12 +3497,9 @@ impl World {
     }
 
     /// Hands the IO thread every chunk the save under way has left, then
-    /// asks it to write all it has been sent. The returned channel hears
-    /// from it, or closes, once the save is on disk: this dimension's
-    /// chunks and entities, and from the overworld the players and the
-    /// level's files too. Until then the game stands still, as vanilla's
-    /// does for `save-all flush`.
-    pub fn flush_save(&mut self) -> std::sync::mpsc::Receiver<()> {
+    /// asks it to write all it has been sent. The reply reports whether
+    /// the dimension's chunk and entity writes succeeded.
+    pub fn flush_save(&mut self) -> std::sync::mpsc::Receiver<bool> {
         #[cfg(any(test, feature = "embedded"))]
         if self.io.is_inline() {
             while self.chunks.is_saving() {

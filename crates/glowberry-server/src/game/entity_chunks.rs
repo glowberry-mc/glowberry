@@ -1025,6 +1025,42 @@ pub(super) mod tests {
         }
     }
 
+    #[test]
+    fn save_all_flush_reports_unsaved_chunks_until_the_region_recovers() {
+        let dir =
+            TestWorld(std::env::temp_dir().join(format!("glowberry-flush-{}", Uuid::new_v4())));
+        let mut game = open_as_configured(flat(&dir.0, false), MobRegistry::vanilla());
+        load(&mut game, ORIGIN);
+        let pos = BlockPos::new(3, -50, 3);
+        game.world.set_block(pos, block::GLASS);
+        let region = dir
+            .0
+            .join("dimensions/minecraft/overworld/region/r.0.0.mca");
+        fs::create_dir_all(&region).unwrap();
+        let run = |game: &mut Game, command| {
+            crate::test_log::capture(|| super::super::commands::console(game, command))
+        };
+        assert!(run(&mut game, "save-all").contains("Saved the game"));
+        let log = run(&mut game, "save-all flush");
+        assert!(log.contains("An unexpected error occurred"), "{log}");
+        assert!(!log.contains("Saved the game"), "{log}");
+
+        use crate::game::management::{Action, CallError, METHODS};
+        let method = METHODS.iter().find(|m| m.name == "server/save").unwrap();
+        let Action::Call(save) = method.action else {
+            unreachable!()
+        };
+        assert_eq!(save(&mut game, &true.into()), Err(CallError::Internal));
+        fs::remove_dir(region).unwrap();
+        assert_eq!(save(&mut game, &true.into()).unwrap(), true);
+        assert!(run(&mut game, "save-all flush").contains("Saved the game"));
+        game.shutdown();
+        let mut game = open_game(&dir.0);
+        load(&mut game, ORIGIN);
+        assert_eq!(game.world.block(pos), block::GLASS);
+        game.shutdown();
+    }
+
     /// `save-all flush` answers once its save is on disk. The world's
     /// folder is copied while the server is still up, which is what a kill
     /// at that moment would leave, and the copy holds every chunk, the

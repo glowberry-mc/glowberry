@@ -4128,24 +4128,24 @@ impl Game {
         self.enter(here);
     }
 
-    /// As [`Self::save`], and waits until the save is on disk: every
-    /// chunk, entity and player of every open dimension and the level's
-    /// files. Vanilla's `save-all flush` promises the same, and also stops
-    /// its server thread until the writes are through. The autosave and a
-    /// plain `save-all` never wait like this.
-    pub(crate) fn save_and_flush(&mut self) {
+    /// Waits for queued writes in every open dimension. Only chunk and
+    /// entity storage report success here. Player and level files can fail
+    /// separately. Unlike vanilla we deliberately report entity failures
+    /// too, so a caller won't trust an incomplete backup.
+    pub(crate) fn save_and_flush(&mut self) -> bool {
         // However long the disk takes, it isn't a hung tick.
         #[cfg(not(target_arch = "wasm32"))]
         self.watch(Watched::end);
         self.save();
-        self.flush_dimensions();
+        let saved = self.flush_dimensions();
         self.drop_left_copies();
         #[cfg(not(target_arch = "wasm32"))]
         self.watch(Watched::begin);
+        saved
     }
 
     /// Waits until every dimension has written all it has been sent.
-    fn flush_dimensions(&mut self) {
+    fn flush_dimensions(&mut self) -> bool {
         let here = self.dimension();
         let mut flushed = Vec::new();
         // The overworld retries pending player files. A flush must let
@@ -4169,18 +4169,22 @@ impl Game {
             self.enter(here);
             done
         });
+        let mut saved = true;
         for flushed in flushed.into_iter().chain(files) {
             #[cfg(any(test, feature = "embedded"))]
             if embedded {
-                flushed
+                saved &= flushed
                     .try_recv()
                     .expect("inline flush must finish before returning");
                 continue;
             }
             // A stopped IO thread has logged what it lost.
             #[cfg(not(target_arch = "wasm32"))]
-            let _ = flushed.recv();
+            {
+                saved &= flushed.recv().unwrap_or(false);
+            }
         }
+        saved
     }
 
     /// Light that changed in chunks players already have.

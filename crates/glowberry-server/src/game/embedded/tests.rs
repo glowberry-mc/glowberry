@@ -76,6 +76,21 @@ fn restored_flat_world_keeps_its_layers_and_pending_bonus_chest() {
 }
 
 #[test]
+fn snapshot_refuses_to_export_a_failed_chunk_write() {
+    let mut host = Embedded::open(Content(()), flat()).unwrap();
+    request_square(&mut host, 0);
+    let path = "dimensions/minecraft/overworld/region/r.0.0.mca";
+    host.files.set_file(path, vec![0]);
+    host.game
+        .world
+        .set_block(BlockPos::new(1, -58, 1), block::GLASS);
+    assert!(host.snapshot().is_err());
+    host.files.set_file(path, vec![0; 8192]);
+    host.snapshot().unwrap();
+    host.finish().unwrap();
+}
+
+#[test]
 fn save_all_captures_the_block_before_a_later_command_in_the_same_tick() {
     let mut host = Embedded::open(Content(()), flat()).unwrap();
     let player = host.join("Builder", true).unwrap();

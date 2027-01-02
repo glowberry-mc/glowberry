@@ -638,7 +638,9 @@ impl Square {
         world.chunks.limit_unloads(false);
         timing::FLUSH
             .measure(|| world.flush_save().recv())
-            .map_err(|_| "chunk IO stopped before flush".to_string())
+            .map_err(|_| "chunk IO stopped before flush".to_string())?
+            .then_some(())
+            .ok_or_else(|| "could not flush generated chunks".to_string())
     }
 
     /// Later rows can arrive first. Only advance past a contiguous prefix.
