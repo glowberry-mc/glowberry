@@ -140,7 +140,7 @@ impl Game {
             unreachable!()
         };
         self.enter(travel.to);
-        let spawn = self.world.spawn();
+        let spawn = search.spawn;
         let pos = search.next_position(&mut self.world, &mut travel.held)?;
         Some((pos, [spawn.yaw, spawn.pitch]))
     }

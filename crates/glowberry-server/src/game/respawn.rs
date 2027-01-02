@@ -22,6 +22,7 @@ pub(super) struct Search {
     cursor: i64,
     left: i64,
     border_centre: Option<[i32; 2]>,
+    pub(super) spawn: glowberry_anvil::level::Spawn,
 }
 
 impl Search {
@@ -30,12 +31,13 @@ impl Search {
     }
 
     /// Adventure and Spectator world respawns ignore the radius.
-    fn centre(border_centre: Option<[i32; 2]>) -> Self {
+    fn centre(world: &World, border_centre: Option<[i32; 2]>) -> Self {
         Self {
             width: 1,
             cursor: 0,
             left: 0,
             border_centre,
+            spawn: world.spawn(),
         }
     }
 
@@ -58,7 +60,7 @@ impl Search {
                 GameMode::Adventure | GameMode::Spectator
             )
         {
-            return Self::centre(border_centre);
+            return Self::centre(world, border_centre);
         }
         let [x, _, z] = world.spawn().pos;
         let [x, z] = border_centre.unwrap_or([x, z]);
@@ -79,6 +81,7 @@ impl Search {
             cursor: (rng.next_u64() % cells as u64) as i64,
             left: cells,
             border_centre,
+            spawn: world.spawn(),
         }
     }
 
@@ -87,7 +90,7 @@ impl Search {
         world: &mut World,
         held: &mut [ChunkPos; 2],
     ) -> Option<[f64; 3]> {
-        let [cx, cy, cz] = world.spawn().pos;
+        let [cx, cy, cz] = self.spawn.pos;
         let [cx, cz] = self.border_centre.unwrap_or([cx, cz]);
         // Bound the work for a large radius over an ocean.
         for _ in 0..64 {
@@ -411,6 +414,7 @@ mod tests {
         ] {
             world.set_block(BlockPos::new(9, 160, 8), state);
             let mut search = Search {
+                spawn,
                 width: 3,
                 cursor: 5,
                 left: 9,

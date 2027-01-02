@@ -652,3 +652,29 @@ fn outside_the_border_only_respawns_move_to_the_border_centre() {
     }
     game.shutdown();
 }
+
+#[test]
+fn moving_world_spawn_does_not_redirect_a_pending_respawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |_| {});
+    console(&mut game, "setworldspawn 4096 -50 4096 37 18");
+    console(&mut game, "gamerule respawn_radius 0");
+    let _packets = join_probe(&mut game, [8., -60., 8.]);
+    game.acknowledge_spawn(0);
+    game.kill(0);
+    game.respawn(0);
+    game.run_travels();
+    assert!(game.players[0].vitals.is_dead());
+    console(
+        &mut game,
+        "execute in the_end run setworldspawn 24 139 8 82 25",
+    );
+    game.enter(Dimension::Overworld);
+    game.world.wait_for_chunks();
+    game.run_travels();
+    assert_eq!(game.dimension(), Dimension::Overworld);
+    let player = &game.players[0];
+    assert_eq!(player.position, [4096.5, -60., 4096.5]);
+    assert_eq!([player.yaw, player.pitch], [37., 18.]);
+    game.shutdown();
+}
