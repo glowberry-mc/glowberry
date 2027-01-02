@@ -62,6 +62,7 @@ pub(super) struct Combat {
 const IN_COMBAT: u8 = 1;
 const HIT_MOTION: u8 = 2;
 const BODY_GONE: u8 = 4;
+const REJOINED_DEAD: u8 = 8;
 
 enum Knockback {
     Direct(f64),
@@ -72,6 +73,14 @@ enum Knockback {
 const SPIN_TICKS: u8 = 20;
 
 impl Player {
+    pub(super) fn mark_rejoined_dead(&mut self) {
+        self.combat.flags |= REJOINED_DEAD;
+    }
+
+    pub(super) fn rejoined_dead(&self) -> bool {
+        self.combat.flags & REJOINED_DEAD != 0
+    }
+
     pub(super) fn body_gone(&self) -> bool {
         self.combat.flags & BODY_GONE != 0
     }

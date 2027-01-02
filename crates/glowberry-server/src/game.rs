@@ -1868,7 +1868,8 @@ impl Game {
         player.sync_vitals();
         player.sync_experience();
         if player.vitals.is_dead() {
-            // Saved while dead: straight to the death screen.
+            // Vanilla accepts movement on this death screen after reconnecting.
+            player.mark_rejoined_dead();
             player.send(&play::PlayerCombatKill {
                 player_id: entity_id,
                 message: &Text::default(),
@@ -3034,7 +3035,6 @@ impl Game {
             // A dead player keeps their seat and pose until the body is removed.
             play::Serverbound::MoveVehicle(..)
             | play::Serverbound::PaddleBoat(_)
-            | play::Serverbound::PlayerInput(_)
             | play::Serverbound::PlayerCommand(
                 play::PlayerCommand::Jump(_)
                 | play::PlayerCommand::OpenInventory
@@ -3045,6 +3045,12 @@ impl Game {
                 self.move_vehicle(index, report, ground)
             }
             play::Serverbound::PaddleBoat(paddles) => self.paddle_boat(index, paddles),
+            play::Serverbound::PlayerInput(input) if player.vitals.is_dead() => {
+                // Input predicates still see the keys. A dead rider keeps their seat.
+                if player.controls.vehicle == 0 {
+                    player.controls.input = input;
+                }
+            }
             play::Serverbound::PlayerInput(input) => {
                 player.controls.input = input;
                 self.set_sneaking(index, input.shift());
@@ -4644,6 +4650,46 @@ pub(crate) mod tests {
 
     fn drain(reader: &mut OutboundReceiver) -> Vec<Bytes> {
         std::iter::from_fn(|| reader.try_recv().ok()).collect()
+    }
+
+    #[test]
+    fn rejoining_dead_accepts_movement_without_respawning() {
+        use glowberry_protocol::packets::block::PlayerInput;
+
+        for ticks in [2, 40] {
+            let (_dir, mut game, _alice) = joined_game();
+            game.acknowledge_spawn(0);
+            game.kill(0);
+            for _ in 0..ticks {
+                game.tick_player_effects(0);
+            }
+            let before = game.players[0].position;
+            let mut to = before;
+            to[0] += 0.5;
+            let movement = || {
+                play::Serverbound::MovePlayer(play::MovePlayer {
+                    position: Some(to),
+                    rotation: Some([52., 13.]),
+                    on_ground: true,
+                })
+            };
+            game.handle_packet(0, movement());
+            assert_eq!(game.players[0].position, before);
+            let player = game.depart(1, None).unwrap();
+            let (Event::Join(joining), _reader) = queued_join(2, player.uuid, "alice") else {
+                unreachable!()
+            };
+            game.join(joining, Ok(player.data));
+            game.acknowledge_spawn(0);
+            game.handle_packet(0, movement());
+            game.handle_packet(0, play::Serverbound::PlayerInput(PlayerInput(1)));
+            let player = &game.players[0];
+            assert!(player.vitals.is_dead());
+            assert_eq!(player.position, to);
+            assert_eq!([player.yaw, player.pitch], [52., 13.]);
+            assert_eq!(player.controls.input.0, 1);
+            game.shutdown();
+        }
     }
 
     #[test]

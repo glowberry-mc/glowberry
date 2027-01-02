@@ -687,7 +687,7 @@ impl Game {
             self.leave(conn, Some(kick(INVALID_MOVEMENT)));
             return;
         }
-        if player.vitals.is_dead() {
+        if player.vitals.is_dead() && !player.rejoined_dead() {
             return;
         }
         if player.controls.vehicle != 0 {
@@ -727,6 +727,9 @@ impl Game {
         }
         if let Some([yaw, pitch]) = movement.rotation {
             player.turn(yaw, pitch);
+        }
+        if player.rejoined_dead() {
+            return;
         }
         player.on_ground = movement.on_ground;
         player.moved |= position != from;
