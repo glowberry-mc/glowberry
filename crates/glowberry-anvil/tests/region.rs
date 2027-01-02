@@ -278,12 +278,13 @@ fn damage_is_an_error_not_a_missing_chunk() {
 
 #[cfg(target_os = "linux")]
 #[test]
-#[ignore = "run with TMPDIR on a private 4 KiB tmpfs"]
+#[ignore = "run with TMPDIR on a private 12 KiB tmpfs"]
 fn refused_header_does_not_publish_the_chunk() {
     let dir = TempDir::new("full");
+    fs::write(dir.0.join("spare"), [0; 2 * SECTOR]).unwrap();
     let path = dir.0.join("r.0.0.mca");
     let mut region = RegionFile::open(&path, true).unwrap().unwrap();
-    // The payload fills the only page. The sparse header needs a second.
+    // The payload fills the last page. The sparse header needs a second.
     let error = region
         .write(0, 0, Compression::Uncompressed, b"new")
         .unwrap_err();
