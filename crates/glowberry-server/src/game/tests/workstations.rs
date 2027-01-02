@@ -174,11 +174,12 @@ fn workstation_shutdown_saves_the_cut_and_unspent_input_once() {
     assert_eq!(visible(&game, 1).count(), 2);
     game.shutdown();
     let saved = PlayerData::read(&dir.0, uuid).unwrap().unwrap();
-    let mut items: Vec<_> = player_data::restore(&saved, "alice")
-        .items
-        .into_iter()
-        .map(|(_, item)| (item.item().name(), item.count()))
-        .collect();
+    let mut items: Vec<_> =
+        player_data::restore(&saved, "alice", crate::world::Dimension::Overworld)
+            .items
+            .into_iter()
+            .map(|(_, item)| (item.item().name(), item.count()))
+            .collect();
     items.sort();
     assert_eq!(items, [("minecraft:stone", 6), ("minecraft:stone_slab", 2)]);
 }

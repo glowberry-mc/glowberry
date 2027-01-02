@@ -1577,7 +1577,7 @@ impl Game {
         let data = Self::player_data(&joining.name, joining.uuid, read);
         let mut restored = data
             .as_ref()
-            .map(|data| player_data::restore(data, &joining.name));
+            .map(|data| player_data::restore(data, &joining.name, self.world.spawn_dimension()));
         let position = restored.as_ref().and_then(|r| r.position).unwrap_or(spawn);
         // The player appears in the dimension they were saved in.
         self.enter(if first_join {

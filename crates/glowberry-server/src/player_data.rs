@@ -22,9 +22,6 @@ use crate::{
     world::Dimension,
 };
 
-/// The dimension of the world spawn, and of players whose own is unknown.
-pub const OVERWORLD: &str = "minecraft:overworld";
-
 /// Keys of the saved `equipment` map and the window slots they fill.
 const EQUIPMENT: [(&str, usize); 5] = [
     ("head", 5),
@@ -46,8 +43,7 @@ fn window_slot(saved: u8) -> Option<usize> {
 
 /// The player's state as their file has it.
 pub struct Restored {
-    /// `None` puts them at world spawn: nothing saved yet, or a position in
-    /// a dimension Glowberry doesn't have.
+    /// A missing or non-finite position puts the player at world spawn.
     pub position: Option<[f64; 3]>,
     /// The dimension `position` is in.
     pub dimension: Dimension,
@@ -66,21 +62,15 @@ pub struct Restored {
 }
 
 /// Reads what Glowberry uses out of a player's file. `name` is for logs.
-pub fn restore(data: &PlayerData, name: &str) -> Restored {
-    let saved = data.dimension().unwrap_or(OVERWORLD);
-    let dimension = Dimension::from_id(saved);
-    let position = data
-        .pos()
-        .filter(|pos| pos.iter().all(|v| v.is_finite()))
-        .filter(|_| dimension.is_some());
+pub fn restore(data: &PlayerData, name: &str, spawn_dimension: Dimension) -> Restored {
+    let dimension = data
+        .dimension()
+        .and_then(Dimension::from_id)
+        .unwrap_or(spawn_dimension);
+    let position = data.pos().filter(|pos| pos.iter().all(|v| v.is_finite()));
     if data.pos().is_some() && position.is_none() {
-        warn!(
-            name,
-            dimension = saved,
-            "can't place a player saved in another dimension; using world spawn"
-        );
+        warn!(name, "invalid saved position, using world spawn");
     }
-    let dimension = dimension.unwrap_or(Dimension::Overworld);
     let rotation = data
         .rotation()
         .filter(|r| r.iter().all(|v| v.is_finite()))
@@ -287,7 +277,7 @@ mod tests {
     }
 
     fn round_trip(data: &PlayerData) -> PlayerData {
-        let restored = restore(data, "test");
+        let restored = restore(data, "test", Dimension::Overworld);
         let mut inventory = Inventory::new();
         inventory.restore(restored.items, restored.selected);
         let mut stored = data.clone();
@@ -323,7 +313,7 @@ mod tests {
             ("offhand", item("minecraft:shield", 1)),
         ]);
         data.set_selected_slot(4);
-        let restored = restore(&data, "test");
+        let restored = restore(&data, "test", Dimension::Overworld);
         let mut inventory = Inventory::new();
         inventory.restore(restored.items, restored.selected);
         let name = |slot| {
@@ -358,17 +348,17 @@ mod tests {
     }
 
     #[test]
-    fn players_in_missing_dimensions_start_at_spawn() {
+    fn players_in_missing_dimensions_keep_their_position() {
         let mut data = PlayerData::new(UUID, WORLD_VERSION);
         data.set_pos([100.5, 70.0, 0.5]);
         data.set_dimension("example:missing");
-        let restored = restore(&data, "test");
-        assert_eq!(restored.position, None);
-        assert_eq!(restored.dimension, Dimension::Overworld);
+        let restored = restore(&data, "test", Dimension::End);
+        assert_eq!(restored.position, data.pos());
+        assert_eq!(restored.dimension, Dimension::End);
 
         for dimension in Dimension::ALL {
             data.set_dimension(dimension.id());
-            let restored = restore(&data, "test");
+            let restored = restore(&data, "test", Dimension::Overworld);
             assert_eq!(restored.position, data.pos());
             assert_eq!(restored.dimension, dimension);
         }
@@ -393,7 +383,7 @@ mod tests {
         let data = PlayerData {
             data: root.into_compound().unwrap(),
         };
-        let restored = restore(&data, "test");
+        let restored = restore(&data, "test", Dimension::Overworld);
         assert!(!restored.items.is_empty());
         assert_eq!(round_trip(&data), data);
     }

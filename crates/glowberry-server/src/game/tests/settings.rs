@@ -706,3 +706,32 @@ fn centre_fallback_can_stand_in_a_waterlogged_plant() {
     }
     game.shutdown();
 }
+
+#[test]
+fn missing_player_dimension_keeps_the_position_in_the_spawn_dimension() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |_| {});
+    console(&mut game, "execute in the_end run setworldspawn 8 140 8");
+    for dim in [
+        None,
+        Some("minecraft:nowherezz"),
+        Some("otherpack:overworld"),
+    ] {
+        let uuid = Uuid::new_v4();
+        let mut data = PlayerData::new(uuid.as_u128(), WORLD_VERSION);
+        data.set_pos([7.5, 75., 9.5]);
+        if let Some(id) = dim {
+            data.set_dimension(id);
+        }
+        data.write(dir.path(), uuid.as_u128()).unwrap();
+        let (join, _packets) = queued_join(1, uuid, "Alice");
+        game.receive(join);
+        game.finish_input();
+        finish_join(&mut game, 1);
+        assert_eq!(game.dimension(), Dimension::End, "{dim:?}");
+        assert_eq!(game.players[0].position, [7.5, 75., 9.5]);
+        game.leave(1, None);
+        game.enter(Dimension::Overworld);
+    }
+    game.shutdown();
+}

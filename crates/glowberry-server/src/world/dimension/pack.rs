@@ -569,10 +569,10 @@ fn load_player(
             result => result,
         }
         .map_err(|e| format!("preserving player in {id}: {e}"))?;
-        tracing::warn!(%id, backup = %copy.display(), "missing dimension, keeping player position in the overworld");
+        tracing::warn!(%id, backup = %copy.display(), "missing dimension, keeping player position in the spawn dimension");
         data.data.remove("sleeping_pos");
         data.data.remove("SleepTimer");
-        data.set_dimension(Dimension::Overworld.id());
+        data.data.remove("Dimension");
     }
     Ok(Some(data))
 }
@@ -742,7 +742,7 @@ mod tests {
         assert!(error.contains("preserving player"));
         assert_eq!(fs::read(&original).unwrap(), bytes);
         let recovered = read_player(dir, 42).unwrap().unwrap();
-        assert_eq!(recovered.dimension(), Some("minecraft:overworld"));
+        assert_eq!(recovered.dimension(), None);
         assert_eq!(recovered.pos(), player.pos());
         recovered.write(dir, 42).unwrap();
         recovered.write(dir, 42).unwrap();
