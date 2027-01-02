@@ -3053,7 +3053,9 @@ impl Game {
             }
             play::Serverbound::PlayerInput(input) => {
                 player.controls.input = input;
-                self.set_sneaking(index, input.shift());
+                if player.spawn_protection == 0 {
+                    self.set_sneaking(index, input.shift());
+                }
                 if input.shift() {
                     self.release_camera(index);
                 }
@@ -4863,6 +4865,23 @@ pub(crate) mod tests {
             permit: reader.try_admit(64).unwrap(),
         });
         assert!(reader.try_recv().unwrap().windows(4).any(|w| w == b"list"));
+    }
+
+    #[test]
+    fn loading_keeps_input_but_sneaking_needs_a_fresh_packet() {
+        use glowberry_protocol::packets::block::PlayerInput;
+
+        let (_dir, mut game, _packets) = joined_game();
+        let input = PlayerInput(0x21);
+        let id = game.players[0].awaiting_teleport.unwrap();
+        game.apply_packet(0, play::Serverbound::AcceptTeleportation(id));
+        game.apply_packet(0, play::Serverbound::PlayerInput(input));
+        assert!(game.players[0].controls.input.shift());
+        assert!(!game.players[0].sneaking);
+        game.apply_packet(0, play::Serverbound::PlayerLoaded);
+        assert!(!game.players[0].sneaking);
+        game.apply_packet(0, play::Serverbound::PlayerInput(input));
+        assert!(game.players[0].sneaking);
     }
 
     #[test]
