@@ -21,6 +21,7 @@ pub(super) struct Search {
     width: i64,
     cursor: i64,
     left: i64,
+    border_centre: Option<[i32; 2]>,
 }
 
 impl Search {
@@ -29,24 +30,38 @@ impl Search {
     }
 
     /// Adventure and Spectator world respawns ignore the radius.
-    fn centre() -> Self {
+    fn centre(border_centre: Option<[i32; 2]>) -> Self {
         Self {
             width: 1,
             cursor: 0,
             left: 0,
+            border_centre,
         }
     }
 
     pub(super) fn new(world: &World, rng: &mut Rng) -> Self {
+        Self::around(world, rng, None)
+    }
+
+    pub(super) fn respawn(world: &World, rng: &mut Rng) -> Self {
+        let border = world.border_in(world.spawn_dimension());
+        let [x, y, z] = world.spawn().pos;
+        let centre = (!border.contains(BlockPos::new(x, y, z)))
+            .then(|| border.packet.center.map(|v| v.floor() as i32));
+        Self::around(world, rng, centre)
+    }
+
+    fn around(world: &World, rng: &mut Rng, border_centre: Option<[i32; 2]>) -> Self {
         if world.spawn_dimension().has_ceiling()
             || matches!(
                 world.default_game_mode(),
                 GameMode::Adventure | GameMode::Spectator
             )
         {
-            return Self::centre();
+            return Self::centre(border_centre);
         }
         let [x, _, z] = world.spawn().pos;
+        let [x, z] = border_centre.unwrap_or([x, z]);
         let border = world
             .border_in(world.spawn_dimension())
             .distance(f64::from(x), f64::from(z))
@@ -63,6 +78,7 @@ impl Search {
             width,
             cursor: (rng.next_u64() % cells as u64) as i64,
             left: cells,
+            border_centre,
         }
     }
 
@@ -72,6 +88,7 @@ impl Search {
         held: &mut [ChunkPos; 2],
     ) -> Option<[f64; 3]> {
         let [cx, cy, cz] = world.spawn().pos;
+        let [cx, cz] = self.border_centre.unwrap_or([cx, cz]);
         // Bound the work for a large radius over an ocean.
         for _ in 0..64 {
             let (x, z) = if self.left == 0 {
@@ -92,6 +109,11 @@ impl Search {
             let surface = column.height(2, local_x, local_z);
             if self.left == 0 {
                 // Start inside the saved chamber. A roof above it need not be the floor.
+                let cy = if self.border_centre.is_some() {
+                    surface
+                } else {
+                    cy
+                };
                 let bottom = world.min_y() + 1;
                 let mut pos = [
                     f64::from(cx) + 0.5,
@@ -392,6 +414,7 @@ mod tests {
                 width: 3,
                 cursor: 5,
                 left: 9,
+                border_centre: None,
             };
             assert_eq!(
                 search.next_position(world, &mut [chunk; 2]),

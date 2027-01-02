@@ -88,7 +88,7 @@ impl Game {
         let chunk = ChunkPos::of_block(BlockPos::new(x, y, z));
         let target = match point {
             Some(point) => SpawnTarget::Saved(point),
-            None => SpawnTarget::World(Search::new(&self.world, &mut self.rng)),
+            None => SpawnTarget::World(Search::respawn(&self.world, &mut self.rng)),
         };
         self.travels.push(Travel {
             conn: player.conn,
@@ -134,7 +134,7 @@ impl Game {
                 param: 0.0,
             });
             travel.to = self.world.spawn_dimension();
-            *target = SpawnTarget::World(Search::new(&self.world, &mut self.rng));
+            *target = SpawnTarget::World(Search::respawn(&self.world, &mut self.rng));
         }
         let SpawnTarget::World(search) = target else {
             unreachable!()

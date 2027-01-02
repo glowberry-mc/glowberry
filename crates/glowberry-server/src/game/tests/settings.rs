@@ -619,3 +619,36 @@ fn respawn_radius_uses_the_destination_border() {
     assert_eq!(game.players[0].position, [10.5, 161., 10.5]);
     game.shutdown();
 }
+
+#[test]
+fn outside_the_border_only_respawns_move_to_the_border_centre() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |_| {});
+    for x in [0, 2] {
+        load(&mut game, ChunkPos { x, z: x });
+    }
+    for line in [
+        "setworldspawn 8 100 8",
+        "worldborder center 40.5 40.5",
+        "worldborder set 10",
+        "gamerule respawn_radius 0",
+        "fill 38 160 38 42 160 42 water",
+        "setblock 42 165 42 stone",
+    ] {
+        console(&mut game, line);
+    }
+    let (join, _packets) = queued_join(1, Uuid::new_v4(), "Alice");
+    game.receive(join);
+    game.finish_input();
+    finish_join(&mut game, 1);
+    assert!((7.5..=9.5).contains(&game.players[0].position[0]));
+    for (radius, expected) in [(0, [40.5, 161., 40.5]), (2, [42.5, 166., 42.5])] {
+        console(&mut game, &format!("gamerule respawn_radius {radius}"));
+        game.acknowledge_spawn(0);
+        game.kill(0);
+        game.respawn(0);
+        game.run_travels();
+        assert_eq!(game.players[0].position, expected);
+    }
+    game.shutdown();
+}
