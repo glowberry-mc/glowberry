@@ -251,6 +251,41 @@ mod tests {
     }
 
     #[test]
+    fn an_item_can_leave_an_end_portal_with_world_spawn_in_the_end() {
+        use glowberry_nbt::{Compound, Tag};
+
+        let (_dir, mut game) = portal_game();
+        game.enter(Dimension::End);
+        load(&mut game, ORIGIN);
+        let mut spawn = game.world.spawn();
+        spawn.pos = [8, 140, 8];
+        game.world.set_spawn(spawn);
+        game.world.set_block(BlockPos::new(8, 135, 8), block::STONE);
+        let portal = BlockPos::new(4, 120, 8);
+        game.world.set_block(portal, block::END_PORTAL);
+        let data = Compound::new().with(
+            "Item",
+            Tag::compound(
+                Compound::new()
+                    .with("id", "minecraft:stone")
+                    .with("count", 1_i32),
+            ),
+        );
+        let slot = game
+            .summon("minecraft:item", [4.5, 120.5, 8.5], data)
+            .unwrap();
+        let (id, uuid, pos) = game.entities.identity(slot);
+        assert!(game.tick_moving_portal(slot, pos));
+        game.run_crossings();
+        game.run_crossings();
+        assert_eq!(
+            game.entities.identity(game.entities.by_id(id).unwrap()),
+            (id, uuid, [8.5, 136., 8.5])
+        );
+        game.shutdown();
+    }
+
+    #[test]
     fn pig_enters_the_end_and_returns_to_world_spawn() {
         let (_dir, mut game) = portal_game();
         load(&mut game, ORIGIN);

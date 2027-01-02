@@ -460,7 +460,7 @@ impl Game {
     ) -> Option<Slot> {
         let turn = portal.unwrap_or(0.);
         // The End portal leaves everything facing west.
-        let to_platform = portal.is_some() && to == Dimension::End;
+        let to_platform = portal.is_some() && from != to && to == Dimension::End;
         self.enter(from);
         let root = self.entities.by_id(root_id)?;
         // Riders arrive before what carries them, which sets their turn in
@@ -481,11 +481,13 @@ impl Game {
         for &(id, parent) in &ids {
             if let Some(slot) = self.entities.by_id(id) {
                 let uuid = self.entities.identity(slot).1;
-                self.enter(to);
-                if !self.uuid_available(uuid) {
-                    return None;
+                if from != to {
+                    self.enter(to);
+                    if !self.uuid_available(uuid) {
+                        return None;
+                    }
+                    self.enter(from);
                 }
-                self.enter(from);
                 if self.entities.removed(slot)
                     || (slot.is_mob() && self.entities.mob(slot).health <= 0.)
                 {
