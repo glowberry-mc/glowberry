@@ -119,6 +119,30 @@ pub fn folder(world: &Path) -> PathBuf {
     world.join("players/data")
 }
 
+// Gzip decoding also returns IO errors, but without an OS error code.
+fn os_error(error: &Error) -> bool {
+    matches!(error, Error::Io(e) | Error::Nbt(glowberry_nbt::Error::Io(e)) if e.raw_os_error().is_some())
+}
+
+fn preserve(current: &Path, copy: &Path) -> std::io::Result<()> {
+    // Vanilla's session lock is independent on Linux. Claim the name exclusively.
+    let saved = match fs::hard_link(current, copy) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(e),
+        Err(_) => {
+            let mut source = File::open(current)?;
+            let mut target = File::create_new(copy)?;
+            std::io::copy(&mut source, &mut target).and_then(|_| target.sync_all())
+        }
+    };
+    // Retire the damaged name before the next save can rotate it over the backup.
+    if let Err(e) = saved.and_then(|()| fs::remove_file(current)) {
+        let _ = fs::remove_file(copy);
+        return Err(e);
+    }
+    Ok(())
+}
+
 impl PlayerData {
     /// A file for a player who has never joined. Vanilla fills in defaults
     /// for every key left out.
@@ -153,12 +177,7 @@ impl PlayerData {
                 }
                 Ok(old)
             },
-            |copy| {
-                // A hard link cannot replace an earlier copy. Only then retire
-                // the damaged name so the next save cannot rotate it over the backup.
-                fs::hard_link(&current, folder.join(copy))?;
-                fs::remove_file(&current)
-            },
+            |copy| preserve(&current, &folder.join(copy)),
             std::time::SystemTime::now,
         )
     }
@@ -188,6 +207,7 @@ impl PlayerData {
         let damage = match current {
             Ok(Some(data)) => return Ok(Some(data)),
             Ok(None) => return backup(),
+            Err(e) if os_error(&e) => return Err(e),
             Err(e) => e,
         };
         let name = hyphenated(uuid);
@@ -199,6 +219,7 @@ impl PlayerData {
         let data = match backup() {
             Ok(Some(data)) => data,
             Ok(None) => return Err(failed("missing .dat_old".into())),
+            Err(e) if os_error(&e) => return Err(failed(format!("cannot read .dat_old ({e})"))),
             Err(e) => return Err(failed(format!("damaged .dat_old ({e})"))),
         };
         let instant = time::OffsetDateTime::from(now());
@@ -594,6 +615,49 @@ mod tests {
             fs::read(folder.join(format!("{name}.dat_old"))).unwrap(),
             b"also damaged"
         );
+        fs::remove_dir_all(world).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn os_errors_leave_both_player_files_alone() {
+        use std::os::unix::fs::symlink;
+        let world =
+            std::env::temp_dir().join(format!("glowberry-player-io-{}", std::process::id()));
+        let player = PlayerData::new(UUID, 5023);
+        player.write(&world, UUID).unwrap();
+        let folder = folder(&world);
+        let file = folder.join(format!("{}.dat", hyphenated(UUID)));
+        let old = file.with_extension("dat_old");
+        fs::rename(&file, &old).unwrap();
+        let good = fs::read(&old).unwrap();
+
+        // Following a loop fails even as root, unlike a permissions check.
+        symlink(&file, &file).unwrap();
+        let error = PlayerData::read(&world, UUID).unwrap_err();
+        assert!(matches!(error, Error::Io(e) if e.raw_os_error().is_some()));
+        assert_eq!(fs::read_link(&file).unwrap(), file);
+        assert_eq!(fs::read(&old).unwrap(), good);
+        fs::remove_file(&file).unwrap();
+
+        // Opening a directory succeeds on Linux, then reading through gzip fails.
+        fs::create_dir(&file).unwrap();
+        let error = PlayerData::read(&world, UUID).unwrap_err();
+        assert!(
+            matches!(error, Error::Nbt(glowberry_nbt::Error::Io(e)) | Error::Io(e) if e.raw_os_error().is_some())
+        );
+        assert!(file.is_dir());
+        assert_eq!(fs::read(&old).unwrap(), good);
+        fs::remove_dir(&file).unwrap();
+
+        fs::write(&file, b"broken").unwrap();
+        fs::remove_file(&old).unwrap();
+        symlink(&old, &old).unwrap();
+        let error = PlayerData::read(&world, UUID).unwrap_err().to_string();
+        assert!(!error.contains("damaged .dat_old"), "{error}");
+        assert_eq!(fs::read(&file).unwrap(), b"broken");
+        assert_eq!(fs::read_link(&old).unwrap(), old);
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 2);
         fs::remove_dir_all(world).unwrap();
     }
 
