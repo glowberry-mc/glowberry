@@ -135,9 +135,19 @@ fn preserve(current: &Path, copy: &Path) -> std::io::Result<()> {
             std::io::copy(&mut source, &mut target).and_then(|_| target.sync_all())
         }
     };
+    finish_preservation(current, copy, saved)
+}
+
+fn finish_preservation(
+    current: &Path,
+    copy: &Path,
+    saved: std::io::Result<()>,
+) -> std::io::Result<()> {
     // Retire the damaged name before the next save can rotate it over the backup.
     if let Err(e) = saved.and_then(|()| fs::remove_file(current)) {
-        let _ = fs::remove_file(copy);
+        if current.symlink_metadata().is_ok() {
+            let _ = fs::remove_file(copy);
+        }
         return Err(e);
     }
     Ok(())
@@ -213,7 +223,7 @@ impl PlayerData {
         let name = hyphenated(uuid);
         let failed = |why: String| {
             Error::corrupt(format!(
-                "{name}.dat damaged ({damage}), backup not used: {why}, original left in place"
+                "{name}.dat damaged ({damage}), backup not used: {why}"
             ))
         };
         let data = match backup() {
@@ -243,7 +253,11 @@ impl PlayerData {
                     return Ok(Some(data));
                 }
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(failed(format!("cannot preserve {name}.dat ({e})"))),
+                Err(e) => {
+                    return Err(failed(format!(
+                        "recovery failed ({e}). Check players/data/{copy}"
+                    )));
+                }
             }
         }
         Err(failed("no free damaged file name".into()))
@@ -662,6 +676,20 @@ mod tests {
     }
 
     #[test]
+    fn failed_removal_keeps_the_copy_when_the_original_has_gone() {
+        let dir = std::env::temp_dir().join(format!("glowberry-retire-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let current = dir.join("player.dat");
+        let copy = dir.join("player_corrupted.dat");
+        fs::write(&current, b"damaged").unwrap();
+        fs::rename(&current, &copy).unwrap();
+        let error = finish_preservation(&current, &copy, Ok(())).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+        assert_eq!(fs::read(copy).unwrap(), b"damaged");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn recovery_refuses_to_save_when_the_damaged_file_cannot_be_kept() {
         let error = PlayerData::read_with_backup(
             UUID,
@@ -671,7 +699,7 @@ mod tests {
             || std::time::UNIX_EPOCH,
         )
         .unwrap_err();
-        assert!(error.to_string().contains("cannot preserve"));
+        assert!(error.to_string().contains("recovery failed"));
     }
 
     #[test]
