@@ -46,9 +46,12 @@ impl Search {
         }
         let [x, _, z] = world.spawn().pos;
         let border = world.border().distance(f64::from(x), f64::from(z)).floor() as i64;
-        let radius = i64::from(world.game_rules().get_int("minecraft:respawn_radius", 10))
-            .min(border)
-            .max(0);
+        // Within two blocks of the edge or outside, even a zero rule becomes one.
+        let radius = if border < 2 {
+            1
+        } else {
+            i64::from(world.game_rules().get_int("minecraft:respawn_radius", 10)).clamp(0, border)
+        };
         let width = 2 * radius + 1;
         let cells = Self::columns(width);
         Self {

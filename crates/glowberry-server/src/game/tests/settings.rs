@@ -66,6 +66,35 @@ fn first_join_finds_the_only_dry_column_in_the_spawn_square() {
 }
 
 #[test]
+fn spawn_near_or_outside_the_border_forces_radius_one() {
+    for (centre, width, radius, x) in [
+        (8.5, 1, 2, 9.5),
+        (8.0, 2, 0, 9.5),
+        (8.5, 4, 0, 9.5),
+        (8.0, 4, 0, 8.5),
+        (45.0, 4, 0, 9.5),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = flat(dir.path(), |_| {});
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        console(&mut game, "setworldspawn 8 70 8");
+        console(
+            &mut game,
+            &format!("worldborder center {centre:.1} {centre:.1}"),
+        );
+        console(&mut game, &format!("worldborder set {width}"));
+        console(&mut game, &format!("gamerule respawn_radius {radius}"));
+        console(&mut game, "fill 6 -60 6 10 -60 10 water");
+        console(&mut game, "setblock 9 -60 7 stone");
+        let (join, _packets) = queued_join(1, Uuid::new_v4(), "Alice");
+        game.receive(join);
+        game.finish_input();
+        finish_join(&mut game, 1);
+        assert_eq!(game.players[0].position[0], x, "{centre} {width} {radius}");
+    }
+}
+
+#[test]
 fn first_join_only_searches_the_first_1024_columns() {
     let dir = tempfile::tempdir().unwrap();
     let mut game = flat(dir.path(), |_| {});
