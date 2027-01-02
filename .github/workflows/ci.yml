@@ -119,6 +119,20 @@ jobs:
       - name: Check the server for embedded generator output
         run: python3 .github/scripts/check-release-data.py target/debug/glowberry
 
+      - name: Check region recovery on a full disk
+        if: runner.os == 'Linux'
+        run: |
+          set -o pipefail
+          binary=$(cargo test --locked -p glowberry-anvil --test region --no-run --message-format=json |
+            jq -er 'select(.target.name == "region" and .executable) | .executable')
+          disk=$(mktemp -d)
+          trap 'if mountpoint -q "$disk"; then sudo umount "$disk"; fi; rmdir "$disk"' EXIT
+          sudo mount -t tmpfs -o size=12k,mode=700,uid="$(id -u)" tmpfs "$disk"
+          TMPDIR="$disk" "$binary" --ignored --test-threads=1 --exact \
+            refused_header_does_not_publish_the_chunk clear_repairs_a_partly_written_first_location |
+            tee "$RUNNER_TEMP/region-full.log"
+          grep -Fq 'test result: ok. 2 passed' "$RUNNER_TEMP/region-full.log"
+
   # Each comparison starts a vanilla server and then ours, so they take minutes
   # without needing anything from the other tests.
   compare:
