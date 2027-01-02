@@ -255,7 +255,7 @@ impl PlayerData {
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
                 Err(e) => {
                     return Err(failed(format!(
-                        "recovery failed ({e}). Check players/data/{copy}"
+                        "recovery failed ({e}). The damaged file is at {name}.dat or players/data/{copy}"
                     )));
                 }
             }
