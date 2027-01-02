@@ -47,7 +47,10 @@ impl Search {
             return Self::centre();
         }
         let [x, _, z] = world.spawn().pos;
-        let border = world.border().distance(f64::from(x), f64::from(z)).floor() as i64;
+        let border = world
+            .border_in(world.spawn_dimension())
+            .distance(f64::from(x), f64::from(z))
+            .floor() as i64;
         // Within two blocks of the edge or outside, even a zero rule becomes one.
         let radius = if border < 2 {
             1

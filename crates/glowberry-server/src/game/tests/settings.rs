@@ -593,3 +593,29 @@ fn saved_world_spawn_uses_the_dimension_and_checks_clearance_from_the_saved_heig
         game.shutdown();
     }
 }
+
+#[test]
+fn respawn_radius_uses_the_destination_border() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |_| {});
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    for line in [
+        "setworldspawn 8 170 8",
+        "gamerule respawn_radius 2",
+        "fill 6 150 6 10 150 10 water",
+        "setblock 10 160 10 stone",
+        "execute in the_nether run worldborder set 2",
+    ] {
+        console(&mut game, line);
+    }
+    let _packets = join_probe(&mut game, [8., -60., 8.]);
+    game.change_dimension(0, Dimension::Nether, [8., 160., 8.], [0.; 2], false);
+    game.acknowledge_spawn(0);
+    game.kill(0);
+    game.respawn(0);
+    game.run_travels();
+    game.locate(1).unwrap();
+    assert_eq!(game.dimension(), Dimension::Overworld);
+    assert_eq!(game.players[0].position, [10.5, 161., 10.5]);
+    game.shutdown();
+}
