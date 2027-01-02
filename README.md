@@ -10,7 +10,7 @@ A Minecraft Java Edition 26.4 server written in Rust, built for low RAM and vani
 - **Fabric mods, unmodified.** Three server-side Fabric mods already run together on Glowberry, adding about 15 MiB. See the [Fabric host](docs/fabric-host.md) for what works and its limits.
 - **Rust mods and plugins.** Trusted Rust crates in `mods/` compile straight into the server binary, and sandboxed WebAssembly plugins reload while the server runs.
 
-Glowberry is early. [Try it in your browser](https://glowberry.dev/demo) or read the [docs](https://docs.glowberry.dev). If you want a complete server to play on today, see [other servers](docs/comparison.md#other-servers).
+Glowberry is early, so try it on a copy of your world and [check whether it's ready for you](docs/known-limits.md). [Try it in your browser](https://glowberry.dev/demo) or read the [docs](https://docs.glowberry.dev). If you want a complete server to play on today, see [other servers](docs/comparison.md#other-servers).
 
 ## Quick start
 
@@ -52,6 +52,7 @@ Full details, `/summon` examples and known limits: [What works](docs/features.md
 ## Docs
 
 - [Running Glowberry](docs/running.md): `server.properties`, environment overrides, building, why the data step exists, compiled mods, plugins and data packs
+- [Is it ready for my world?](docs/known-limits.md): what to use it for, known problems and choices made on purpose
 - [What works](docs/features.md): survival, world generation, dimensions, mobs, redstone and current limits
 - [Why Glowberry exists](docs/comparison.md): motivation, measurements against vanilla and [other servers](docs/comparison.md#other-servers)
 - [Memory layout](docs/memory.md): where vanilla spends RAM and how Glowberry stores worlds
