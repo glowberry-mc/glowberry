@@ -251,6 +251,40 @@ mod tests {
     }
 
     #[test]
+    fn returning_to_the_end_keeps_the_rider_and_camera_on_the_cart() {
+        let (_dir, mut game) = portal_game();
+        game.enter(Dimension::End);
+        load(&mut game, ORIGIN);
+        let pos = [4.5, 120.5, 8.5];
+        let _rider = join_probe(&mut game, pos);
+        game.change_dimension(0, Dimension::End, pos, [0.; 2], false);
+        let _viewer = join_probe(&mut game, pos);
+        game.change_dimension(0, Dimension::End, pos, [0.; 2], false);
+        let mut spawn = game.world.spawn();
+        spawn.pos = [8, 120, 8];
+        game.world.set_spawn(spawn);
+        game.world.set_block(BlockPos::new(8, 119, 8), block::STONE);
+        game.world
+            .set_block(BlockPos::new(4, 120, 8), block::END_PORTAL);
+        let cart = game
+            .summon("minecraft:minecart", pos, Default::default())
+            .unwrap();
+        let id = game.entities.identity(cart).0;
+        game.board_player(0, id);
+        game.set_game_mode(1, play::GameMode::Spectator);
+        assert!(game.attach_camera(1, id));
+        assert!(game.tick_moving_portal(cart, pos));
+        game.run_crossings();
+        game.run_crossings();
+        game.follow_camera(1);
+        assert_eq!(game.players[0].controls.vehicle, id);
+        assert_eq!(game.players[0].position[0], 8.5);
+        assert_eq!(game.players[1].camera, Some(id));
+        assert_eq!(game.players[1].position, [8.5, 120., 8.5]);
+        game.shutdown();
+    }
+
+    #[test]
     fn an_item_can_leave_an_end_portal_with_world_spawn_in_the_end() {
         use glowberry_nbt::{Compound, Tag};
 
