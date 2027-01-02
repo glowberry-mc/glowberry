@@ -146,7 +146,7 @@ impl EntityView for Present<'_> {
         let players = self
             .players
             .iter()
-            .filter(|player| player.game_mode != GameMode::Spectator)
+            .filter(|player| player.game_mode != GameMode::Spectator && !player.body_gone())
             .filter(|player| intersects(area, &player.hitbox()))
             .count();
         players as u32 + self.entities.count_in(area, felt)
@@ -172,7 +172,7 @@ impl super::Game {
         let players = view
             .players
             .iter()
-            .filter(|player| player.game_mode != GameMode::Spectator)
+            .filter(|player| player.game_mode != GameMode::Spectator && !player.body_gone())
             .map(|player| (player.hitbox(), player.on_ground, player.cause()));
         let entities = (0..view.entities.len()).filter_map(|index| {
             let slot = view.entities.at(index);
