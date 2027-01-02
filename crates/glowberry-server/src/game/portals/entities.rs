@@ -226,7 +226,7 @@ impl Game {
         } else if self.world.block(entry) == block::END_PORTAL {
             (
                 if from == Dimension::End {
-                    Dimension::Overworld
+                    self.world.spawn_dimension()
                 } else {
                     Dimension::End
                 },
@@ -356,7 +356,7 @@ impl Game {
                 other.position(standing, width, height),
                 if gate.axis == other.axis { 0. } else { 90. },
             )
-        } else if trip.to == Dimension::End {
+        } else if trip.from != Dimension::End {
             if !load_exit(
                 &mut self.world,
                 &mut trip.held,

@@ -38,10 +38,12 @@ impl Search {
     }
 
     pub(super) fn new(world: &World, rng: &mut Rng) -> Self {
-        if matches!(
-            world.default_game_mode(),
-            GameMode::Adventure | GameMode::Spectator
-        ) {
+        if world.spawn_dimension().has_ceiling()
+            || matches!(
+                world.default_game_mode(),
+                GameMode::Adventure | GameMode::Spectator
+            )
+        {
             return Self::centre();
         }
         let [x, _, z] = world.spawn().pos;
@@ -86,14 +88,24 @@ impl Search {
             let (local_x, local_z) = ((x & 15) as usize, (z & 15) as usize);
             let surface = column.height(2, local_x, local_z);
             if self.left == 0 {
-                // With no dry column, vanilla uses the surface above the centre,
-                // even when the configured spawn is well above the water.
-                let y = if surface > world.min_y() { surface } else { cy };
-                let mut pos = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+                // Start inside the saved chamber. A roof above it need not be the floor.
+                let bottom = world.min_y() + 1;
+                let mut pos = [
+                    f64::from(cx) + 0.5,
+                    f64::from(cy.clamp(bottom, world.max_y() + 1)),
+                    f64::from(cz) + 0.5,
+                ];
                 while pos[1] <= f64::from(world.max_y())
-                    && physics::is_stuck(world, &bounding_box(pos, 1.8))
+                    && !physics::is_open(world, &bounding_box(pos, 1.8))
                 {
-                    pos[1] += 1.0;
+                    pos[1] += 1.;
+                }
+                while pos[1] > f64::from(bottom) {
+                    let below = [pos[0], pos[1] - 1., pos[2]];
+                    if !physics::is_open(world, &bounding_box(below, 1.8)) {
+                        break;
+                    }
+                    pos = below;
                 }
                 return Some(pos);
             }

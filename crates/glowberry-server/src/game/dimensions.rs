@@ -611,7 +611,7 @@ impl Game {
         self.send_time(player);
         let spawn = self.world.spawn();
         player.send(&play::SetDefaultSpawnPosition {
-            dimension: Dimension::Overworld.id(),
+            dimension: self.world.spawn_dimension().id(),
             pos: BlockPos::new(spawn.pos[0], spawn.pos[1], spawn.pos[2]),
             yaw: spawn.yaw,
             pitch: spawn.pitch,

@@ -546,3 +546,50 @@ fn unreadable_player_scattered_without_overwriting_the_file() {
     game.shutdown();
     assert_eq!(std::fs::read(file).unwrap(), b"unreadable");
 }
+
+#[test]
+fn saved_world_spawn_uses_the_dimension_and_checks_clearance_from_the_saved_height() {
+    for (dim, roof, y, expected) in [
+        (Dimension::Nether, "stone", 95, 91.),
+        (Dimension::Nether, "lava", 119, 125.),
+        (Dimension::Nether, "stone", 160, 125.),
+        (Dimension::End, "stone", 95, 125.),
+        (Dimension::Overworld, "water", 95, 91.),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = flat(dir.path(), |_| {});
+        console(&mut game, "gamerule respawn_radius 0");
+        game.enter(dim);
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        console(
+            &mut game,
+            &format!("execute in {} run setworldspawn 8 {y} 8", dim.id()),
+        );
+        game.shutdown();
+
+        let mut game = flat(dir.path(), |_| {});
+        game.enter(dim);
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        for command in [
+            "fill 8 91 8 8 200 8 air",
+            "setblock 8 90 8 stone",
+            &format!("fill 8 120 8 8 124 8 {roof}"),
+        ] {
+            console(&mut game, &format!("execute in {} run {command}", dim.id()));
+        }
+        game.enter(Dimension::Overworld);
+        let (join, _packets) = queued_join(1, Uuid::new_v4(), "Alice");
+        game.receive(join);
+        game.finish_input();
+        finish_join(&mut game, 1);
+        assert_eq!(game.dimension(), dim);
+        assert_eq!(game.players[0].position, [8.5, expected, 8.5]);
+        game.acknowledge_spawn(0);
+        game.kill(0);
+        game.respawn(0);
+        game.run_travels();
+        assert!(!game.players[0].vitals.is_dead());
+        assert_eq!(game.players[0].position, [8.5, expected, 8.5]);
+        game.shutdown();
+    }
+}

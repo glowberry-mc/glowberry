@@ -81,7 +81,7 @@ impl Game {
         let to = point
             .as_ref()
             .and_then(|point| Dimension::from_id(&point.dimension))
-            .unwrap_or(Dimension::Overworld);
+            .unwrap_or_else(|| self.world.spawn_dimension());
         let [x, y, z] = point
             .as_ref()
             .map_or(self.world.spawn().pos, |point| point.pos);
@@ -133,13 +133,13 @@ impl Game {
                 kind: play::GameEventKind::NoRespawnBlockAvailable,
                 param: 0.0,
             });
-            travel.to = Dimension::Overworld;
+            travel.to = self.world.spawn_dimension();
             *target = SpawnTarget::World(Search::new(&self.world, &mut self.rng));
         }
         let SpawnTarget::World(search) = target else {
             unreachable!()
         };
-        self.enter(Dimension::Overworld);
+        self.enter(travel.to);
         let spawn = self.world.spawn();
         let pos = search.next_position(&mut self.world, &mut travel.held)?;
         Some((pos, [spawn.yaw, spawn.pitch]))

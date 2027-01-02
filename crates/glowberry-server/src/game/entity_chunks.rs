@@ -468,7 +468,11 @@ impl Game {
             joining: self
                 .joining
                 .iter()
-                .filter(|_| dimension == Dimension::Overworld)
+                .filter(|join| {
+                    join.spawn
+                        .as_ref()
+                        .is_some_and(|(_, _, _, dim)| *dim == dimension)
+                })
                 .flat_map(|join| join.requested.iter().copied())
                 .collect(),
             crossings: std::mem::take(&mut self.crossings),

@@ -217,7 +217,7 @@ pub enum Event {
 
 struct PendingJoin {
     request: Joining,
-    spawn: Option<(respawn::Search, ChunkPos, [i32; 3])>,
+    spawn: Option<(respawn::Search, ChunkPos, [i32; 3], Dimension)>,
     requested: Vec<ChunkPos>,
 }
 
@@ -1267,7 +1267,7 @@ impl Game {
             Event::ConfigurationFailed { uuid, visit } => self.failed_visit(uuid, *visit),
             Event::Join(joining) => self.begin_join(joining),
             Event::Leave { conn } => {
-                self.joining.retain(|j| j.request.conn != conn);
+                self.cancel_join(|j| j.conn == conn);
                 self.leave(conn, None);
             }
             Event::Packet {
@@ -1393,7 +1393,7 @@ impl Game {
             self.leave(old, Some(kick("multiplayer.disconnect.duplicate_login")));
         }
         // Dropping a waiting connection's queue closes it.
-        self.joining.retain(|j| j.request.uuid != joining.uuid);
+        self.cancel_join(|j| j.uuid == joining.uuid);
         self.world.load_player(joining.conn, joining.uuid.as_u128());
         self.joining.push(PendingJoin {
             request: joining,
@@ -1402,11 +1402,31 @@ impl Game {
         });
     }
 
+    fn release_join_view(&mut self, dimension: Dimension) {
+        if self.dimension() == dimension {
+            self.views_changed = true;
+        } else if let Some(level) = self
+            .parked
+            .iter_mut()
+            .find(|p| p.world.dimension() == dimension)
+        {
+            level.views_changed = true;
+        }
+    }
+
+    fn cancel_join(&mut self, matches: impl Fn(&Joining) -> bool) {
+        if let Some(index) = self.joining.iter().position(|j| matches(&j.request))
+            && let Some((_, _, _, dimension)) = self.joining.swap_remove(index).spawn
+        {
+            self.release_join_view(dimension);
+        }
+    }
+
     fn joining_views(&self) -> impl Iterator<Item = View> {
         self.sleeping_joins()
             .chain(self.joining.iter().filter_map(|join| {
-                let (_, center, _) = join.spawn.as_ref()?;
-                (self.dimension() == Dimension::Overworld).then_some(View {
+                let (_, center, _, dimension) = join.spawn.as_ref()?;
+                (self.dimension() == *dimension).then_some(View {
                     center: *center,
                     radius: 1,
                 })
@@ -1416,28 +1436,31 @@ impl Game {
     /// Resume at the same column when its chunk arrives. Only that chunk and
     /// its neighbours need an IO view, even for a large spawn radius.
     fn first_spawn(&mut self, index: usize) -> Option<[f64; 3]> {
-        self.enter(Dimension::Overworld);
+        let dimension = self.world.spawn_dimension();
+        let origin = self.world.spawn().pos;
+        if let Some((_, _, old, dim)) = self.joining[index].spawn
+            && (old != origin || dim != dimension)
+        {
+            self.release_join_view(dim);
+            self.joining[index].requested.clear();
+            self.joining[index].spawn = None;
+        }
+        self.enter(dimension);
         let join = &mut self.joining[index];
         let pending = &mut join.spawn;
-        let origin = self.world.spawn().pos;
-        let previous = pending.as_ref().map(|(_, chunk, old)| {
-            if *old != origin {
-                join.requested.clear();
-            }
-            *chunk
-        });
+        let previous = pending.as_ref().map(|(_, chunk, _, _)| *chunk);
         let mut search = match self.world.default_game_mode() {
             GameMode::Spectator => return Some(self.spawn),
             _ => pending
                 .take()
-                .map(|(search, _, _)| search)
+                .map(|(search, _, _, _)| search)
                 .unwrap_or_else(|| respawn::Search::new(&self.world, &mut self.rng)),
         };
         let mut held = [ChunkPos::containing(self.spawn[0], self.spawn[2]); 2];
         let pos = search.next_position(&mut self.world, &mut held);
         if pos.is_none() {
             self.views_changed |= previous != Some(held[0]);
-            *pending = Some((search, held[0], origin));
+            *pending = Some((search, held[0], origin, dimension));
             // The stride can revisit this chunk after several unload passes.
             if !join.requested.contains(&held[0]) {
                 join.requested.push(held[0]);
@@ -1455,13 +1478,13 @@ impl Game {
                 .iter()
                 .position(|j| j.request.conn == read.conn)
             else {
-                self.views_changed |= read.waiting_for_bed || needs_spawn;
+                self.views_changed |= read.waiting_for_bed;
                 continue;
             };
             // Admission can change while the file or exit chunks load.
             if !self.admits(&self.joining[index].request) {
-                self.views_changed |= read.waiting_for_bed || needs_spawn;
-                self.joining.swap_remove(index);
+                self.views_changed |= read.waiting_for_bed;
+                self.cancel_join(|j| j.conn == read.conn);
                 continue;
             }
             if let Ok(Some(data)) = &mut read.data
@@ -1557,11 +1580,13 @@ impl Game {
             .map(|data| player_data::restore(data, &joining.name));
         let position = restored.as_ref().and_then(|r| r.position).unwrap_or(spawn);
         // The player appears in the dimension they were saved in.
-        self.enter(
+        self.enter(if first_join {
+            self.world.spawn_dimension()
+        } else {
             restored
                 .as_ref()
-                .map_or(Dimension::Overworld, |r| r.dimension),
-        );
+                .map_or(Dimension::Overworld, |r| r.dimension)
+        });
         let [yaw, pitch] = if first_join {
             let spawn = self.world.spawn();
             [spawn.yaw, spawn.pitch]
@@ -1775,7 +1800,7 @@ impl Game {
         self.send_time(&player);
         let world_spawn = self.world.spawn();
         player.send(&play::SetDefaultSpawnPosition {
-            dimension: player_data::OVERWORLD,
+            dimension: self.world.spawn_dimension().id(),
             pos: BlockPos::new(world_spawn.pos[0], world_spawn.pos[1], world_spawn.pos[2]),
             yaw: world_spawn.yaw,
             pitch: world_spawn.pitch,
