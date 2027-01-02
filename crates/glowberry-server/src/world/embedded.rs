@@ -206,9 +206,32 @@ impl Files {
     }
 
     pub(super) fn player(&self, uuid: u128) -> Result<Option<PlayerData>, String> {
-        Ok(self
-            .root(&player_path(uuid))?
-            .map(|data| PlayerData { data }))
+        let path = player_path(uuid);
+        let read = |path: &str| {
+            self.root(path)
+                .map(|root| root.map(|data| PlayerData { data }))
+                .map_err(glowberry_anvil::Error::Corrupt)
+        };
+        PlayerData::read_with_backup(
+            uuid,
+            read(&path),
+            || read(&format!("{path}_old")),
+            |copy| {
+                let copy = format!("players/data/{copy}");
+                let mut store = self.store();
+                if store.files.contains_key(&copy) {
+                    return Err(std::io::ErrorKind::AlreadyExists.into());
+                }
+                let bytes = store
+                    .files
+                    .remove(&path)
+                    .ok_or(std::io::ErrorKind::NotFound)?;
+                store.files.insert(copy, bytes);
+                Ok(())
+            },
+            crate::host::system_time,
+        )
+        .map_err(|e| e.to_string())
     }
 
     pub(super) fn statistics(&self, uuid: u128) -> Statistics {
@@ -636,4 +659,29 @@ impl World {
         world.sea_level = sea_level;
         world
     }
+}
+
+#[test]
+fn embedded_player_recovery_keeps_both_generations() {
+    let files = Files::new(WorldFiles::new(), None);
+    let path = player_path(42);
+    let old = format!("{path}_old");
+    let data = PlayerData::new(42, WORLD_VERSION);
+    files.write(&old, data.data.clone());
+    let good = files.file(&old);
+    assert_eq!(files.player(42).unwrap(), Some(data.clone()));
+    for byte in [1, 2] {
+        files.set_file(&path, vec![byte]);
+        assert_eq!(files.player(42).unwrap(), Some(data.clone()));
+        assert!(files.file(&path).is_none());
+        assert_eq!(files.file(&old), good);
+    }
+    let mut kept: Vec<_> = files
+        .paths()
+        .iter()
+        .filter(|p| p.contains("_corrupted_"))
+        .map(|p| files.file(p).unwrap())
+        .collect();
+    kept.sort();
+    assert_eq!(kept, [vec![1], vec![2]]);
 }

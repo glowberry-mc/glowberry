@@ -11,6 +11,7 @@ flate2.workspace = true
 lz4_flex.workspace = true
 glowberry-nbt.workspace = true
 thiserror.workspace = true
+time = { version = "0.3", features = ["formatting", "macros", "local-offset"] }
 tracing.workspace = true
 xxhash-rust.workspace = true
 

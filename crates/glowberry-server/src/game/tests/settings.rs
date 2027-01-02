@@ -546,3 +546,48 @@ fn unreadable_player_scattered_without_overwriting_the_file() {
     game.shutdown();
     assert_eq!(std::fs::read(file).unwrap(), b"unreadable");
 }
+
+#[test]
+fn damaged_player_recovers_twice_without_rotating_damage_into_the_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let uuid = Uuid::new_v4();
+    let mut data = PlayerData::new(uuid.as_u128(), WORLD_VERSION);
+    data.set_pos([7.5, 75., 9.5]);
+    data.write(dir.path(), uuid.as_u128()).unwrap();
+    let folder = glowberry_anvil::player::folder(dir.path());
+    let file = folder.join(format!("{uuid}.dat"));
+    let old = file.with_extension("dat_old");
+    std::fs::rename(&file, &old).unwrap();
+    let good = std::fs::read(&old).unwrap();
+    for damage in [b"one", b"two"] {
+        std::fs::write(&file, damage).unwrap();
+        let mut game = flat(dir.path(), |_| {});
+        let (join, _packets) = queued_join(1, uuid, "Alice");
+        game.receive(join);
+        game.finish_input();
+        finish_join(&mut game, 1);
+        assert_eq!(game.players[0].position, data.pos().unwrap());
+        game.players[0].position[0] = 12.;
+        game.shutdown();
+        assert_eq!(std::fs::read(&old).unwrap(), good);
+        assert_eq!(
+            PlayerData::read(dir.path(), uuid.as_u128())
+                .unwrap()
+                .unwrap()
+                .pos(),
+            Some([12., 75., 9.5])
+        );
+    }
+    let mut kept: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with(&format!("{uuid}_corrupted_"))
+        })
+        .map(|e| std::fs::read(e.path()).unwrap())
+        .collect();
+    kept.sort();
+    assert_eq!(kept, [b"one", b"two"]);
+}
