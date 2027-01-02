@@ -1402,10 +1402,21 @@ impl World {
         self.state().spawn
     }
 
+    pub fn spawn_dimension(&self) -> Dimension {
+        self.state()
+            .level
+            .data
+            .compound("spawn")
+            .and_then(|spawn| spawn.str("dimension"))
+            .and_then(Dimension::from_id)
+            .unwrap_or(Dimension::Overworld)
+    }
+
     pub fn set_spawn(&mut self, spawn: Spawn) {
+        let dimension = self.dimension();
         let state = self.state_mut();
         state.spawn = spawn;
-        state.level.set_spawn(spawn);
+        state.level.set_spawn_in(spawn, dimension.id());
         self.save_level();
     }
 

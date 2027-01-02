@@ -38,7 +38,7 @@ impl Game {
         let [x, _, z] = self.world.spawn().pos;
         let radius = self.shared.config.spawn_protection.get();
         if radius == 0
-            || self.world.dimension() != crate::world::Dimension::Overworld
+            || self.world.dimension() != self.world.spawn_dimension()
             || pos.x.abs_diff(x).max(pos.z.abs_diff(z)) > radius
         {
             return false;

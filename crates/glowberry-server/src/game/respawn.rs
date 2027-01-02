@@ -21,6 +21,8 @@ pub(super) struct Search {
     width: i64,
     cursor: i64,
     left: i64,
+    border_centre: Option<[i32; 2]>,
+    pub(super) spawn: glowberry_anvil::level::Spawn,
 }
 
 impl Search {
@@ -29,23 +31,43 @@ impl Search {
     }
 
     /// Adventure and Spectator world respawns ignore the radius.
-    fn centre() -> Self {
+    fn centre(world: &World, border_centre: Option<[i32; 2]>) -> Self {
         Self {
             width: 1,
             cursor: 0,
             left: 0,
+            border_centre,
+            spawn: world.spawn(),
         }
     }
 
     pub(super) fn new(world: &World, rng: &mut Rng) -> Self {
-        if matches!(
-            world.default_game_mode(),
-            GameMode::Adventure | GameMode::Spectator
-        ) {
-            return Self::centre();
+        Self::around(world, rng, None)
+    }
+
+    pub(super) fn respawn(world: &World, rng: &mut Rng) -> Self {
+        let border = world.border_in(world.spawn_dimension());
+        let [x, y, z] = world.spawn().pos;
+        let centre = (!border.contains(BlockPos::new(x, y, z)))
+            .then(|| border.packet.center.map(|v| v.floor() as i32));
+        Self::around(world, rng, centre)
+    }
+
+    fn around(world: &World, rng: &mut Rng, border_centre: Option<[i32; 2]>) -> Self {
+        if world.spawn_dimension().has_ceiling()
+            || matches!(
+                world.default_game_mode(),
+                GameMode::Adventure | GameMode::Spectator
+            )
+        {
+            return Self::centre(world, border_centre);
         }
         let [x, _, z] = world.spawn().pos;
-        let border = world.border().distance(f64::from(x), f64::from(z)).floor() as i64;
+        let [x, z] = border_centre.unwrap_or([x, z]);
+        let border = world
+            .border_in(world.spawn_dimension())
+            .distance(f64::from(x), f64::from(z))
+            .floor() as i64;
         // Within two blocks of the edge or outside, even a zero rule becomes one.
         let radius = if border < 2 {
             1
@@ -58,6 +80,8 @@ impl Search {
             width,
             cursor: (rng.next_u64() % cells as u64) as i64,
             left: cells,
+            border_centre,
+            spawn: world.spawn(),
         }
     }
 
@@ -66,7 +90,8 @@ impl Search {
         world: &mut World,
         held: &mut [ChunkPos; 2],
     ) -> Option<[f64; 3]> {
-        let [cx, cy, cz] = world.spawn().pos;
+        let [cx, cy, cz] = self.spawn.pos;
+        let [cx, cz] = self.border_centre.unwrap_or([cx, cz]);
         // Bound the work for a large radius over an ocean.
         for _ in 0..64 {
             let (x, z) = if self.left == 0 {
@@ -86,14 +111,37 @@ impl Search {
             let (local_x, local_z) = ((x & 15) as usize, (z & 15) as usize);
             let surface = column.height(2, local_x, local_z);
             if self.left == 0 {
-                // With no dry column, vanilla uses the surface above the centre,
-                // even when the configured spawn is well above the water.
-                let y = if surface > world.min_y() { surface } else { cy };
-                let mut pos = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
-                while pos[1] <= f64::from(world.max_y())
-                    && physics::is_stuck(world, &bounding_box(pos, 1.8))
-                {
-                    pos[1] += 1.0;
+                // Start inside the saved chamber. A roof above it need not be the floor.
+                let cy = if self.border_centre.is_some() {
+                    surface
+                } else {
+                    cy
+                };
+                let bottom = world.min_y() + 1;
+                let mut pos = [
+                    f64::from(cx) + 0.5,
+                    f64::from(cy.clamp(bottom, world.max_y() + 1)),
+                    f64::from(cz) + 0.5,
+                ];
+                // Waterlogged blocks and aquatic plants only stop us by collision.
+                let clear = |pos: [f64; 3]| {
+                    !physics::is_stuck(world, &bounding_box(pos, 1.8))
+                        && [0, 1].into_iter().all(|dy| {
+                            let kind = world
+                                .block(BlockPos::new(cx, pos[1] as i32 + dy, cz))
+                                .block();
+                            kind != block::WATER.block() && kind != block::LAVA.block()
+                        })
+                };
+                while pos[1] <= f64::from(world.max_y()) && !clear(pos) {
+                    pos[1] += 1.;
+                }
+                while pos[1] > f64::from(bottom) {
+                    let below = [pos[0], pos[1] - 1., pos[2]];
+                    if !clear(below) {
+                        break;
+                    }
+                    pos = below;
                 }
                 return Some(pos);
             }
@@ -374,9 +422,11 @@ mod tests {
         ] {
             world.set_block(BlockPos::new(9, 160, 8), state);
             let mut search = Search {
+                spawn,
                 width: 3,
                 cursor: 5,
                 left: 9,
+                border_centre: None,
             };
             assert_eq!(
                 search.next_position(world, &mut [chunk; 2]),

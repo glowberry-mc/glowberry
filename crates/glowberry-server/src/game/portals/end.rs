@@ -81,14 +81,14 @@ impl Game {
         let to = point
             .as_ref()
             .and_then(|point| Dimension::from_id(&point.dimension))
-            .unwrap_or(Dimension::Overworld);
+            .unwrap_or_else(|| self.world.spawn_dimension());
         let [x, y, z] = point
             .as_ref()
             .map_or(self.world.spawn().pos, |point| point.pos);
         let chunk = ChunkPos::of_block(BlockPos::new(x, y, z));
         let target = match point {
             Some(point) => SpawnTarget::Saved(point),
-            None => SpawnTarget::World(Search::new(&self.world, &mut self.rng)),
+            None => SpawnTarget::World(Search::respawn(&self.world, &mut self.rng)),
         };
         self.travels.push(Travel {
             conn: player.conn,
@@ -133,14 +133,14 @@ impl Game {
                 kind: play::GameEventKind::NoRespawnBlockAvailable,
                 param: 0.0,
             });
-            travel.to = Dimension::Overworld;
-            *target = SpawnTarget::World(Search::new(&self.world, &mut self.rng));
+            travel.to = self.world.spawn_dimension();
+            *target = SpawnTarget::World(Search::respawn(&self.world, &mut self.rng));
         }
         let SpawnTarget::World(search) = target else {
             unreachable!()
         };
-        self.enter(Dimension::Overworld);
-        let spawn = self.world.spawn();
+        self.enter(travel.to);
+        let spawn = search.spawn;
         let pos = search.next_position(&mut self.world, &mut travel.held)?;
         Some((pos, [spawn.yaw, spawn.pitch]))
     }
@@ -248,6 +248,75 @@ mod tests {
         let dir = TestWorld(std::env::temp_dir().join(format!("glowberry-end-{}", Uuid::new_v4())));
         let game = open_game(&dir.0);
         (dir, game)
+    }
+
+    #[test]
+    fn returning_to_the_end_keeps_the_rider_and_camera_on_the_cart() {
+        let (_dir, mut game) = portal_game();
+        game.enter(Dimension::End);
+        load(&mut game, ORIGIN);
+        let pos = [4.5, 120.5, 8.5];
+        let _rider = join_probe(&mut game, pos);
+        game.change_dimension(0, Dimension::End, pos, [0.; 2], false);
+        let _viewer = join_probe(&mut game, pos);
+        game.change_dimension(0, Dimension::End, pos, [0.; 2], false);
+        let mut spawn = game.world.spawn();
+        spawn.pos = [8, 120, 8];
+        game.world.set_spawn(spawn);
+        game.world.set_block(BlockPos::new(8, 119, 8), block::STONE);
+        game.world
+            .set_block(BlockPos::new(4, 120, 8), block::END_PORTAL);
+        let cart = game
+            .summon("minecraft:minecart", pos, Default::default())
+            .unwrap();
+        let id = game.entities.identity(cart).0;
+        game.board_player(0, id);
+        game.set_game_mode(1, play::GameMode::Spectator);
+        assert!(game.attach_camera(1, id));
+        assert!(game.tick_moving_portal(cart, pos));
+        game.run_crossings();
+        game.run_crossings();
+        game.follow_camera(1);
+        assert_eq!(game.players[0].controls.vehicle, id);
+        assert_eq!(game.players[0].position[0], 8.5);
+        assert_eq!(game.players[1].camera, Some(id));
+        assert_eq!(game.players[1].position, [8.5, 120., 8.5]);
+        game.shutdown();
+    }
+
+    #[test]
+    fn an_item_can_leave_an_end_portal_with_world_spawn_in_the_end() {
+        use glowberry_nbt::{Compound, Tag};
+
+        let (_dir, mut game) = portal_game();
+        game.enter(Dimension::End);
+        load(&mut game, ORIGIN);
+        let mut spawn = game.world.spawn();
+        spawn.pos = [8, 140, 8];
+        game.world.set_spawn(spawn);
+        game.world.set_block(BlockPos::new(8, 135, 8), block::STONE);
+        let portal = BlockPos::new(4, 120, 8);
+        game.world.set_block(portal, block::END_PORTAL);
+        let data = Compound::new().with(
+            "Item",
+            Tag::compound(
+                Compound::new()
+                    .with("id", "minecraft:stone")
+                    .with("count", 1_i32),
+            ),
+        );
+        let slot = game
+            .summon("minecraft:item", [4.5, 120.5, 8.5], data)
+            .unwrap();
+        let (id, uuid, pos) = game.entities.identity(slot);
+        assert!(game.tick_moving_portal(slot, pos));
+        game.run_crossings();
+        game.run_crossings();
+        assert_eq!(
+            game.entities.identity(game.entities.by_id(id).unwrap()),
+            (id, uuid, [8.5, 136., 8.5])
+        );
+        game.shutdown();
     }
 
     #[test]

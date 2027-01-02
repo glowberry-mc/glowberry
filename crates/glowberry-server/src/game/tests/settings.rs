@@ -546,3 +546,192 @@ fn unreadable_player_scattered_without_overwriting_the_file() {
     game.shutdown();
     assert_eq!(std::fs::read(file).unwrap(), b"unreadable");
 }
+
+#[test]
+fn saved_world_spawn_uses_the_dimension_and_checks_clearance_from_the_saved_height() {
+    for (dim, roof, y, expected) in [
+        (Dimension::Nether, "stone", 95, 91.),
+        (Dimension::Nether, "lava", 119, 125.),
+        (Dimension::Nether, "stone", 160, 125.),
+        (Dimension::End, "stone", 95, 125.),
+        (Dimension::Overworld, "water", 95, 91.),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = flat(dir.path(), |_| {});
+        console(&mut game, "gamerule respawn_radius 0");
+        game.enter(dim);
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        console(
+            &mut game,
+            &format!("execute in {} run setworldspawn 8 {y} 8", dim.id()),
+        );
+        game.shutdown();
+
+        let mut game = flat(dir.path(), |_| {});
+        game.enter(dim);
+        load(&mut game, ChunkPos { x: 0, z: 0 });
+        for command in [
+            "fill 8 91 8 8 200 8 air",
+            "setblock 8 90 8 stone",
+            &format!("fill 8 120 8 8 124 8 {roof}"),
+        ] {
+            console(&mut game, &format!("execute in {} run {command}", dim.id()));
+        }
+        game.enter(Dimension::Overworld);
+        let (join, _packets) = queued_join(1, Uuid::new_v4(), "Alice");
+        game.receive(join);
+        game.finish_input();
+        finish_join(&mut game, 1);
+        assert_eq!(game.dimension(), dim);
+        assert_eq!(game.players[0].position, [8.5, expected, 8.5]);
+        game.acknowledge_spawn(0);
+        game.kill(0);
+        game.respawn(0);
+        game.run_travels();
+        assert!(!game.players[0].vitals.is_dead());
+        assert_eq!(game.players[0].position, [8.5, expected, 8.5]);
+        game.shutdown();
+    }
+}
+
+#[test]
+fn respawn_radius_uses_the_destination_border() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |_| {});
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    for line in [
+        "setworldspawn 8 170 8",
+        "gamerule respawn_radius 2",
+        "fill 6 150 6 10 150 10 water",
+        "setblock 10 160 10 stone",
+        "execute in the_nether run worldborder set 2",
+    ] {
+        console(&mut game, line);
+    }
+    let _packets = join_probe(&mut game, [8., -60., 8.]);
+    game.change_dimension(0, Dimension::Nether, [8., 160., 8.], [0.; 2], false);
+    game.acknowledge_spawn(0);
+    game.kill(0);
+    game.respawn(0);
+    game.run_travels();
+    game.locate(1).unwrap();
+    assert_eq!(game.dimension(), Dimension::Overworld);
+    assert_eq!(game.players[0].position, [10.5, 161., 10.5]);
+    game.shutdown();
+}
+
+#[test]
+fn outside_the_border_only_respawns_move_to_the_border_centre() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |_| {});
+    for x in [0, 2] {
+        load(&mut game, ChunkPos { x, z: x });
+    }
+    for line in [
+        "setworldspawn 8 100 8",
+        "worldborder center 40.5 40.5",
+        "worldborder set 10",
+        "gamerule respawn_radius 0",
+        "fill 38 160 38 42 160 42 water",
+        "setblock 42 165 42 stone",
+    ] {
+        console(&mut game, line);
+    }
+    let (join, _packets) = queued_join(1, Uuid::new_v4(), "Alice");
+    game.receive(join);
+    game.finish_input();
+    finish_join(&mut game, 1);
+    assert!((7.5..=9.5).contains(&game.players[0].position[0]));
+    for (radius, expected) in [(0, [40.5, 161., 40.5]), (2, [42.5, 166., 42.5])] {
+        console(&mut game, &format!("gamerule respawn_radius {radius}"));
+        game.acknowledge_spawn(0);
+        game.kill(0);
+        game.respawn(0);
+        game.run_travels();
+        assert_eq!(game.players[0].position, expected);
+    }
+    game.shutdown();
+}
+
+#[test]
+fn moving_world_spawn_does_not_redirect_a_pending_respawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |_| {});
+    console(&mut game, "setworldspawn 4096 -50 4096 37 18");
+    console(&mut game, "gamerule respawn_radius 0");
+    let _packets = join_probe(&mut game, [8., -60., 8.]);
+    game.acknowledge_spawn(0);
+    game.kill(0);
+    game.respawn(0);
+    game.run_travels();
+    assert!(game.players[0].vitals.is_dead());
+    console(
+        &mut game,
+        "execute in the_end run setworldspawn 24 139 8 82 25",
+    );
+    game.enter(Dimension::Overworld);
+    game.world.wait_for_chunks();
+    game.run_travels();
+    assert_eq!(game.dimension(), Dimension::Overworld);
+    let player = &game.players[0];
+    assert_eq!(player.position, [4096.5, -60., 4096.5]);
+    assert_eq!([player.yaw, player.pitch], [37., 18.]);
+    game.shutdown();
+}
+
+#[test]
+fn centre_fallback_can_stand_in_a_waterlogged_plant() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |_| {});
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    console(&mut game, "setworldspawn 8 123 8");
+    console(&mut game, "gamerule respawn_radius 0");
+    console(&mut game, "setblock 8 90 8 stone");
+    for (kind, y) in [
+        ("water", 92.),
+        ("lava", 92.),
+        ("seagrass", 91.),
+        ("kelp", 91.),
+        ("bubble_column", 91.),
+        ("oak_sign[waterlogged=true]", 91.),
+        ("oak_slab[waterlogged=true]", 92.),
+    ] {
+        console(&mut game, &format!("setblock 8 91 8 {kind}"));
+        let (join, _packets) = queued_join(1, Uuid::new_v4(), "Alice");
+        game.receive(join);
+        game.finish_input();
+        finish_join(&mut game, 1);
+        assert_eq!(game.players[0].position[1], y, "{kind}");
+        game.leave(1, None);
+    }
+    game.shutdown();
+}
+
+#[test]
+fn missing_player_dimension_keeps_the_position_in_the_spawn_dimension() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |_| {});
+    console(&mut game, "execute in the_end run setworldspawn 8 140 8");
+    for dim in [
+        None,
+        Some("minecraft:nowherezz"),
+        Some("otherpack:overworld"),
+    ] {
+        let uuid = Uuid::new_v4();
+        let mut data = PlayerData::new(uuid.as_u128(), WORLD_VERSION);
+        data.set_pos([7.5, 75., 9.5]);
+        if let Some(id) = dim {
+            data.set_dimension(id);
+        }
+        data.write(dir.path(), uuid.as_u128()).unwrap();
+        let (join, _packets) = queued_join(1, uuid, "Alice");
+        game.receive(join);
+        game.finish_input();
+        finish_join(&mut game, 1);
+        assert_eq!(game.dimension(), Dimension::End, "{dim:?}");
+        assert_eq!(game.players[0].position, [7.5, 75., 9.5]);
+        game.leave(1, None);
+        game.enter(Dimension::Overworld);
+    }
+    game.shutdown();
+}

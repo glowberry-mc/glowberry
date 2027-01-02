@@ -5,7 +5,7 @@ use glowberry_anvil::{RespawnPoint, RuleKind, RuleValue, VANILLA_RULES, gamerule
 use glowberry_protocol::packets::block::BlockPos;
 
 use super::*;
-use crate::{block_entity::BlockEntityData, player_data::OVERWORLD, world::chunk::ChunkPos};
+use crate::{block_entity::BlockEntityData, world::chunk::ChunkPos};
 
 const PLAYERS: CommandArgument = CommandArgument::Entity {
     single: false,
@@ -264,6 +264,7 @@ fn setworldspawn(
         yaw,
         pitch,
     };
+    let dimension = game.dimension().id();
     game.world.set_spawn(spawn);
     game.spawn = [
         f64::from(pos.x) + 0.5,
@@ -271,7 +272,7 @@ fn setworldspawn(
         f64::from(pos.z) + 0.5,
     ];
     game.broadcast(&play::SetDefaultSpawnPosition {
-        dimension: OVERWORLD,
+        dimension,
         pos,
         yaw,
         pitch,
@@ -287,7 +288,7 @@ fn setworldspawn(
                 pos.z.into(),
                 yaw.into(),
                 pitch.into(),
-                OVERWORLD.to_owned().into(),
+                dimension.to_owned().into(),
             ],
         ),
     );

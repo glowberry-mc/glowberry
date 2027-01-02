@@ -226,7 +226,7 @@ impl Game {
         } else if self.world.block(entry) == block::END_PORTAL {
             (
                 if from == Dimension::End {
-                    Dimension::Overworld
+                    self.world.spawn_dimension()
                 } else {
                     Dimension::End
                 },
@@ -356,7 +356,7 @@ impl Game {
                 other.position(standing, width, height),
                 if gate.axis == other.axis { 0. } else { 90. },
             )
-        } else if trip.to == Dimension::End {
+        } else if trip.from != Dimension::End {
             if !load_exit(
                 &mut self.world,
                 &mut trip.held,
@@ -395,16 +395,16 @@ impl Game {
         {
             return false;
         }
-        if matches!(trip.way, Way::Gateway(_)) {
-            self.leave_gateway(root, target);
+        if trip.from == trip.to {
+            self.move_within_level(root, target);
         } else {
             self.transfer_tree(trip.id, trip.from, trip.to, target, Some(turn));
         }
         false
     }
 
-    /// An ownerless pearl arrives at rest, even when launched with momentum.
-    fn leave_gateway(&mut self, root: Slot, target: [f64; 3]) {
+    /// Keep the mount, riders and spectator cameras paired across a local crossing.
+    fn move_within_level(&mut self, root: Slot, target: [f64; 3]) {
         // Same-level trips finish the falling block's movement step.
         // Dimension transfers take the velocity before drag.
         if root.pool() == entity::FALLING_BLOCKS {

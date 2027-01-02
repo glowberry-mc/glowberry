@@ -174,11 +174,15 @@ impl LevelData {
     }
 
     pub fn set_spawn(&mut self, spawn: Spawn) {
+        self.set_spawn_in(spawn, "minecraft:overworld");
+    }
+
+    pub fn set_spawn_in(&mut self, spawn: Spawn, dimension: &str) {
         let compound = Compound::new()
             .with("pos", spawn.pos.to_vec())
             .with("yaw", spawn.yaw)
             .with("pitch", spawn.pitch)
-            .with("dimension", "minecraft:overworld");
+            .with("dimension", dimension);
         self.data.insert("spawn", compound);
     }
 

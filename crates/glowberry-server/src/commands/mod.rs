@@ -675,13 +675,14 @@ pub(super) fn console(game: &mut Game, line: &str) {
         return;
     }
     game.note_command();
-    game.enter(Dimension::Overworld);
+    game.enter(game.world.spawn_dimension());
     dispatch(
         game,
         Sender::Console,
         input.strip_prefix('/').unwrap_or(input),
         4,
     );
+    game.enter(Dimension::Overworld);
 }
 
 fn dispatch(game: &mut Game, source: Sender, input: &str, level: u8) {
