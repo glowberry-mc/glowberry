@@ -13,10 +13,9 @@
 //! A new world writes `data/minecraft/world_gen_settings.dat` as vanilla
 //! does, so vanilla carries on generating the same terrain beyond what
 //! Glowberry has saved. Normal chunks are generated in stages (`pipeline.rs`):
-//! terrain with its surface, ore veins and carvers, then features. Lighting
-//! and population run when the game takes the finished terrain. Chunks have
-//! no structures yet, and finished chunks are saved as full, so they won't
-//! gain structures later.
+//! terrain with its surface, ore veins and carvers, then structures and
+//! features. Lighting and population run when the game takes the finished
+//! terrain. Finished chunks are saved as full.
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod bench;

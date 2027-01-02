@@ -157,7 +157,7 @@ Glowberry also limits a new superflat world to 1 MiB of settings, 4,064 layers a
 
 Start a new world with `--bonusChest` to place a chest of supplies near the spawn. It stays with the first spawn point, even if you move the spawn before anyone has been there.
 
-`hardcore=true` creates a hardcore world. Existing worlds keep the hardcore flag in `level.dat`. Hardcore worlds stay on Hard. After death, choosing to spectate switches the player to spectator mode and turns off `spectators_generate_chunks`.
+`hardcore=true` creates a hardcore world. Existing worlds keep the hardcore flag in `level.dat`. Hardcore worlds stay on Hard. After death, choosing to spectate switches the player to spectator mode.
 
 These settings use environment variables only:
 
