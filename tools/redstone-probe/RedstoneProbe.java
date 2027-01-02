@@ -44,6 +44,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.item.FallingBlockEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.player.Player;
@@ -173,6 +174,8 @@ public final class RedstoneProbe {
         static ServerLevel world;
 
         public static void spawn(Object object) {
+            // Idle noises come at random and say nothing about the circuit.
+            if (object instanceof Mob mob) mob.ambientSoundTime = Integer.MIN_VALUE / 2;
             if (out == null || !layout.name().startsWith("craft_") || !(object instanceof ItemEntity item)) return;
             var v = item.getDeltaMovement();
             line("eject " + item.getItem() + " " + item.getX() + " " + (item.getY() - layout.y()) + " "
@@ -329,6 +332,25 @@ public final class RedstoneProbe {
             world.tick(() -> true);
             if (System.nanoTime() >= deadline) throw new IllegalStateException("Forced chunks did not become ready");
             Thread.sleep(1);
+        }
+        // Reopened chunks load on other threads too, but `transfer_reload` watches them do it.
+        // Freezing the world meanwhile leaves the saved delays as they were.
+        if (resume && circuits.stream().noneMatch(layout -> layout.name().startsWith("transfer_reload"))) {
+            // The rate manager's own tick is what puts a change into effect.
+            var rate = server.tickRateManager();
+            rate.setFrozen(true);
+            rate.tick();
+            while (!ready(world)) {
+                runTasks.invoke(server);
+                tickCount.setInt(server, tickCount.getInt(server) + 1);
+                for (int task = 0; task < 256 && (boolean) pollTask.invoke(server); task++) {}
+                for (int task = 0; task < 256 && world.getChunkSource().pollTask(); task++) {}
+                world.tick(() -> true);
+                if (System.nanoTime() >= deadline) throw new IllegalStateException("Reopened chunks did not become ready");
+                Thread.sleep(1);
+            }
+            rate.setFrozen(false);
+            rate.tick();
         }
         class Viewer extends Player {
             Viewer(String name) { super(world, new GameProfile(UUID.randomUUID(), name)); }

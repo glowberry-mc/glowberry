@@ -431,7 +431,7 @@ plot up to three times before it calls it wrong. The replay checks each
 return to a mood in order. Clearing a target and picking it again one tick
 later counts as a single fight. A fight after a fright is timed from its end.
 
-The plots with `sample` in their names give each set of piglins 32 goes at
+The plots with `sample` in their names give each set of piglins 64 goes at
 spotting gold. The replay compares the mean start and duration on the first
 attempt at each. The voice samples put the piglin back beside the drop after
 warmup so a stroll cannot turn them into a test of navigation.
@@ -1007,8 +1007,8 @@ a glass room with a single one-block opening and flowers outside, a
 16-block wide, seven-block high glass wall with a one-block opening and
 a nest in a `super_birch_bees` tree. Each has three workers at fixed noon.
 The replay uses the recorded block states, including the canopy. Each
-side runs 12 trials of 12,000 ticks per plot. A `trip` line gives the
-entry tick and the returning worker's age in ticks. Workers overtake
+side runs 12 trials of 12,000 ticks per plot, and 60 behind the wall.
+A `trip` line gives the entry tick and the returning worker's age in ticks. Workers overtake
 one another, so pairing exits and entries in order can give very
 different times. The replay compares the 10th, 50th and 90th percentiles
 of the trip times. Each `farm` line records the plot, trial, honey
@@ -1172,7 +1172,8 @@ the saved components and puts the animal through an entity save and reload.
 glide before the first steering decision. `dry` starts with one tick of air
 left. Compare air, health and the vertical motion of a flop on each tick.
 
-The solo swims use 100 ticks and 64 seeds per species. `roam` measures
+The solo swims use 100 ticks and 64 seeds per species, or 1,000 for axolotls
+and tadpoles, whose known differences leave less room for chance. `roam` measures
 displacement after 40 and 100 ticks and total distance travelled. `escape`
 hits a squid from below and behind, then clears knockback to isolate
 swimming. The tadpole trials start at rest with a survival player two
@@ -1693,6 +1694,10 @@ tools/mob-probe/run.sh "$ref/allays" allays
 GLOWBERRY_ALLAY_TRACE="$ref/allays/allays.txt" cargo test -p glowberry-server --lib matches_vanilla_allay_trace -- --nocapture
 ```
 
+The trace can also be a folder with a recording in each subfolder. The share of
+flight turns that must match exactly then covers them all, since where an allay
+drifts between errands moves it by a few points a run.
+
 `allays.txt` holds the plots. They run on the spawn probe's plot runner, which
 adds `interact` for a click on a mob and writes what each click left in the
 hand. The plots cover giving and taking, which items match, the search box and
@@ -1715,7 +1720,7 @@ nothing to do. Set `GLOWBERRY_ALLAY_IDLE_TRACE` to its `allay-idle.txt` for
 `idle_allays_drift_like_vanilla`, which compares how much they move and how far
 they get.
 
-`tools/mob-probe/run.sh "$ref/deliveries" allays allay-deliveries` times 200
+`tools/mob-probe/run.sh "$ref/deliveries" allays allay-deliveries` times 600
 deliveries of three diamonds from eight blocks away, with every random draw
 left alone. Set `GLOWBERRY_ALLAY_DELIVERIES` to its `allay-deliveries.txt` for
 `deliveries_take_as_long_as_vanillas`, which compares the spread. All of
@@ -2901,8 +2906,9 @@ GLOWBERRY_GUARDIAN_BOXED_TRACE="$ref/boxed/mobs.txt" cargo test -p glowberry-ser
 `guardian-review` adds seeded idle and hit-triggered swimming checks,
 overlapping beams from two guardians, strafing, leaving follow range,
 squid targets, stronger Mining Fatigue edge cases, Thorns armour against
-beams and spikes, flopping in rain, follow-up melee hits and extra
-sky-through-water blocks. `guardian-boxed` hits a guardian boxed into a
+beams and spikes, flopping in rain, follow-up melee hits, extra
+sky-through-water blocks and how long the beam outlasts its hit. Vanilla runs
+30,000 seeds of that and Glowberry 3,000. `guardian-boxed` hits a guardian boxed into a
 single water cell and refills the pool 6 or 40 ticks later to confirm
 that a failed forced stroll is dropped after one search attempt.
 
@@ -3188,7 +3194,7 @@ For a frequency check, record and replay the separate repeated plots:
 tools/mob-probe/run.sh "$ref/rates" script "$PWD/tools/mob-probe/event-rates.txt"
 GLOWBERRY_EVENT_RATES="$ref/rates/event-rates.txt" cargo test -p glowberry-server --lib repeated_mob_events_match_vanilla
 tools/mob-probe/run.sh "$ref/flight" script "$PWD/tools/mob-probe/free-ghast.txt"
-GLOWBERRY_EVENT_RATES="$ref/flight/free-ghast.txt" cargo test -p glowberry-server --lib repeated_mob_events_match_vanilla
+GLOWBERRY_GHAST_FLIGHTS="$ref/flight/free-ghast.txt" cargo test -p glowberry-server --lib free_ghasts
 tools/mob-probe/run.sh "$ref/witch" script "$PWD/tools/mob-probe/witch-rate.txt"
 GLOWBERRY_EVENT_RATES="$ref/witch/witch-rate.txt" cargo test -p glowberry-server --lib repeated_mob_events_match_vanilla
 ```
@@ -3196,10 +3202,12 @@ GLOWBERRY_EVENT_RATES="$ref/witch/witch-rate.txt" cargo test -p glowberry-server
 Each `rate` names an event, source and affected block. Count it at most once
 within earshot per try. In 128 tries a camel can sit with an unsaddled
 rider, a bat sometimes steps in the pool and a ghast pushed downwards
-always steps. In 512 free flights from five blocks up, lasting 300
-ticks each, five vanilla ghasts and four here stepped on the floor.
-Compare the two counts within four standard deviations at their pooled rate. Require at least one
+always steps. Compare the two counts within four standard deviations at their pooled rate. Require at least one
 occurrence if vanilla saw any, and match an always or never result exactly.
+That can't judge a rare event: a free ghast steps on the floor in one flight
+of 200, so some recordings hold none. `free-ghast` allows for none in either
+count, and compares how many are gone after 300 ticks the same way. Its mean
+heights after 30 ticks must be within four standard errors.
 
 The witch in `habits` took damage from her own splash in 18 of 512 vanilla
 plots and 20 here. At the vanilla rate, 40 attempts miss that event about

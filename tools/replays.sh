@@ -254,14 +254,14 @@ add raids 'tools/mob-probe/run.sh $D raids' 'GLOWBERRY_RAID_TRACE=$D' game::raid
 add raid-life 'tools/mob-probe/run.sh $D raids life' 'GLOWBERRY_RAID_LIFE=$D/life/life.txt' raid_life
 # Plots on the spawn probe's runner write a file named after the plots.
 plots() { add "$1" "tools/mob-probe/run.sh \$D $2" "$3=\$D/$1.txt" "$4"; }
-plots allays allays GLOWBERRY_ALLAY_TRACE matches_vanilla_allay_trace
-plots allay-idle 'allays allay-idle' GLOWBERRY_ALLAY_IDLE_TRACE idle_allays_drift_like_vanilla
+add allays 'for n in 1 2 3 4; do tools/mob-probe/run.sh $D/$n allays; done' 'GLOWBERRY_ALLAY_TRACE=$D' matches_vanilla_allay_trace
+plots allay-idle 'allays allay-idle' GLOWBERRY_ALLAY_IDLE_TRACE idle_allays_
 plots allay-deliveries 'allays allay-deliveries' GLOWBERRY_ALLAY_DELIVERIES deliveries_take_as_long_as_vanillas
 plots sniffers sniffers GLOWBERRY_SNIFFER_TRACE matches_vanilla_sniffer_trace
 plots sniffer-habits 'sniffers sniffer-habits' GLOWBERRY_SNIFFER_HABITS sniffers_keep_vanilla_habits
 plots goats goats GLOWBERRY_GOAT_TRACE matches_vanilla_goat_trace
 plots foxes foxes GLOWBERRY_FOX_TRACE matches_vanilla_fox_trace
-plots fox-habits 'foxes fox-habits' GLOWBERRY_FOX_HABITS foxes_keep_vanilla_habits
+plots fox-habits 'foxes fox-habits' GLOWBERRY_FOX_HABITS 'foxes_keep_vanilla_habits foxes_seek_shelter_as_often_as_vanillas'
 plots armadillos armadillos GLOWBERRY_ARMADILLO_TRACE matches_vanilla_armadillo_trace
 plots pandas pandas GLOWBERRY_PANDA_TRACE matches_vanilla_panda_trace
 plots panda-habits 'pandas panda-habits' GLOWBERRY_PANDA_HABITS pandas_keep_vanilla_habits
@@ -288,9 +288,10 @@ add flight-edge 'tools/mob-probe/run.sh "$D" script "$repo/tools/mob-probe/fligh
 add placed-data 'tools/mob-probe/run.sh $D script "$repo/tools/mob-probe/placed.txt" "$repo/tools/mob-probe/gaps.txt" "$repo/tools/mob-probe/placing.txt"' 'GLOWBERRY_PLACED_TRACE=$D' tests::stands::placement
 script cubes GLOWBERRY_CUBE_TRACE
 script events GLOWBERRY_EVENT_TRACE
-for rate in event-rates free-ghast witch-rate; do
+for rate in event-rates witch-rate; do
     add "$rate" "tools/mob-probe/run.sh \$D script \"\$repo/tools/mob-probe/$rate.txt\"" "GLOWBERRY_EVENT_RATES=\$D/$rate.txt" repeated_mob_events_match_vanilla
 done
+add free-ghast 'tools/mob-probe/run.sh $D script "$repo/tools/mob-probe/free-ghast.txt"' 'GLOWBERRY_GHAST_FLIGHTS=$D/free-ghast.txt' game::tests::events::free_ghasts_
 script springs GLOWBERRY_SPRING_TRACE
 script displays GLOWBERRY_DISPLAY_TRACE
 script mannequins GLOWBERRY_MANNEQUIN_TRACE
@@ -505,9 +506,15 @@ known() {
     known_tests[$1]=$2
     known_reason[$1]=$3
 }
-known raids 'game::raids::tests::omens_match_vanilla' 'Glowberry regression (c3fd44d9): tick_omens decrements fresh Raid Omen immediately on tick 2'
-known gameplay 'row:7 row:8' 'Glowberry regression (95fb429d): flowing water emits splash sound on stationary creative players'
-known events 'game::tests::events::game_events_match_vanilla' 'test/probe bugs (daylight detector time mismatch and single-run chance plots) plus cactus item fire event'
+known world-edits 'game::commands::edit::recorded::jigsaw_wells_stop_above_the_bedrock' 'Glowberry bug: /place jigsaw can write the bottom of a village well over the last layer of dirt and the bedrock, which vanilla leaves alone'
+known gameplay 'current:standing' 'Glowberry bug: a current pushing a standing player who stays still makes no swimming or step sounds'
+known free-ghast 'game::tests::events::free_ghasts_fly_as_high_as_vanillas' 'Glowberry bug: wherever there is ground below, a wild ghast only ever flies downwards, where most of vanilla'\''s set off upwards'
+known allay-idle 'game::mobs::allay::tests::idle_allays_drift_like_vanilla' 'Glowberry bug: an allay with nothing to do starts its next stroll without a rest about one time in three, where vanilla'\''s does about one time in 25'
+known fox-habits 'game::mobs::fox::tests::foxes_seek_shelter_as_often_as_vanillas' 'Glowberry bug: in a storm a fox sets off for shelter about 15% more often and sits down a third as often as vanilla'\''s'
+known idle-walks 'game::mobs::chase::idle_walks_match_vanilla_out_of_step' 'Glowberry bug: fewer breezes on a deep floor and camels set off within 100 ticks than in vanilla and more wardens, and on a thin floor one armadillo in 13 stays put for 400 ticks where one in 23 of vanilla'\''s does'
+known sniffer-habits 'game::mobs::sniffer::tests::sniffers_keep_vanilla_habits_out_of_step' 'Glowberry bug: a sniffer in love sniffs about 1.7 times as often as vanilla'\''s, one that cannot sniff yet (a baby, or one still resting) strolls about two thirds as often, and one standing in water never strolls'
+known breezes 'game::mobs::breeze::tests::breezes_match_vanilla_out_of_step' 'Glowberry bug: idle breezes slide 6.4 blocks on average where vanilla'\''s slide 6.7, and a breeze never gives up a leap to slide instead, which vanilla'\''s does about once in ten fights'
+known events 'game::tests::events::game_events_match_vanilla' 'test/probe bugs (daylight detector time mismatch and single-run chance plots)'
 known structures 'places_match_vanilla' 'test bug: Layered::min_y hardcodes 0 for flat depth instead of -64 used by StructureProbe'
 known trials 'game::trials::tests::trials_match_vanilla' 'test bug: stale filter strips vanilla 600-tick trial_omen resends now matched by Glowberry (b77e0a77)'
 known effects 'game::effects::tests::reaction_timing_and_counts_match_vanilla' 'test bug: joins player without acknowledge_spawn so spawn_protection (ab6aa507) blocks /kill'
@@ -523,10 +530,8 @@ known placed-data 'game::tests::stands::placement::contacts_match_vanilla' 'test
 known displays 'game::tests::displays::displays_match_vanilla' 'test bug: skips labelling lightning_bolt in vanilla traces after 3c7a3707 kept bolts tracked'
 known surface 'game::tests::surface::matches_vanilla_surface_trace' 'test bug: skips SurfaceProbe hold() pre-tick, diverging on wet drag after 9561e744'
 known archaeology 'game::tests::archaeology::pot_projectiles_match_vanilla' 'probe bug: shulker_bullet added to projectile list without updating StorageProbe'
-known wildlife-spawns 'game::spawning::tests::wildlife_spawns_match_vanilla' 'test bug: panda attribute formatting order differs from SpawnProbe alphabetical order'
 known egg-use 'game::mobs::utility::tests::egg_use_matches_vanilla' 'test bug: never clears awaiting_teleport so mob spawn-egg interactions are rejected'
 known bees 'game::mobs::bees::tests::matches_vanilla_hive_entry_with_leads_and_passengers' 'test bug: calls tick_entities without sync_entities after ec82b637 deferred seat broadcasts'
-known locations 'game::commands::replay::spread_of_the_dead_matches_vanilla' 'probe bug: locations.py spams non-op list commands and sends player_loaded before respawn finishes'
 
 # Measured seconds (record + replay) for the slowest replays, used to pack
 # nightly shards evenly and cap retries on long replays. Unlisted default to 24s.
@@ -535,7 +540,7 @@ declare -A weight=(
     [structures]=1126 [teleports]=1083 [locations]=989 [data]=907 [settings]=831
     [wildlife]=721 [functions]=706 [features]=646 [tick]=610 [reloads]=510
     [events]=398 [inhabited-time]=341 [pack-broken]=310 [dragon-fight]=296
-    [pack-loot]=287 [pack-registries]=269 [rivers]=252 [remote]=251
+    [pack-loot]=287 [pack-registries]=269 [rivers]=400 [remote]=251
     [pearl-expiry]=232 [farm-grinders]=218 [idle-walks]=215 [redstone]=194
     [player-farms]=179 [steps]=174 [raids]=169 [dragon-flight]=164
     [farm-plants]=157 [redstone-reload]=154 [growth]=152 [pack-trades]=129
@@ -544,7 +549,7 @@ declare -A weight=(
     [sleep]=86 [archaeology]=72 [throws]=70 [spawn-caps]=68 [maps]=68
     [game-rules]=67 [charged]=63 [wither-blasts]=58 [test-timelines]=58
     [movement-edges]=56 [trades]=53 [pack-tests]=53 [time-clocks]=53
-    [streams]=52 [allay-deliveries]=51 [witch-rate]=50 [border]=49
+    [streams]=52 [allays]=100 [allay-deliveries]=51 [witch-rate]=50 [border]=49
     [monster-rules]=47 [overlays]=44 [contacts]=37 [pack-terrain]=37
 )
 
@@ -706,6 +711,7 @@ replay_one() {
     eval "set=($var_expr)"
     read -ra filters <<< "$test_spec"
     outcome="" detail=""
+    : > "$log"
     if ! detail=$(check_spec "$test_spec"); then outcome=config_fail; return 0; fi
     if ! detail=$(check_inputs "${set[@]}"); then outcome=crash_fail; return 0; fi
 
@@ -718,7 +724,6 @@ replay_one() {
     fi
 
     [ "${filters[0]}" != -p ] || { package="${filters[1]}"; filters=("${filters[@]:2}"); }
-    : > "$log"
     local -a runs=()
     local i=0 program rc bin_log
     while read -r _ program; do
@@ -731,12 +736,25 @@ replay_one() {
     for spec in "${runs[@]}"; do rm -f "${spec#*:}"; done
 }
 
+# Counts a drive's failing cases and names those its probe command spells out. The rest
+# may quote a recording, so they are only counted. Usage: count_cases <cases> <probe command>
+count_cases() {
+    local item named="" n=0
+    set -f
+    for item in $1; do
+        n=$((n + 1))
+        [[ " ${2//[\"\';]/ } " != *" ""$item"" "* ]] || named+=" $item"
+    done
+    set +f
+    echo "$n cases${named:+:$named}"
+}
+
 write_result() {
     local tmp="$folder/results/$1.tsv.tmp.$$"
     printf '%s\t%s\t%d\t%d\t%s\n' "$1" "$2" "$3" "$4" "$5" > "$tmp"
     mv -f "$tmp" "$folder/results/$1.tsv"
 }
-export -f check_inputs check_spec replay_one write_result
+export -f check_inputs check_spec count_cases replay_one write_result
 
 if [ "$command" = nightly ]; then
     nightly_start=$SECONDS
@@ -784,16 +802,21 @@ if [ "$command" = nightly ]; then
                 write_result "$name" failed "$attempt" "$elapsed" "$err"
                 echo "failed        $name (${elapsed}s): $err"; return 0
             fi
-            local safe_err="$detail"
+            local safe_err="$detail" extra=""
             if [ "$outcome" = normal_fail ]; then
                 if [ -n "$k_tests" ]; then
-                    local extra="" recovered="" item
+                    local recovered="" item
                     set -f
                     for item in $detail; do
                         [[ " $k_tests " == *" ""$item"" "* ]] || extra+="${extra:+ }$item"
                     done
                     set +f
                     if [ -z "$extra" ]; then
+                        if [ -n "$unexpected_err" ] && [ "$attempt" = 2 ]; then
+                            write_result "$name" unstable "$attempt" "$elapsed" "$unexpected_err, then only known failures"
+                            echo "unstable      $name (${elapsed}s, 1/$max_retries retries): $unexpected_err, then only known failures"; return 0
+                        fi
+                        # Two or more are no fluke, even if the last attempt had none.
                         if [ -n "$unexpected_err" ]; then
                             write_result "$name" failed "$attempt" "$elapsed" "$unexpected_err"
                             echo "failed        $name (${elapsed}s): $unexpected_err"; return 0
@@ -808,11 +831,16 @@ if [ "$command" = nightly ]; then
                         write_result "$name" known "$attempt" "$elapsed" "$note"
                         echo "known failure $name (${elapsed}s): $note"; return 0
                     fi
-                    if [ "$is_drive" = 1 ]; then safe_err="unexpected drive mismatch ($(wc -w <<< "$extra" | tr -d ' ') extra)"
+                    if [ "$is_drive" = 1 ]; then safe_err="unexpected drive mismatch ($(count_cases "$extra" "$probe_cmd"))"
                     else safe_err="unexpected failing tests: $extra"; fi
                 elif [ "$is_drive" = 1 ]; then
-                    safe_err="drive mismatch ($(wc -w <<< "$detail" | tr -d ' ') cases)"
+                    safe_err="drive mismatch ($(count_cases "$detail" "$probe_cmd"))"
                 fi
+            fi
+            if [ "$is_drive" = 1 ] || [ "$outcome" = normal_fail ]; then
+                echo "attempt $attempt     $name: $safe_err"
+                [ "$is_drive" = 1 ] && set -- || set -- ${extra:-$detail}
+                python3 "$repo/tools/replays_helper.py" failures "$folder/logs/$name.log" "$@"
             fi
             last_err="$safe_err"
             [ -n "$unexpected_err" ] || unexpected_err="$safe_err"
@@ -841,7 +869,7 @@ run() {
     replay_one "$1" "$3" "$4"
     if [ "$outcome" = pass ]; then echo "passed        $1 (${SECONDS}s)"; return; fi
     local why="$detail"
-    [[ $4 != drive\ * || $outcome != normal_fail ]] || why="drive mismatch ($(wc -w <<< "$detail" | tr -d ' ') cases)"
+    [[ $4 != drive\ * || $outcome != normal_fail ]] || why="drive mismatch ($(count_cases "$detail" "$2"))"
     local recorded changed
     recorded=$(stat -L -c %Y "$folder/$1")
     changed=$(git log -1 --format=%ct -- $(grep -oE 'tools/[a-z-]+' <<< "$2" | sort -u))

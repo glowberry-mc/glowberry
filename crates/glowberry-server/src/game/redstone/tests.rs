@@ -1161,15 +1161,17 @@ fn run_with_wires(layouts: &[Layout<'_>], reference: Option<(&str, &str)>) -> St
                     }
                     _ => continue,
                 }
-                // Loading delivers the chunk during the first tick. Finish that
-                // tick before advancing the clock or we lose a cooldown tick.
+                // `transfer_reload` watches the tick that delivers the chunk. Finish
+                // it before advancing the clock or we lose a cooldown tick. The
+                // probe has the chunks of any other restart ready beforehand.
                 let mut wait = Wait::new("the layout's chunk");
                 while game.world.chunk(target).is_none() {
                     wait.on_world(&game.world);
                     game.world.tick();
                     game.install_entities();
                 }
-                loaded = true;
+                loaded = matches!(action.kind, Kind::Unload)
+                    || layout.name.starts_with("transfer_reload");
             }
             // Setup is not part of the comparison, as in the probe.
             if tick != 0 {

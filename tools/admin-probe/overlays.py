@@ -49,10 +49,12 @@ def record(work, server=None, *, wires=False, paths=False):
             sample("arrive", "effect give Op4 resistance infinite 4", "tp @a 0 -60 0",
                    "gamerule spawn_mobs false", ticks=25)
             if paths:
-                sample("setup", "kill @e[type=!player]", "time set midnight",
-                       "summon husk 9 -60 0 {PersistenceRequired:1b}",
-                       subscribe=[entries["minecraft:entity_paths"]["protocol_id"]])
-                sample("chase", ticks=50)
+                # One may wander off before it notices the player.
+                for _ in range(5):
+                    sample("setup", "kill @e[type=!player]", "time set midnight",
+                           "summon husk 9 -60 0 {PersistenceRequired:1b}",
+                           subscribe=[entries["minecraft:entity_paths"]["protocol_id"]])
+                    sample("chase", ticks=50)
                 sample("stop", "gamemode spectator Op4", ticks=120)
                 client.close()
                 print(work / "values.tsv")

@@ -1256,7 +1256,9 @@ impl Farm {
     }
 
     fn compare(mut self, mut vanilla: Self, name: &str) {
-        assert_eq!(vanilla.returns.len(), 12);
+        // Trips round the wall vary too much for 12 farms to settle on a middle.
+        let farms = if name == "wall" { 60 } else { 12 };
+        assert_eq!(vanilla.returns.len(), farms);
         assert_eq!(
             vanilla.trips.len() as i32,
             vanilla.returns.iter().sum::<i32>()
@@ -2062,6 +2064,7 @@ fn first_bees_match_vanilla() {
         "awake",
         ["target", "sting"],
         [observed, recorded],
+        1,
         &mut wrong,
     );
     assert!(wrong.is_empty(), "{wrong:?}");

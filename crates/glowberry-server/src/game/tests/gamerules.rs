@@ -717,11 +717,7 @@ impl AngerArena {
                 find_rule("forgive_dead_players").unwrap(),
                 RuleValue::Bool(forgive),
             );
-            let alice_x = if mob_name == "bee" { 2.0 } else { 2.5 };
-            for (idx, pos, yaw) in [
-                (0, [alice_x, -60.0, 2.5], -90.0),
-                (1, [6.5, -60.0, 2.5], 0.0),
-            ] {
+            for (idx, pos, yaw) in [(0, [2.5, -60.0, 2.5], -90.0), (1, [6.5, -60.0, 2.5], 0.0)] {
                 let p = &mut game.players[idx];
                 p.game_mode = GameMode::Survival;
                 p.vitals = Default::default();
@@ -877,11 +873,7 @@ impl AngerArena {
             game.entities.remove_where(|_, _| true);
             game.world
                 .set_game_rule(find_rule("universal_anger").unwrap(), RuleValue::Bool(ua));
-            let alice_x = if mob_name == "bee" { 2.0 } else { 2.5 };
-            for (idx, pos, yaw) in [
-                (0, [alice_x, -60.0, 2.5], -90.0),
-                (1, [6.5, -60.0, 2.5], 0.0),
-            ] {
+            for (idx, pos, yaw) in [(0, [2.5, -60.0, 2.5], -90.0), (1, [6.5, -60.0, 2.5], 0.0)] {
                 let p = &mut game.players[idx];
                 p.game_mode = GameMode::Survival;
                 p.vitals = Default::default();
@@ -1357,7 +1349,8 @@ fn universal_anger_replays_vanilla_recording() {
                 "immediate ua=true should turn on bystander for {case}"
             );
             if first != immediate {
-                let late = (0..12)
+                // A bee binds to A about once in nine tries.
+                let late = (0..60)
                     .map(|seed| {
                         arena.game().rng = crate::rng::Rng::seeded(seed * 97 + 3);
                         arena.run(mob, how, ua, forgive, 20).unwrap()

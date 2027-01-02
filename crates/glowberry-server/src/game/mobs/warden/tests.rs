@@ -467,7 +467,7 @@ impl Watch {
             let bored = !mind(mob).running(Timer::Dig);
             if bored && !digs && mind(mob).act == Act::Idle {
                 // Still on a stroll, which keeps it from digging.
-                mob.on_ground = false;
+                mind_mut(mob).bored = false;
             }
             let mind = mind_mut(mob);
             mind.scan = UNSET - 1;

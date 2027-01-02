@@ -1104,7 +1104,8 @@ final class WildlifeProbe {
         deepSea();
         world.getServer().setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
         for (int t = 0; t < 80; t++) { tick(); player.doTick(); }
-        for (String how : List.of("still", "swim", "pod-swim", "pod-still", "bystander", "far20", "creative", "peaceful")) for (int seed = 0; seed < (how.endsWith("still") ? 48 : 12); seed++) {
+        // How long a grudge lasts varies most near a bystander, too much for a dozen to settle its mean.
+        for (String how : List.of("still", "swim", "pod-swim", "pod-still", "bystander", "far20", "creative", "peaceful")) for (int seed = 0; seed < (how.equals("bystander") ? 96 : how.endsWith("still") ? 48 : 12); seed++) {
             settle(8950 + seed);
             var other = new Listener().join(world, "Bystander");
             other.setNoGravity(true);
@@ -1785,8 +1786,8 @@ final class WildlifeProbe {
         // Close enough to keep it strolling, too far to be company.
         player.setPos(8.5, 96, 8.5);
         var moist = "Moistness";
-        for (int seed = 0; seed < 16; seed++) {
-            settle(8000 + seed);
+        for (int seed = 0; seed < 512; seed++) {
+            settle(18000 + seed);
             var dolphin = spawn(EntityTypes.DOLPHIN, 8.5, 74, 8.5, seed * 123L);
             for (int t = 1; t <= 600; t++) {
                 tick();
@@ -1839,7 +1840,7 @@ final class WildlifeProbe {
         deepSea();
         world.getServer().setDifficulty(net.minecraft.world.Difficulty.NORMAL, true);
         // A swimmer passing by.
-        for (String how : List.of("swim", "swim-far", "wade", "still")) for (int seed = 0; seed < 8; seed++) {
+        for (String how : List.of("swim", "swim-far", "wade", "still")) for (int seed = 0; seed < (how.equals("swim") ? 512 : 8); seed++) {
             settle(8300 + seed);
             player.removeAllEffects();
             var dolphin = spawn(EntityTypes.DOLPHIN, 8.5, 74, 8.5, seed * 123L);

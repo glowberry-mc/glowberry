@@ -457,7 +457,7 @@ fn close(a: [f64; 3], b: [f64; 3], within: f64) -> bool {
 }
 
 /// A recording, or every one of that name in a folder of them.
-pub(super) fn files(path: &Path, name: &str) -> Vec<std::path::PathBuf> {
+pub(in crate::game) fn files(path: &Path, name: &str) -> Vec<std::path::PathBuf> {
     if !path.is_dir() {
         return vec![path.into()];
     }

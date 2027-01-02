@@ -157,8 +157,29 @@ class Probe(Server):
         return None
 
     def gather(self, wait=0.15):
-        """Write down what the last step sent everyone."""
-        time.sleep(wait)
+        """Write down what the last step sent everyone, over this many seconds
+        and two ticks more. A mark comes ahead of the block changes its tick
+        ends with, and Glowberry answers a save a tick or two after vanilla."""
+        end = time.time() + wait
+        ticks = round(wait * 20) + 2
+        while ticks > 0 or time.time() < end:
+            if not self.people:
+                time.sleep(max(0, end - time.time()))
+                return
+            # The console is read once a tick.
+            self.sweep()
+            ticks -= 1
+
+    def got(self, name, packet, body):
+        try:
+            what = self.seen(name, packet, body)
+        except Exception as error:  # A row that says so beats no recording.
+            what = f"{type(error).__name__} {body.hex()}"
+        if what is not None:
+            self.row("got", name, packet, json.dumps(what))
+
+    def sweep(self):
+        """Write down everything sent before a mark."""
         mark = f"mark{time.time_ns()}"
         self.console(f'tellraw @a "{mark}"')
         for name, client in list(self.people.items()):
@@ -167,12 +188,7 @@ class Probe(Server):
                     packet, body = client._read_packet()
                     if packet == "system_chat" and mark.encode() in body:
                         break
-                    try:
-                        what = self.seen(name, packet, body)
-                    except Exception as error:  # A row that says so beats no recording.
-                        what = f"{type(error).__name__} {body.hex()}"
-                    if what is not None:
-                        self.row("got", name, packet, json.dumps(what))
+                    self.got(name, packet, body)
             except (Disconnected, EOFError, OSError) as error:
                 self.row("got", name, "disconnect", json.dumps(str(error)))
                 client.close()

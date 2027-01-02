@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::{
     block::spring::phase,
-    entity::{STANDS, Slot},
+    entity::{ITEMS, STANDS, Slot, physics},
     game::commands::console,
 };
 use glowberry_data::{
@@ -230,30 +230,47 @@ impl Replay {
             .map(|slot| self.game.entities.identity(slot).0)
             .collect();
         let dizzy = words[0] == "dizzy";
-        (0..if dizzy { 10 } else { 1 }).for_each(|_| self.game_tick());
-        let got: Vec<_> = (all.iter())
+        // A block pushes out an item stuck in it at random, which can come to a
+        // little less than the 0.1 that counts as a lift. Those are drawn as S or s,
+        // so both servers have to agree on which they are.
+        let stuck: Vec<_> = (all.iter())
             .map(|&id| {
+                let entities = &self.game.entities;
+                let slot = entities.by_id(id).unwrap();
+                slot.pool() == ITEMS
+                    && physics::is_stuck(&self.game.world, &entities.item(slot).bbox())
+            })
+            .collect();
+        (0..if dizzy { 10 } else { 1 }).for_each(|_| self.game_tick());
+        let got: Vec<_> = (all.iter().zip(stuck))
+            .map(|(&id, stuck)| {
                 let entities = &mut self.game.entities;
                 let slot = entities
                     .by_id(id)
                     .unwrap_or_else(|| panic!("one of {} died in {}", all.len(), words.join(" ")));
-                if !dizzy {
+                let moved = if !dizzy {
                     let nbt = entities.snapshot_data(slot).unwrap();
                     let Some(Tag::List(motion)) = nbt.get("Motion") else {
                         panic!("{nbt:?}")
                     };
-                    motion.get(1).and_then(Tag::as_double).unwrap() > 0.1
+                    motion.get(1).and_then(Tag::as_double).unwrap() > if stuck { 0.09 } else { 0.1 }
                 } else if slot.pool() == STANDS {
                     entities.stand(slot).effects.iter().next().is_some()
                 } else {
                     entities.mob(slot).effects.iter().next().is_some()
+                };
+                match (stuck, moved) {
+                    (true, true) => 'S',
+                    (true, false) => 's',
+                    (false, true) => '#',
+                    (false, false) => '.',
                 }
             })
             .collect();
         let mut got = got.into_iter();
         for y in range(4) {
             for z in range(7) {
-                let row = range(1).map(|_| if got.next().unwrap() { '#' } else { '.' });
+                let row = range(1).map(|_| got.next().unwrap());
                 self.said
                     .push(format!("Q {y:.4} {z:.4} {}", row.collect::<String>()));
             }
@@ -312,7 +329,9 @@ impl Replay {
                     // A broken block pops out with a random hop.
                     || (at.contains("[broken]")
                         && key.starts_with("K ")
-                        && pair.0.is_some() == pair.1.is_some());
+                        && pair.0.is_some() == pair.1.is_some())
+                    // One egg in eight hatches.
+                    || (at.contains("[air_egg]") && key.starts_with("K ") && key != "K 1");
                 if !alike && !wrong.contains(key) {
                     self.faults.push(format!(
                         "{at} @{}: {key} {:?}, not {:?}",

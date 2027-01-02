@@ -19,6 +19,13 @@ const FEAST: i64 = 299;
 /// A stroll can take one out of reach before it first looks, so a plot that
 /// comes out differently is played again.
 const GOES: u32 = 3;
+/// Vanilla's now and then takes two looks to turn on somebody, up to 38 ticks.
+/// Ours takes one, so the plots played many times over get more goes.
+const SAMPLE_GOES: u32 = 6;
+/// About seven of the 704 need a second go, 49 of 4,576 over nine recordings.
+/// More than this is a difference that the extra goes would hide.
+const SECOND_GOES: usize = 18;
+const SEEDS: i64 = 64;
 /// What each one was up to and when it started, idling left out.
 type Story = BTreeMap<String, Vec<(i64, String)>>;
 
@@ -291,7 +298,7 @@ fn piglins_match_vanilla() {
     let trace = std::fs::read_to_string(path).unwrap();
     let only = std::env::var("GLOWBERRY_PIGLIN_CASE").unwrap_or_default();
     let (_dir, mut watch) = Watch::open();
-    let (mut cases, mut wrong) = (0, Vec::new());
+    let (mut cases, mut again, mut wrong) = (0, 0, Vec::new());
     let mut samples = BTreeMap::<&str, [i64; 4]>::new();
     for case in trace.split("\ncase ").skip(1) {
         let (head, body) = case.split_once('\n').unwrap();
@@ -343,6 +350,11 @@ fn piglins_match_vanilla() {
             _ if name == "hit_young_piglin" => Pace::Fixed,
             true => Pace::Still,
             false => Pace::Free,
+        };
+        let most = if name.contains("_sample_") {
+            SAMPLE_GOES
+        } else {
+            GOES
         };
         let mut goes = 0;
         let differ = loop {
@@ -409,7 +421,10 @@ fn piglins_match_vanilla() {
                 }
             }
             goes += 1;
-            if differ.is_empty() || goes == GOES {
+            if goes == 1 && most == SAMPLE_GOES && !differ.is_empty() {
+                again += 1;
+            }
+            if differ.is_empty() || goes == most {
                 break differ;
             }
             println!("again: {name}\n{}", differ.join("\n"));
@@ -419,13 +434,17 @@ fn piglins_match_vanilla() {
         }
         cases += 1;
     }
-    // Four ticks covers the sampling error of 32 looks spread over 20 ticks.
+    println!("{again} samples needed a second go");
+    if again > SECOND_GOES {
+        wrong.push(format!("{again} samples needed a second go"));
+    }
+    // Four ticks covers the sampling error of 64 looks spread over 20 ticks.
     // The walk to the gold varies too, so allow eight ticks on the duration.
     for (group, [count, missed, start, length]) in samples {
-        if count + missed < 32 && !only.is_empty() {
+        if count + missed < SEEDS && !only.is_empty() {
             continue;
         }
-        if missed > 3 || count + missed != 32 {
+        if missed > 6 || count + missed != SEEDS {
             wrong.push(format!("{group}: {count} timed, {missed} missed"));
         } else if start.abs() > 4 * count || length.abs() > 8 * count {
             wrong.push(format!(

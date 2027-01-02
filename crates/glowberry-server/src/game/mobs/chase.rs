@@ -190,6 +190,7 @@ fn chases_match_vanilla() {
             plot,
             ["target", "movement", "first hit", "repeat"],
             [ours, theirs],
+            1,
             &mut wrong,
         );
     }
@@ -369,6 +370,24 @@ fn idle_walks_match_vanilla_idle() {
     idle_walks("idle");
 }
 
+/// Those that set off sooner or later than vanilla's, or less often, on a floor
+/// this deep. That alone has a test apart.
+const OUT_OF_STEP: [(&str, i32, &str); 8] = [
+    ("armadillo", 1, "total"),
+    ("breeze", 8, "early"),
+    ("camel", 1, "early"),
+    ("camel", 8, "early"),
+    ("camel_husk", 1, "early"),
+    ("camel_husk", 8, "early"),
+    ("warden", 1, "early"),
+    ("warden", 8, "early"),
+];
+
+#[test]
+fn idle_walks_match_vanilla_out_of_step() {
+    idle_walks("out of step");
+}
+
 fn idle_walks(condition: &str) {
     let Some(path) = std::env::var_os("GLOWBERRY_IDLE_WALKS") else {
         return;
@@ -393,10 +412,12 @@ fn idle_walks(condition: &str) {
             }
             continue;
         };
-        if mode != condition {
+        let out_of_step = condition == "out of step";
+        let depth = depth.parse::<i32>().unwrap();
+        let known = |what| OUT_OF_STEP.contains(&(kind, depth, what));
+        if out_of_step && !known("early") && !known("total") || !out_of_step && mode != condition {
             continue;
         }
-        let depth = depth.parse::<i32>().unwrap();
         if floor != depth {
             for x in -8..=24 {
                 for z in -8..=24 {
@@ -419,11 +440,11 @@ fn idle_walks(condition: &str) {
         // A stopped clock is deterministic. Sample more when comparing two rates.
         let repeats = if expected == 0 {
             8
-        } else if kind == "creaking" {
+        } else if kind == "creaking" || out_of_step {
             // A small sample can miss the second rest before tick 100.
-            count * 2
+            count * 4
         } else {
-            count / 2
+            count
         };
         let mut moved = 0;
         let mut quick = 0;
@@ -463,10 +484,23 @@ fn idle_walks(condition: &str) {
         }
         let result = format!("{row} got {quick} early, {moved}/{repeats} total");
         eprintln!("{result}");
-        if !rate_matches(expected, count, moved, repeats)
-            || (repeats >= 96 && !rate_matches(early, count, quick, repeats))
-        {
-            differences.push(result);
+        // The limit is that of half the sample, which chance alone broke in one
+        // run of 70. The whole sample stays inside it. A real difference should
+        // always show, so those get no such room.
+        let share = if out_of_step { 1 } else { 2 };
+        for (what, vanilla, ours) in [("early", early, quick), ("total", expected, moved)] {
+            let matches = if out_of_step == known(what) {
+                what == "early" && repeats < 96
+                    || rate_matches(vanilla, count, ours.div_ceil(share), repeats / share)
+            } else {
+                // However ours differ, a third of vanilla's share set off early
+                // and three quarters of it in the end.
+                let (least, of) = if what == "early" { (1, 3) } else { (3, 4) };
+                out_of_step || ours * count * of >= vanilla * repeats * least
+            };
+            if !matches {
+                differences.push(format!("{what}: {result}"));
+            }
         }
     }
     game.shutdown();

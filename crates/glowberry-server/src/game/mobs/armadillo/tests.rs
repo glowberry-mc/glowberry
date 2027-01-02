@@ -108,7 +108,12 @@ fn play(watch: &mut Watch, case: &Case) -> Vec<String> {
         let restored = |(when, verb, _): &(String, String, String)| {
             verb == "restore" && when.parse() == Ok(tick)
         };
-        if (tick == 0 || plot.actions.iter().any(restored))
+        let restarts = plot.actions.iter().any(restored);
+        if restarts {
+            // Everybody may be gone before it first looks.
+            unaware = tick + 21;
+        }
+        if (tick == 0 || restarts)
             && let Some(notices) = noticed(case, name, tick)
         {
             let turn = ((notices - tick) as u32).wrapping_add((mob.id as u32).wrapping_mul(7));

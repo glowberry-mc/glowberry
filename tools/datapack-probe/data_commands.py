@@ -179,7 +179,11 @@ class Data(Probe):
         """A click whose outcome the client leaves to the server."""
         self.flush()
         self.client.send("container_click", var(menu) + var(0) + struct.pack(">hb", slot, button) + var(mode) + var(0) + b"\0")
-        self.client.barrier()
+        # A command can overtake the click. Letting go of a block waits behind
+        # it, and is answered.
+        self.clicks = getattr(self, "clicks", 0) + 1
+        self.client.send("player_action", var(1) + bytes(9) + var(self.clicks))
+        self.client.until("block_changed_ack", var(self.clicks))
         self.row("click", menu, slot, button, mode)
 
 

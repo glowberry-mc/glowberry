@@ -401,19 +401,21 @@ fn numbers(text: &str) -> [f64; 3] {
 fn summon_back(game: &mut Game) {
     let dragon = arrive(game);
     game.damage_mob(dragon, f32::MAX, "minecraft:generic_kill", None, 0, true);
-    let clear = |game: &mut Game| {
-        let slots: Vec<Slot> = (game.entities.all_slots())
-            .filter(|slot| [ITEMS, ORBS].contains(&slot.pool()))
-            .collect();
-        slots
-            .into_iter()
-            .for_each(|slot| game.entities.discard(slot));
-    };
     for _ in 0..40 {
         step(game);
-        clear(game);
+        clear_drops(game);
     }
     ring_up(game);
+}
+
+/// The exit drops its torches as it opens, and one can lie where a crystal goes.
+fn clear_drops(game: &mut Game) {
+    let slots: Vec<Slot> = (game.entities.all_slots())
+        .filter(|slot| [ITEMS, ORBS].contains(&slot.pool()))
+        .collect();
+    slots
+        .into_iter()
+        .for_each(|slot| game.entities.discard(slot));
 }
 
 fn ring_up(game: &mut Game) {
@@ -594,6 +596,7 @@ fn cancelling_matches_vanilla() {
         assert_eq!(kept, left, "{file}");
         for _ in 0..30 {
             step(&mut game);
+            clear_drops(&mut game);
         }
         ring_up(&mut game);
     }

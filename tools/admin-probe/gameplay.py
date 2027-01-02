@@ -6,15 +6,25 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+import time
 
-from modes import Client, number, run, var
+from modes import Client, number, run, string, var
+from tick_end import data
+
+
+SOUNDS = {entry["protocol_id"]: name for name, entry in
+          json.loads((data / "reports/registries.json").read_text())["minecraft:sound_event"]["entries"].items()}
 
 
 def gameplay(alice, sync):
     bob = Client(alice.port, [], "Bob")
     sync("op Bob", "gamemode creative Alice", "tp Alice -1.5 -60 0.5", "tp Bob 3.5 -60 0.5",
-         "gamerule random_tick_speed 0", "gamerule mob_griefing false")
+         "gamerule random_tick_speed 0", "gamerule mob_griefing false",
+         # Water leaving the wet lights would splash the players in whichever
+         # row the machine had reached. It has a case of its own below.
+         "tick freeze")
     events = [[], []]
+    clock = []
 
     def watch(rows):
         def observe(name, body):
@@ -27,6 +37,8 @@ def gameplay(alice, sync):
                 sound = number(buf)
                 if sound:
                     rows.append(["sound", sound, number(buf)])
+            elif name == "system_chat" and b"commands.time.query" in body:
+                clock.append(body)
             elif name == "entity_event" and body[4] == 35:
                 rows.append(["totem"])
             elif name == "player_position":
@@ -54,6 +66,21 @@ def gameplay(alice, sync):
         alice.matched = False
         sync(f"execute if {condition} run say matched")
         return alice.matched
+
+    def age():
+        alice.send("chat_command", string("time query gametime"))
+        alice.until("system_chat", b"commands.time.query")
+        return clock[-1]
+
+    def step():
+        """Runs one tick to its end."""
+        before = age()
+        sync("tick step 1")
+        end = time.monotonic() + 30
+        while age() == before:
+            if time.monotonic() > end:
+                raise TimeoutError("a stepped tick never ran")
+            time.sleep(.01)
 
     for seq, (mode, op, item, hand, level, wet, sneak) in enumerate([
         ("creative", True, "light", 0, 15, False, False),
@@ -84,7 +111,53 @@ def gameplay(alice, sync):
                        if matches(f"block 1 -60 0 light[level={n},waterlogged={water}]")), None)
         record(mode, op, item, hand, level, wet, sneak, result, matches("block 1 -59 0 air"))
 
-    sync("gamemode creative Alice", "tp Bob 200.5 -60 0.5", "tick freeze")
+    def flying(name):
+        return matches(f"entity @a[name={name},nbt={{abilities:{{flying:1b}}}}]")
+
+    # Whether leaving Spectator for Creative ends the flight, by height.
+    for label, y in (("near", -60), ("high", -50)):
+        sync("gamemode spectator Alice", f"tp Alice -1.5 {y} 0.5")
+        assert flying("Alice"), "a spectator has to fly"
+        sync("gamemode creative Alice")
+        alice.trace.append(["flight", label, flying("Alice")])
+    sync("tp Alice -1.5 -60 0.5")
+
+    # Water spreads to both players, who stay still in Creative. Every tick is
+    # stepped by hand.
+    for label, flies in (("standing", False), ("flying", True)):
+        sync(*(f"gamemode {mode} {name}" for mode in ("survival", "creative") for name in ("Alice", "Bob")),
+             "clear Alice", "setblock 1 -59 0 air", "setblock 1 -60 0 air")
+        if flies:
+            for client in (alice, bob):
+                client.send("player_abilities", b"\2")
+                client.barrier()
+
+        def check():
+            for name in ("Alice", "Bob"):
+                assert flying(name) == flies, f"{name} should be {label}"
+
+        for _ in range(10):
+            step()
+        check()
+        sync("setblock 1 -60 0 water")
+        splashes, others = [], set()
+        for tick in range(1, 21):
+            reset()
+            step()
+            sync()
+            bob.barrier()
+            heard = [[SOUNDS[row[1] - 1] for row in rows if row[0] == "sound"] for rows in events]
+            splashes.append([tick, *(sum("splash" in name for name in names) for names in heard)])
+            others.update(name for name in heard[0] if "splash" not in name)
+        assert matches("block -2 -60 0 water") and matches("block 3 -60 0 water"), "the water never got there"
+        check()
+        alice.trace.append(["splashes", label, splashes])
+        # Strokes against the current come on the players' own ticks, which
+        # don't freeze, so only what Alice hears of Bob counts and not when.
+        alice.trace.append(["current", label, sorted(others)])
+        sync("fill -8 -60 -8 10 -60 8 air strict")
+
+    sync("tp Bob 200.5 -60 0.5")
     for rule in ("true", "false"):
         reset()
         sync(f"gamerule global_sound_events {rule}", "summon wither 1 -50 0 {Invul:1}", "tick step 1")
@@ -136,7 +209,9 @@ if __name__ == "__main__":
             failed = 0
             for i, (want, got) in enumerate(zip(expected, actual, strict=True)):
                 if got != want:
-                    print(f"FAIL_CASE row:{i}")
+                    # A different case in its place is never a known difference.
+                    named = want[0] in ("flight", "splashes", "current") and want[:2] == got[:2]
+                    print("FAIL_CASE", ":".join(want[:2]) if named else f"row:{i}")
                     failed += 1
             print(f"DRIVE_RESULT {len(expected) - failed} {failed}")
             sys.exit(1 if failed else 0)

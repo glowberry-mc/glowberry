@@ -4435,7 +4435,7 @@ pub(crate) mod tests {
     mod stands;
     mod status;
     pub(super) mod storage;
-    mod streams;
+    pub(super) mod streams;
     mod structure_blocks;
     mod surface;
     mod workstations;

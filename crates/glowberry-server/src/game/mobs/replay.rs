@@ -778,18 +778,29 @@ pub fn crowds<S: Default>(
     [ours, theirs].map(|crowd| crowd.into_values().collect())
 }
 
-/// Tells how each habit of two crowds compares. One that is more than four
-/// standard errors apart goes in `wrong`.
+/// How often ours plays a plot of habits. The gap allowed is still that of a
+/// single play, which chance then reaches far less often.
+pub const PLAYS: usize = 3;
+
+/// The standard error a mean over several plays would have had from just one.
+pub fn single((mean, error): Estimate, plays: usize) -> Estimate {
+    (mean, error * plays as f64)
+}
+
+/// Tells how each habit of two crowds compares, where ours has played `plays`
+/// times. One more than four standard errors of a single play apart goes in
+/// `wrong`.
 pub fn compare<const N: usize>(
     plot: &str,
     names: [&str; N],
     crowds: [Vec<[f64; N]>; 2],
+    plays: usize,
     wrong: &mut Vec<String>,
 ) {
     for (index, name) in names.into_iter().enumerate() {
         let [ours, theirs] =
             [0, 1].map(|side| estimate(crowds[side].iter().map(|habits: &[f64; N]| habits[index])));
-        let apart = apart(ours, theirs);
+        let apart = apart(single(ours, plays), theirs);
         let line = format!(
             "{plot}: {:.2} {name} against {:.2}, {apart:.1} standard errors apart",
             ours.0, theirs.0

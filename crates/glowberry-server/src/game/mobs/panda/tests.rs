@@ -11,8 +11,8 @@ use crate::{
         mobs::{
             allay::tests::Watch,
             replay::{
-                Case, Story, Teller, cases, compare, crowds, episodes, facts, look_on, order,
-                spans, staged, stories_agree,
+                Case, PLAYS, Story, Teller, cases, compare, crowds, episodes, facts, look_on,
+                order, spans, staged, stories_agree,
             },
         },
         trials::tests::canonical,
@@ -125,7 +125,8 @@ fn agree(name: &str, ours: &Story, theirs: &Story) -> bool {
             whole.retain(|lines| !lines.iter().any(|(_, line)| line.starts_with("E0 hops")));
             whole
         });
-        return !theirs.is_empty() && ours == theirs;
+        // Vanilla's long enough to hold a rarer one as well.
+        return !ours.is_empty() && ours.is_subset(&theirs);
     }
     let exact = |line: &str| !loose(line);
     // How soon it bites, how long it sits there and when a storm breaks are up
@@ -233,14 +234,18 @@ fn pandas_keep_vanilla_habits() {
     look_on(&mut watch.replay.game);
     let mut wrong = Vec::new();
     for mut case in cases(script, &trace, &only) {
-        let crowds = crowds(&mut watch, &mut case, "panda", Pastime::note);
-        let crowds = crowds.map(|crowd| {
+        let mut both = crowds(&mut watch, &mut case, "panda", Pastime::note);
+        for _ in 1..PLAYS {
+            let [ours, _] = crowds(&mut watch, &mut case, "panda", Pastime::note);
+            both[0].extend(ours);
+        }
+        let both = both.map(|crowd| {
             crowd
                 .into_iter()
                 .map(|panda: Pastime| panda.end(case.plot.ticks))
                 .collect()
         });
-        compare(&case.plot.name, HABITS, crowds, &mut wrong);
+        compare(&case.plot.name, HABITS, both, PLAYS, &mut wrong);
     }
     watch.replay.game.world.shutdown();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

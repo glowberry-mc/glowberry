@@ -2,7 +2,7 @@
 //! is its own business, so each takes the recorded place after its turn. What
 //! it was up to at the time decides how close it should have come by itself.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use glowberry_data::stat_type::CUSTOM;
 use glowberry_nbt::Compound;
@@ -201,6 +201,11 @@ struct State {
     seats: BTreeMap<usize, String>,
     /// The metadata a client has been sent, by mob and field.
     shown: BTreeMap<(String, String), bool>,
+    /// Everything ours and vanilla's have dropped so far.
+    dropped: [BTreeSet<u128>; 2],
+    stacks: BTreeMap<String, i32>,
+    /// For how many ticks the two have had a different number lying about.
+    uneven: u32,
 }
 
 impl State {
@@ -210,6 +215,11 @@ impl State {
         match key {
             "at" => drop(self.places.insert(f[0].into(), rest.into())),
             "seat" => drop(self.seats.insert(f[0].parse().unwrap(), rest[2..].into())),
+            "stack" => {
+                let count = f[1].strip_prefix("{count:").unwrap();
+                let count = count.split([',', '}']).next().unwrap();
+                self.stacks.insert(f[0].into(), count.parse().unwrap());
+            }
             "gone" | "removed" => drop(self.places.remove(rest)),
             "see" if f[0] == "0" && f[1] == "metadata" => {
                 for value in f[3].split(' ') {
@@ -339,6 +349,7 @@ impl Stage {
                     }
                 }
             }
+            "cmd" if rest == "kill P0" => self.watch.replay.game.kill(0),
             "pilot" => self.pilots[index()] = true,
             "keys" => {
                 let keys = f.get(1).copied().unwrap_or("");
@@ -489,7 +500,7 @@ impl Stage {
         game.tick_dimension();
     }
 
-    fn compare(&mut self, state: &State, tick: i64, rows: &[&str]) -> Vec<String> {
+    fn compare(&mut self, state: &mut State, tick: i64, rows: &[&str]) -> Vec<String> {
         let mut wrong = Vec::new();
         let mut compare = |what: &str, actual: String, expected: String| {
             if actual != expected {
@@ -597,15 +608,30 @@ impl Stage {
             compare("saved", actual.join(", "), wanted.join(", "));
         }
         let game = &self.watch.replay.game;
-        let lying = game.entities.all_slots();
-        let lying = lying.filter(|slot| slot.pool() == crate::entity::ITEMS);
-        let dropped = state.places.values().filter(|row| row.contains(" item "));
-        // Whoever stands near picks some up again.
-        compare(
-            "items",
-            (lying.count() > 0).to_string(),
-            (dropped.count() > 0).to_string(),
-        );
+        let lying = |slot: Slot| slot.pool() == crate::entity::ITEMS;
+        let ours = game.entities.all_slots().filter(|&slot| lying(slot));
+        let ours = ours.map(|slot| {
+            let count = game.entities.item(slot).stack.count();
+            (game.entities.identity(slot).1, count)
+        });
+        let theirs = state
+            .places
+            .iter()
+            .filter(|(_, row)| row.contains(" item "));
+        let theirs = theirs.map(|(name, _)| (name[1..].parse().unwrap(), state.stacks[name]));
+        let lying: [BTreeMap<u128, i32>; 2] = [ours.collect(), theirs.collect()];
+        for (dropped, lying) in state.dropped.iter_mut().zip(&lying) {
+            dropped.extend(lying.keys());
+        }
+        let [ours, theirs] = state.dropped.each_ref().map(BTreeSet::len);
+        compare("dropped", ours.to_string(), theirs.to_string());
+        // One lands a little nearer or further off, so it's picked up a little
+        // sooner or later. Two that land together become one stack.
+        let [ours, theirs] = lying.map(|lying| lying.values().sum::<i32>());
+        state.uneven = if ours == theirs { 0 } else { state.uneven + 1 };
+        if state.uneven > 10 {
+            compare("lying about", ours.to_string(), theirs.to_string());
+        }
         for (name, slot) in self.ghasts() {
             let mob = game.entities.mob(slot);
             let Some(place) = state.places.get(&name).filter(|_| mob.death_ticks == 0) else {
@@ -767,6 +793,7 @@ fn show(nbt: &Compound) -> Vec<String> {
 fn replay(script: &str, trace: &str) -> (usize, usize) {
     let only = std::env::var("GLOWBERRY_HAPPY_GHAST_CASE").unwrap_or_default();
     let (_dir, mut stage) = Stage::open();
+    stage.watch.replay.game.players[0].spawn_protection = 0;
     let (mut cases, mut failures) = (0, 0);
     for (plot, start, ticks) in recorded_plots(&plots(script), &format!("\n{trace}"), &only) {
         let name = plot.name.as_str();
@@ -787,7 +814,7 @@ fn replay(script: &str, trace: &str) -> (usize, usize) {
                 stage.follow(&state, false);
                 stage.tick(start, tick);
                 stage.watch.name();
-                let wrong = stage.compare(&state, tick, rows);
+                let wrong = stage.compare(&mut state, tick, rows);
                 // One under water throws its rider within the tick. Vanilla's
                 // clients still see them aboard until the next.
                 let thrown = name == "ride_pool_water" && (1..3).contains(&tick);
@@ -833,6 +860,10 @@ fn matches_vanilla_happy_ghast_trace() {
     println!("boats: {:.4} of {}", within(&tows, 1e-4), tows.len());
     assert_eq!(failures, 0);
     if std::env::var_os("GLOWBERRY_HAPPY_GHAST_CASE").is_none() {
+        assert!(
+            trace.contains("case dies_aboard "),
+            "no dead rider recorded"
+        );
         assert_eq!(within(&tows, 1e-4), 1.);
         // The probe's rider has no client, so vanilla's ghast still pushes
         // itself about now and then. When it does so for a treat is chance.

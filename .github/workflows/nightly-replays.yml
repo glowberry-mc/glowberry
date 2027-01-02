@@ -3,7 +3,7 @@ name: Nightly replays
 # Records fresh vanilla references on the runner, replays Glowberry against
 # them, reports the outcome and throws the recordings away. Never runs on pull
 # requests and never caches or uploads recordings, jars, build outputs or
-# generated data.
+# generated data. The log shows the first lines of an unexpected failure.
 on:
   schedule:
     - cron: '15 2 * * *'

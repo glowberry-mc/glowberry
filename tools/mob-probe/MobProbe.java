@@ -1923,8 +1923,13 @@ public final class MobProbe {
                     }
                     default -> p.gameMode.useItemOn(p, world, held, hand, hit);
                 }
-                for (var mob : world.getEntitiesOfClass(Mob.class, area)) {
-                    if (mob != adult) {
+                var mobs = world.getEntitiesOfClass(Mob.class, area);
+                // A rare young zombie villager arrives on a chicken. Look for those
+                // before the loop takes the rider off.
+                var ridden = mobs.stream().filter(m -> m.getType() == EntityTypes.CHICKEN
+                    && m.hasPassenger(r -> r.getType() == EntityTypes.ZOMBIE_VILLAGER && ((Mob) r).isBaby())).toList();
+                for (var mob : mobs) {
+                    if (mob != adult && !ridden.contains(mob)) {
                         var tag = saveMob(world, mob);
                         var value = f[2].equals("VillagerData") ? tag.getCompoundOrEmpty(f[2]).get("type") : tag.get(f[2]);
                         dump.printf(" %s=%s", BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).getPath(), value);
@@ -6042,7 +6047,9 @@ public final class MobProbe {
             if (hive == null) throw new IllegalStateException("Missing hive in " + farm);
             var hiveState = world.getBlockState(hive);
             var door = new net.minecraft.world.phys.AABB(hive).inflate(2);
-            for (int trial = 0; trial < 12; trial++) {
+            // Trips round a wall vary most, so 12 trials can miss their usual length.
+            int trials = farm.equals("wall") ? 60 : 12;
+            for (int trial = 0; trial < trials; trial++) {
                 var outside = new ArrayList<Mob>();
                 // Clear the previous trial's flower memory along with its workers.
                 world.setBlock(hive, Blocks.AIR.defaultBlockState(), 2);
@@ -9010,7 +9017,9 @@ public final class MobProbe {
             for (boolean hit : new boolean[]{false, true}) {
                 if (hit && type != EntityTypes.SQUID && type != EntityTypes.GLOW_SQUID) continue;
                 player.setPos(6.5, hit ? 79 : 100, 8.5);
-                for (int seed = 0; seed < 64; seed++) {
+                // Ours are known to differ here, so the replay needs a steadier mean.
+                int seeds = type == EntityTypes.AXOLOTL || type == EntityTypes.TADPOLE ? 1000 : 64;
+                for (int seed = 0; seed < seeds; seed++) {
                     var mob = type.create(world, EntitySpawnReason.COMMAND);
                     mob.setPos(8.5, 80, 8.5);
                     mob.getRandom().setSeed(seed * 123L);
@@ -9859,6 +9868,39 @@ public final class MobProbe {
         }
         player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
 
+        // How long the beam outlasts its hit, over many seeds. A new draw can find the same target again.
+        for (String kind : List.of("strafe", "squid")) {
+            boolean strafe = kind.equals("strafe");
+            player.setGameMode(strafe ? net.minecraft.world.level.GameType.SURVIVAL : net.minecraft.world.level.GameType.CREATIVE);
+            for (long seed = 0; seed < 30000; seed++) {
+                player.setHealth(20);
+                player.damageCooldownTime = 0;
+                net.minecraft.world.entity.LivingEntity target = player;
+                if (!strafe) {
+                    var squid = reviewMob(world, EntityTypes.SQUID, 12.5, 80, 8.5, 1);
+                    squid.setNoAi(true);
+                    target = squid;
+                }
+                var mob = reviewMob(world, G, 4.5, 80, 8.5, seed);
+                mob.setTarget(target);
+                int linger = 0;
+                for (int t = 1; t <= 140; t++) {
+                    if (strafe) player.setPos(12.5, 80, 8.5 + 3 * Math.sin(t * 0.3));
+                    mob.tickCount = t; mob.tick();
+                    if (t <= 90) continue;
+                    int beam = beamId(mob);
+                    if (beam == 0) break;
+                    // A switch to something else counts as never clearing.
+                    linger = beam == target.getId() ? linger + 1 : 50;
+                }
+                dump.printf("rv linger %s %d %d %d%n", kind, seed, mob.getId() % 2, linger);
+                mob.discard();
+                if (!strafe) target.discard();
+            }
+        }
+        player.setPos(12.5, 80, 8.5);
+        player.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+
         // 5. Elder curse against stronger fatigue and spectators.
         var fatigueEffect = net.minecraft.world.effect.MobEffects.MINING_FATIGUE;
         for (String kind : List.of("amp3_100", "amp3_5000", "amp2_inf", "spectator")) {
@@ -10291,13 +10333,11 @@ public final class MobProbe {
         }
     }
 
-    /** The attribute bases a mob saves, in the order it saves them. */
+    /** The attribute bases a mob saves, by name. The order it saves them in changes from run to run. */
     static String bases(CompoundTag tag) {
-        var bases = new StringBuilder();
-        for (var entry : tag.getListOrEmpty("attributes"))
-            bases.append(((CompoundTag) entry).getStringOr("id", "").replace("minecraft:", "")).append('=')
-                .append(((CompoundTag) entry).getDoubleOr("base", 0)).append(';');
-        return bases.toString();
+        return tag.getListOrEmpty("attributes").stream().map(entry -> (CompoundTag) entry)
+            .map(entry -> entry.getStringOr("id", "").replace("minecraft:", "") + "=" + entry.getDoubleOr("base", 0) + ";")
+            .sorted().collect(java.util.stream.Collectors.joining());
     }
 
     /** Where a mob may spawn, its packs in every biome and 32 of its largest groups in each. */
@@ -10716,6 +10756,8 @@ public final class MobProbe {
         world.updateSkyBrightness();
         for (var type : List.of(EntityTypes.ZOMBIE, EntityTypes.WITCH, EntityTypes.PILLAGER, EntityTypes.BLAZE)) {
             var mob = placeMob(world, type.create(world, EntitySpawnReason.COMMAND), 8.5, 80, 8.5);
+            // A zombie that catches fire in the sun starts its clock again.
+            mob.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
             for (int t = 0; t < 4; t++) world.tickNonPassenger(mob);
             dump.printf("noon %s %d%n", BuiltInRegistries.ENTITY_TYPE.getKey(type), mob.getNoActionTime());
             mob.discard();
@@ -12916,7 +12958,7 @@ public final class MobProbe {
                 world.addFreshEntity(mob);
                 double x0 = mob.getX();
                 int first = -1;
-                for (int t = 1; t <= 60; t++) {
+                for (int t = 1; t <= 100; t++) {
                     world.tickNonPassenger(mob);
                     if (first < 0 && mob.getTarget() != null) first = t;
                 }
@@ -12963,7 +13005,8 @@ public final class MobProbe {
             server.setDifficulty(difficulty, true);
             for (var type : List.of(EntityTypes.HUSK, EntityTypes.ZOMBIE, EntityTypes.DROWNED)) {
                 var counts = new java.util.TreeMap<String, Integer>();
-                for (int i = 0; i < 4096; i++) {
+                // Fewer can miss a rare weapon altogether.
+                for (int i = 0; i < 16384; i++) {
                     var mob = type.create(world, EntitySpawnReason.NATURAL);
                     mob.setPos(8.5, 50, 8.5);
                     mob.finalizeSpawn(world, world.getCurrentDifficultyAt(mob.blockPosition()), EntitySpawnReason.NATURAL, null);
@@ -13137,7 +13180,8 @@ public final class MobProbe {
             else dump.printf("near %s %s%n", name, mob.distanceTo(player) < 6 || mob.isRemoved());
             if (type == EntityTypes.PARROT) {
                 player.teleportTo(26.5, 80, 8.5);
-                for (int i = 0; i < 400 && !mob.isRemoved(); i++) {
+                // It lands when it happens to choose to, so give it a minute.
+                for (int i = 0; i < 1200 && !mob.isRemoved(); i++) {
                     player.setOnGround(true);
                     if (i >= 110) player.setPos(mob.position());
                     world.tick(() -> true);
@@ -13174,7 +13218,8 @@ public final class MobProbe {
         cat.setNoAi(true);
         var creeper = placeMob(world, EntityTypes.CREEPER.create(world, EntitySpawnReason.COMMAND), 9.5, 80, 8.5);
         creeper.setNoGravity(false);
-        for (int i = 0; i < 80 && !creeper.isRemoved(); i++) world.tick(() -> true);
+        // Once away it can stroll back, so stop as soon as it has fled.
+        for (int i = 0; i < 200 && !creeper.isRemoved() && creeper.distanceTo(cat) <= 3; i++) world.tick(() -> true);
         dump.println("avoid " + (creeper.distanceTo(cat) > 3));
         creeper.discard();
         cat.discard();

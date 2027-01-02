@@ -2,7 +2,10 @@
 //! own business, so each allay takes the recorded place after its turn. How
 //! it gets there on an errand is checked a tick at a time.
 
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+};
 
 use glowberry_data::{StaticRegistry, property::Direction};
 use glowberry_nbt::{Compound, Tag};
@@ -21,6 +24,7 @@ use crate::{
     game::{
         commands::{console, probe_item, probe_tag},
         entity_chunks::tests::TestWorld,
+        tests::streams,
         trials::tests::{Plot, Replay, canonical, clear_plot, due, open_replay, plots},
     },
     net::OutboundReceiver,
@@ -490,6 +494,22 @@ impl Watch {
         }
     }
 
+    /// Frees the names from `named` on if what had them is gone again. The
+    /// recording never numbers an item that is taken as it is summoned.
+    fn forget_since(&mut self, named: usize) {
+        let fresh = (named..self.count).map(|n| format!("E{n}"));
+        let fresh = fresh.collect::<Vec<_>>();
+        let entities = &self.replay.game.entities;
+        let stays = entities.all_slots().any(|slot| {
+            let name = self.names.get(&entities.identity(slot).1);
+            name.is_some_and(|name| fresh.contains(name))
+        });
+        if !stays {
+            self.names.retain(|_, name| !fresh.contains(name));
+            self.count = named;
+        }
+    }
+
     fn allays(&self) -> Vec<(String, Slot)> {
         let entities = &self.replay.game.entities;
         entities
@@ -773,12 +793,14 @@ fn replay(script: &str, trace: &str) -> (usize, usize) {
                 let tick = next;
                 next += 1;
                 let rows = if tick == *at { &rows[..] } else { &[] };
+                let named = watch.count;
                 watch.act_all(plot, tick);
                 for row in rows {
                     state.read(row);
                 }
                 watch.follow(&state, false);
                 watch.tick(start, tick);
+                watch.forget_since(named);
                 watch.name();
                 let wrong = watch.compare(&state, rows);
                 watch.follow(&state, true);
@@ -800,9 +822,16 @@ fn matches_vanilla_allay_trace() {
     let Some(path) = std::env::var_os("GLOWBERRY_ALLAY_TRACE") else {
         return;
     };
-    let trace = std::fs::read_to_string(path).unwrap();
     let script = include_str!("../../../../../../tools/mob-probe/allays.txt");
-    let (cases, failures) = replay(script, &trace);
+    // Where an allay drifts between errands is chance and moves the share of
+    // exact turns by a few points, so that comes from several recordings.
+    let (mut cases, mut failures) = (0, 0);
+    for trace in streams::files(Path::new(&path), "allays.txt") {
+        let (played, apart) = replay(script, &std::fs::read_to_string(trace).unwrap());
+        cases += played;
+        failures += apart;
+    }
+    assert!(cases > 0, "no recordings");
     let misses = MISSES.take();
     // Vanilla reads its sines from a table.
     let near = misses.iter().filter(|&&miss| miss < 1e-4).count();
@@ -837,8 +866,82 @@ fn wanderings(tracks: &[Vec<[f64; 3]>]) -> [f64; 3] {
     ]
 }
 
+/// Each unbroken flight of the idle, from where it set off to where it stopped.
+fn strolls(tracks: &[Vec<[f64; 3]>]) -> impl Iterator<Item = &[[f64; 3]]> {
+    let moves = |a: &[f64; 3], b: &[f64; 3]| distance_squared(*a, *b).sqrt() > 0.05;
+    let flights = tracks.iter().flat_map(move |track| track.chunk_by(moves));
+    flights.filter(|flight| flight.len() > 1)
+}
+
+/// How many strolls end over 15 blocks away, and how many there are. A single
+/// one rarely goes that far.
+fn run_on(tracks: &[Vec<[f64; 3]>]) -> (usize, usize) {
+    let far = |flight: &&[[f64; 3]]| distance_squared(flight[0], flight[flight.len() - 1]) > 225.;
+    (strolls(tracks).filter(far).count(), strolls(tracks).count())
+}
+
 #[test]
 fn idle_allays_drift_like_vanilla() {
+    // Too few set off in one plot to tell, so all of them count together.
+    let mut strolls = [0; 4];
+    idle_allays(|name, ours, vanillas| {
+        let (actual, wanted) = (wanderings(ours), wanderings(vanillas));
+        let (far, count) = run_on(ours);
+        let (vanilla_far, vanilla_count) = run_on(vanillas);
+        println!("{name}: {actual:.3?} against {wanted:.3?}");
+        println!("{far} of {count} strolls run on against {vanilla_far} of {vanilla_count}");
+        for (actual, wanted) in actual.into_iter().zip(wanted) {
+            assert!((actual / wanted - 1.).abs() < 0.3, "{name}");
+        }
+        for (sum, more) in strolls
+            .iter_mut()
+            .zip([vanilla_far, vanilla_count, far, count])
+        {
+            *sum += more;
+        }
+    });
+    let [vanilla_far, vanilla_count, far, count] = strolls;
+    assert!(
+        count == 0
+            || crate::game::mobs::chase::rate_matches(vanilla_far, vanilla_count, far, count),
+        "{strolls:?} strolls run on"
+    );
+}
+
+#[test]
+fn idle_allays_fly_as_fast_and_as_straight_as_vanillas() {
+    idle_allays(|name, ours, vanillas| {
+        // Ours rests too little, so it should never move half as much.
+        let ([moving, _, far], [vanilla_moving, _, vanilla_far]) =
+            (wanderings(ours), wanderings(vanillas));
+        println!("{name}: moves {moving:.3} against {vanilla_moving:.3}");
+        println!("{name}: gets {far:.2} blocks away against {vanilla_far:.2}");
+        assert!(moving * 2. > vanilla_moving, "{name}: rests too long");
+        assert!(far * 2. > vanilla_far, "{name}: stays too near");
+        // How far 30 ticks of flight take one for each block it flies.
+        let [actual, wanted] = [ours, vanillas].map(|tracks| {
+            let gone = |a: [f64; 3], b: [f64; 3]| distance_squared(a, b).sqrt();
+            let legs = strolls(tracks).flat_map(|flight| flight.windows(31));
+            let (far, flown) = legs.fold((0., 0.), |(far, flown), leg| {
+                let steps = leg.windows(2).map(|step| gone(step[0], step[1]));
+                (far + gone(leg[0], leg[30]), flown + steps.sum::<f64>())
+            });
+            far / flown
+        });
+        println!("{name}: {actual:.3} as straight against {wanted:.3}");
+        assert!((actual - wanted).abs() < 0.03, "{name}");
+        let [actual, wanted] = [ours, vanillas].map(|tracks| {
+            let steps = strolls(tracks).flat_map(|flight| flight.windows(2));
+            let steps = steps.map(|step| distance_squared(step[0], step[1]).sqrt());
+            let (count, sum) = steps.fold((0., 0.), |(count, sum), step| (count + 1., sum + step));
+            sum / count
+        });
+        println!("{name}: {actual:.4} against {wanted:.4}");
+        assert!((actual / wanted - 1.).abs() < 0.3, "{name}");
+    });
+}
+
+fn idle_allays(mut compare: impl FnMut(&str, &[Vec<[f64; 3]>], &[Vec<[f64; 3]>])) {
     let Some(path) = std::env::var_os("GLOWBERRY_ALLAY_IDLE_TRACE") else {
         return;
     };
@@ -872,12 +975,8 @@ fn idle_allays_drift_like_vanilla() {
                 actual.entry(name).or_default().push(pos);
             }
         });
-        let tracks = |of: BTreeMap<_, Vec<_>>| wanderings(&of.into_values().collect::<Vec<_>>());
-        let (actual, wanted) = (tracks(actual), tracks(wanted));
-        println!("{}: {actual:.3?} against {wanted:.3?}", plot.name);
-        for (actual, wanted) in actual.into_iter().zip(wanted) {
-            assert!((actual / wanted - 1.).abs() < 0.3, "{}", plot.name);
-        }
+        let [actual, wanted] = [actual, wanted].map(|of| of.into_values().collect::<Vec<_>>());
+        compare(&plot.name, &actual, &wanted);
     }
 }
 
@@ -1087,8 +1186,9 @@ fn deliveries_take_as_long_as_vanillas() {
             [0, 10, 50, 90, 95, 100].map(at)
         );
     }
-    // The widest gap between the two spreads. Two samples of 200 from the
-    // same one are this far apart once in a thousand times.
+    // The widest gap between the two spreads. Ours flies back along the floor
+    // and vanilla's in an arc, so they differ by 0.125 however many there are.
+    // With 600 of each, chance adds too little to reach the limit.
     let share = |times: &[i64], tick| {
         times.partition_point(|&time| time <= tick) as f64 / times.len() as f64
     };

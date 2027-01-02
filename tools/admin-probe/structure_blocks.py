@@ -64,9 +64,16 @@ def signed(value, bits):
     return value - (1 << bits) if value >> (bits - 1) & 1 else value
 
 
+def scratch():
+    """A folder for Glowberry's world. It answers a save once the file is on
+    disk, so this one is in memory, where a busy disk can't hold that up."""
+    return tempfile.TemporaryDirectory(dir="/dev/shm" if Path("/dev/shm").is_dir() else None)
+
+
 class Probe(Players):
     def __init__(self, *args, **properties):
         self.blocks = {}
+        self.chunks = {}
         super().__init__(*args, **properties)
 
     def enter(self, name):
@@ -118,7 +125,11 @@ class Probe(Players):
         if packet == "level_event":
             event, packed, value = struct.unpack(">iqi", stream.read(16))
             return [event, *where(io.BytesIO(struct.pack(">q", packed))), value]
+        if packet == "respawn":
+            self.chunks[name] = set()
+            return None
         if packet == "level_chunk_with_light":
+            self.chunks.setdefault(name, set()).add(struct.unpack(">ii", stream.read(8)))
             return "chunk with the hidden name" if b"hidden" in body else None
         if packet in ("container_set_slot", "set_player_inventory", "set_held_slot"):
             return None
@@ -129,6 +140,16 @@ class Probe(Players):
         for name in self.people:
             if blocks := self.blocks.pop(name, None):
                 self.row("blocks", name, " ".join(f"{x},{y},{z}={state}" for (x, y, z), state in sorted(blocks.items())))
+
+    def arrive(self, name, line, wanted):
+        """Send someone to another dimension and wait until they have these chunks of it."""
+        self.chunks[name] = set()
+        self.set(line)
+        end = time.monotonic() + 300
+        while not wanted <= self.chunks[name]:
+            if time.monotonic() > end:
+                raise TimeoutError("chunks never arrived")
+            self.gather()
 
     def set(self, *lines, wait=0.1):
         for line in lines:
@@ -142,6 +163,11 @@ class Probe(Players):
 
     def tell(self, *args, who="L4", wait=0.15, **kwargs):
         self.act(who, "set_structure_block", structure(*args, **kwargs), wait)
+        if SAVE in args[1:2]:
+            # Glowberry answers once the file is on disk, however long a busy
+            # machine takes over it. A flush waits for that.
+            self.console("save-all flush")
+            self.gather(0.05)
 
     def generated(self):
         return self.work / "world/generated"
@@ -802,7 +828,10 @@ def files(p):
     def suggest(line):
         p.row("suggest", line)
         p.people["L4"].send("command_suggestion", var(1) + string(line))
-        p.row("suggested", p.people["L4"].until("command_suggestions").hex())
+        # A slow save's block data can still be on its way here.
+        while (sent := p.people["L4"]._read_packet())[0] != "command_suggestions":
+            p.got("L4", *sent)
+        p.row("suggested", sent[1].hex())
 
     def place(name):
         placed(p, name)
@@ -940,7 +969,8 @@ def dimensions(work, binary, out):
         for dimension in ("the_end", "the_nether"):
             run = f"execute in {dimension} run"
             p.row("case", dimension, "floor")
-            p.set(f"{run} forceload add 288 288 367 367", f"{run} tp L4 328 160 328", wait=6)
+            p.set(f"{run} forceload add 288 288 367 367")
+            p.arrive("L4", f"{run} tp L4 328 160 328", {(x, z) for x in range(18, 23) for z in range(18, 23)})
             p.set(f"{run} fill 296 159 296 359 159 359 grass_block strict", wait=1)
             p.row("case", dimension, "structure")
             p.act("L4", "chat_command", string("place structure swamp_hut 304 190 304"), 2)
@@ -977,7 +1007,9 @@ def restart(work, binary, out):
         server.set("setblock 1 -60 8 redstone_block", 'setblock 2 -60 8 structure_block[mode=save]{mode:"SAVE",name:"pulse",posX:2,posZ:-4,posY:0,sizeX:3,sizeY:3,sizeZ:3}',
                    "setblock 1 -60 8 air", "setblock 1 -60 8 redstone_block", wait=0.4)
         server.files(False)
-        server.set("place template pulse 12 -60 4", "fill 12 -60 4 15 -57 8 air", 'setblock 2 -60 4 jigsaw[orientation=up_east]{pool:"a:b",joint:"aligned"}')
+        # On its own, or the tick decides whether anyone sees it before it goes.
+        server.set("place template pulse 12 -60 4", wait=0.4)
+        server.set("fill 12 -60 4 15 -57 8 air", 'setblock 2 -60 4 jigsaw[orientation=up_east]{pool:"a:b",joint:"aligned"}')
     finally:
         server.stop()
     server.files(False)
@@ -1106,15 +1138,18 @@ if __name__ == "__main__":
         binary = str(Path(sys.argv[1]).resolve())
         recorded = [mode for mode in MODES if mode not in UNLIKE and (Path(replay) / mode / f"{mode}.tsv").exists()]
         assert recorded, f"no recordings in {replay}"
-        with tempfile.TemporaryDirectory() as temp:
+        with scratch() as temp:
             def drive(mode):
                 run = [sys.executable, __file__, f"{temp}/{mode}", mode, binary]
                 subprocess.run(run, check=True, env={key: value for key, value in os.environ.items() if key != "GLOWBERRY_STRUCTURE_BLOCK_TRACE"})
                 return Path(temp) / mode / f"{mode}.tsv"
             with ThreadPoolExecutor(4) as pool:
                 different = {mode: compare(Path(replay) / mode / f"{mode}.tsv", ours) for mode, ours in zip(recorded, pool.map(drive, recorded))}
-        print(different)
-        sys.exit(any(different.values()))
+        for mode in filter(different.get, different):
+            print(f"FAIL_CASE {mode}")
+        failed = sum(map(bool, different.values()))
+        print(f"DRIVE_RESULT {len(different) - failed} {failed}")
+        sys.exit(bool(failed))
     target = Path(sys.argv[1]).resolve()
     target.mkdir(parents=True, exist_ok=True)
     with (target / f"{sys.argv[2]}.tsv").open("x") as trace:

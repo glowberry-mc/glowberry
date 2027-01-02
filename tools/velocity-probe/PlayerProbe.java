@@ -44,6 +44,7 @@ import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.block.*;
 import net.minecraft.world.level.gamerules.GameRules;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.WorldDimensions;
 import net.minecraft.world.level.levelgen.WorldGenSettings;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
@@ -66,6 +67,8 @@ public class PlayerProbe {
                      var out = new PrintWriter("players.txt")) {
                     server.open(storage);
                     server.overworld().getChunk(0, 0);
+                    if (server.overworld().getHeight(Heightmap.Types.WORLD_SURFACE, 8, 8) >= 99)
+                        throw new IllegalStateException("The plot is underground: pick another seed");
                     if (args.length > 0 && args[0].equals("hunger")) hunger(server.overworld(), out);
                     else if (args.length > 0 && args[0].equals("stats")) statistics(server.overworld(), out);
                     else if (args.length > 0 && args[0].equals("actions")) actions(server.overworld(), out);
@@ -1300,7 +1303,8 @@ public class PlayerProbe {
         return WorldLoader.load(config, context -> {
             var dimensions = WorldPresets.createNormalWorldDimensions(context.datapackWorldRegistries())
                 .bake(context.datapackDimensions().lookupOrThrow(Registries.LEVEL_STEM));
-            var options = settings.getProperties().worldOptions;
+            // A plot at y 100 can start inside a mountain, or its lava, on an unlucky seed.
+            var options = settings.getProperties().worldOptions.withSeed(java.util.OptionalLong.of(0));
             var worldSettings = new LevelSettings("Player movement", GameType.SURVIVAL,
                 new LevelSettings.DifficultySettings(Difficulty.NORMAL, false, false),
                 true, context.dataConfiguration());

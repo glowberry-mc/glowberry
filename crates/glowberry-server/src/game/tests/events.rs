@@ -1505,6 +1505,147 @@ fn repeated_mob_events_match_vanilla() {
     }
 }
 
+/// One free flight, on both servers.
+struct Flight {
+    /// How high the ghast was after 30 ticks. Ours is missing if the ghast is.
+    heights: (f64, Option<f64>),
+    /// Whether it was gone by the end.
+    gone: (bool, bool),
+    /// Whether it was heard to step on the floor.
+    stepped: (bool, bool),
+}
+
+/// Flies every recorded ghast here too, to the end or only until it is measured.
+/// The height test is a known failure, so nothing wrong with the recording may
+/// look like one.
+fn ghast_flights(to_the_end: bool) -> Option<Vec<Flight>> {
+    let path = std::env::var_os("GLOWBERRY_GHAST_FLIGHTS")?;
+    let text = crate::checks::read_recording(path.as_ref());
+    let bad = |what: &str| -> ! { crate::checks::incomplete_recording(what) };
+    let theirs: Vec<(f64, bool)> = text
+        .split("> plot\n")
+        .skip(1)
+        .map(|plot| {
+            // Measured after 30 ticks and at the end.
+            let heights = plot.split("> cmd data get entity ").skip(1).map(|said| {
+                said.lines()
+                    .take_while(|line| !line.starts_with("> "))
+                    .find_map(|line| match line.strip_prefix("R ")? {
+                        "false 0" => Some(None),
+                        found => Some(Some(found.strip_prefix("true ")?.parse::<i32>().ok()?)),
+                    })
+                    .unwrap_or_else(|| bad("a ghast without an answer"))
+            });
+            match heights.collect::<Vec<_>>()[..] {
+                [Some(height), end] => (f64::from(height) / 1000., end.is_none()),
+                _ => bad("a ghast that wasn't measured"),
+            }
+        })
+        .collect();
+    let plots = recorded(&text);
+    // Whatever comes before the first plot has a place of its own.
+    let plots = &plots[plots.len() - theirs.len()..];
+    if plots.len() < 128 {
+        bad("too few flights");
+    }
+    let whole = |plot: &Vec<Step>| {
+        let steps = plot.iter().filter_map(|step| match step.line {
+            line if line.starts_with("cmd data get entity ") => Some("measure"),
+            line => line.starts_with("tick ").then_some(line),
+        });
+        steps.eq(["tick 30", "measure", "tick 270", "measure"])
+    };
+    if !plots.iter().all(whole) {
+        bad("a flight cut short");
+    }
+    let mut replay = Replay::new();
+    replay.game.rng = crate::rng::Rng::seeded(47281);
+    let stepped = |rows: &[(usize, String)]| {
+        rows.iter()
+            .any(|(_, row)| in_earshot(row) && gist(row) == "step ghast -")
+    };
+    let fly = |(plot, (theirs, gone)): (&Vec<Step>, (f64, bool))| {
+        let mut ghast = None;
+        let mut flight = Flight {
+            heights: (theirs, None),
+            gone: (gone, false),
+            stepped: (false, false),
+        };
+        for step in plot {
+            if step.line.starts_with("cmd data get entity ") {
+                let entities = &replay.game.entities;
+                let slot = ghast.and_then(|id| entities.by_id(id));
+                // A dead one is on its way out.
+                let alive = slot
+                    .map(|slot| entities.mob(slot))
+                    .filter(|mob| mob.health > 0.);
+                flight.gone.1 = alive.is_none();
+                flight.heights.1 = flight.heights.1.or(alive.map(|mob| mob.pos[1]));
+                if !to_the_end {
+                    break;
+                }
+                continue;
+            }
+            replay.said.clear();
+            replay.step(step.line);
+            flight.stepped.0 |= stepped(&step.rows);
+            flight.stepped.1 |= stepped(&replay.said);
+            if step.line.starts_with("put ghast ") {
+                ghast = replay.newest();
+            }
+        }
+        flight
+    };
+    Some(plots.iter().zip(theirs).map(fly).collect())
+}
+
+/// Over open ground, a ghast that sees nobody is as likely to climb here as in vanilla.
+#[test]
+fn free_ghasts_fly_as_high_as_vanillas() {
+    let Some(flights) = ghast_flights(false) else {
+        return;
+    };
+    let summary = |heights: Vec<f64>| {
+        let n = heights.len() as f64;
+        let mean = heights.iter().sum::<f64>() / n;
+        let variance = heights.iter().map(|y| (y - mean).powi(2)).sum::<f64>() / (n - 1.);
+        (mean, variance / n)
+    };
+    // A plain failure here would pass for the known one.
+    let ours = flights.iter().map(|flight| {
+        let missing = || crate::checks::incomplete_recording("one of our ghasts vanished");
+        flight.heights.1.unwrap_or_else(missing)
+    });
+    let (ours, a) = summary(ours.collect());
+    let (theirs, b) = summary(flights.iter().map(|flight| flight.heights.0).collect());
+    eprintln!("mean height: vanilla {theirs:.2}, ours {ours:.2}");
+    assert!((ours - theirs).abs() <= 4. * (a + b).sqrt());
+}
+
+/// About one flight in 200 touches the floor, so a recording can well hold none.
+/// `event-rates` has ghasts that always do.
+#[test]
+fn free_ghasts_step_on_the_floor_as_rarely_as_vanillas() {
+    let Some(flights) = ghast_flights(true) else {
+        return;
+    };
+    let missing = flights.iter().filter(|flight| flight.heights.1.is_none());
+    assert_eq!(missing.count(), 0, "ghasts vanished before 30 ticks");
+    let n = flights.len();
+    let compare = |what: &str, seen: fn(&Flight) -> (bool, bool)| {
+        let theirs = flights.iter().filter(|flight| seen(flight).0).count();
+        let ours = flights.iter().filter(|flight| seen(flight).1).count();
+        eprintln!("{what}: vanilla {theirs}/{n}, ours {ours}/{n}");
+        let pooled = (theirs + ours) as f64 / (2 * n) as f64;
+        let variance = (2 * n) as f64 * pooled * (1. - pooled);
+        let close = ours.abs_diff(theirs) as f64 <= 4. * variance.sqrt();
+        assert!(close, "{what}: vanilla {theirs}/{n}, ours {ours}/{n}");
+    };
+    // A ghast can die or despawn on its way, though few do.
+    compare("gone", |flight| flight.gone);
+    compare("steps", |flight| flight.stepped);
+}
+
 #[test]
 fn powder_snow_cushions_a_vertical_fall_even_on_the_landing_tick() {
     let mut replay = Replay::new();

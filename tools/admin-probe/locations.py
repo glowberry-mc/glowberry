@@ -61,6 +61,15 @@ def saved(path):
     return payload(stream, kind)
 
 
+def waiting(what, patience=120):
+    """Comes round again for as long as it is worth waiting for something."""
+    end = time.monotonic() + patience
+    while time.monotonic() < end:
+        yield
+        time.sleep(0.05)
+    raise TimeoutError(f"gave up on {what} after {patience} seconds")
+
+
 class Server:
     """A dedicated server with an operator named Alice."""
 
@@ -122,9 +131,14 @@ class Server:
         self.client.socket.settimeout(600)
         self.row("join", "Alice")
         self.console("op Alice")
-        self.console("say ready")
-        self.client.until("disguised_chat", b"ready")
-        return self.client
+        # A build that reaches into a chunk still loading fails without a word.
+        near = " ".join(f"if loaded ~{x} ~ ~{z}" for x in (-16, 16) for z in (-16, 16))
+        for _ in waiting("the chunks around Alice"):
+            self.console(f"execute at Alice {near} run say near")
+            self.console("say ready")
+            if b"near" in self.client.until("disguised_chat"):
+                self.client.until("disguised_chat", b"ready")
+                return self.client
 
     def leave(self):
         self.row("leave", "Alice")
@@ -157,6 +171,18 @@ class Server:
         self.row("wait", seconds)
         self.idle(seconds)
 
+    def wait_ticks(self, count):
+        """Wait on the world's clock, however slowly it runs."""
+        def now():
+            return int(flatten(text(self.run("time query gametime")[0])["with"][-1]))
+
+        self.row("wait", count / 20)
+        start, limit = now(), time.time() + count / 20 + 120
+        while (ran := now() - start) < count:
+            if time.time() > limit:
+                raise TimeoutError(f"only {ran} of {count} ticks ran in {count / 20 + 120:.0f} seconds")
+            self.idle(0.05)
+
     def idle(self, seconds):
         """Keep answering the server while its world runs on."""
         end = time.time() + seconds
@@ -179,13 +205,13 @@ class Server:
                 self.row("test", test, found)
                 return found
 
-    def stop(self):
+    def stop(self, patience=60):
         if self.client:
             self.leave()
         if self.process.poll() is None:
             self.console("stop")
             try:
-                self.process.wait(timeout=60)
+                self.process.wait(timeout=patience)
             except subprocess.TimeoutExpired:
                 # A world with chunks at its very edge never finishes saving.
                 self.process.kill()
@@ -367,7 +393,8 @@ def force(work, binary, out):
         trial("empty later", (62, 62))
         trial("nether empty", (10, 10), "minecraft:the_nether", 100)
         plot(server, 62, 62, "minecraft:overworld", -61)
-        server.stop()
+        # The Nether's tickets come last.
+        server.stop(600)
         for path in sorted((work / "server/world").rglob("*.dat")):
             if "ticket" in path.name or "chunks" in path.name or "forced" in path.name:
                 files[str(path.relative_to(work / "server/world"))] = saved(path)
@@ -700,6 +727,9 @@ def edges(server, place, pigs, others):
     settled("far corner", f"spreadplayers {HUGE} {HUGE} 0 {HUGE} false Alice", alice)
     # A mob has no client to correct it.
     server.do("tp Alice 29999990.5 -60 0.5")
+    for _ in waiting("the chunk at the edge"):
+        if b"conditional.pass" in b"".join(server.run("execute if loaded 29999985 -60 0")):
+            break
     server.do("summon pig 29999985.5 -60 0.5 {NoAI:1b,Tags:[a,p0]}")
     settled("mob", "spreadplayers 30000010 0 0 5 false @e[tag=p0]", ["@e[tag=p0,limit=1]"])
     server.row("join", "Bob")
@@ -720,13 +750,14 @@ def dead(server, place, pigs, others):
 
     def seen(label):
         """What Bob's client was told to do about its position."""
-        bob.send("chat_command", string("list"))
+        # A ping doesn't count towards the limit on how much he can say.
+        bob.send("ping_request", bytes(8))
         names = []
         while True:
             name, body = bob._read_packet()
             if name in ("player_position", "respawn", "player_combat_kill"):
                 names.append(name)
-            if name == "system_chat" and b"commands.list.players" in body:
+            if name == "pong_response":
                 break
         server.row("seen", label, " ".join(names) or "-")
         print("   ", label, names)
@@ -738,14 +769,16 @@ def dead(server, place, pigs, others):
         seen(label)
 
     def die(label):
+        # Vanilla ignores a client that has loaded before it has arrived, and
+        # then nothing can hurt the player for a few seconds.
+        seen(f"{label} arrives")
         server.row("loaded", "Bob")
         bob.send("player_loaded")
-        server.wait(1)
+        server.wait_ticks(20)
         server.do("tp Bob 5.5 -60 5.5")
         seen(f"{label} waits")
-        # The first list can precede the acknowledgement of the latest position.
-        bob.send("ping_request", bytes(8))
-        bob.until("pong_response")
+        # The answer to that position has to land before the death does.
+        seen(f"{label} settles")
         server.row("confirmed", "Bob")
         server.do("kill Bob")
 
@@ -761,11 +794,11 @@ def dead(server, place, pigs, others):
             for place_label, command in (("here", here), ("nether", nether)):
                 die(f"{age} {label} {place_label}")
                 if age == "gone":
-                    server.wait(2)
+                    server.wait_ticks(40)
                 ask(f"{age} {label} {place_label}", f"{command} {tail}")
                 bob.send("client_command", var(0))
                 server.row("respawn", "Bob")
-                server.wait(0.5)
+                server.wait_ticks(10)
                 seen(f"{age} {label} {place_label} respawns")
                 server.do("execute in minecraft:overworld run tp Alice 0.5 -60 0.5")
 

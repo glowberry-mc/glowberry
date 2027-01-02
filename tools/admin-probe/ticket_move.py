@@ -5,6 +5,13 @@ from command_values import compare
 from monster_rules import Probe, step
 
 
+def turns(before, after):
+    """What two pigs' ages come to, and whether each gained one tick or none. Outer chunks
+    load on other threads, so the turns pass from the old pig to the new one a tick sooner
+    or later. Either way just one of them has each turn."""
+    return [sum(after), all(new - old in (0, 1) for old, new in zip(before, after, strict=True))]
+
+
 def record(work, binary):
     os.environ["GLOWBERRY_WORLD"] = "world"
     rows = []
@@ -12,7 +19,6 @@ def record(work, binary):
     checks += [f"data get entity @e[type=pig,tag={tag},limit=1] Age" for tag in ("old", "new")]
     files = {"#minecraft:tick": ["probe:tick"]}
     ticks = ["execute if score clock n matches 0..2 run scoreboard players add clock n 1"]
-    # Outer chunks change asynchronously after the next function.
     samples = [checks, checks, checks[2:]]
     for i, commands in enumerate(samples):
         sample = [f"execute store result score r{i}_{j} n run {cmd}" for j, cmd in enumerate(commands)]
@@ -43,6 +49,12 @@ def record(work, binary):
             step(p, 3)
             for i, commands in enumerate(samples):
                 rows.append([p.number(f"scoreboard players get r{i}_{j} n") for j in range(len(commands))])
+            rows[-1] = turns(rows[-2][2:], rows[-1])
+            ages = []
+            for _ in range(2):
+                step(p, 20)
+                ages.append([p.number(line) for line in checks[2:]])
+            rows.append([after - before for before, after in zip(*ages)])
             print(rows, flush=True)
         finally:
             p.stop()

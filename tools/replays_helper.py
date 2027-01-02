@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Helper for tools/replays.sh: sharding, input checks, result parsing and summary."""
+import itertools
 import json
 import os
 import pathlib
@@ -7,6 +8,12 @@ import re
 import sys
 
 INCOMPLETE_MARKER = "GLOWBERRY_INCOMPLETE_RECORDING"
+# The only words of a script's last error that a public log may show.
+CRASHES = {
+    "AssertionError", "AttributeError", "BrokenPipeError", "CalledProcessError", "ConnectionRefusedError",
+    "ConnectionResetError", "Disconnected", "EOFError", "FileNotFoundError", "IndexError", "KeyError", "OSError",
+    "RuntimeError", "StopIteration", "TimeoutError", "TimeoutExpired", "TypeError", "ValueError", "error",
+}
 
 
 def has_nonempty_file(root: pathlib.Path) -> bool:
@@ -61,6 +68,24 @@ def cmd_check_inputs(args: list[str]) -> int:
     return 0
 
 
+def crash_reason(lines: list[str]) -> str:
+    """What stopped a script, and where in our own tools. Never its message, which can quote a recording."""
+    scripts = {str(p) for p in pathlib.Path(__file__).resolve().parent.rglob("*.py")}
+    reasons, place = [], ""
+    for line in lines:
+        if line == "Traceback (most recent call last):":
+            place = ""
+        elif m := re.fullmatch(r'  File "([^"\0]+)", line (\d+), in \S+', line):
+            path = os.path.realpath(m.group(1))
+            if path in scripts:
+                place = f" at {os.path.basename(path)}:{m.group(2)}"
+        elif place and (m := re.match(r"(?:\w+\.)*(\w+)(?::|$)", line)) and m.group(1) in CRASHES:
+            reasons.append(m.group(1) + place)
+            place = ""
+    # A script that runs others only says that one of them failed.
+    return next((r for r in reversed(reasons) if not r.startswith("CalledProcessError")), "".join(reasons[-1:]))
+
+
 def cmd_parse_drive(args: list[str]) -> int:
     rc, log_path = int(args[0]), pathlib.Path(args[1])
     lines = [l.rstrip("\r") for l in log_path.read_text(errors="replace").splitlines() if l.strip()]
@@ -69,7 +94,8 @@ def cmd_parse_drive(args: list[str]) -> int:
     if rc == 1 and m and int(m.group(2)) > 0 and len(cases) == int(m.group(2)):
         print("normal_fail\t" + " ".join(cases))
     else:
-        print(f"crash_fail\tdrive failed (exit {rc})")
+        reason = crash_reason(lines)
+        print(f"crash_fail\tdrive failed (exit {rc}{', ' if reason else ''}{reason})")
     return 0
 
 
@@ -113,6 +139,25 @@ def cmd_parse_tests(args: list[str]) -> int:
         print("pass\t")
     else:
         print("normal_fail\t" + " ".join(sorted(set(failed))))
+    return 0
+
+
+def cmd_failures(args: list[str]) -> int:
+    """What the named tests said before and as they failed, or how a drive's log ends: a few cut lines each, since they can quote a recording."""
+    lines = pathlib.Path(args[0]).read_text(errors="replace").splitlines()
+    shown = [] if args[1:] else [line for line in lines if line.strip()][-8:]
+    for name in args[1:4]:
+        start = next((i for i, l in enumerate(lines) if l.startswith(f"thread '{name}' ") and " panicked at " in l), None)
+        if start is None:
+            continue
+        def spoken(rest):
+            return itertools.takewhile(lambda l: not l.startswith(("note: run with", "test ", "thread '", "running ")), rest)
+
+        before = [l for l in spoken(reversed(lines[:start])) if l.strip()]
+        shown += [*before[11::-1], lines[start], *itertools.islice(spoken(lines[start + 1:]), 8)]
+    for line in shown:
+        # The bar keeps a line from being taken for a workflow command.
+        print("  | " + "".join(c if c.isprintable() else " " for c in line)[:200])
     return 0
 
 
@@ -186,6 +231,7 @@ COMMANDS = {
     "check-inputs": cmd_check_inputs,
     "parse-drive": cmd_parse_drive,
     "parse-tests": cmd_parse_tests,
+    "failures": cmd_failures,
     "summary": cmd_summary,
 }
 

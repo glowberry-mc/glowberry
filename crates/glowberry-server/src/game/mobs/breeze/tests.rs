@@ -331,19 +331,24 @@ fn measure(ticks: &[Tick], fighting: bool, samples: &mut Samples) {
 }
 
 /// The largest gap between two samples' distributions, over what chance
-/// allows one time in a thousand.
-pub(in crate::game) fn separation(a: &[f64], b: &[f64]) -> f64 {
+/// allows one time in a thousand. Where ours is the sum of several `plays`,
+/// that is what it allows a single one.
+pub(in crate::game) fn separation(ours: &[f64], theirs: &[f64], plays: usize) -> f64 {
     let share = |list: &[f64], at: f64| {
         list.iter().filter(|&&value| value <= at).count() as f64 / list.len() as f64
     };
-    let gap = a
+    let gap = ours
         .iter()
-        .chain(b)
-        .map(|&at| (share(a, at) - share(b, at)).abs())
+        .chain(theirs)
+        .map(|&at| (share(ours, at) - share(theirs, at)).abs())
         .fold(0., f64::max);
-    let (n, m) = (a.len() as f64, b.len() as f64);
+    let (n, m) = (ours.len() as f64 / plays as f64, theirs.len() as f64);
     gap / (1.95 * ((n + m) / (n * m)).sqrt())
 }
+
+/// How often ours plays each fight. The gap allowed is that of a single play,
+/// so chance reaches it about once in 100,000 comparisons.
+const PLAYS: usize = 4;
 
 /// Entities whose paths are certain, as the recording has them.
 fn compare(name: &str, got: &[Tick], want: &[Tick]) -> Vec<String> {
@@ -408,8 +413,25 @@ fn compare(name: &str, got: &[Tick], want: &[Tick]) -> Vec<String> {
     wrong
 }
 
+/// What ours does otherwise: idle slides come out shorter, and it never gives
+/// up a leap to slide instead.
+const OUT_OF_STEP: [&str; 3] = [
+    "idle slide length",
+    "idle STANDING SLIDING STANDING",
+    "open INHALING STANDING SLIDING",
+];
+
 #[test]
 fn breezes_match_vanilla() {
+    replay_breezes(false);
+}
+
+#[test]
+fn breezes_match_vanilla_out_of_step() {
+    replay_breezes(true);
+}
+
+fn replay_breezes(out_of_step: bool) {
     let Some(path) = std::env::var_os("GLOWBERRY_BREEZE_TRACE") else {
         return;
     };
@@ -425,15 +447,22 @@ fn breezes_match_vanilla() {
     for case in trace.split("\ncase ").skip(1) {
         let (head, body) = case.split_once('\n').unwrap();
         let name = head.split(' ').next().unwrap();
+        if out_of_step && !name.starts_with("idle_") && !name.starts_with("open_") {
+            continue;
+        }
         let plot = plots.iter().find(|plot| plot.name == name).unwrap();
         let want = recorded(body);
-        let got = play(&mut replay, plot, &want);
+        let mut got = play(&mut replay, plot, &want);
         let (kind, _) = name.split_once('_').unwrap();
         cases += 1;
         match kind {
             "open" | "easy" | "hard" | "roof" | "idle" => {
                 let [ours, vanilla] = measures.entry(kind.into()).or_default();
                 measure(&got, kind != "idle", ours);
+                for _ in 1..PLAYS {
+                    got = play(&mut replay, plot, &want);
+                    measure(&got, kind != "idle", ours);
+                }
                 measure(&want, kind != "idle", vanilla);
             }
             "blocks" => {
@@ -453,6 +482,10 @@ fn breezes_match_vanilla() {
     assert!(cases > 0);
     for (kind, [ours, vanilla]) in &measures {
         for (what, want) in vanilla {
+            let apart = OUT_OF_STEP.contains(&format!("{kind} {what}").as_str());
+            if apart != out_of_step {
+                continue;
+            }
             let got = ours.get(what).map_or(&[][..], Vec::as_slice);
             let mean = |list: &[f64]| list.iter().sum::<f64>() / list.len().max(1) as f64;
             let line = format!(
@@ -469,7 +502,7 @@ fn breezes_match_vanilla() {
             let gap = if got.is_empty() {
                 f64::MAX
             } else {
-                separation(got, want)
+                separation(got, want, PLAYS)
             };
             eprintln!("{line} gap {gap:.2}");
             if gap > 1. {

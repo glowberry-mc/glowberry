@@ -55,6 +55,9 @@ def say(*words):
 class Probe(Server):
     """Records every chat line in the order the client got it."""
 
+    # Whether functions run a tick after a command, so batches must fit in one.
+    prompt = False
+
     def __init__(self, work, out, binary, packs, **properties):
         world = work / "world/datapacks"
         if packs is not None:
@@ -86,23 +89,38 @@ class Probe(Server):
             self.flush()
 
     def flush(self):
-        """Send what is queued in one go, with a mark after each that the
-        feedback rules leave alone."""
+        """Send what is queued in one write, with a mark after each that the
+        feedback rules leave alone. A tick between a command and its mark would
+        add what the tick said to the reply."""
         pending, self.pending = self.pending, []
         lines = [line for line, _ in pending if line is not None]
-        for line in lines:
-            self.client.send("chat_command", string(line))
-            self.client.send("chat_command", string('tellraw @s "probe end"'))
+        early = []
+        if lines:
+            end = string('tellraw @s "probe end"')
+            if self.prompt:
+                # The answer comes as a tick ends, which leaves the batch a whole one.
+                self.client.send("chat_command", end)
+                early = self.said()
+            self.client.send("chat_command", *(body for line in lines for body in (string(line), end)))
         for line, done in pending:
             replies = []
-            while line is not None:
-                name, body = self.client._read_packet()
-                if name != "system_chat":
-                    continue
-                if b"probe end" in body:
-                    break
-                replies.append(body[:-1])
+            if line is not None:
+                replies, early = early + self.said(), []
             done(replies)
+
+    def said(self):
+        """The chat up to the next mark."""
+        said = []
+        while True:
+            name, body = self.client._read_packet()
+            if name != "system_chat":
+                continue
+            if b"probe end" in body:
+                return said
+            # The tick may announce one between a command and its reply.
+            if b"chat.type.advancement." in body:
+                continue
+            said.append(body[:-1])
 
     def run(self, command):
         got = []
@@ -675,6 +693,7 @@ TICKS = {
 
 def ticks(work, binary, out):
     server = Probe(work / "server", out, binary, {"ticks": TICKS})
+    server.prompt = True
     try:
         server.join()
         for name in ("loads", "order", "loaded_at", "ticked_after_loads", "ticked_at"):

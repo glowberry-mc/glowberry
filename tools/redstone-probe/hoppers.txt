@@ -1,5 +1,7 @@
 case interact_shelves 200 30 -3 5 1808 0 1823 15
 0 1808 -3 0 1823 -3 15 stone
+# Without a floor the comparators pop off, and what drops can merge.
+0 1813 -1 4 1813 -1 12 stone
 0 1812 0 4 oak_shelf[facing=north]
 0 1812 0 6 chiseled_bookshelf[facing=north]
 0 1812 0 8 jukebox

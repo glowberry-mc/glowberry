@@ -653,7 +653,7 @@ fn a_broken_or_foreign_bed_is_no_longer_a_hiding_place() {
 fn villagers_without_shelter_follow_the_recorded_walks() {
     let Some(trace) = recording() else { return };
     let (_dir, mut game, _packets) = plot(4);
-    for (scene, tolerance) in [("warn", 6.), ("raid", 2.), ("alarm", 0.01)] {
+    for (scene, trials, tolerance) in [("warn", 24, 6.), ("raid", 192, 2.), ("alarm", 24, 0.01)] {
         let prefix = format!("wander {scene} ");
         let mut total = 0.;
         let mut observed = 0.;
@@ -689,7 +689,7 @@ fn villagers_without_shelter_follow_the_recorded_walks() {
                 .unwrap();
             n += 1;
         }
-        assert_eq!(n, 24);
+        assert_eq!(n, trials);
         assert!(
             (observed - total).abs() < tolerance * n as f64,
             "{scene}: {observed} vs {total}"
@@ -940,104 +940,87 @@ fn celebrations_release_combat_poses_and_end_with_the_raid() {
 #[test]
 fn raiders_celebrate_a_loss_until_the_bar_goes() {
     let Some(trace) = recording() else { return };
+    const KINDS: [&str; 5] = ["pillager", "vindicator", "evoker", "ravager", "witch"];
+    const RECORDED: i32 = 40;
+    const SAMPLES: i32 = 4;
+    const TRIALS: i32 = RECORDED * SAMPLES;
+    // Vanilla's total over every trial, as if it had played as many as ours.
+    let total = |prefix: &str, column: usize| {
+        let rows = trace.lines().filter_map(|row| row.strip_prefix(prefix));
+        let counts: Vec<i32> = rows
+            .map(|row| row.split_whitespace().nth(column).unwrap().parse().unwrap())
+            .collect();
+        assert_eq!(counts.len(), RECORDED as usize, "{prefix}");
+        counts.iter().sum::<i32>() * SAMPLES
+    };
+    let expected = KINDS.map(|kind| [2, 3].map(|column| total(&format!("loss {kind} "), column)));
+    let expected_aid = [1, 2].map(|column| total("lost-aid ", column));
+
     let (_dir, mut game, mut packets) = plot(2);
     game.world.set_block(HOME, block::AIR);
-    const SAMPLES: i32 = 4;
-    let mut seed = 42;
-    let mut jumps = [0, 0];
-    let mut celebrations = 0;
-    for kind in ["pillager", "vindicator", "evoker", "ravager", "witch"] {
-        let name = format!("minecraft:entity.{kind}.celebrate");
-        let prefix = format!("loss {kind} ");
-        let mut actual = [0, 0];
-        let mut expected = [0, 0];
-        let mut trials = 0;
-        let mut aid = [0, 0];
-        for row in trace.lines().filter_map(|r| r.strip_prefix(&prefix)) {
-            let counts: Vec<i32> = row.split_whitespace().map(|v| v.parse().unwrap()).collect();
-            expected[0] += counts[2] * SAMPLES;
-            expected[1] += counts[3] * SAMPLES;
-            trials += SAMPLES;
-        }
-        assert_eq!(trials, 40 * SAMPLES);
-        for _ in 0..trials {
-            game.rng = Rng::seeded(seed);
-            seed += 1009;
-            game.entities.remove_where(|_, _| true);
-            let mut raid = Raid::new(2, HOME, 5);
-            raid.status = Status::Loss;
-            game.world.raids.list = vec![raid];
-            let slot = game
-                .summon(
-                    &format!("minecraft:{kind}"),
-                    [6.5, -60., 8.5],
-                    Default::default(),
-                )
-                .unwrap();
+    let mut actual = [[0, 0]; 5];
+    // Ticks the witch had a patient, and the potions it threw.
+    let mut aid = [0, 0];
+    for trial in 0..TRIALS as u64 {
+        game.rng = Rng::seeded(1009 * trial + 42);
+        game.entities.remove_where(|_, _| true);
+        let mut raid = Raid::new(2, HOME, 5);
+        raid.status = Status::Loss;
+        game.world.raids.list = vec![raid];
+        // Vanilla's five win together, so the witch has patients to pick from.
+        let group: [Slot; 5] = std::array::from_fn(|i| {
+            let at = [4.5 + 3. * i as f64, -60., 8.5];
+            let kind = format!("minecraft:{}", KINDS[i]);
+            let slot = game.summon(&kind, at, Default::default()).unwrap();
             illager::join_raid(game.entities.mob_mut(slot), 2, 1);
-            let witch = kind == "witch";
-            if witch {
-                game.summon("minecraft:ravager", [10.5, -60., 8.5], Default::default())
-                    .unwrap();
+            slot
+        });
+        for t in 1..=602 {
+            if t == 601 {
+                game.world.raids.list.clear();
             }
-            for t in 1..=602 {
-                if t == 601 {
-                    game.world.raids.list.clear();
-                }
-                let before = game.entities.len();
+            for (i, slot) in group.into_iter().enumerate() {
+                let (kind, before) = (KINDS[i], game.entities.len());
                 game.tick_mob(slot, 0);
                 let mob = game.entities.mob(slot);
-                if witch {
+                let celebrates = illager::celebrating(mob);
+                if kind == "witch" {
                     aid[0] += i32::from(mob.goal_target != 0);
                     aid[1] += (game.entities.len() - before) as i32;
-                    if mob.goal_target != 0 {
-                        assert!(!illager::celebrating(mob));
-                    }
+                    assert!(mob.goal_target == 0 || !celebrates, "{t}");
+                } else if (2..=600).contains(&t) {
+                    assert!(celebrates, "{kind} {t}");
                 }
-                if !witch && (2..=600).contains(&t) {
-                    assert!(illager::celebrating(mob), "{kind} {t}");
-                }
-                if t == 602 {
-                    assert!(!illager::celebrating(mob));
-                }
-                actual[0] += i32::from(illager::celebrating(mob) && mob.vel[1] > 0.3);
-                actual[1] += sounds(&mut packets, &name) as i32;
+                assert!(t != 602 || !celebrates, "{kind}");
+                actual[i][0] += i32::from(celebrates && mob.vel[1] > 0.3);
+                let name = format!("minecraft:entity.{kind}.celebrate");
+                actual[i][1] += sounds(&mut packets, &name) as i32;
             }
         }
-        if kind == "witch" {
-            let mut expected_aid = [0, 0];
-            for row in trace.lines().filter_map(|s| s.strip_prefix("lost-aid ")) {
-                for (sum, value) in expected_aid.iter_mut().zip(row.split_whitespace().skip(1)) {
-                    *sum += value.parse::<i32>().unwrap() * SAMPLES;
-                }
-            }
-            assert!(
-                (aid[0] - expected_aid[0]).abs() < 75 * trials,
-                "{aid:?} {expected_aid:?}"
-            );
-            assert!(
-                (aid[1] - expected_aid[1]).abs() < trials,
-                "{aid:?} {expected_aid:?}"
-            );
-            assert!(actual[1] > 0);
-        } else {
-            jumps[0] += actual[0];
-            jumps[1] += expected[0];
-            celebrations += trials;
-        }
+    }
+
+    for (i, limit) in [(0, 75), (1, 1)] {
+        assert!(
+            (aid[i] - expected_aid[i]).abs() < limit * TRIALS,
+            "{aid:?} {expected_aid:?}"
+        );
+    }
+    assert!(actual[4][1] > 0);
+    for (i, kind) in KINDS.into_iter().enumerate() {
         assert!(trace.contains(&format!("flag {kind} 16 true")));
-        for i in 0..2 {
+        for (ours, theirs) in actual[i].into_iter().zip(expected[i]) {
             assert!(
-                (actual[i] - expected[i]).abs() < 2 * trials,
+                (ours - theirs).abs() < 2 * TRIALS,
                 "{kind} {actual:?} {expected:?}"
             );
         }
     }
     // Pool the four uninterrupted celebrations. Witches spend part of a
     // loss helping other raiders and have fewer chances to jump.
+    let jumps = [actual, expected].map(|all| all[..4].iter().map(|kind| kind[0]).sum::<i32>());
     assert!(
-        (jumps[0] - jumps[1]).abs() * 4 < 3 * celebrations,
-        "{jumps:?} jumps over {celebrations} celebrations"
+        (jumps[0] - jumps[1]).abs() < 3 * TRIALS,
+        "{jumps:?} jumps over {TRIALS} celebrations"
     );
 }
 

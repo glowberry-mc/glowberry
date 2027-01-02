@@ -17,8 +17,8 @@ use crate::{
             allay::tests::{Watch, parsed},
             fox::RUN,
             replay::{
-                Case, Estimate, Story, Teller, apart, cases, estimate, look_on, order, recorded,
-                seen, spans, stories_agree,
+                Case, Estimate, PLAYS, Story, Teller, apart, cases, estimate, look_on, order,
+                recorded, seen, single, spans, stories_agree,
             },
         },
         trials::tests::{Plot, plots},
@@ -216,6 +216,16 @@ impl Pastime {
 
 #[test]
 fn foxes_keep_vanilla_habits() {
+    keep_habits(false);
+}
+
+/// Ours set off for shelter more often in a storm, and sit down less.
+#[test]
+fn foxes_seek_shelter_as_often_as_vanillas() {
+    keep_habits(true);
+}
+
+fn keep_habits(stormy: bool) {
     let Some(path) = std::env::var_os("GLOWBERRY_FOX_HABITS") else {
         return;
     };
@@ -226,7 +236,7 @@ fn foxes_keep_vanilla_habits() {
     let mut wrong = Vec::new();
     for Case {
         mut plot, ticks, ..
-    } in cases(script, &trace, "")
+    } in cases(script, &trace, if stormy { "shelter_storm" } else { "" })
     {
         let mut theirs = Pastime::default();
         let mut shown = HashMap::new();
@@ -257,26 +267,28 @@ fn foxes_keep_vanilla_habits() {
         let routed = plot.actions.iter().any(|(_, verb, _)| verb == "routes");
         let mut routes = HashMap::new();
         let mut ours = Pastime::default();
-        watch.gather(&mut plot);
-        watch.play(&plot, plot.ticks, |watch| {
-            let heard = seen(&mut watch.replay.packets[0], &watch.ids);
-            let screech = |line: &&String| line.contains("fox.screech");
-            ours.screeches += heard.iter().filter(screech).count() as f64;
-            let entities = &watch.replay.game.entities;
-            let foxes = entities.mob_slots().map(|slot| entities.mob(slot));
-            let foxes = foxes.collect::<Vec<_>>();
-            for fox in foxes.iter().filter(|_| routed) {
-                let Some((cells, next)) = fox.route() else {
-                    routes.remove(&fox.id);
-                    continue;
-                };
-                let old = routes.insert(fox.id, (cells.to_vec(), next));
-                if old.is_none_or(|(old, before)| old != cells || before > next) {
-                    ours.sets_off(fox.id.to_string(), cells.len());
+        for _ in 0..PLAYS {
+            watch.gather(&mut plot);
+            watch.play(&plot, plot.ticks, |watch| {
+                let heard = seen(&mut watch.replay.packets[0], &watch.ids);
+                let screech = |line: &&String| line.contains("fox.screech");
+                ours.screeches += heard.iter().filter(screech).count() as f64;
+                let entities = &watch.replay.game.entities;
+                let foxes = entities.mob_slots().map(|slot| entities.mob(slot));
+                let foxes = foxes.collect::<Vec<_>>();
+                for fox in foxes.iter().filter(|_| routed) {
+                    let Some((cells, next)) = fox.route() else {
+                        routes.remove(&fox.id);
+                        continue;
+                    };
+                    let old = routes.insert(fox.id, (cells.to_vec(), next));
+                    if old.is_none_or(|(old, before)| old != cells || before > next) {
+                        ours.sets_off(fox.id.to_string(), cells.len());
+                    }
                 }
-            }
-            ours.note(foxes.iter().map(|fox| (fox.id.to_string(), fox.state[0])));
-        });
+                ours.note(foxes.iter().map(|fox| (fox.id.to_string(), fox.state[0])));
+            });
+        }
         let names = [
             "sits",
             "ticks sitting",
@@ -286,16 +298,22 @@ fn foxes_keep_vanilla_habits() {
             "cells",
         ];
         for ((name, ours), theirs) in names.into_iter().zip(ours.habits()).zip(theirs.habits()) {
-            let apart = apart(ours, theirs);
+            let apart = apart(single(ours, PLAYS), theirs);
             let line = format!(
                 "{}: {:.2} {name} against {:.2}, {apart:.1} standard errors apart",
                 plot.name, ours.0, theirs.0
             );
             println!("{line}");
+            let travel = ["routes", "cells"].contains(&name);
+            let differs = travel || name.contains("sit");
+            if stormy != (differs && plot.name == "shelter_storm") {
+                continue;
+            }
             // In a pen they all do much the same, so the error is tiny there.
-            let leeway = match name {
-                "routes" | "cells" => theirs.0 * 0.2,
-                _ => 0.,
+            let leeway = if travel && !stormy {
+                theirs.0 * 0.2
+            } else {
+                0.
             };
             if apart > 4. && (ours.0 - theirs.0).abs() > leeway {
                 wrong.push(line);

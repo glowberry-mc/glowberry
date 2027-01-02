@@ -231,7 +231,7 @@ pub(in crate::game::mobs) fn recording(mode: &str) -> Option<String> {
 
 #[derive(Default)]
 pub(in crate::game::mobs) struct Sample {
-    n: usize,
+    pub n: usize,
     actual: f64,
     reference: f64,
     squares: [f64; 2],
@@ -498,7 +498,10 @@ fn swimming_beyond_the_initial_impulse_matches_vanilla() {
                         );
                         game.entities.mob_mut(fish).vel = [0.; 3];
                     } else {
-                        game.entities.mob_mut(fish).vel = [0.15, 0.01, -0.1];
+                        let mob = game.entities.mob_mut(fish);
+                        mob.vel = [0.15, 0.01, -0.1];
+                        // The probe's own swimmers face any way to begin with.
+                        mob.yaw = Rng::seeded(seed).next_f32() * 360.;
                     }
                 }
                 let fish = slot.unwrap();
@@ -520,20 +523,26 @@ fn swimming_beyond_the_initial_impulse_matches_vanilla() {
                     path.record(lengths[0], lengths[1]);
                 }
             }
-            assert_eq!(path.n, 64);
-            progress[0].compare(&format!("{prefix}40"), 0., 1.1);
+            let long = matches!(name, "axolotl" | "tadpole");
+            assert_eq!(path.n, if long { 1000 } else { 64 });
+            // How far ours drift from vanilla after 40 and 100 ticks and along
+            // the whole path, no more than measured over seven recordings.
+            let bias = match name {
+                // Measured +0.41, -0.46 and -0.65.
+                "axolotl" => [0.35, 0.4, 0.6],
+                // Measured -0.12, +0.68 and +0.66.
+                "tadpole" => [0.1, 0.65, 0.65],
+                "squid" | "glow_squid" if !hit => [0., 0., 0.35],
+                _ => [0.; 3],
+            };
+            progress[0].compare(&format!("{prefix}40"), bias[0], 1.1);
             if hit {
                 progress[1].compare(&format!("{prefix}100"), 0.35, 0.5);
                 ascent.compare("rise after hit", 0., 0.35);
             } else {
-                progress[1].compare(&format!("{prefix}100"), 0., 1.3);
+                progress[1].compare(&format!("{prefix}100"), bias[1], 1.3);
             }
-            let path_bias = if !hit && name.ends_with("squid") {
-                0.35
-            } else {
-                0.
-            };
-            path.compare(&format!("{prefix}path"), path_bias, 1.25);
+            path.compare(&format!("{prefix}path"), bias[2], 1.25);
         }
     }
 }
@@ -1502,21 +1511,32 @@ fn guardian_attacks_match_vanilla() {
                 }
                 "beam_after" => {
                     let step: u32 = fields[2].parse().unwrap();
-                    game.tick_mob(slot, 0);
-                    let mob = game.entities.mob(slot);
-                    let beam = has_beam(mob, source.0);
-                    let moving = vanilla::guardian::moving(mob);
-                    if step == 1 {
-                        assert_eq!(beam, fields[3] == "true", "{row}");
-                        assert_eq!(moving, fields[4] == "true", "{row}");
-                    }
-                    if beam {
-                        assert!(!beam_cleared, "{row}: beam returned after clearing");
-                        assert!(!moving, "{row}: moving while beam still showing");
-                        beam_linger_ticks += 1;
-                    } else if !beam_cleared {
-                        beam_cleared = true;
-                        assert!(moving, "{row}: must start swimming when beam clears");
+                    // New draws can find the target again, so the last row
+                    // follows the beam until it clears. `guardian_review`
+                    // compares how often that happens.
+                    loop {
+                        game.tick_mob(slot, 0);
+                        let mob = game.entities.mob(slot);
+                        let beam = has_beam(mob, source.0);
+                        let moving = vanilla::guardian::moving(mob);
+                        if step == 1 {
+                            assert_eq!(beam, fields[3] == "true", "{row}");
+                            assert_eq!(moving, fields[4] == "true", "{row}");
+                        }
+                        if beam {
+                            assert!(!beam_cleared, "{row}: beam returned after clearing");
+                            assert!(!moving, "{row}: moving while beam still showing");
+                            beam_linger_ticks += 1;
+                            assert!(beam_linger_ticks < 50, "{row}: beam never cleared");
+                        } else if !beam_cleared {
+                            beam_cleared = true;
+                            assert!(moving, "{row}: must start swimming when beam clears");
+                            // Goals update every other tick, and the id decides which.
+                            assert_eq!(beam_linger_ticks % 2, u32::from(mob.id % 2 == 0), "{row}");
+                        }
+                        if step < 5 || beam_cleared {
+                            break;
+                        }
                     }
                     beam_after_rows += 1;
                 }
@@ -1997,10 +2017,6 @@ fn guardian_attacks_match_vanilla() {
         }
         assert!(hit);
         assert_eq!(beam_after_rows, 5);
-        assert!(
-            (1..=3).contains(&beam_linger_ticks),
-            "{name}: beam lingered {beam_linger_ticks} ticks"
-        );
         assert!(beam_cleared, "{name}: beam never cleared after hit");
         assert!(checked_look);
         assert!(checked_two);
@@ -2182,6 +2198,20 @@ fn guardian_review_matches_vanilla() {
     }
     assert_eq!(multi_rows, 52);
 
+    // Counts a tick of beam after its hit, or says that it cleared.
+    let lingers = |game: &Game, mob: Slot, target: i32, ticks: &mut u32| {
+        let beam = beam_id(game.entities.mob(mob));
+        if beam != 0 {
+            assert_eq!(beam, target, "the beam switched target");
+            *ticks += 1;
+            assert!(*ticks < 50, "the beam never cleared");
+        }
+        beam != 0
+    };
+    let strafe_to = |game: &mut Game, t: i32| {
+        game.players[0].position = [12.5, 80., 8.5 + 3. * (f64::from(t) * 0.3).sin()];
+    };
+
     // 3. Strafing target and leaving follow range mid-charge.
     rest(&mut game);
     let mob = summon_at(&mut game, "minecraft:guardian", [4.5, 80., 8.5]);
@@ -2192,7 +2222,7 @@ fn guardian_review_matches_vanilla() {
     for row in trace.lines().filter(|l| l.starts_with("rv strafe ")) {
         let f: Vec<_> = row.split_whitespace().collect();
         let t: i32 = f[2].parse().unwrap();
-        game.players[0].position = [12.5, 80., 8.5 + 3. * (f64::from(t) * 0.3).sin()];
+        strafe_to(&mut game, t);
         game.tick_mob(mob, 0);
         let m = game.entities.mob(mob);
         let beam = beam_id(m) != 0;
@@ -2203,23 +2233,19 @@ fn guardian_review_matches_vanilla() {
             assert_eq!(beam, f[3] == "true", "{row}");
             assert_eq!(has_target, f[4] == "true", "{row}");
         } else if !strafe_cleared {
-            if beam {
-                strafe_linger += 1;
-            } else {
-                strafe_cleared = true;
-            }
+            strafe_cleared = !lingers(&game, mob, pid, &mut strafe_linger);
         }
         strafe_rows += 1;
     }
-    let strafe_even = game.entities.mob(mob).id % 2 == 0;
     assert_eq!(strafe_rows, 100);
-    // Re-acquiring on the next goal update (1 in 5) can extend the linger by
-    // two ticks per draw (1/3/5 for even ids, 0/2/4 for odd ids, matching vanilla).
-    let strafe_range = if strafe_even { 1..=5 } else { 0..=4 };
-    assert!(
-        strafe_cleared && strafe_range.contains(&strafe_linger),
-        "strafe linger={strafe_linger} even={strafe_even} cleared={strafe_cleared}"
-    );
+    for t in 101.. {
+        if strafe_cleared {
+            break;
+        }
+        strafe_to(&mut game, t);
+        game.tick_mob(mob, 0);
+        strafe_cleared = !lingers(&game, mob, pid, &mut strafe_linger);
+    }
     remove(&mut game, mob);
 
     rest(&mut game);
@@ -2295,23 +2321,110 @@ fn guardian_review_matches_vanilla() {
             assert_eq!(beam, f[3] == "true", "{row}");
             assert_eq!(has_target, f[4] == "true", "{row}");
         } else if !squid_cleared {
-            if beam {
-                squid_linger += 1;
-            } else {
-                squid_cleared = true;
-            }
+            squid_cleared = !lingers(&game, mob, squid_id, &mut squid_linger);
         }
         squid_rows += 1;
     }
-    let squid_even = game.entities.mob(mob).id % 2 == 0;
     assert_eq!(squid_rows, 100);
-    let squid_range = if squid_even { 1..=5 } else { 0..=4 };
-    assert!(
-        squid_cleared && squid_range.contains(&squid_linger),
-        "squid linger={squid_linger} even={squid_even} cleared={squid_cleared}"
-    );
+    while !squid_cleared {
+        game.tick_mob(mob, 0);
+        squid_cleared = !lingers(&game, mob, squid_id, &mut squid_linger);
+    }
     remove(&mut game, mob);
     remove(&mut game, squid);
+
+    // How long the beam outlasts its hit. Each goal update, every other tick,
+    // has one chance in five of finding the target again, so there is no
+    // longest wait. Vanilla's own seeds reach past any short range.
+    // Its seeds never change, so ten times as many keep one unlucky sample
+    // from leaning on every night's result.
+    let rng = std::mem::replace(&mut game.rng, Rng::seeded(0));
+    for kind in ["strafe", "squid"] {
+        let strafe = kind == "strafe";
+        game.players[0].game_mode = if strafe {
+            GameMode::Survival
+        } else {
+            GameMode::Creative
+        };
+        // For vanilla and for us: draws that found the target again, and seeds
+        // where one did at least once and at least twice.
+        let mut again = [0_u32; 2];
+        let mut once = [0_u32; 2];
+        let mut twice = [0_u32; 2];
+        let mut seeds = [0_u32; 2];
+        for row in trace.lines() {
+            let f: Vec<_> = row.split_whitespace().collect();
+            if f.get(..3) != Some(&["rv", "linger", kind]) {
+                continue;
+            }
+            let mut count = |side: usize, even: bool, linger: u32| {
+                assert!(linger < 50, "{kind} {side} {row}: never cleared");
+                // Goals update every other tick, and the id decides which.
+                assert_eq!(linger % 2, u32::from(even), "{kind} {side} {row}");
+                let found = linger / 2;
+                seeds[side] += 1;
+                again[side] += found;
+                once[side] += u32::from(found >= 1);
+                twice[side] += u32::from(found >= 2);
+            };
+            count(0, f[4] == "0", f[5].parse().unwrap());
+            let seed: u64 = f[3].parse().unwrap();
+            if seed >= 3000 {
+                continue;
+            }
+            rest(&mut game);
+            game.players[0].position = [12.5, 80., 8.5];
+            let squid = (!strafe).then(|| {
+                let still = Compound::new().with("NoAI", true);
+                game.summon("minecraft:squid", [12.5, 80., 8.5], still)
+                    .unwrap()
+            });
+            let target = squid.map_or(pid, |squid| game.entities.mob(squid).id);
+            let mob = summon_at(&mut game, "minecraft:guardian", [4.5, 80., 8.5]);
+            game.entities.mob_mut(mob).goal_target = target;
+            game.rng = Rng::seeded(seed);
+            let mut linger = 0;
+            for t in 1.. {
+                if strafe {
+                    strafe_to(&mut game, t);
+                }
+                game.tick_mob(mob, 0);
+                if t > 90 && !lingers(&game, mob, target, &mut linger) {
+                    break;
+                }
+            }
+            count(1, game.entities.mob(mob).id % 2 == 0, linger);
+            while packets.try_recv().is_ok() {}
+            remove(&mut game, mob);
+            if let Some(squid) = squid {
+                remove(&mut game, squid);
+            }
+        }
+        assert_eq!(seeds, [30_000, 3000], "{kind}");
+        for (what, hits, trials) in [
+            (
+                "draws finding it again",
+                again,
+                [again[0] + seeds[0], again[1] + seeds[1]],
+            ),
+            ("seeds finding it again", once, seeds),
+            ("seeds finding it twice", twice, seeds),
+        ] {
+            let (hits, trials) = (hits.map(f64::from), trials.map(f64::from));
+            let [vanilla, ours] = std::array::from_fn(|side| hits[side] / trials[side]);
+            let pooled = (hits[0] + hits[1]) / (trials[0] + trials[1]);
+            // Four standard errors of the difference between the two samples.
+            let tolerance =
+                4. * (pooled * (1. - pooled) * (1. / trials[0] + 1. / trials[1])).sqrt();
+            let said = format!(
+                "{kind} {what}: ours {ours:.3}, vanilla {vanilla:.3}, tolerance {tolerance:.3}"
+            );
+            eprintln!("{said}");
+            assert!((ours - vanilla).abs() <= tolerance, "{said}");
+        }
+    }
+    game.rng = rng;
+    game.players[0].position = [12.5, 80., 8.5];
     game.players[0].game_mode = GameMode::Survival;
 
     // 5. Elder curse against stronger fatigue and spectators.

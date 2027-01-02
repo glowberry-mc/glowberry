@@ -184,7 +184,7 @@ fn releases_match_vanilla() {
             for axis in 0..3 {
                 let [got, want] =
                     [got, want].map(|all| all.iter().map(|v| v[axis]).collect::<Vec<_>>());
-                let gap = separation(&got, &want);
+                let gap = separation(&got, &want, 1);
                 if gap > 1. {
                     wrong.push(format!("{name} axis {axis} is {gap:.2} times too far off"));
                 }
