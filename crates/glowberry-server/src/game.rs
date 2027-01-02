@@ -1449,17 +1449,18 @@ impl Game {
     /// Finishes the joins whose player files have arrived.
     fn finish_joins(&mut self) {
         for mut read in self.world.players_read() {
+            let needs_spawn = !matches!(read.data, Ok(Some(_)));
             let Some(index) = self
                 .joining
                 .iter()
                 .position(|j| j.request.conn == read.conn)
             else {
-                self.views_changed |= read.waiting_for_bed || matches!(read.data, Ok(None));
+                self.views_changed |= read.waiting_for_bed || needs_spawn;
                 continue;
             };
             // Admission can change while the file or exit chunks load.
             if !self.admits(&self.joining[index].request) {
-                self.views_changed |= read.waiting_for_bed || matches!(read.data, Ok(None));
+                self.views_changed |= read.waiting_for_bed || needs_spawn;
                 self.joining.swap_remove(index);
                 continue;
             }
@@ -1476,7 +1477,7 @@ impl Game {
                 continue;
             }
             let mut spawn = self.spawn;
-            if matches!(read.data, Ok(None)) {
+            if needs_spawn {
                 let Some(pos) = self.first_spawn(index) else {
                     self.world.defer_join(read);
                     continue;
@@ -1547,7 +1548,9 @@ impl Game {
         advancements: crate::advancements::Saved,
         spawn: [f64; 3],
     ) {
-        let first_join = matches!(read, Ok(None));
+        let first_join = !matches!(read, Ok(Some(_)));
+        // An unreadable file needs a spawn, but does not make this a new profile.
+        let new_profile = first_join && read.is_ok();
         let data = Self::player_data(&joining.name, joining.uuid, read);
         let mut restored = data
             .as_ref()
@@ -1896,7 +1899,7 @@ impl Game {
         #[cfg(not(target_arch = "wasm32"))]
         self.client_joined(index, visit);
         if let Some((conn, uuid, name)) = guest_join
-            && !self.guest_player_join(conn, uuid, &name, first_join)
+            && !self.guest_player_join(conn, uuid, &name, new_profile)
         {
             self.announce(&message);
         }
