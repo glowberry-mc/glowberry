@@ -1006,3 +1006,33 @@ fn failed_store_ends_nested_functions_even_after_a_wait() {
     );
     game.shutdown();
 }
+
+#[test]
+fn console_and_server_functions_start_in_the_spawn_dimension() {
+    let (_dir, mut game) = world(&[
+        (
+            "data/minecraft/tags/function/tick.json",
+            r#"{"values":["t:tick"]}"#,
+        ),
+        (
+            "data/t/function/tick.mcfunction",
+            "execute if dimension the_end run scoreboard players set automatic o 1",
+        ),
+        (
+            "data/t/function/later.mcfunction",
+            "execute if dimension the_end run scoreboard players set later o 1",
+        ),
+    ]);
+    console(&mut game, "execute in the_end run setworldspawn 8 140 8");
+    console(
+        &mut game,
+        "execute if dimension the_end run scoreboard players set console o 1",
+    );
+    console(&mut game, "schedule function t:later 1t");
+    game.tick();
+    game.tick();
+    for name in ["automatic", "later", "console"] {
+        assert_eq!(score(&game, name), Some(1), "{name}");
+    }
+    game.shutdown();
+}

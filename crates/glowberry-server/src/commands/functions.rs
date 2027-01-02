@@ -217,7 +217,7 @@ pub(super) fn call(game: &mut Game, name: &str, event: Option<&Arc<Event>>) {
     };
     let library = library(game).expect("it was found there");
     for &function in called.functions(&library) {
-        game.enter(Dimension::Overworld);
+        game.enter(game.world.spawn_dimension());
         let source = Source::new(game, Sender::Console).silenced();
         run::Run::new(game, source)
             .scheduled_by(event)
