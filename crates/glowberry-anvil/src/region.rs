@@ -182,14 +182,16 @@ impl RegionFile {
 
         self.update_slot(slot, (start << 8 | count) as u32)?;
 
+        // The new slot is committed even if the external file operation fails.
+        if old != 0 {
+            let (start, count) = split(old);
+            self.mark(start, count, false);
+        }
+
         if let Some((temp, external_path)) = external_paths {
             fs::rename(&temp, &external_path)?;
         } else if old != 0 && split(old).1 == 1 {
             remove_if_present(&self.external_path(x, z))?;
-        }
-        if old != 0 {
-            let (start, count) = split(old);
-            self.mark(start, count, false);
         }
         Ok(())
     }
