@@ -209,6 +209,27 @@ fn clearing_an_entity_chunk_releases_its_region_slot() {
 }
 
 #[test]
+fn failed_external_file_operations_release_the_previous_sectors() {
+    let dir = TempDir::new("blocked-mcc");
+    let path = dir.0.join("r.0.0.mca");
+    let raw = Compression::Uncompressed;
+    let mut region = RegionFile::open(&path, true).unwrap().unwrap();
+    region.write(0, 0, raw, b"old").unwrap();
+    // A directory at the destination refuses both rename and removal.
+    fs::create_dir(dir.0.join("c.0.0.mcc")).unwrap();
+    let big = bytes(255 * SECTOR - 4, 9);
+    region.write(0, 0, raw, &big).unwrap_err();
+    assert_eq!(location(&fs::read(&path).unwrap(), 0, 0), (3, 1));
+
+    region.write(0, 0, raw, b"new").unwrap_err();
+    assert_eq!(location(&fs::read(&path).unwrap(), 0, 0), (2, 1));
+    assert_eq!(region.read(0, 0).unwrap().unwrap(), b"new");
+    region.clear(0, 0).unwrap_err();
+    region.write(1, 0, raw, &bytes(SECTOR, 3)).unwrap();
+    assert_eq!(location(&fs::read(&path).unwrap(), 1, 0), (2, 2));
+}
+
+#[test]
 fn chunks_over_a_mebibyte_go_to_mcc() {
     let dir = TempDir::new("mcc");
     let path = dir.0.join("r.0.-1.mca");
