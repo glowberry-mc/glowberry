@@ -176,6 +176,7 @@ pub enum Request {
     SaveDimensionData(&'static str, glowberry_nbt::Compound),
     /// Reads a player's file for the connection `conn`.
     LoadPlayer {
+        span: tracing::Span,
         conn: u64,
         uuid: u128,
     },
@@ -1679,7 +1680,8 @@ impl Worker {
                     .send(Loaded::Map(id, maps::read(&self.world, id)));
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Request::LoadPlayer { conn, uuid } => {
+            Request::LoadPlayer { conn, uuid, span } => {
+                let _guard = span.enter();
                 let data = match self.pending_players.get(&uuid) {
                     Some(pending) => Ok(Some(pending.data.clone())),
                     None => super::dimension::pack::read_player(&self.world, uuid),

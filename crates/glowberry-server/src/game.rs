@@ -1394,7 +1394,8 @@ impl Game {
         }
         // Dropping a waiting connection's queue closes it.
         self.joining.retain(|j| j.request.uuid != joining.uuid);
-        self.world.load_player(joining.conn, joining.uuid.as_u128());
+        self.world
+            .load_player(joining.conn, joining.uuid.as_u128(), &joining.name);
         self.joining.push(PendingJoin {
             request: joining,
             spawn: None,
@@ -1519,8 +1520,7 @@ impl Game {
                 error!(
                     name,
                     %uuid,
-                    "can't read this player's file ({e}); starting them afresh and leaving \
-                     the file alone this session"
+                    "can't read this player's file ({e}). Starting afresh. Progress won't be saved this session"
                 );
                 None
             }

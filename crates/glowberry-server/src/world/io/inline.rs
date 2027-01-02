@@ -149,7 +149,8 @@ impl Io {
         loop {
             let request = driver.requests.try_recv().expect("queued player read");
             match request {
-                Request::LoadPlayer { conn, uuid } => {
+                Request::LoadPlayer { conn, uuid, span } => {
+                    let _guard = span.enter();
                     return PlayerRead {
                         conn,
                         waiting_for_bed: false,
@@ -500,7 +501,8 @@ impl RegionStorage {
                 files.save_dimension_data(dimension, file, data)
             }
             Request::SavePortals(blocks) => files.save_portals(dimension, blocks),
-            Request::LoadPlayer { conn, uuid } => {
+            Request::LoadPlayer { conn, uuid, span } => {
+                let _guard = span.enter();
                 let data = files.player(uuid);
                 let _ = loaded.send(Loaded::Player(PlayerRead {
                     conn,

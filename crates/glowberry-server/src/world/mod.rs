@@ -2199,8 +2199,9 @@ impl World {
 
     /// Asks for a player's file on the IO thread. It arrives through
     /// `players_read` once a tick has passed.
-    pub fn load_player(&self, conn: u64, uuid: u128) {
-        self.send_file_request(Request::LoadPlayer { conn, uuid });
+    pub fn load_player(&self, conn: u64, uuid: u128, name: &str) {
+        let span = tracing::warn_span!("load_player", name);
+        self.send_file_request(Request::LoadPlayer { conn, uuid, span });
     }
 
     /// The level's files and player files go through the overworld's IO

@@ -1554,7 +1554,7 @@ fn a_mount_in_a_failed_logout_is_retried() {
 #[test]
 fn rejoining_before_retry_restores_the_mount_and_supersedes_the_failed_save() {
     let (dir, mut game, player, temp) = failed_logout();
-    game.world.load_player(1, player.as_u128());
+    game.world.load_player(1, player.as_u128(), "Alice");
     drain(&mut game);
     game.world.tick();
     let read = game.world.players_read().pop().unwrap();
@@ -1685,7 +1685,7 @@ fn mount_crash_rejoin_reads_the_newest_file_while_a_nether_handover_waits() {
     assert!(game.entities.is_empty());
     game.enter(Dimension::Overworld);
     game.leave(1, None);
-    game.world.load_player(1, player.as_u128());
+    game.world.load_player(1, player.as_u128(), "Alice");
     game.world.flush_save().recv().unwrap();
     game.world.tick();
     let read = game.world.players_read().pop().unwrap();
@@ -2020,7 +2020,8 @@ fn transfer_case(case: Transfer, order: [usize; 3], shutdown: bool, changes: u32
         if vary(5 + i as u32) {
             game.save();
         }
-        game.world.load_player(conn(i), owners[i].as_u128());
+        game.world
+            .load_player(conn(i), owners[i].as_u128(), "Alice");
         game.world.flush_save().recv().unwrap();
         game.world.tick();
         let file = game.world.players_read().pop().unwrap();

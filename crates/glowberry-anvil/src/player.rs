@@ -119,6 +119,40 @@ pub fn folder(world: &Path) -> PathBuf {
     world.join("players/data")
 }
 
+// Gzip decoding also returns IO errors, but without an OS error code.
+fn os_error(error: &Error) -> bool {
+    matches!(error, Error::Io(e) | Error::Nbt(glowberry_nbt::Error::Io(e)) if e.raw_os_error().is_some())
+}
+
+fn preserve(current: &Path, copy: &Path) -> std::io::Result<()> {
+    // Vanilla's session lock is independent on Linux. Claim the name exclusively.
+    let saved = match fs::hard_link(current, copy) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(e),
+        Err(_) => {
+            let mut source = File::open(current)?;
+            let mut target = File::create_new(copy)?;
+            std::io::copy(&mut source, &mut target).and_then(|_| target.sync_all())
+        }
+    };
+    finish_preservation(current, copy, saved)
+}
+
+fn finish_preservation(
+    current: &Path,
+    copy: &Path,
+    saved: std::io::Result<()>,
+) -> std::io::Result<()> {
+    // Retire the damaged name before the next save can rotate it over the backup.
+    if let Err(e) = saved.and_then(|()| fs::remove_file(current)) {
+        if current.symlink_metadata().is_ok() {
+            let _ = fs::remove_file(copy);
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
 impl PlayerData {
     /// A file for a player who has never joined. Vanilla fills in defaults
     /// for every key left out.
@@ -133,28 +167,100 @@ impl PlayerData {
         }
     }
 
-    /// Reads a player's file, or `None` if they have none. As in vanilla, a
-    /// missing `.dat` falls back to `.dat_old`. A `.dat` that is there but
-    /// can't be read is an error: the caller must leave it alone.
+    /// Recover a damaged file before admitting a player who can save again.
     pub fn read(world: &Path, uuid: u128) -> Result<Option<Self>> {
         let folder = folder(world);
         let name = hyphenated(uuid);
-        for suffix in ["dat", "dat_old"] {
-            let path = folder.join(format!("{name}.{suffix}"));
-            let file = match File::open(&path) {
-                Ok(file) => file,
-                Err(e) if e.kind() == ErrorKind::NotFound => continue,
-                Err(e) => return Err(e.into()),
+        let current = folder.join(format!("{name}.dat"));
+        let primary = Self::read_file(&current);
+        let missing = matches!(primary, Ok(None));
+        Self::read_with_backup(
+            uuid,
+            primary,
+            || {
+                let old = Self::read_file(&folder.join(format!("{name}.dat_old")))?;
+                // A dangling link also opens as missing, but would rotate over the backup.
+                if missing && old.is_some() && current.is_symlink() {
+                    return Err(Error::corrupt(format!(
+                        "{name}.dat is a broken link, backup not used"
+                    )));
+                }
+                Ok(old)
+            },
+            |copy| preserve(&current, &folder.join(copy)),
+            std::time::SystemTime::now,
+        )
+    }
+
+    fn read_file(path: &Path) -> Result<Option<Self>> {
+        let file = match File::open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let (_, root) = glowberry_nbt::read_disk_gzip(BufReader::new(file), Limits::unlimited())?;
+        let data = root
+            .into_compound()
+            .ok_or_else(|| Error::corrupt(format!("{} is not a compound", path.display())))?;
+        Ok(Some(Self { data }))
+    }
+
+    /// Disk and embedded worlds use the same recovery rules. On error the
+    /// caller must leave the player files alone for the session.
+    pub fn read_with_backup(
+        uuid: u128,
+        current: Result<Option<Self>>,
+        backup: impl FnOnce() -> Result<Option<Self>>,
+        keep: impl Fn(&str) -> std::io::Result<()>,
+        now: impl FnOnce() -> std::time::SystemTime,
+    ) -> Result<Option<Self>> {
+        let damage = match current {
+            Ok(Some(data)) => return Ok(Some(data)),
+            Ok(None) => return backup(),
+            Err(e) if os_error(&e) => return Err(e),
+            Err(e) => e,
+        };
+        let name = hyphenated(uuid);
+        let failed = |why: String| {
+            Error::corrupt(format!(
+                "{name}.dat damaged ({damage}), backup not used: {why}"
+            ))
+        };
+        let data = match backup() {
+            Ok(Some(data)) => data,
+            Ok(None) => return Err(failed("missing .dat_old".into())),
+            Err(e) if os_error(&e) => return Err(failed(format!("cannot read .dat_old ({e})"))),
+            Err(e) => return Err(failed(format!("damaged .dat_old ({e})"))),
+        };
+        let instant = time::OffsetDateTime::from(now());
+        let offset = time::UtcOffset::local_offset_at(instant).unwrap_or(time::UtcOffset::UTC);
+        let stamp = instant
+            .to_offset(offset)
+            .format(time::macros::format_description!(
+                "[year]-[month]-[day]_[hour]-[minute]-[second]"
+            ))
+            .map_err(|e| failed(e.to_string()))?;
+        for n in 0..1000 {
+            let copy = match n {
+                0 => format!("{name}_corrupted_{stamp}.dat"),
+                _ => format!("{name}_corrupted_{stamp}_{n}.dat"),
             };
-            // Vanilla reads player files without a size quota.
-            let (_, root) =
-                glowberry_nbt::read_disk_gzip(BufReader::new(file), Limits::unlimited())?;
-            let data = root
-                .into_compound()
-                .ok_or_else(|| Error::corrupt(format!("{} is not a compound", path.display())))?;
-            return Ok(Some(Self { data }));
+            match keep(&copy) {
+                Ok(()) => {
+                    tracing::warn!(
+                        "{name}.dat damaged ({damage}), using .dat_old, damaged file kept at players/data/{copy}"
+                    );
+                    return Ok(Some(data));
+                }
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    return Err(failed(format!(
+                        "recovery failed ({e}). The damaged file is at {name}.dat or players/data/{copy}"
+                    )));
+                }
+            }
         }
-        Ok(None)
+        Err(failed("no free damaged file name".into()))
     }
 
     /// Writes the file the way vanilla replaces it: the new data goes to a
@@ -515,10 +621,85 @@ mod tests {
         assert_eq!(old.pos(), Some([1.5, 64.0, -2.5]));
         assert!(!old.seen_credits());
 
-        // A damaged file is an error, not a fresh player.
+        // Two damaged files must not become a fresh writable player.
         fs::write(folder.join(format!("{name}.dat")), b"not gzip").unwrap();
+        fs::write(folder.join(format!("{name}.dat_old")), b"also damaged").unwrap();
         assert!(PlayerData::read(&world, UUID).is_err());
+        assert_eq!(
+            fs::read(folder.join(format!("{name}.dat_old"))).unwrap(),
+            b"also damaged"
+        );
         fs::remove_dir_all(world).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn os_errors_leave_both_player_files_alone() {
+        use std::os::unix::fs::symlink;
+        let world =
+            std::env::temp_dir().join(format!("glowberry-player-io-{}", std::process::id()));
+        let player = PlayerData::new(UUID, 5023);
+        player.write(&world, UUID).unwrap();
+        let folder = folder(&world);
+        let file = folder.join(format!("{}.dat", hyphenated(UUID)));
+        let old = file.with_extension("dat_old");
+        fs::rename(&file, &old).unwrap();
+        let good = fs::read(&old).unwrap();
+
+        // Following a loop fails even as root, unlike a permissions check.
+        symlink(&file, &file).unwrap();
+        let error = PlayerData::read(&world, UUID).unwrap_err();
+        assert!(matches!(error, Error::Io(e) if e.raw_os_error().is_some()));
+        assert_eq!(fs::read_link(&file).unwrap(), file);
+        assert_eq!(fs::read(&old).unwrap(), good);
+        fs::remove_file(&file).unwrap();
+
+        // Opening a directory succeeds on Linux, then reading through gzip fails.
+        fs::create_dir(&file).unwrap();
+        let error = PlayerData::read(&world, UUID).unwrap_err();
+        assert!(
+            matches!(error, Error::Nbt(glowberry_nbt::Error::Io(e)) | Error::Io(e) if e.raw_os_error().is_some())
+        );
+        assert!(file.is_dir());
+        assert_eq!(fs::read(&old).unwrap(), good);
+        fs::remove_dir(&file).unwrap();
+
+        fs::write(&file, b"broken").unwrap();
+        fs::remove_file(&old).unwrap();
+        symlink(&old, &old).unwrap();
+        let error = PlayerData::read(&world, UUID).unwrap_err().to_string();
+        assert!(!error.contains("damaged .dat_old"), "{error}");
+        assert_eq!(fs::read(&file).unwrap(), b"broken");
+        assert_eq!(fs::read_link(&old).unwrap(), old);
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 2);
+        fs::remove_dir_all(world).unwrap();
+    }
+
+    #[test]
+    fn failed_removal_keeps_the_copy_when_the_original_has_gone() {
+        let dir = std::env::temp_dir().join(format!("glowberry-retire-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let current = dir.join("player.dat");
+        let copy = dir.join("player_corrupted.dat");
+        fs::write(&current, b"damaged").unwrap();
+        fs::rename(&current, &copy).unwrap();
+        let error = finish_preservation(&current, &copy, Ok(())).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+        assert_eq!(fs::read(copy).unwrap(), b"damaged");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn recovery_refuses_to_save_when_the_damaged_file_cannot_be_kept() {
+        let error = PlayerData::read_with_backup(
+            UUID,
+            Err(Error::corrupt("bad gzip")),
+            || Ok(Some(PlayerData::new(UUID, 5023))),
+            |_| Err(ErrorKind::PermissionDenied.into()),
+            || std::time::UNIX_EPOCH,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("recovery failed"));
     }
 
     #[test]
