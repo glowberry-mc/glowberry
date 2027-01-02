@@ -123,14 +123,22 @@ impl Search {
                     f64::from(cy.clamp(bottom, world.max_y() + 1)),
                     f64::from(cz) + 0.5,
                 ];
-                while pos[1] <= f64::from(world.max_y())
-                    && !physics::is_open(world, &bounding_box(pos, 1.8))
-                {
+                // Waterlogged blocks and aquatic plants only stop us by collision.
+                let clear = |pos: [f64; 3]| {
+                    !physics::is_stuck(world, &bounding_box(pos, 1.8))
+                        && [0, 1].into_iter().all(|dy| {
+                            let kind = world
+                                .block(BlockPos::new(cx, pos[1] as i32 + dy, cz))
+                                .block();
+                            kind != block::WATER.block() && kind != block::LAVA.block()
+                        })
+                };
+                while pos[1] <= f64::from(world.max_y()) && !clear(pos) {
                     pos[1] += 1.;
                 }
                 while pos[1] > f64::from(bottom) {
                     let below = [pos[0], pos[1] - 1., pos[2]];
-                    if !physics::is_open(world, &bounding_box(below, 1.8)) {
+                    if !clear(below) {
                         break;
                     }
                     pos = below;

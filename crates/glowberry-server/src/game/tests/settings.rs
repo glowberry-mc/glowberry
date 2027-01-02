@@ -678,3 +678,31 @@ fn moving_world_spawn_does_not_redirect_a_pending_respawn() {
     assert_eq!([player.yaw, player.pitch], [37., 18.]);
     game.shutdown();
 }
+
+#[test]
+fn centre_fallback_can_stand_in_a_waterlogged_plant() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut game = flat(dir.path(), |_| {});
+    load(&mut game, ChunkPos { x: 0, z: 0 });
+    console(&mut game, "setworldspawn 8 123 8");
+    console(&mut game, "gamerule respawn_radius 0");
+    console(&mut game, "setblock 8 90 8 stone");
+    for (kind, y) in [
+        ("water", 92.),
+        ("lava", 92.),
+        ("seagrass", 91.),
+        ("kelp", 91.),
+        ("bubble_column", 91.),
+        ("oak_sign[waterlogged=true]", 91.),
+        ("oak_slab[waterlogged=true]", 92.),
+    ] {
+        console(&mut game, &format!("setblock 8 91 8 {kind}"));
+        let (join, _packets) = queued_join(1, Uuid::new_v4(), "Alice");
+        game.receive(join);
+        game.finish_input();
+        finish_join(&mut game, 1);
+        assert_eq!(game.players[0].position[1], y, "{kind}");
+        game.leave(1, None);
+    }
+    game.shutdown();
+}
